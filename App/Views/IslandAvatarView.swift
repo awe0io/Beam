@@ -186,11 +186,13 @@ private final class SettingsAvatarCompositorView: UIView {
     func setAvatarFrame(
         _ frame: CGRect,
         scale: CGFloat,
-        verticalOffset: CGFloat
+        verticalOffset: CGFloat,
+        alpha: CGFloat = 1
     ) {
         avatarView.bounds = CGRect(origin: .zero, size: frame.size)
         avatarView.center = CGPoint(x: frame.midX, y: frame.midY + verticalOffset)
         avatarView.transform = CGAffineTransform(scaleX: scale, y: scale)
+        avatarView.alpha = alpha
         avatarView.layer.cornerRadius = min(frame.width, frame.height) / 2
         avatarImageView.frame = avatarView.bounds
     }
@@ -275,6 +277,9 @@ final class IslandAvatarView: UIView {
     private static let telegramAvatarDiameter: CGFloat = 100
     private static let avatarMinimumScale: CGFloat = 0.55
     private static let avatarMaximumOffset: CGFloat = 17
+    /// 往下拉时头像最多放大多少，拉多远放大到头。
+    private static let pullMaximumGrowth: CGFloat = 0.2
+    private static let pullGrowthDistance: CGFloat = 400
     private static let maskActivationThreshold: CGFloat = 0.03
 
     /// `UserAvatarMask.tgs` starts with a 100 pt circle centered at this Y.
@@ -780,15 +785,15 @@ final class IslandAvatarView: UIView {
             return
         }
 
-        let displacement: CGFloat
+        let rawDisplacement: CGFloat
         if let scrollView = observedScrollView {
-            displacement = max(
-                0,
-                scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-            )
+            rawDisplacement = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         } else {
-            displacement = 0
+            rawDisplacement = 0
         }
+        let displacement = max(0, rawDisplacement)
+        // 往下拉（顶部回弹）时头像稍微放大，照 Telegram（DESIGN 规则 15）：拉 400pt 放大 20%，最多 20%。
+        let pullScale = 1 + min(Self.pullMaximumGrowth, max(0, -rawDisplacement) / Self.pullGrowthDistance)
         let avatarFrame = convert(bounds, to: hostView)
         let avatarFrameInWindow = convert(bounds, to: window)
         let collapseFraction: CGFloat
@@ -805,15 +810,19 @@ final class IslandAvatarView: UIView {
         } else {
             collapseFraction = min(1, displacement / collapseDistance)
         }
-        let scale = 1 - (1 - Self.avatarMinimumScale) * collapseFraction
+        let scale = (1 - (1 - Self.avatarMinimumScale) * collapseFraction) * pullScale
         let verticalOffset = Self.avatarMaximumOffset * collapseFraction
+        // 没有灵动岛的机型没有岛可以“吸进去”：缩小的同时淡出（DESIGN 规则 15），不然缩小后的头像
+        // 会一直留在页面最上层，盖住吊在顶上的名字栏。有灵动岛的由遮罩藏到岛下面，不淡出。
+        let alpha = supportsDynamicIsland(in: window) ? 1 : 1 - collapseFraction
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         compositorView.setAvatarFrame(
             avatarFrame,
             scale: scale,
-            verticalOffset: verticalOffset
+            verticalOffset: verticalOffset,
+            alpha: alpha
         )
         updateDynamicIslandMask(
             progress: collapseFraction,
