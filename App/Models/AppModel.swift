@@ -61,9 +61,10 @@ final class AppModel {
         _ = NetworkStatus.shared
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: NetworkStatus.didReconnect) {
-                // 网络回来了：还没启动起来的聊天服务马上再试（不等退避），再补传昵称。
-                await self?.startChat()
-                await self?.pushPendingName()
+                // 网络回来了：有窗口在前台才马上重连（都在后台时等回到前台再连），再补传昵称。
+                guard let self, self.hasActiveScene else { continue }
+                await self.startChat()
+                await self.pushPendingName()
             }
         }
     }
@@ -307,6 +308,8 @@ final class AppModel {
         sessionGeneration += 1
         await startChat()
     }
+
+    private var hasActiveScene: Bool { !activeScenes.isEmpty }
 
     /// 前台窗口数从 0 变 1：核对令牌、开始同步。
     func sceneBecameActive(_ id: UUID) async {

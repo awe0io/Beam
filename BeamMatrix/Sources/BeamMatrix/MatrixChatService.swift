@@ -643,6 +643,8 @@ final class MatrixChatRoom: ChatRoom {
         guard let id = state.sendID(for: messageID) else { return }
         do {
             _ = try await timeline.abortSend(itemId: id, target: .event)
+            // 删掉的是断网这类可恢复的失败时，SDK 停掉的会话发送不会自己打开，后面的消息会一直排着。
+            room.enableSendQueue(enable: true)
         } catch {
             throw ChatServiceError.failed("没删掉，请稍后再试")
         }
