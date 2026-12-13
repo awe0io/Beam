@@ -2,10 +2,11 @@ import BeamCore
 import Foundation
 import Observation
 #if os(iOS)
+import BeamMatrix
 import UIKit
 #endif
 
-/// 整个 App 的状态：当前账号和聊天记录备份状态。界面只通过它碰 Matrix。
+/// 整个 App 的状态：当前账号、聊天列表、聊天记录备份状态。界面只通过它碰 Matrix。
 @MainActor
 @Observable
 final class AppModel {
@@ -14,14 +15,22 @@ final class AppModel {
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
     private(set) var isSigningOut = false
+    /// 聊天列表（不含“我的设备”），按最近活动排。
+    private(set) var rooms: [RoomSummary] = []
+    /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
+    private(set) var chatProblem: String?
+    /// 登录后的聊天服务；没登录是 nil。
+    private(set) var chat: (any ChatService)?
 
     @ObservationIgnored let matrix: any MatrixSession
     @ObservationIgnored private var isValidating = false
+    @ObservationIgnored private var roomsTask: Task<Void, Never>?
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
         self.matrix = matrix
         session = matrix.restoredSession
+        if session != nil { Task { await startChat() } }
     }
 
     /// 启动时用的那一个：凭据存钥匙串。UI 测试（截图）可以让它直接以演示账号登录，
@@ -59,6 +68,60 @@ final class AppModel {
         signInNotice = nil
         session = info
         Task { keyBackup = await matrix.keyBackupState() }
+        Task { await startChat() }
+    }
+
+    // MARK: 聊天
+
+    /// 登录后建聊天服务、订阅聊天列表、开始同步。已经建了就只是重新开始同步（回到前台时）。
+    func startChat() async {
+        guard session != nil else { return }
+        if chat == nil {
+            guard let credentials = await matrix.credentials(), session != nil, chat == nil else {
+                // 演示账号（UI 测试）没有凭据，聊天列表是空的。
+                if chat == nil { chat = UnavailableChatService() }
+                return
+            }
+            let service = Self.makeChatService(credentials)
+            chat = service
+            roomsTask = Task { [weak self] in
+                for await rooms in service.rooms() {
+                    self?.rooms = rooms
+                }
+            }
+        }
+        guard let chat else { return }
+        do {
+            try await chat.start()
+            chatProblem = nil
+        } catch {
+            chatProblem = "暂时连不上服务器，聊天记录稍后同步"
+        }
+    }
+
+    /// 退到后台时停止同步，回到前台再开始。
+    func pauseChat() async {
+        await chat?.stop()
+    }
+
+    private static func makeChatService(_ credentials: MatrixCredentials) -> any ChatService {
+        #if os(iOS)
+        MatrixChatService(credentials: credentials)
+        #else
+        // Mac 版还没有 Matrix SDK（docs/ARCHITECTURE.md“Mac 端的 Matrix SDK”）。
+        UnavailableChatService()
+        #endif
+    }
+
+    /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。
+    private func tearDownChat() async {
+        roomsTask?.cancel()
+        roomsTask = nil
+        let chat = self.chat
+        self.chat = nil
+        rooms = []
+        chatProblem = nil
+        await chat?.wipe()
     }
 
     /// 启动、回到前台时在后台核对令牌。服务器明确说失效才退回登录页；连不上就保持登录，下次再验。
@@ -68,6 +131,7 @@ final class AppModel {
         defer { isValidating = false }
         let result = await matrix.validate()
         guard result == .invalid, session == checking else { return }
+        await tearDownChat()
         session = nil
         keyBackup = .unknown
         signInNotice = "登录已失效，请重新登录"
@@ -77,7 +141,9 @@ final class AppModel {
     func signOut() async {
         guard session != nil, !isSigningOut else { return }
         isSigningOut = true
+        await chat?.stop()
         await matrix.signOut()
+        await tearDownChat()
         isSigningOut = false
         keyBackup = .unknown
         signInNotice = nil

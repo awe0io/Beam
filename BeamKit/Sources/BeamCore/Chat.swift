@@ -1,0 +1,220 @@
+import Foundation
+
+/// 聊天列表里的一行。
+public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
+    public enum Membership: Sendable, Equatable, Hashable {
+        case joined
+        /// 别人邀请我，还没接受。
+        case invited
+    }
+
+    public var id: String
+    public var name: String
+    /// 最后一条消息的一行预览，比如“晚上见”“[图片] IMG_0001.HEIC”。
+    public var preview: String?
+    public var lastActivity: Date?
+    public var unreadCount: Int
+    public var isDirect: Bool
+    public var membership: Membership
+
+    public init(
+        id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
+        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined
+    ) {
+        self.id = id
+        self.name = name
+        self.preview = preview
+        self.lastActivity = lastActivity
+        self.unreadCount = unreadCount
+        self.isDirect = isDirect
+        self.membership = membership
+    }
+}
+
+/// 会话里的一条消息。
+public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
+    public enum Kind: Sendable, Equatable, Hashable {
+        case text(String)
+        /// 照片、视频、文件、语音。M1 后面接上收发和预览，现在只显示文件名。
+        case attachment(AttachmentKind, filename: String)
+        /// 收到了但解不开（缺密钥）。
+        case undecryptable
+    }
+
+    public enum AttachmentKind: Sendable, Equatable, Hashable {
+        case image, video, audio, file
+    }
+
+    public enum SendState: Sendable, Equatable, Hashable {
+        case sending
+        case sent
+        case failed
+    }
+
+    /// 时间线里稳定的 ID（本地回显和服务器回执是同一个）。
+    public var id: String
+    public var senderID: String
+    public var senderName: String
+    public var isOwn: Bool
+    public var kind: Kind
+    public var date: Date
+    public var sendState: SendState
+
+    public init(
+        id: String, senderID: String, senderName: String, isOwn: Bool,
+        kind: Kind, date: Date, sendState: SendState = .sent
+    ) {
+        self.id = id
+        self.senderID = senderID
+        self.senderName = senderName
+        self.isOwn = isOwn
+        self.kind = kind
+        self.date = date
+        self.sendState = sendState
+    }
+
+    /// 聊天列表里的一行预览。
+    public var preview: String {
+        Self.preview(of: kind)
+    }
+
+    public static func preview(of kind: Kind) -> String {
+        switch kind {
+        case .text(let body):
+            body.split(whereSeparator: \.isNewline).first.map(String.init) ?? body
+        case .attachment(let kind, let filename):
+            "\(kind.label) \(filename)"
+        case .undecryptable:
+            "无法解密的消息"
+        }
+    }
+}
+
+extension ChatMessage.AttachmentKind {
+    var label: String {
+        switch self {
+        case .image: "[图片]"
+        case .video: "[视频]"
+        case .audio: "[语音]"
+        case .file: "[文件]"
+        }
+    }
+}
+
+/// Matrix SDK 推来的列表增量（聊天列表、时间线都是这种），和 SDK 的 diff 一一对应，
+/// 这样增量逻辑能在没有 SDK 的地方测试。
+public enum ListDiff<Element> {
+    case append([Element])
+    case clear
+    case pushFront(Element)
+    case pushBack(Element)
+    case popFront
+    case popBack
+    case insert(Int, Element)
+    case set(Int, Element)
+    case remove(Int)
+    case truncate(Int)
+    case reset([Element])
+}
+
+extension Array {
+    /// 按顺序应用一批增量。下标越界的那条跳过（SDK 不该发这种，发了也别崩）。
+    public mutating func apply(_ diffs: [ListDiff<Element>]) {
+        for diff in diffs { apply(diff) }
+    }
+
+    public mutating func apply(_ diff: ListDiff<Element>) {
+        switch diff {
+        case .append(let values): append(contentsOf: values)
+        case .clear: removeAll()
+        case .pushFront(let value): insert(value, at: 0)
+        case .pushBack(let value): append(value)
+        case .popFront: if !isEmpty { removeFirst() }
+        case .popBack: if !isEmpty { removeLast() }
+        case .insert(let index, let value): if index >= 0, index <= count { insert(value, at: index) }
+        case .set(let index, let value): if indices.contains(index) { self[index] = value }
+        case .remove(let index): if indices.contains(index) { remove(at: index) }
+        case .truncate(let length): if length >= 0, length < count { removeLast(count - length) }
+        case .reset(let values): self = values
+        }
+    }
+}
+
+public enum ChatServiceError: Error, Sendable, Equatable {
+    /// 这台设备上还不能聊天（Mac 版还没有 Matrix SDK）。
+    case unavailable
+    /// 没有这个用户。
+    case userNotFound
+    /// 不能和自己开私聊（自己的设备之间用“我的设备”）。
+    case cannotChatWithSelf
+    case roomNotFound
+    /// 服务器或 SDK 的错误，已经是能给人看的话。
+    case failed(String)
+}
+
+extension ChatServiceError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: "这台设备上暂时不能聊天"
+        case .userNotFound: "找不到这个用户，检查一下用户名"
+        case .cannotChatWithSelf: "这是你自己，自己的设备之间用“我的设备”互传"
+        case .roomNotFound: "找不到这个聊天"
+        case .failed(let message): message
+        }
+    }
+}
+
+/// 打开的一个会话。用完调 `close()`。
+public protocol ChatRoom: AnyObject, Sendable {
+    var id: String { get }
+    /// 消息从旧到新，每次有变化推一整份。
+    func messages() -> AsyncStream<[ChatMessage]>
+    func send(text: String) async throws
+    /// 往前加载更早的消息。返回 true 表示已经到最早了。
+    func loadOlder() async throws -> Bool
+    /// 标为已读（打开会话、收到新消息时）。
+    func markAsRead() async
+    func close()
+}
+
+/// 登录之后的聊天：同步、聊天列表、会话、私聊、“我的设备”。
+/// iOS 上是 BeamMatrix 的 `MatrixChatService`；Mac 版还没有 SDK，用 `UnavailableChatService`。
+public protocol ChatService: AnyObject, Sendable {
+    /// 恢复登录、开始同步。可以重复调。
+    func start() async throws
+    /// 停止同步（退到后台、退出登录前）。
+    func stop() async
+    /// 停止同步并删掉这个账号在本机的聊天数据库（退出登录时）。
+    func wipe() async
+    /// 聊天列表（不含“我的设备”），按最近活动排，每次有变化推一整份。
+    func rooms() -> AsyncStream<[RoomSummary]>
+    func open(roomID: String) async throws -> any ChatRoom
+    /// 和某人的私聊：已有就用那个，没有就建一个加密的并邀请对方。返回会话 ID。
+    func directChat(with user: MatrixUserID) async throws -> String
+    /// “我的设备”会话（只有自己的加密会话），第一次用时建。返回会话 ID。
+    func myDevicesRoom() async throws -> String
+    func acceptInvite(roomID: String) async throws
+    func declineInvite(roomID: String) async throws
+}
+
+/// Mac 版（还没有 Matrix SDK）和 UI 测试用：列表是空的，打开会话报“暂时不能聊天”。
+public final class UnavailableChatService: ChatService {
+    public init() {}
+
+    public func start() async throws {}
+    public func stop() async {}
+    public func wipe() async {}
+
+    public func rooms() -> AsyncStream<[RoomSummary]> {
+        AsyncStream { continuation in
+            continuation.yield([])
+            continuation.finish()
+        }
+    }
+
+    public func open(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
+    public func directChat(with user: MatrixUserID) async throws -> String { throw ChatServiceError.unavailable }
+    public func myDevicesRoom() async throws -> String { throw ChatServiceError.unavailable }
+    public func acceptInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
+    public func declineInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
+}

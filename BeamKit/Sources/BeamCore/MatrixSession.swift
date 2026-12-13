@@ -81,9 +81,8 @@ public enum MatrixSessionError: Error, Sendable, Equatable {
 /// App 和 Matrix 之间的接口。界面只认这个协议，不直接碰 Matrix SDK，
 /// 这样 macOS（官方预编译 SDK 没有 macOS 版本）和测试都能用替身。
 ///
-/// 现在的实现是 `RESTMatrixSession`（只有账号：登录、注册、核对令牌、退出）。M1 在 iOS 上
-/// 用 matrix-rust-components-swift 包一层：账号这些照旧交给 `RESTMatrixSession`，拿它存的
-/// `MatrixCredentials` 去 `Client.restoreSession`，同步和密钥备份走 SDK。
+/// 实现是 `RESTMatrixSession`（只管账号：登录、注册、核对令牌、退出）。聊天在 `ChatService`：
+/// iOS 上拿这里的 `credentials()` 交给 matrix-rust-sdk 恢复登录、同步。
 public protocol MatrixSession: Sendable {
     /// 本机存着的账号（上次登录留下的令牌），不联网。启动时有它就直接进主界面。
     var restoredSession: SessionInfo? { get }
@@ -98,6 +97,8 @@ public protocol MatrixSession: Sendable {
     /// 让服务器作废令牌，再清本机凭据。服务器连不上也照样清本机。
     func signOut() async
     func keyBackupState() async -> KeyBackupState
+    /// 现在登录的凭据（含令牌），交给 Matrix SDK 恢复登录、开始同步。没登录或演示账号是 nil。
+    func credentials() async -> MatrixCredentials?
 }
 
 /// 直接调 Matrix 客户端-服务器接口的实现：发现、登录、注册、whoami、退出；凭据存在 `CredentialStore`
@@ -121,7 +122,7 @@ public actor RESTMatrixSession: MatrixSession {
         restoredSession = saved.map(SessionInfo.init)
     }
 
-    /// 现在的凭据。M1 交给 matrix-rust-sdk 的 `restoreSession`。
+    /// 现在的凭据，交给 matrix-rust-sdk 的 `restoreSession`。
     public func credentials() -> MatrixCredentials? {
         current
     }
@@ -220,6 +221,10 @@ public actor PlaceholderMatrixSession: MatrixSession {
 
     public func keyBackupState() async -> KeyBackupState {
         .unknown
+    }
+
+    public func credentials() async -> MatrixCredentials? {
+        nil
     }
 
     public func currentSession() -> SessionInfo? {

@@ -1,13 +1,21 @@
+import BeamCore
 import SwiftUI
 
 enum ChatRoute: Hashable {
     /// 自己所有设备共用的私人会话，手机和电脑互传在这里。
     case myDevices
+    case room(id: String, name: String, isDirect: Bool)
 }
 
-/// 聊天列表：顶部固定“我的设备”，右上角“+”系统菜单。
+/// 聊天列表：顶部固定“我的设备”，下面是按最近活动排的聊天，右上角“+”系统菜单。
 struct ChatsView: View {
+    @Environment(AppModel.self) private var app
     @State private var placeholder: PlaceholderFeature?
+    @State private var isAddingFriend = false
+    /// 新建私聊后直接进去。
+    @State private var opened: ChatRoute?
+    @State private var invite: RoomSummary?
+    @State private var inviteError: String?
 
     var body: some View {
         List {
@@ -16,13 +24,37 @@ struct ChatsView: View {
                     MyDevicesRow()
                 }
             }
-            Section {
-                ContentUnavailableView(
-                    "还没有聊天",
-                    systemImage: "bubble.left.and.bubble.right",
-                    description: Text("点右上角的 + 添加好友或新建群聊")
-                )
-                .listRowBackground(Color.clear)
+            if let problem = app.chatProblem {
+                Section {
+                    StatusCard(tone: .danger, title: "没连上服务器", detail: problem)
+                }
+            }
+            if app.rooms.isEmpty {
+                Section {
+                    ContentUnavailableView(
+                        "还没有聊天",
+                        systemImage: "bubble.left.and.bubble.right",
+                        description: Text("点右上角的 + 添加好友")
+                    )
+                    .listRowBackground(Color.clear)
+                }
+            } else {
+                Section {
+                    ForEach(app.rooms) { room in
+                        if room.membership == .invited {
+                            Button {
+                                invite = room
+                            } label: {
+                                RoomRow(room: room)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            NavigationLink(value: ChatRoute.room(id: room.id, name: room.name, isDirect: room.isDirect)) {
+                                RoomRow(room: room)
+                            }
+                        }
+                    }
+                }
             }
         }
         .beamGroupedList()
@@ -31,7 +63,7 @@ struct ChatsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("添加好友", systemImage: PlaceholderFeature.addFriend.systemImage) { placeholder = .addFriend }
+                    Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
                     Button("新建群聊", systemImage: PlaceholderFeature.newGroup.systemImage) { placeholder = .newGroup }
                     Divider()
                     Button("扫码登录电脑", systemImage: PlaceholderFeature.scanToSignIn.systemImage) { placeholder = .scanToSignIn }
@@ -42,12 +74,48 @@ struct ChatsView: View {
             }
         }
         .navigationDestination(for: ChatRoute.self) { route in
-            switch route {
-            case .myDevices: MyDevicesConversationView()
-            }
+            ConversationView(route: route)
+        }
+        .navigationDestination(item: $opened) { route in
+            ConversationView(route: route)
         }
         .sheet(item: $placeholder) { feature in
             PlaceholderSheet(feature: feature)
+        }
+        .sheet(isPresented: $isAddingFriend) {
+            AddFriendSheet { roomID, name in
+                opened = .room(id: roomID, name: name, isDirect: true)
+            }
+        }
+        .confirmationDialog(
+            invite.map { "\($0.name) 邀请你聊天" } ?? "",
+            isPresented: Binding(get: { invite != nil }, set: { if !$0 { invite = nil } }),
+            titleVisibility: .visible,
+            presenting: invite
+        ) { room in
+            Button("接受") { respond(to: room, accept: true) }
+            Button("拒绝", role: .destructive) { respond(to: room, accept: false) }
+        }
+        .alert("没成功", isPresented: Binding(get: { inviteError != nil }, set: { if !$0 { inviteError = nil } })) {
+            Button("好") {}
+        } message: {
+            Text(inviteError ?? "")
+        }
+    }
+
+    private func respond(to room: RoomSummary, accept: Bool) {
+        guard let chat = app.chat else { return }
+        Task {
+            do {
+                if accept {
+                    try await chat.acceptInvite(roomID: room.id)
+                    opened = .room(id: room.id, name: room.name, isDirect: room.isDirect)
+                } else {
+                    try await chat.declineInvite(roomID: room.id)
+                }
+            } catch {
+                inviteError = error.localizedDescription
+            }
         }
     }
 }
@@ -74,20 +142,153 @@ private struct MyDevicesRow: View {
     }
 }
 
-/// “我的设备”会话。收发在 M1 接上，现在只有空状态。
-private struct MyDevicesConversationView: View {
+/// 聊天列表的一行：头像（名字首字）、名字、最后一条、时间、未读数（蓝色）。
+private struct RoomRow: View {
+    let room: RoomSummary
+
     var body: some View {
-        EmptyState(
-            title: "还没有互传过文件",
-            systemImage: "arrow.left.arrow.right",
-            message: "发到这里的照片和文件，自己的每台设备都能收到。收发功能下个版本开放。"
-        )
-        .background(Color.beamBackground)
-        .navigationTitle("我的设备")
+        HStack(spacing: 12) {
+            Avatar(name: room.name)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(room.name)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let date = room.lastActivity {
+                        Text(ChatTime.listLabel(for: date))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(room.membership == .invited ? "邀请你聊天，点一下接受" : (room.preview ?? " "))
+                        .font(.subheadline)
+                        .foregroundStyle(room.membership == .invited ? Color.accentColor : .secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if room.unreadCount > 0 {
+                        Text(room.unreadCount > 99 ? "99+" : "\(room.unreadCount)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .frame(minWidth: 20, minHeight: 20)
+                            .background(Color.accentColor, in: Capsule())
+                            .accessibilityLabel("\(room.unreadCount) 条未读")
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+}
+
+/// 名字首字的圆形头像（还没接头像图片）。
+struct Avatar: View {
+    let name: String
+    var size: CGFloat = 44
+
+    var body: some View {
+        Text(name.first.map { String($0).uppercased() } ?? "?")
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+            .frame(width: size, height: size)
+            .background(Color.accentColor.opacity(0.15), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// 聊天里的时间写法。
+enum ChatTime {
+    /// 列表里：今天写“14:05”，昨天写“昨天”，更早写“12月9日”。
+    static func listLabel(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return clock(date) }
+        let title = RelativeDay.title(for: date, now: now, calendar: calendar)
+        if title == "昨天" { return title }
+        let parts = calendar.dateComponents([.month, .day], from: date)
+        return "\(parts.month ?? 1)月\(parts.day ?? 1)日"
+    }
+
+    static func clock(_ date: Date) -> String {
+        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    }
+}
+
+/// 添加好友：填对方的用户名（同一台服务器只填用户名就行），开一个加密私聊。
+private struct AddFriendSheet: View {
+    let onOpened: (_ roomID: String, _ name: String) -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+    @State private var isWorking = false
+    @State private var error: String?
+    @FocusState private var focused: Bool
+
+    private var contact: MatrixUserID? {
+        MatrixUserID.contact(fromInput: input, defaultServer: app.session?.userID.server ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("用户名", text: $input)
+                        .focused($focused)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        #endif
+                        .submitLabel(.go)
+                        .onSubmit(start)
+                        .disabled(isWorking)
+                        .accessibilityIdentifier("add-friend-username")
+                } footer: {
+                    if let error {
+                        Text(error).foregroundStyle(.red)
+                    } else if let server = app.session?.userID.server {
+                        Text("对方在 \(server) 上只填用户名；别的服务器填完整 ID，比如 @amy:example.com。")
+                    }
+                }
+            }
+            .navigationTitle("添加好友")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    if isWorking {
+                        ProgressView()
+                    } else {
+                        Button("开始聊天", action: start)
+                            .disabled(contact == nil)
+                    }
+                }
+            }
+            .onChange(of: input) { error = nil }
+        }
+        .onAppear { focused = true }
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .presentationDetents([.medium])
+        #else
+        .frame(minWidth: 420, minHeight: 220)
         #endif
-        // 二级页面隐藏底栏，底栏跟着推入、返回的进度淡出淡入（硬规则 8）。
-        .hidesTabBarWithTransition()
+    }
+
+    private func start() {
+        guard let contact, let chat = app.chat, !isWorking else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                let roomID = try await chat.directChat(with: contact)
+                dismiss()
+                onOpened(roomID, contact.localpart)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 }

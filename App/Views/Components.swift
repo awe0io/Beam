@@ -80,13 +80,12 @@ struct PlaceholderSheet: View {
 
 /// 骨架阶段还没做的功能，各自一句人话说明。
 enum PlaceholderFeature: String, Identifiable {
-    case addFriend, newGroup, scanToSignIn
+    case newGroup, scanToSignIn
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .addFriend: "添加好友"
         case .newGroup: "新建群聊"
         case .scanToSignIn: "扫码登录电脑"
         }
@@ -94,7 +93,6 @@ enum PlaceholderFeature: String, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .addFriend: "person.badge.plus"
         case .newGroup: "person.3"
         case .scanToSignIn: "qrcode.viewfinder"
         }
@@ -102,7 +100,6 @@ enum PlaceholderFeature: String, Identifiable {
 
     var message: String {
         switch self {
-        case .addFriend: "按用户名找到对方，发起加密私聊。下个版本开放。"
         case .newGroup: "拉几位好友建一个加密群聊。下个版本开放。"
         case .scanToSignIn: "用手机扫电脑上的二维码，两边核对同一个两位数确认码就登录好了。之后的版本开放。"
         }
