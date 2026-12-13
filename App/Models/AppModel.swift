@@ -16,6 +16,10 @@ final class AppModel {
     /// 刚开启或刚换好的恢复密码，用户点“我已经存好了”之前一直留着（页面关掉再打开还能看到）。
     /// 只在内存里，不落盘。
     private(set) var unsavedRecoveryKey: String?
+    /// 正在开启或换恢复密码（自动设置和用户手动点的共用，同一时间只做一件）。
+    private(set) var isChangingRecovery = false
+    /// 注册后自动开好了恢复密码：聊天页看到它就弹出来让用户存。
+    private(set) var presentsRecoverySetup = false
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
     private(set) var isSigningOut = false
@@ -97,7 +101,10 @@ final class AppModel {
     }
 
     func register(_ request: RegisterRequest) async throws {
-        adopt(try await matrix.register(request))
+        let info = try await matrix.register(request)
+        // 新账号：等加密准备好就自动开恢复密码（见 continueRecoverySetup）。记在磁盘上，断网、被杀掉下次接着设。
+        UserDefaults.standard.set(true, forKey: Self.recoverySetupKey(info))
+        adopt(info)
     }
 
     private func adopt(_ info: SessionInfo) {
@@ -140,6 +147,7 @@ final class AppModel {
             recoveryTask = Task { [weak self] in
                 for await status in service.recoveryStatus() {
                     self?.recovery = status
+                    Task { await self?.continueRecoverySetup() }
                 }
             }
             // 同步的连接状态驱动聊天页顶部的“没连上服务器”：服务自己重连成功后也会消失。
@@ -149,6 +157,7 @@ final class AppModel {
                     switch status {
                     case .online:
                         self.chatProblem = nil
+                        Task { await self.continueRecoverySetup() }
                         await self.pushPendingName()
                     case .offline:
                         self.chatProblem = "暂时连不上服务器，聊天记录稍后同步"
@@ -213,6 +222,12 @@ final class AppModel {
         "pendingDisplayName.\(session.userID)"
     }
 
+    /// 聊天列表滑到快底了：要下一页。
+    func loadMoreRooms() {
+        guard let chat else { return }
+        Task { await chat.loadMoreRooms() }
+    }
+
     /// 退到后台时停止同步，回到前台再开始。
     func pauseChat() async {
         await chat?.stop()
@@ -242,6 +257,8 @@ final class AppModel {
         needsPassword = false
         recovery = .unknown
         unsavedRecoveryKey = nil
+        presentsRecoverySetup = false
+        if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
         if let session { UserDefaults.standard.removeObject(forKey: Self.pendingNameKey(session)) }
         pendingName = nil
         nameSyncFailed = false
@@ -334,6 +351,49 @@ final class AppModel {
 
     func recoveryKeySaved() {
         unsavedRecoveryKey = nil
+        if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
+    }
+
+    /// 开启或换恢复密码，拿到的恢复密码留在 unsavedRecoveryKey 里等用户存好。
+    /// 自动设置和“聊天恢复密码”页的按钮都走这里，不会两边同时开、一边作废另一边刚给的。
+    func changeRecovery(_ action: (any ChatService) async throws -> String) async throws {
+        guard let chat, !isChangingRecovery, !isSigningOut else { return }
+        isChangingRecovery = true
+        defer { isChangingRecovery = false }
+        let key = try await action(chat)
+        showRecoveryKey(key, from: chat)
+    }
+
+    func recoverySetupPresented() {
+        presentsRecoverySetup = false
+    }
+
+    /// 注册后自动设置恢复密码，直到用户点了“我已经存好了”：
+    /// - 没开：开启，弹出来让用户存。没网失败了，下次连上再试。
+    /// - 开了但恢复密码没存（开好后 App 被杀掉，那串只在内存里）：换一个新的给用户看，没存过的那个作废也不要紧。
+    /// - 这个账号在别的设备上开过（要输恢复密码）：不用这台设，不再管。
+    private func continueRecoverySetup() async {
+        guard let session, chat != nil, !needsPassword, unsavedRecoveryKey == nil, !isChangingRecovery,
+              UserDefaults.standard.bool(forKey: Self.recoverySetupKey(session)) else { return }
+        switch recovery {
+        case .unknown:
+            return
+        case .needsRecoveryKey:
+            UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session))
+        case .disabled:
+            await autoChangeRecovery { try await $0.enableRecovery() }
+        case .enabled:
+            await autoChangeRecovery { try await $0.resetRecoveryKey() }
+        }
+    }
+
+    private func autoChangeRecovery(_ action: (any ChatService) async throws -> String) async {
+        guard (try? await changeRecovery(action)) != nil, unsavedRecoveryKey != nil else { return }
+        presentsRecoverySetup = true
+    }
+
+    private static func recoverySetupKey(_ session: SessionInfo) -> String {
+        "needsRecoverySetup.\(session.userID)"
     }
 
     /// 退出前看会不会丢聊天记录（最后一台设备又没开恢复密码），界面据此决定要不要红字提醒。

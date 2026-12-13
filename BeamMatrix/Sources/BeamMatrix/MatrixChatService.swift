@@ -31,6 +31,9 @@ public actor MatrixChatService: ChatService {
     private var client: Client?
     private var syncService: SyncService?
     private var roomListEntries: RoomListEntriesWithDynamicAdaptersResult?
+    /// 聊天列表一页多少个、现在要了几页：滑到底再多要一页。
+    private static let roomPageSize: UInt32 = 200
+    private var roomPages = 1
     private var handles: [TaskHandle] = []
     private var roomUpdatesTask: Task<Void, Never>?
     private var starting: Task<Void, Error>?
@@ -107,7 +110,9 @@ public actor MatrixChatService: ChatService {
         try checkAlive()
 
         let (updates, continuation) = AsyncStream<[RoomListEntriesUpdate]>.makeStream()
-        let entries = roomList.entriesWithDynamicAdapters(pageSize: 500, listener: RoomListListener(continuation: continuation))
+        roomPages = 1
+        let entries = roomList.entriesWithDynamicAdapters(
+            pageSize: Self.roomPageSize, listener: RoomListListener(continuation: continuation))
         _ = entries.controller().setFilter(kind: .all(filters: [.nonLeft, .nonSpace]))
         roomListEntries = entries
         handles.append(entries.entriesStream())
@@ -287,6 +292,13 @@ public actor MatrixChatService: ChatService {
 
     public nonisolated func rooms() -> AsyncStream<[RoomSummary]> {
         roomsBroadcast.subscribe()
+    }
+
+    /// 列表滑到底：已经要的几页都满了（后面可能还有）才多要一页，不满就是全部了。
+    public func loadMoreRooms() {
+        guard let roomListEntries, roomEntries.count >= roomPages * Int(Self.roomPageSize) else { return }
+        roomPages += 1
+        roomListEntries.controller().addOnePage()
     }
 
     private func applyRoomUpdates(_ batch: [RoomListEntriesUpdate]) async {
@@ -833,8 +845,13 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
-    func markAsRead() async {
-        try? await timeline.markAsRead(receiptType: .read)
+    func markAsRead() async -> Bool {
+        do {
+            try await timeline.markAsRead(receiptType: .read)
+            return true
+        } catch {
+            return false
+        }
     }
 
     func close() {

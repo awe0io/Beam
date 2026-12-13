@@ -48,18 +48,22 @@ struct ChatsView: View {
             } else {
                 Section {
                     ForEach(app.rooms) { room in
-                        if room.membership == .invited {
-                            Button {
-                                invite = room
-                            } label: {
-                                RoomRow(room: room)
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            NavigationLink(value: ChatRoute.room(id: room.id, name: room.name, isDirect: room.isDirect)) {
-                                RoomRow(room: room)
+                        Group {
+                            if room.membership == .invited {
+                                Button {
+                                    invite = room
+                                } label: {
+                                    RoomRow(room: room)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                NavigationLink(value: ChatRoute.room(id: room.id, name: room.name, isDirect: room.isDirect)) {
+                                    RoomRow(room: room)
+                                }
                             }
                         }
+                        // 滑到最后一个了：会话很多时要下一页。
+                        .onAppear { if room.id == app.rooms.last?.id { app.loadMoreRooms() } }
                     }
                 }
             }
@@ -88,6 +92,12 @@ struct ChatsView: View {
         }
         .sheet(item: $placeholder) { feature in
             PlaceholderSheet(feature: feature)
+        }
+        // 注册后自动开好了恢复密码：弹出来让用户存。
+        .onChange(of: app.presentsRecoverySetup, initial: true) { _, presents in
+            guard presents else { return }
+            isShowingRecovery = true
+            app.recoverySetupPresented()
         }
         .sheet(isPresented: $isShowingRecovery) {
             NavigationStack {
