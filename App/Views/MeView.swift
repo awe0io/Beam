@@ -32,6 +32,12 @@ struct MeView: View {
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
     @State private var avatarError: String?
+    /// 头部头像占位在屏幕上的位置、列表滚了多少、顶部安全区：用来让头像跟着滚动缩进灵动岛。
+    @State private var avatarSlotMinY: CGFloat?
+    @State private var scrollOffset: CGFloat = 0
+    @State private var safeTop: CGFloat = 0
+
+    private static let avatarSize: CGFloat = 104
 
     private var displayName: String {
         app.profile.displayName ?? app.session?.userID.localpart ?? ""
@@ -111,14 +117,22 @@ struct MeView: View {
             }
         }
         .formStyle(.grouped)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            scrollOffset = offset
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
+        .overlay { islandAvatar }
         .navigationTitle("我")
-        // 头部已经有大头像和名字，导航栏不再写标题。
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
+            // 头部有大头像和名字时导航栏不写标题；头像缩进灵动岛后名字淡入到导航栏。
             ToolbarItem(placement: .principal) {
-                Color.clear.frame(width: 1, height: 1)
+                Text(displayName)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .opacity(min(1, max(0, (islandProgress - 0.8) / 0.2)))
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("编辑") { isEditingName = true }
@@ -159,20 +173,11 @@ struct MeView: View {
     /// 居中的大头像（点了换头像）、昵称、账号。
     private var header: some View {
         VStack(spacing: 10) {
-            Button {
-                isPickingAvatar = true
-            } label: {
-                Avatar(name: displayName, image: app.profile.avatar, size: 104)
-                    .overlay {
-                        if isUploadingAvatar {
-                            Circle().fill(.black.opacity(0.35))
-                            ProgressView().tint(.white)
-                        }
-                    }
-            }
-            .buttonStyle(.plain)
-            .disabled(isUploadingAvatar || app.chat == nil)
-            .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
+            // 头像本身画在整页的浮层里（能飞出列表、缩进灵动岛），这里只占位置、报告位置。
+            Color.clear
+                .frame(width: Self.avatarSize, height: Self.avatarSize)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { avatarSlotMinY = $0 }
+                .accessibilityHidden(true)
 
             VStack(spacing: 4) {
                 Text(displayName)
@@ -189,6 +194,55 @@ struct MeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 4)
+    }
+
+    /// 头像从原位到灵动岛的进度（0 在原位，1 正好进到灵动岛里），跟着列表滚动走。
+    private var islandProgress: CGFloat {
+        guard let avatarSlotMinY else { return 0 }
+        let restCenter = avatarSlotMinY + scrollOffset + Self.avatarSize / 2
+        let distance = restCenter - islandCenterY
+        guard distance > 1 else { return 0 }
+        return min(1, max(0, scrollOffset / distance))
+    }
+
+    /// 有灵动岛的机型顶部安全区 ≥ 51（14 Pro 起 59 / 62），岛的中心大约在安全区的一半处。
+    private var hasIsland: Bool { safeTop >= 51 }
+    private var islandCenterY: CGFloat { hasIsland ? safeTop / 2 : 0 }
+
+    /// 像 Telegram：往上滚时头像边缩小边往上走，接近灵动岛时变黑、变糊，最后融进岛里；
+    /// 没有灵动岛的机型就缩小淡出。往下拉时头像稍微放大。头像只在原位附近能点（点了换头像）。
+    @ViewBuilder private var islandAvatar: some View {
+        if let avatarSlotMinY {
+            GeometryReader { proxy in
+                let t = islandProgress
+                let stretch = 1 + min(0.12, max(0, -scrollOffset) / 500)
+                let endScale: CGFloat = 34 / Self.avatarSize
+                let scale = t > 0 ? 1 - t * (1 - endScale) : stretch
+                let centerY = avatarSlotMinY + Self.avatarSize / 2 - proxy.frame(in: .global).minY
+                let darkness = hasIsland ? min(1, max(0, (t - 0.55) / 0.45)) : 0
+                Button {
+                    isPickingAvatar = true
+                } label: {
+                    Avatar(name: displayName, image: app.profile.avatar, size: Self.avatarSize)
+                        .overlay {
+                            if isUploadingAvatar {
+                                Circle().fill(.black.opacity(0.35))
+                                ProgressView().tint(.white)
+                            }
+                        }
+                        .overlay { Circle().fill(.black.opacity(darkness)) }
+                        .blur(radius: hasIsland ? max(0, t - 0.6) * 15 : 0)
+                }
+                .buttonStyle(.plain)
+                .disabled(isUploadingAvatar || app.chat == nil)
+                .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
+                .scaleEffect(scale)
+                .opacity(t >= 1 ? 0 : (hasIsland ? 1 : 1 - t))
+                .allowsHitTesting(t < 0.3)
+                .position(x: proxy.size.width / 2, y: centerY)
+            }
+            .ignoresSafeArea()
+        }
     }
 
     #if os(iOS)

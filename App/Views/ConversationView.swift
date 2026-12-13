@@ -13,9 +13,7 @@ struct ConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = ConversationModel()
     @FocusState private var inputFocused: Bool
-    @State private var isPickingPhotos = false
-    @State private var pickedPhotos: [PhotosPickerItem] = []
-    @State private var isImportingFiles = false
+    @State private var isAttaching = false
 
     private var title: String {
         switch route {
@@ -41,17 +39,13 @@ struct ConversationView: View {
             .hidesTabBarWithTransition()
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task { await model.run(route, chat: app.chat) }
-            // 照片按原始格式取（HEIC、ProRes 原样），不让系统转成 JPEG / H.264。
-            .photosPicker(
-                isPresented: $isPickingPhotos, selection: $pickedPhotos, maxSelectionCount: 20,
-                matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
-            .onChange(of: pickedPhotos) { _, items in
-                guard !items.isEmpty else { return }
-                pickedPhotos = []
-                model.send(photos: items)
-            }
-            .fileImporter(isPresented: $isImportingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result { model.send(files: urls) }
+            // 点“+”从底部弹出附件面板（像 Telegram）：系统相册网格直接嵌在里面，右上角“发送”。
+            // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
+            .sheet(isPresented: $isAttaching) {
+                AttachmentSheet(
+                    onPhotos: { model.send(photos: $0) },
+                    onFiles: { model.send(files: $0) }
+                )
             }
             .quickLookPreview($model.previewURL)
             .alert("没成功", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
@@ -119,16 +113,15 @@ struct ConversationView: View {
     private var inputBar: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    Button("照片和视频", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
-                    Button("文件", systemImage: "folder") { isImportingFiles = true }
+                Button {
+                    inputFocused = false
+                    isAttaching = true
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
                 }
-                .menuStyle(.button)
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Circle())
                 .accessibilityLabel("发送照片或文件")
@@ -482,8 +475,9 @@ private struct ImageAttachmentView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        // 竖长的图（比如截图）最高到宽的 4/3，多出来的裁掉，点开看原图；不让一张图占满一屏。
         Color.beamSurface
-            .frame(width: 240, height: 240 * attachment.aspectRatio)
+            .frame(width: 240, height: 240 * min(attachment.aspectRatio, 4.0 / 3))
             .overlay {
                 if let image {
                     Image(decorative: image, scale: 1)
@@ -518,6 +512,8 @@ private struct ImageAttachmentView: View {
                 }
             }
             .clipShape(shape)
+            // 一圈细边，深色截图放在深色背景上也看得出是一张图、不是界面的一部分。
+            .overlay { shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
             .contentShape(shape)
             .task(id: shouldLoad) {
                 guard shouldLoad, image == nil else { return }
@@ -586,5 +582,60 @@ private extension ChatMessage.AttachmentKind {
         case .audio: "waveform"
         case .file: "doc.fill"
         }
+    }
+}
+
+/// 附件面板：系统相册网格（不用申请相册权限，按原始格式取），多选后右上角“发送”；
+/// 左上角“文件”从“文件”App 里选。中等高度，往上拉看更多。
+private struct AttachmentSheet: View {
+    let onPhotos: ([PhotosPickerItem]) -> Void
+    let onFiles: ([URL]) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: [PhotosPickerItem] = []
+    @State private var isImportingFiles = false
+
+    var body: some View {
+        NavigationStack {
+            // 照片按原始格式取（HEIC、ProRes 原样），不让系统转成 JPEG / H.264。
+            PhotosPicker(
+                selection: $selection, maxSelectionCount: 20, selectionBehavior: .continuousAndOrdered,
+                matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+            ) {
+                Text("选择照片和视频")
+            }
+            .photosPickerStyle(.inline)
+            .photosPickerDisabledCapabilities(.selectionActions)
+            .photosPickerAccessoryVisibility(.hidden, edges: .all)
+            .ignoresSafeArea(edges: .bottom)
+            .navigationTitle(selection.isEmpty ? "照片和视频" : "已选 \(selection.count) 项")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("文件", systemImage: "folder") { isImportingFiles = true }
+                        .labelStyle(.titleAndIcon)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("发送") {
+                        onPhotos(selection)
+                        dismiss()
+                    }
+                    .disabled(selection.isEmpty)
+                }
+            }
+            .fileImporter(isPresented: $isImportingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result, !urls.isEmpty {
+                    onFiles(urls)
+                    dismiss()
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #else
+        .frame(minWidth: 560, minHeight: 480)
+        #endif
     }
 }
