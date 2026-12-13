@@ -47,8 +47,13 @@ public actor MatrixChatService: ChatService {
     /// 退出登录后这个服务就作废了，不再启动任何东西。
     private var tornDown = false
 
-    public init(credentials: MatrixCredentials) {
+    /// 凭据的读写口（见 CredentialVault）：扫码登录的会话由 SDK 刷新令牌，新令牌经它写回；
+    /// 重建 Client 时也从它取最新的，绝不拿旧的 refresh token 去刷新（服务器会删掉整台设备）。
+    private let vault: CredentialVault?
+
+    public init(credentials: MatrixCredentials, vault: CredentialVault? = nil) {
         self.credentials = credentials
+        self.vault = vault
         paths = StorePaths(credentials: credentials)
     }
 
@@ -156,6 +161,11 @@ public actor MatrixChatService: ChatService {
 
     private func buildClient() async throws -> Client {
         try paths.create()
+        // 令牌可能被 SDK 刷新过：取 vault 里同一台设备的最新一份。
+        let credentials = vault?.current.flatMap {
+            $0.userID == self.credentials.userID && $0.deviceID == self.credentials.deviceID ? $0 : nil
+        } ?? self.credentials
+        let sessionDelegate = credentials.usesOAuth ? vault.map(VaultSessionDelegate.init) : nil
         func builder(_ version: SlidingSyncVersionBuilder) -> ClientBuilder {
             let dataPath = paths.data.path(percentEncoded: false)
             let cachePath = paths.cache.path(percentEncoded: false)
@@ -165,7 +175,10 @@ public actor MatrixChatService: ChatService {
             } else {
                 ClientBuilder().sessionPaths(dataPath: dataPath, cachePath: cachePath)
             }
-            return base
+            var configured = base
+            // 扫码登录的会话：SDK 刷新令牌后通过它写回钥匙串。密码登录的没有 refresh token，不用。
+            if let sessionDelegate { configured = configured.setSessionDelegate(sessionDelegate: sessionDelegate) }
+            return configured
                 .homeserverUrl(url: credentials.homeserver.absoluteString)
                 .slidingSyncVersionBuilder(versionBuilder: version)
                 // 聊天恢复密码要求交叉签名已经建好（SDK 默认不建）：不开的话开启恢复后状态停在 incomplete，
@@ -180,13 +193,14 @@ public actor MatrixChatService: ChatService {
             client = try await builder(.discover).build()
             paths.saveSlidingSyncVersion(client.slidingSyncVersion())
         }
+        sessionDelegate?.slidingSyncVersion.withLock { $0 = client.slidingSyncVersion() }
         try await client.restoreSession(session: Session(
             accessToken: credentials.accessToken,
-            refreshToken: nil,
+            refreshToken: credentials.refreshToken,
             userId: credentials.userID,
             deviceId: credentials.deviceID,
             homeserverUrl: credentials.homeserver.absoluteString,
-            oauthData: nil,
+            oauthData: credentials.oauthData,
             slidingSyncVersion: client.slidingSyncVersion()
         ))
         return client
@@ -1172,6 +1186,38 @@ private final class SendQueueErrors: SendQueueRoomErrorListener {
     func onError(roomId: String, error: ClientError) {}
 }
 
+/// SDK 刷新了扫码登录（OAuth）会话的令牌：经 vault 先改内存再写钥匙串（见 CredentialVault）。
+final class VaultSessionDelegate: ClientSessionDelegate {
+    private let vault: CredentialVault
+    /// 只在 retrieveSessionFromKeychain 里用（多进程刷新锁才会调，M5 加推送扩展时）。
+    let slidingSyncVersion = Mutex<SlidingSyncVersion>(.stable)
+
+    init(_ vault: CredentialVault) {
+        self.vault = vault
+    }
+
+    func saveSessionInKeychain(session: Session) {
+        vault.refreshTokens(
+            userID: session.userId, deviceID: session.deviceId,
+            accessToken: session.accessToken, refreshToken: session.refreshToken, oauthData: session.oauthData)
+    }
+
+    func retrieveSessionFromKeychain(userId: String) throws -> Session {
+        guard let credentials = vault.current, credentials.userID == userId else {
+            throw ClientError.Generic(msg: "没有这个账号的凭据", details: nil)
+        }
+        return Session(
+            accessToken: credentials.accessToken,
+            refreshToken: credentials.refreshToken,
+            userId: credentials.userID,
+            deviceId: credentials.deviceID,
+            homeserverUrl: credentials.homeserver.absoluteString,
+            oauthData: credentials.oauthData,
+            slidingSyncVersion: slidingSyncVersion.withLock { $0 }
+        )
+    }
+}
+
 private final class AuthDelegate: ClientDelegate {
     private let onAuthError: @Sendable (Bool) -> Void
 
@@ -1257,7 +1303,8 @@ struct StorePaths: Sendable {
     private let versionKey: String
 
     init(credentials: MatrixCredentials) {
-        let folder = Self.folderName(userID: credentials.userID, deviceID: credentials.deviceID)
+        // 扫码登录的库目录是登录前起的随机名字，随凭据存着；密码登录的按用户 ID + 设备 ID 算。
+        let folder = credentials.storeFolder ?? Self.folderName(userID: credentials.userID, deviceID: credentials.deviceID)
         let fileManager = FileManager.default
         data = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Matrix", directoryHint: .isDirectory)

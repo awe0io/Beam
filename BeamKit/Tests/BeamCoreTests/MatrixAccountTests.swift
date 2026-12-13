@@ -426,6 +426,116 @@ private let credentials = MatrixCredentials(
         let fine = makeSession(store: store) { _ in .json(200, #"{"user_id":"@lin:beam.example.com"}"#) }
         #expect(await fine.validate() == .valid)
     }
+
+    // MARK: 扫码登录（OAuth）的会话
+
+    private var oauthCredentials: MatrixCredentials {
+        MatrixCredentials(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", homeserver: base, accessToken: "access-1",
+            storeKey: Data(repeating: 7, count: 32), refreshToken: "refresh-1",
+            oauthData: #"{"client_id":"client-abc","issuer":"https://beam.example.com/"}"#, storeFolder: "F00D")
+    }
+
+    @Test func oldCredentialsWithoutOAuthFieldsStillDecode() throws {
+        let json = #"{"userID":"@lin:beam.example.com","deviceID":"D","homeserver":"https://beam.example.com","accessToken":"t"}"#
+        let decoded = try JSONDecoder().decode(MatrixCredentials.self, from: Data(json.utf8))
+        #expect(decoded.refreshToken == nil)
+        #expect(decoded.oauthData == nil)
+        #expect(decoded.storeFolder == nil)
+        #expect(!decoded.usesOAuth)
+    }
+
+    @Test func oauthSessionIsNotCheckedWithWhoami() async throws {
+        let store = InMemoryCredentialStore(oauthCredentials)
+        // 访问令牌可能过期了：问 whoami 会被误判成失效。不该发任何请求。
+        let session = makeSession(store: store) { _ in
+            .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"expired"}"#)
+        }
+        #expect(session.restoredSession?.usesOAuth == true)
+        #expect(await session.validate() == .valid)
+        #expect(StubServer.shared.log.isEmpty)
+        #expect(try store.load() == oauthCredentials)
+    }
+
+    @Test func oauthSessionCannotReauthenticateWithPassword() async throws {
+        let store = InMemoryCredentialStore(oauthCredentials)
+        let session = makeSession(store: store) { _ in notFound }
+        await #expect(throws: MatrixAccountError.invalidToken) {
+            try await session.reauthenticate(password: "pw")
+        }
+        #expect(StubServer.shared.log.isEmpty)
+    }
+
+    @Test func oauthSignOutRevokesTokens() async throws {
+        let store = InMemoryCredentialStore(oauthCredentials)
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v1/auth_metadata":
+                .json(200, #"{"issuer":"https://beam.example.com/","revocation_endpoint":"https://beam.example.com/_tuwunel/oidc/revoke"}"#)
+            case "/_tuwunel/oidc/revoke":
+                .json(200, "{}")
+            default:
+                notFound
+            }
+        }
+        await session.signOut()
+        #expect(try store.load() == nil)
+        let revokes = StubServer.shared.log.filter { $0.path == "/_tuwunel/oidc/revoke" }
+        #expect(revokes.count == 2)
+        let first = try #require(revokes.first?.body.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(first == "client_id=client-abc&token=refresh-1&token_type_hint=refresh_token")
+        // 不走 /logout：过期的访问令牌在那里只会得到 401。
+        #expect(!StubServer.shared.log.contains { $0.path == "/_matrix/client/v3/logout" })
+    }
+
+    @Test func vaultKeepsStoreKeyAndFolderWhenTokensRefresh() throws {
+        let store = InMemoryCredentialStore(oauthCredentials)
+        let vault = CredentialVault(store: store, current: oauthCredentials)
+        #expect(vault.refreshTokens(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", accessToken: "access-2", refreshToken: "refresh-2", oauthData: nil))
+        let saved = try #require(try store.load())
+        #expect(saved.accessToken == "access-2")
+        #expect(saved.refreshToken == "refresh-2")
+        #expect(saved.storeKey == oauthCredentials.storeKey)
+        #expect(saved.storeFolder == "F00D")
+        #expect(saved.oauthData == oauthCredentials.oauthData)
+        #expect(vault.current == saved)
+    }
+
+    @Test func vaultIgnoresTokensForAnotherDevice() throws {
+        let store = InMemoryCredentialStore(oauthCredentials)
+        let vault = CredentialVault(store: store, current: oauthCredentials)
+        #expect(!vault.refreshTokens(
+            userID: "@lin:beam.example.com", deviceID: "OTHER", accessToken: "x", refreshToken: "y", oauthData: nil))
+        try vault.clear()
+        #expect(!vault.refreshTokens(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", accessToken: "x", refreshToken: "y", oauthData: nil))
+        #expect(try store.load() == nil)
+    }
+
+    /// 钥匙串写不进去时，内存里照样换成新令牌：旧的 refresh token 已经作废，再用会让服务器删掉设备。
+    @Test func vaultUsesNewTokensEvenIfKeychainFails() throws {
+        let vault = CredentialVault(store: FailingStore(oauthCredentials), current: oauthCredentials)
+        #expect(vault.refreshTokens(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", accessToken: "access-2", refreshToken: "refresh-2", oauthData: nil))
+        #expect(vault.current?.refreshToken == "refresh-2")
+    }
+
+    @Test func oauthClientIDIsReadFromSDKData() {
+        #expect(MatrixAccountClient.oauthClientID(#"{"client_id":"abc","issuer":"x"}"#) == "abc")
+        #expect(MatrixAccountClient.oauthClientID("not json") == nil)
+        #expect(MatrixAccountClient.oauthClientID(nil) == nil)
+    }
+}
+
+/// 读得出、写不进的钥匙串。
+private final class FailingStore: CredentialStore {
+    struct Failure: Error {}
+    private let saved: MatrixCredentials?
+    init(_ saved: MatrixCredentials?) { self.saved = saved }
+    func load() throws -> MatrixCredentials? { saved }
+    func save(_ credentials: MatrixCredentials) throws { throw Failure() }
+    func clear() throws { throw Failure() }
 }
 
 @Suite struct MatrixAccountErrorTests {

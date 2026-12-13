@@ -24,23 +24,39 @@ public struct KeychainCredentialStore: CredentialStore {
         public let status: OSStatus
     }
 
-    private var baseQuery: [String: Any] {
-        [
+    private func baseQuery(dataProtection: Bool) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecUseDataProtectionKeychain as String: true,
         ]
+        if dataProtection { query[kSecUseDataProtectionKeychain as String] = true }
+        return query
+    }
+
+    /// 先用数据保护钥匙串（和 iOS 一样）。Mac 免签的包没有钥匙串权限，会报 -34018
+    /// （errSecMissingEntitlement），这时退回传统的登录钥匙串。
+    private func perform(_ operation: ([String: Any]) -> OSStatus) -> OSStatus {
+        let status = operation(baseQuery(dataProtection: true))
+        #if os(macOS)
+        if status == errSecMissingEntitlement { return operation(baseQuery(dataProtection: false)) }
+        #endif
+        return status
     }
 
     public func load() throws -> MatrixCredentials? {
-        var query = baseQuery
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        var data: Data?
+        let status = perform { base in
+            var query = base
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            data = item as? Data
+            return status
+        }
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else { throw Failure(status: status) }
+        guard status == errSecSuccess, let data else { throw Failure(status: status) }
         return try JSONDecoder().decode(MatrixCredentials.self, from: data)
     }
 
@@ -50,17 +66,16 @@ public struct KeychainCredentialStore: CredentialStore {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        let status = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            let added = SecItemAdd(baseQuery.merging(attributes) { $1 } as CFDictionary, nil)
-            guard added == errSecSuccess else { throw Failure(status: added) }
-        } else if status != errSecSuccess {
-            throw Failure(status: status)
+        let status = perform { base in
+            let status = SecItemUpdate(base as CFDictionary, attributes as CFDictionary)
+            guard status == errSecItemNotFound else { return status }
+            return SecItemAdd(base.merging(attributes) { $1 } as CFDictionary, nil)
         }
+        guard status == errSecSuccess else { throw Failure(status: status) }
     }
 
     public func clear() throws {
-        let status = SecItemDelete(baseQuery as CFDictionary)
+        let status = perform { SecItemDelete($0 as CFDictionary) }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
     }
 }

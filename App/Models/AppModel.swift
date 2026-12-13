@@ -128,7 +128,7 @@ final class AppModel {
                 #endif
                 return
             }
-            let service = Self.makeChatService(credentials)
+            let service = Self.makeChatService(credentials, vault: matrix.vault)
             chat = service
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
@@ -233,8 +233,8 @@ final class AppModel {
         await chat?.stop()
     }
 
-    private static func makeChatService(_ credentials: MatrixCredentials) -> any ChatService {
-        MatrixChatService(credentials: credentials)
+    private static func makeChatService(_ credentials: MatrixCredentials, vault: CredentialVault?) -> any ChatService {
+        MatrixChatService(credentials: credentials, vault: vault)
     }
 
     /// 不再接收这个聊天服务推来的东西（换服务或退出时）。
@@ -282,9 +282,7 @@ final class AppModel {
         guard session == checking, sessionGeneration == generation else { return }
         switch result {
         case .invalid:
-            await tearDownChat()
-            session = nil
-            signInNotice = "登录已失效，请重新登录"
+            await expireSession(notice: "登录已失效，请重新登录")
         case .softLoggedOut:
             await enterSoftLogout()
         case .valid, .unreachable, .signedOut:
@@ -292,10 +290,25 @@ final class AppModel {
         }
     }
 
+    /// 令牌确定不能用了：清掉本机凭据和聊天数据，回到登录页，顶部说一句为什么。
+    private func expireSession(notice: String) async {
+        guard session != nil, !isSigningOut else { return }
+        await matrix.signOut()
+        await tearDownChat()
+        session = nil
+        signInNotice = notice
+    }
+
     /// SDK 说令牌不认了。软退出直接让用户输密码；说彻底失效的，先问服务器确认（确认失效才清本机数据），
     /// 问不到也按软退出处理：输了密码还能接着用，不会因为一次误判丢掉聊天记录。
     private func handleAuthError(isSoft: Bool, from service: any ChatService) async {
         guard chat === service else { return }
+        // 扫码登录的会话：SDK 换不来新令牌才会走到这里，而且不能用密码接着用（扫码每次都是新设备），
+        // 只能清掉重新扫码。
+        if session?.usesOAuth == true {
+            await expireSession(notice: "登录已失效，请重新扫码登录")
+            return
+        }
         if !isSoft {
             await validateSession()
             guard session != nil, chat === service else { return }

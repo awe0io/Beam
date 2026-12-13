@@ -33,11 +33,14 @@ public struct SessionInfo: Sendable, Equatable {
     public var userID: MatrixUserID
     public var homeserver: URL
     public var deviceID: String?
+    /// 扫码登录（OAuth）的会话：失效了要重新扫码，不能输密码接着用。
+    public var usesOAuth: Bool
 
-    public init(userID: MatrixUserID, homeserver: URL, deviceID: String? = nil) {
+    public init(userID: MatrixUserID, homeserver: URL, deviceID: String? = nil, usesOAuth: Bool = false) {
         self.userID = userID
         self.homeserver = homeserver
         self.deviceID = deviceID
+        self.usesOAuth = usesOAuth
     }
 
     /// 从服务器发的凭据得出。用户 ID 格式不合本地规则时（别的服务器的老账号）按第一个冒号拆。
@@ -48,7 +51,7 @@ public struct SessionInfo: Sendable, Equatable {
             let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
             return MatrixUserID(localpart: parts.first ?? text, server: parts.count > 1 ? parts[1] : (credentials.homeserver.host() ?? ""))
         }()
-        self.init(userID: userID, homeserver: credentials.homeserver, deviceID: credentials.deviceID)
+        self.init(userID: userID, homeserver: credentials.homeserver, deviceID: credentials.deviceID, usesOAuth: credentials.usesOAuth)
     }
 }
 
@@ -92,6 +95,8 @@ public protocol MatrixSession: Sendable {
     func signOut() async
     /// 现在登录的凭据（含令牌），交给 Matrix SDK 恢复登录、开始同步。没登录或演示账号是 nil。
     func credentials() async -> MatrixCredentials?
+    /// 凭据的唯一读写口，交给聊天服务：SDK 刷新令牌后经它写回（见 `CredentialVault`）。演示账号是 nil。
+    nonisolated var vault: CredentialVault? { get }
 }
 
 /// 直接调 Matrix 客户端-服务器接口的实现：发现、登录、注册、whoami、退出；凭据存在 `CredentialStore`
@@ -100,15 +105,17 @@ public actor RESTMatrixSession: MatrixSession {
     public nonisolated let restoredSession: SessionInfo?
 
     private let client: MatrixAccountClient
-    private let store: any CredentialStore
     private let deviceName: String
-    private var current: MatrixCredentials?
+    private let credentialVault: CredentialVault
     private var reauthenticating: Task<SessionInfo, Error>?
+
+    public nonisolated var vault: CredentialVault? { credentialVault }
+    /// 现在的凭据，总是从 vault 读（SDK 可能在后台刷新了令牌）。
+    private var current: MatrixCredentials? { credentialVault.current }
 
     /// - Parameter deviceName: 新登录的设备在“已登录的设备”里显示的名字，比如“Beam iPhone”。
     public init(store: any CredentialStore, deviceName: String, client: MatrixAccountClient = MatrixAccountClient()) {
         self.client = client
-        self.store = store
         self.deviceName = deviceName
         // 上次退出时钥匙串没删掉：先补删，删不掉就当没登录，绝不拿旧令牌接着用。
         var saved: MatrixCredentials?
@@ -118,7 +125,7 @@ public actor RESTMatrixSession: MatrixSession {
             // 钥匙串读不出来（比如格式变了）当作没登录，重新登录会覆盖它。
             saved = try? store.load()
         }
-        current = saved
+        credentialVault = CredentialVault(store: store, current: saved)
         restoredSession = saved.map(SessionInfo.init)
     }
 
@@ -150,6 +157,9 @@ public actor RESTMatrixSession: MatrixSession {
 
     public func validate() async -> SessionValidation {
         guard let checking = current else { return .signedOut }
+        // 扫码登录的会话：访问令牌 7 天就过期，SDK 会自己用 refresh token 换新的；这里拿着可能过期的令牌去问，
+        // 会被误判成失效。交给 SDK，它换不来新令牌时会回调 didReceiveAuthError。
+        if checking.usesOAuth { return .valid }
         do {
             try await client.whoami(checking)
             return .valid
@@ -177,7 +187,8 @@ public actor RESTMatrixSession: MatrixSession {
     }
 
     private func performReauthenticate(password: String) async throws -> SessionInfo {
-        guard let old = current, let user = MatrixUserID(old.userID) else { throw MatrixAccountError.invalidToken }
+        // 扫码登录的会话不能用密码换令牌（那会变成另一种会话），只能重新扫码。
+        guard let old = current, !old.usesOAuth, let user = MatrixUserID(old.userID) else { throw MatrixAccountError.invalidToken }
         let fresh = try await client.login(
             homeserver: old.homeserver, localpart: user.localpart, password: password, deviceName: deviceName, deviceID: old.deviceID)
         // 服务器换了设备：原来那台已经被删，本机的钥匙对不上新设备，不能拿旧库接着用。
@@ -194,15 +205,20 @@ public actor RESTMatrixSession: MatrixSession {
         renewed.storeKey = old.storeKey
         // 存不进钥匙串也不能作废新令牌：设备 ID 是原来那台，作废就等于把设备连同钥匙一起删了。
         // 这次先在内存里用新令牌，下次打开读到的还是旧令牌，最多再输一次密码。
-        try? store.save(renewed)
-        current = renewed
+        credentialVault.renew(renewed)
         return SessionInfo(renewed)
     }
 
+    /// 扫码登录（OAuth）的会话用 OAuth 的吊销接口（RFC 7009）：访问令牌过期了 `/logout` 会回 401，
+    /// 服务器上的设备删不掉；吊销接口收到过期的令牌也照样吊销。
     public func signOut() async {
         guard let credentials = current else { return }
         forget()
-        try? await client.logout(credentials)
+        if credentials.usesOAuth {
+            await client.revoke(credentials)
+        } else {
+            try? await client.logout(credentials)
+        }
     }
 
     /// 采用新登录的凭据：配上新的数据库密钥，先存进钥匙串再生效。
@@ -216,21 +232,19 @@ public actor RESTMatrixSession: MatrixSession {
             throw MatrixAccountError.alreadySignedIn
         }
         do {
-            try store.save(credentials)
+            try credentialVault.replace(with: credentials)
         } catch {
             try? await client.logout(fresh)
             throw MatrixAccountError.keychainFailed
         }
         UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
-        current = credentials
         return SessionInfo(credentials)
     }
 
     /// 钥匙串删不掉时记下来，下次启动先补删（见 init）。
     private func forget() {
-        current = nil
         do {
-            try store.clear()
+            try credentialVault.clear()
         } catch {
             UserDefaults.standard.set(true, forKey: Self.pendingClearKey)
         }
@@ -243,6 +257,7 @@ public actor RESTMatrixSession: MatrixSession {
 /// 只给 UI 测试（截图时直接以演示账号进主界面）用。
 public actor PlaceholderMatrixSession: MatrixSession {
     public nonisolated let restoredSession: SessionInfo?
+    public nonisolated var vault: CredentialVault? { nil }
     private var current: SessionInfo?
 
     public init(signedIn: SessionInfo? = nil) {
