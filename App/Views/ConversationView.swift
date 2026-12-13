@@ -238,19 +238,18 @@ final class ConversationModel {
             }
         }
         guard let room else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor [weak self] in
-                for await warning in room.membershipWarning() {
-                    self?.membershipWarning = warning
-                }
+        // 成员警告另开一个任务收，页面离开（这个函数返回）时一起停。
+        // 不用 TaskGroup：两个 @MainActor 子任务各自捕获 weak self，编译器的隔离检查认不出来。
+        let warnings = room.membershipWarning()
+        let warningTask = Task { [weak self] in
+            for await warning in warnings {
+                self?.membershipWarning = warning
             }
-            group.addTask { @MainActor [weak self] in
-                for await messages in room.messages() {
-                    guard let self else { return }
-                    self.messages = messages
-                    await self.markReadIfNeeded(room)
-                }
-            }
+        }
+        defer { warningTask.cancel() }
+        for await messages in room.messages() {
+            self.messages = messages
+            await markReadIfNeeded(room)
         }
     }
 
