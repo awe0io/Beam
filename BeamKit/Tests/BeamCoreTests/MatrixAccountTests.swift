@@ -1,0 +1,427 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import BeamCore
+
+// 响应的格式照本机 tuwunel v2.1.0（scripts/dev-tuwunel.sh）实际返回的抄。
+
+// MARK: - URLProtocol 桩
+
+struct RecordedRequest: Sendable {
+    var method: String
+    var path: String
+    var query: String?
+    var authorization: String?
+    var body: Data?
+
+    var json: [String: Any] {
+        guard let body, let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return [:] }
+        return object
+    }
+}
+
+struct StubReply: Sendable {
+    var status: Int
+    var body: String
+
+    static func json(_ status: Int, _ body: String) -> StubReply { StubReply(status: status, body: body) }
+    /// 连不上（断网）。
+    static let offline = StubReply(status: -1, body: "")
+}
+
+final class StubServer: Sendable {
+    typealias Handler = @Sendable (RecordedRequest) -> StubReply
+
+    private struct State {
+        var handler: Handler?
+        var log: [RecordedRequest] = []
+    }
+
+    private let state = Mutex(State())
+    static let shared = StubServer()
+
+    /// 换上这一个测试的路由，清空记录，返回走桩的 URLSession。
+    func session(_ handler: @escaping Handler) -> URLSession {
+        state.withLock { $0 = State(handler: handler) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    var log: [RecordedRequest] { state.withLock { $0.log } }
+
+    func handle(_ request: RecordedRequest) -> StubReply {
+        state.withLock { state in
+            state.log.append(request)
+            return state.handler?(request) ?? .json(404, #"{"errcode":"M_NOT_FOUND","error":"no stub"}"#)
+        }
+    }
+}
+
+final class StubURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let recorded = RecordedRequest(
+            method: request.httpMethod ?? "GET",
+            path: request.url?.path() ?? "",
+            query: request.url?.query(),
+            authorization: request.value(forHTTPHeaderField: "Authorization"),
+            body: request.httpBody ?? request.httpBodyStream.map(Self.readAll)
+        )
+        let reply = StubServer.shared.handle(recorded)
+        guard reply.status > 0, let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1",
+                                             headerFields: ["Content-Type": "application/json"])
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func readAll(_ stream: InputStream) -> Data {
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+}
+
+// MARK: - 测试
+
+private let base = URL(string: "https://beam.example.com")!
+private let versionsOK = StubReply.json(200, #"{"versions":["v1.11","v1.12"],"unstable_features":{}}"#)
+private let notFound = StubReply.json(404, #"{"errcode":"M_NOT_FOUND","error":"M_NOT_FOUND: Not found."}"#)
+private let credentials = MatrixCredentials(
+    userID: "@lin:beam.example.com", deviceID: "DEV1", homeserver: base, accessToken: "token-1")
+
+/// 用同一个桩（URLProtocol 的路由是全局的），所以串行跑。
+@Suite(.serialized) struct MatrixAccountClientTests {
+    private func makeClient(_ handler: @escaping StubServer.Handler) -> MatrixAccountClient {
+        MatrixAccountClient(session: StubServer.shared.session(handler))
+    }
+
+    // MARK: 发现
+
+    @Test func discoveryFollowsWellKnown() async throws {
+        let client = makeClient { request in
+            switch (request.path) {
+            case "/.well-known/matrix/client":
+                .json(200, #"{"m.homeserver":{"base_url":"https://matrix.example.com/"}}"#)
+            case "/_matrix/client/versions" where request.query == nil:
+                versionsOK
+            default:
+                notFound
+            }
+        }
+        let url = try await client.discoverHomeserver(" Example.com ")
+        #expect(url.absoluteString == "https://matrix.example.com")
+        let log = StubServer.shared.log
+        #expect(log.map(\.path) == ["/.well-known/matrix/client", "/_matrix/client/versions"])
+    }
+
+    @Test func discoveryFallsBackToTheServerItself() async throws {
+        // 本机 tuwunel 没配 .well-known，回 404。
+        let client = makeClient { request in
+            request.path == "/_matrix/client/versions" ? versionsOK : notFound
+        }
+        let url = try await client.discoverHomeserver("beam.example.com")
+        #expect(url == base)
+    }
+
+    @Test func discoveryRejectsNonMatrixServers() async {
+        let client = makeClient { _ in .json(200, "<html>hello</html>") }
+        await #expect(throws: MatrixAccountError.notMatrixServer) {
+            try await client.discoverHomeserver("example.com")
+        }
+        await #expect(throws: MatrixAccountError.notMatrixServer) {
+            try await client.discoverHomeserver("not a server")
+        }
+    }
+
+    @Test func discoveryOffline() async {
+        let client = makeClient { _ in .offline }
+        await #expect(throws: MatrixAccountError.cannotConnect) {
+            try await client.discoverHomeserver("beam.example.com")
+        }
+    }
+
+    // MARK: 登录
+
+    @Test func loginSendsPasswordWithUserIdentifier() async throws {
+        let client = makeClient { _ in
+            .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"abc","home_server":"beam.example.com","device_id":"nA8Oh7piiu"}"#)
+        }
+        let result = try await client.login(homeserver: base, localpart: "lin", password: "pw", deviceName: "Beam iPhone")
+        #expect(result == MatrixCredentials(userID: "@lin:beam.example.com", deviceID: "nA8Oh7piiu", homeserver: base, accessToken: "abc"))
+
+        let request = try #require(StubServer.shared.log.first)
+        #expect(request.method == "POST")
+        #expect(request.path == "/_matrix/client/v3/login")
+        let body = request.json
+        #expect(body["type"] as? String == "m.login.password")
+        #expect(body["password"] as? String == "pw")
+        #expect(body["initial_device_display_name"] as? String == "Beam iPhone")
+        let identifier = try #require(body["identifier"] as? [String: Any])
+        #expect(identifier["type"] as? String == "m.id.user")
+        #expect(identifier["user"] as? String == "lin")
+    }
+
+    @Test func loginWrongPassword() async {
+        let client = makeClient { _ in
+            .json(403, #"{"errcode":"M_FORBIDDEN","error":"M_FORBIDDEN: Wrong username or password."}"#)
+        }
+        await #expect(throws: MatrixAccountError.wrongCredentials) {
+            try await client.login(homeserver: base, localpart: "lin", password: "bad", deviceName: "Beam iPhone")
+        }
+    }
+
+    // MARK: 注册
+
+    @Test func registerWithRegistrationTokenTakesTwoSteps() async throws {
+        let client = makeClient { request in
+            guard let auth = request.json["auth"] as? [String: Any] else {
+                return .json(401, #"{"flows":[{"stages":["m.login.registration_token"]}],"session":"S1"}"#)
+            }
+            guard auth["type"] as? String == "m.login.registration_token",
+                  auth["token"] as? String == "beam-dev-token",
+                  auth["session"] as? String == "S1"
+            else { return .json(400, #"{"errcode":"M_BAD_JSON","error":"bad"}"#) }
+            return .json(200, #"{"access_token":"tok","user_id":"@alice:beam.example.com","device_id":"tjyTJs3E1j"}"#)
+        }
+        let result = try await client.register(
+            homeserver: base, localpart: "alice", password: "pw-alice-1", registrationToken: " beam-dev-token ", deviceName: "Beam Mac")
+        #expect(result == MatrixCredentials(userID: "@alice:beam.example.com", deviceID: "tjyTJs3E1j", homeserver: base, accessToken: "tok"))
+
+        let log = StubServer.shared.log
+        #expect(log.count == 2)
+        #expect(log.allSatisfy { $0.method == "POST" && $0.path == "/_matrix/client/v3/register" })
+        #expect(log[0].json["auth"] == nil)
+        #expect(log[0].json["username"] as? String == "alice")
+        #expect(log[1].json["password"] as? String == "pw-alice-1")
+        #expect(log[1].json["initial_device_display_name"] as? String == "Beam Mac")
+    }
+
+    @Test func registerWithWrongToken() async {
+        let client = makeClient { request in
+            if request.json["auth"] == nil {
+                return .json(401, #"{"flows":[{"stages":["m.login.registration_token"]}],"session":"S1"}"#)
+            }
+            return .json(401, #"{"flows":[{"stages":["m.login.registration_token"]}],"session":"S2","errcode":"M_FORBIDDEN","error":"Invalid registration token."}"#)
+        }
+        await #expect(throws: MatrixAccountError.invalidRegistrationToken) {
+            try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: "nope", deviceName: "Beam iPhone")
+        }
+        #expect(StubServer.shared.log.count == 2)
+    }
+
+    @Test func registerWithTakenOrBadUsername() async {
+        let taken = makeClient { _ in
+            .json(400, #"{"errcode":"M_USER_IN_USE","error":"M_USER_IN_USE: User ID is not available."}"#)
+        }
+        await #expect(throws: MatrixAccountError.usernameTaken) {
+            try await taken.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: "t", deviceName: "Beam iPhone")
+        }
+        let invalid = makeClient { _ in
+            .json(400, #"{"errcode":"M_INVALID_USERNAME","error":"M_INVALID_USERNAME: Username al ice contains disallowed characters"}"#)
+        }
+        await #expect(throws: MatrixAccountError.invalidUsername) {
+            try await invalid.register(homeserver: base, localpart: "al ice", password: "pw", registrationToken: "t", deviceName: "Beam iPhone")
+        }
+    }
+
+    @Test func registerWithUnsupportedStages() async {
+        let client = makeClient { _ in
+            .json(401, #"{"flows":[{"stages":["m.login.recaptcha","m.login.email.identity"]}],"session":"S1"}"#)
+        }
+        await #expect(throws: MatrixAccountError.unsupportedRegistration) {
+            try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: "t", deviceName: "Beam iPhone")
+        }
+    }
+
+    @Test func usernameAvailability() async throws {
+        let client = makeClient { request in
+            request.query == "username=bob"
+                ? .json(200, #"{"available":true}"#)
+                : .json(400, #"{"errcode":"M_USER_IN_USE","error":"M_USER_IN_USE: User ID is not available."}"#)
+        }
+        try await client.checkUsernameAvailable(homeserver: base, localpart: "bob")
+        await #expect(throws: MatrixAccountError.usernameTaken) {
+            try await client.checkUsernameAvailable(homeserver: base, localpart: "alice")
+        }
+        #expect(StubServer.shared.log.allSatisfy { $0.method == "GET" && $0.path == "/_matrix/client/v3/register/available" })
+    }
+
+    // MARK: 令牌
+
+    @Test func whoamiSendsTheToken() async throws {
+        let client = makeClient { _ in .json(200, #"{"user_id":"@lin:beam.example.com","device_id":"DEV1"}"#) }
+        #expect(try await client.whoami(credentials) == "@lin:beam.example.com")
+        let request = try #require(StubServer.shared.log.first)
+        #expect(request.path == "/_matrix/client/v3/account/whoami")
+        #expect(request.authorization == "Bearer token-1")
+    }
+
+    @Test func whoamiWithRevokedToken() async {
+        let client = makeClient { _ in .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"M_UNKNOWN_TOKEN: Unknown access token."}"#) }
+        await #expect(throws: MatrixAccountError.invalidToken) {
+            try await client.whoami(credentials)
+        }
+    }
+
+    @Test func logoutToleratesRevokedToken() async throws {
+        let client = makeClient { _ in .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"M_UNKNOWN_TOKEN: Unknown access token."}"#) }
+        try await client.logout(credentials)
+        let request = try #require(StubServer.shared.log.first)
+        #expect(request.method == "POST")
+        #expect(request.path == "/_matrix/client/v3/logout")
+        #expect(request.authorization == "Bearer token-1")
+    }
+
+    // MARK: RESTMatrixSession（凭据存取）
+
+    private func makeSession(store: InMemoryCredentialStore, _ handler: @escaping StubServer.Handler) -> RESTMatrixSession {
+        RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: makeClient(handler))
+    }
+
+    @Test func signInStoresCredentialsAndSignOutClearsThem() async throws {
+        let store = InMemoryCredentialStore()
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v3/login":
+                .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"abc","device_id":"D2"}"#)
+            case "/_matrix/client/v3/logout":
+                .json(200, "{}")
+            default:
+                notFound
+            }
+        }
+        #expect(session.restoredSession == nil)
+        let info = try await session.signIn(SignInRequest(homeserver: base, localpart: "lin", password: "pw"))
+        #expect(info == SessionInfo(userID: MatrixUserID(localpart: "lin", server: "beam.example.com"), homeserver: base, deviceID: "D2"))
+        #expect(try store.load()?.accessToken == "abc")
+
+        // 重开 App：从存的凭据恢复，不联网。
+        let reopened = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: makeClient { _ in .offline })
+        #expect(reopened.restoredSession == info)
+
+        await session.signOut()
+        #expect(try store.load() == nil)
+        #expect(StubServer.shared.log.isEmpty == false)
+    }
+
+    @Test func signOutClearsEvenWhenOffline() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { _ in .offline }
+        await session.signOut()
+        #expect(try store.load() == nil)
+        #expect(await session.credentials() == nil)
+    }
+
+    @Test func validateDropsRevokedToken() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { _ in
+            .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"M_UNKNOWN_TOKEN: Unknown access token."}"#)
+        }
+        #expect(session.restoredSession?.userID.description == "@lin:beam.example.com")
+        #expect(await session.validate() == .invalid)
+        #expect(try store.load() == nil)
+        #expect(await session.validate() == .signedOut)
+    }
+
+    @Test func validateKeepsTokenWhenServerUnreachable() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let offline = makeSession(store: store) { _ in .offline }
+        #expect(await offline.validate() == .unreachable)
+        #expect(try store.load() == credentials)
+
+        let broken = makeSession(store: store) { _ in .json(502, "bad gateway") }
+        #expect(await broken.validate() == .unreachable)
+        #expect(try store.load() == credentials)
+
+        let fine = makeSession(store: store) { _ in .json(200, #"{"user_id":"@lin:beam.example.com"}"#) }
+        #expect(await fine.validate() == .valid)
+    }
+}
+
+@Suite struct MatrixAccountErrorTests {
+    @Test func mapsErrcodes() {
+        #expect(MatrixAccountError.from(status: 403, errcode: "M_FORBIDDEN", during: .login) == .wrongCredentials)
+        #expect(MatrixAccountError.from(status: 403, errcode: "M_FORBIDDEN", during: .register) == .registrationClosed)
+        #expect(MatrixAccountError.from(status: 403, errcode: "M_FORBIDDEN", during: .authenticated) == .server(status: 403, errcode: "M_FORBIDDEN"))
+        #expect(MatrixAccountError.from(status: 403, errcode: "M_USER_DEACTIVATED", during: .login) == .accountDeactivated)
+        #expect(MatrixAccountError.from(status: 400, errcode: "M_USER_IN_USE", during: .register) == .usernameTaken)
+        #expect(MatrixAccountError.from(status: 400, errcode: "M_INVALID_USERNAME", during: .register) == .invalidUsername)
+        #expect(MatrixAccountError.from(status: 400, errcode: "M_EXCLUSIVE", during: .register) == .usernameReserved)
+        #expect(MatrixAccountError.from(status: 400, errcode: "M_WEAK_PASSWORD", during: .register) == .weakPassword)
+        #expect(MatrixAccountError.from(status: 429, errcode: "M_LIMIT_EXCEEDED", during: .login) == .rateLimited)
+        #expect(MatrixAccountError.from(status: 429, errcode: nil, during: .login) == .rateLimited)
+        #expect(MatrixAccountError.from(status: 401, errcode: "M_UNKNOWN_TOKEN", during: .authenticated) == .invalidToken)
+        #expect(MatrixAccountError.from(status: 401, errcode: "M_MISSING_TOKEN", during: .authenticated) == .invalidToken)
+        #expect(MatrixAccountError.from(status: 401, errcode: nil, during: .authenticated) == .invalidToken)
+        #expect(MatrixAccountError.from(status: 500, errcode: nil, during: .login) == .server(status: 500, errcode: nil))
+    }
+
+    @Test func messagesArePlainChinese() {
+        #expect(MatrixAccountError.wrongCredentials.message == "用户名或密码不对")
+        #expect(MatrixAccountError.invalidRegistrationToken.message == "邀请码不对，再核对一下")
+        #expect(MatrixAccountError.cannotConnect.message == "连不上服务器，检查一下网络和地址")
+        // 不把 errcode 这类技术名词给用户看。
+        #expect(!MatrixAccountError.server(status: 500, errcode: "M_UNKNOWN").message.contains("M_"))
+    }
+
+    @Test func trimsBaseURL() {
+        #expect(MatrixAccountClient.trimmedBaseURL("https://beam.awe0.com/")?.absoluteString == "https://beam.awe0.com")
+        #expect(MatrixAccountClient.trimmedBaseURL("https://example.com/matrix//")?.absoluteString == "https://example.com/matrix")
+        #expect(MatrixAccountClient.trimmedBaseURL("ftp://example.com") == nil)
+        #expect(MatrixAccountClient.trimmedBaseURL("not a url") == nil)
+    }
+
+    @Test func picksASupportedFlow() {
+        typealias Flow = MatrixAccountClient.Flow
+        let flows = [Flow(stages: ["m.login.email.identity"]), Flow(stages: ["m.login.registration_token", "m.login.dummy"])]
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: []) == "m.login.registration_token")
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: ["m.login.registration_token"]) == "m.login.dummy")
+        #expect(MatrixAccountClient.nextStage(flows: [Flow(stages: ["m.login.recaptcha"])], completed: []) == nil)
+    }
+
+    @Test func sessionInfoFromCredentials() {
+        let info = SessionInfo(credentials)
+        #expect(info.userID == MatrixUserID(localpart: "lin", server: "beam.example.com"))
+        #expect(info.deviceID == "DEV1")
+        let odd = SessionInfo(MatrixCredentials(userID: "@Old.User:matrix.org", deviceID: "D", homeserver: base, accessToken: "t"))
+        #expect(odd.userID.description == "@Old.User:matrix.org")
+    }
+}
+
+@Suite struct PlaceholderMatrixSessionTests {
+    @Test func signsInWithoutNetworkAndSignsOut() async throws {
+        let session = PlaceholderMatrixSession()
+        #expect(session.restoredSession == nil)
+
+        let info = try await session.signIn(SignInRequest(homeserver: base, localpart: "@Lin", password: "secret"))
+        #expect(info.userID.description == "@lin:beam.example.com")
+        #expect(await session.validate() == .valid)
+        await session.signOut()
+        #expect(await session.validate() == .signedOut)
+    }
+
+    @Test func rejectsIncompleteRequests() async {
+        let session = PlaceholderMatrixSession()
+        await #expect(throws: MatrixSessionError.invalidRequest) {
+            try await session.signIn(SignInRequest(homeserver: base, localpart: "lin", password: ""))
+        }
+    }
+}

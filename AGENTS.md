@@ -34,19 +34,21 @@
   - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，只链接 `BeamCore`（官方 Matrix SDK 没有 macOS 版本，见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
-  - `BeamApp.swift`：入口；没登录走分步登录（`SignInView`），登录后进 `MainView`（iOS 底栏三栏，随滚动收放；Mac 用 `NavigationSplitView` 侧边栏）。
-  - `Models/`：`AppModel`（当前账号，界面只通过它碰 `MatrixSession`）、`SignInModel`（服务器 → 用户名 → 密码，一次一项）。
-  - `Views/`：聊天 / 文件 / 我 三页、登录页、共用组件（空状态、状态卡片、占位 Sheet）。
+  - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView`），登录后进 `MainView`（iOS 底栏三栏，随滚动收放；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
+  - `Models/`：`AppModel`（当前账号，界面只通过它碰 `MatrixSession`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页）、`SignInModel`（服务器 → 登录 / 注册 → 用户名 → 密码 →（注册）邀请码，一次一项）。
+  - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、共用组件（空状态、状态卡片、占位 Sheet）。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
 - `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
-  - `BeamCore`：纯 Swift，两个平台都用。`MatrixSession` 协议和占位实现 `PlaceholderMatrixSession`（M1 换成真实登录）、`MatrixUserID`、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
-  - `Tests/BeamCoreTests`：单元测试（Swift Testing）。
+  - `BeamCore`：纯 Swift，两个平台都用。
+    - 账号：`MatrixAccountClient`（URLSession 直接调 Matrix 接口：`.well-known` 发现、登录、注册（注册令牌 UIAA）、查用户名、whoami、退出，errcode 翻成人话）；`CredentialStore` / `KeychainCredentialStore`（服务器、用户 ID、设备 ID、访问令牌存钥匙串，不存密码）；`MatrixSession` 协议和实现 `RESTMatrixSession`。M1 在 iOS 上拿它存的 `MatrixCredentials` 去 matrix-rust-sdk 的 `restoreSession`。`PlaceholderMatrixSession` 只给 UI 测试的演示账号用。
+    - `MatrixUserID`、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
+  - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，只给 iOS 用：依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在它的 `Package.swift` 的 `matrixSDK`），官方库没有 macOS 版本。不要并回 BeamKit：SwiftPM 的平台条件依赖不管编译，`swift test` 会在 macOS 上去编它而失败。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（M3 起）。
 - `desktop/`：Windows 端 Tauri（M4 起）。
-- `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。
+- `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
 - `scripts/`：开发和 CI 脚本。
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
   - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。

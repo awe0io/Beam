@@ -1,8 +1,8 @@
 import XCTest
 
-/// 截图：iPhone 上浅色、深色各截一套 聊天 / 文件 / 我 三页，外加登录第一步。
+/// 截图：iPhone 上浅色、深色各截一套 聊天 / 文件 / 我 三页，外加欢迎页和登录第一步。
 /// `scripts/screenshots.sh` 跑它，把附件按名字导出来（`iphone-light-1-chats.png`）。
-/// 同时是冒烟测试：三个标签页和登录页都得出来。
+/// 同时是冒烟测试：三个标签页、欢迎页和登录页都得出来。
 ///
 /// 主界面用 `BEAM_UITEST_SIGNED_IN` 直接以演示账号进去（App 的 UITestLaunch，只在 Debug 里）。
 final class ScreenshotTests: XCTestCase {
@@ -38,8 +38,12 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
+        let welcome = app.buttons["welcome-continue"]
+        wait(for: welcome, "the welcome page", in: appearance)
+        capture("4-welcome", appearance)
+        welcome.tap()
         wait(for: app.textFields["signin-server"], "the sign-in server step", in: appearance)
-        capture("4-signin", appearance)
+        capture("5-signin", appearance)
         app.terminate()
     }
 

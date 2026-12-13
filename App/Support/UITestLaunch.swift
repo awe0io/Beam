@@ -10,7 +10,7 @@ import SwiftUI
 enum UITestLaunch {
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
 
-    /// 是不是 UI 测试启动的：这时不用上次保存的登录，每次从干净的状态开始。
+    /// 是不是 UI 测试启动的：这时不读钥匙串里的登录、重新显示欢迎页，每次从干净的状态开始。
     static var isActive: Bool { environment.keys.contains { $0.hasPrefix("BEAM_UITEST_") } }
 
     static var colorScheme: ColorScheme? {

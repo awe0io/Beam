@@ -2,14 +2,28 @@ import BeamCore
 import Foundation
 import Observation
 
-/// 分步登录：一次只问一项（服务器 → 用户名 → 密码），过了校验才进下一步，
-/// 做完的项收成顶部的小条，点了能回去改（硬规则 18）。还不连网络：最后一步交给
-/// AppModel，现在是占位实现。
+/// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
+///
+/// 服务器 →（登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码。服务器一步默认填好 beam.awe0.com，
+/// 输入停下来就在后台找服务器（`.well-known` + versions），找到了框里出绿勾，回车即过。
 @MainActor
 @Observable
 final class SignInModel {
+    static let defaultServer = "beam.awe0.com"
+
+    enum Mode: Equatable {
+        case signIn, register
+
+        var label: String {
+            switch self {
+            case .signIn: "登录"
+            case .register: "注册"
+            }
+        }
+    }
+
     enum Step: Int, CaseIterable, Comparable, Identifiable {
-        case server, username, password
+        case server, mode, username, password, invite
 
         var id: Int { rawValue }
 
@@ -19,48 +33,83 @@ final class SignInModel {
         var label: String {
             switch self {
             case .server: "服务器"
+            case .mode: "方式"
             case .username: "用户名"
             case .password: "密码"
-            }
-        }
-
-        var question: String {
-            switch self {
-            case .server: "你的服务器地址"
-            case .username: "你的用户名"
-            case .password: "输入密码"
-            }
-        }
-
-        var hint: String {
-            switch self {
-            case .server: "邀请你的人会告诉你，例如 matrix.example.com"
-            case .username: "不用带 @ 和服务器，例如 lin"
-            case .password: "密码只发给你的服务器"
+            case .invite: "邀请码"
             }
         }
     }
 
+    /// 后台找服务器的状态，只对当时的输入算数。
+    enum ServerCheck: Equatable {
+        case idle
+        case checking
+        case found(URL)
+        case failed
+
+        var isFound: Bool {
+            if case .found = self { return true }
+            return false
+        }
+    }
+
     var step: Step = .server
-    var serverText = ""
+    var serverText = SignInModel.defaultServer
     var usernameText = ""
     var password = ""
+    var inviteCode = ""
 
+    private(set) var mode: Mode?
     private(set) var server: URL?
     private(set) var localpart: String?
+    private(set) var serverCheck: ServerCheck = .idle
     private(set) var error: String?
-    private(set) var isSigningIn = false
+    /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮就地转圈。
+    private(set) var isWorking = false
     /// 每次校验没过加一，界面跟着晃一下、给警告触感。
     private(set) var rejections = 0
     /// 每过一步加一，界面给成功触感。
     private(set) var confirmations = 0
 
-    /// 当前这一步的输入现在就合格（输入框旁的勾）。
+    @ObservationIgnored private var serverTask: Task<Void, Never>?
+
+    var question: String {
+        switch step {
+        case .server: "你的服务器"
+        case .mode: "登录还是注册"
+        case .username: mode == .register ? "起个用户名" : "你的用户名"
+        case .password: mode == .register ? "设个密码" : "输入密码"
+        case .invite: "填邀请码"
+        }
+    }
+
+    var hint: String {
+        switch step {
+        case .server: "用 Beam 的服务器就直接继续；自己搭的填你的域名"
+        case .mode: "注册要邀请码，找邀请你的人要"
+        case .username: mode == .register ? "小写字母、数字和 . _ = - / +，注册后不能改" : "不用带 @ 和服务器，例如 lin"
+        case .password: mode == .register ? "至少 8 位，只发给你的服务器" : "密码只发给你的服务器"
+        case .invite: "邀请你的人会给你一串邀请码"
+        }
+    }
+
+    var submitTitle: String {
+        switch step {
+        case .password where mode == .signIn: "登录"
+        case .invite: "注册"
+        default: "继续"
+        }
+    }
+
+    /// 当前这一步的输入现在就合格（输入框旁的勾）。服务器一步要真的找到了才算。
     var currentInputIsValid: Bool {
         switch step {
-        case .server: HomeserverAddress.normalize(serverText) != nil
+        case .server: serverCheck.isFound
+        case .mode: false
         case .username: MatrixUserID.localpart(fromInput: usernameText) != nil
-        case .password: !password.isEmpty
+        case .password: mode == .register ? password.count >= 8 : !password.isEmpty
+        case .invite: !inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
@@ -68,10 +117,16 @@ final class SignInModel {
     var completed: [CompletedStep] {
         var items: [CompletedStep] = []
         if step > .server, let server {
-            items.append(CompletedStep(step: .server, value: server.absoluteString.replacingOccurrences(of: "https://", with: "")))
+            items.append(CompletedStep(step: .server, value: Self.display(server)))
+        }
+        if step > .mode, let mode {
+            items.append(CompletedStep(step: .mode, value: mode.label))
         }
         if step > .username, let localpart {
             items.append(CompletedStep(step: .username, value: localpart))
+        }
+        if step > .password {
+            items.append(CompletedStep(step: .password, value: "已填好"))
         }
         return items
     }
@@ -82,45 +137,144 @@ final class SignInModel {
         var id: Step { step }
     }
 
+    private static func display(_ url: URL) -> String {
+        url.absoluteString.replacingOccurrences(of: "https://", with: "")
+    }
+
+    // MARK: 输入
+
     /// 改了输入，上一次的错误提示就不再算数。
     func inputChanged() {
         error = nil
     }
 
+    /// 服务器地址变了：停下来 0.5 秒就在后台找一次。
+    func serverTextChanged(using app: AppModel) {
+        error = nil
+        serverTask?.cancel()
+        guard HomeserverAddress.normalize(serverText) != nil else {
+            serverCheck = .idle
+            return
+        }
+        serverCheck = .checking
+        let text = serverText
+        serverTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            let result = try? await app.matrix.discoverHomeserver(text)
+            guard !Task.isCancelled, let self, self.serverText == text else { return }
+            self.serverCheck = result.map(ServerCheck.found) ?? .failed
+        }
+    }
+
     /// 回去改做完的某一步。
     func edit(_ target: Step) {
-        guard target < step, !isSigningIn else { return }
+        guard target < step, !isWorking else { return }
         error = nil
         step = target
     }
 
-    /// 键盘回车或“继续”。
+    /// 第二步：选登录还是注册。
+    func choose(_ mode: Mode) {
+        guard step == .mode, !isWorking else { return }
+        self.mode = mode
+        advance(to: .username)
+    }
+
+    // MARK: 提交
+
+    /// 键盘回车或底部按钮。
     func submit(with app: AppModel) async {
-        guard !isSigningIn else { return }
+        guard !isWorking else { return }
         switch step {
-        case .server:
-            guard let url = HomeserverAddress.normalize(serverText) else {
-                return reject("地址不对，填服务器的域名，例如 matrix.example.com")
-            }
+        case .server: await submitServer(app)
+        case .mode: break
+        case .username: await submitUsername(app)
+        case .password: await submitPassword(app)
+        case .invite: await submitInvite(app)
+        }
+    }
+
+    private func submitServer(_ app: AppModel) async {
+        guard HomeserverAddress.normalize(serverText) != nil else {
+            return reject(serverText.isEmpty ? "先填服务器地址" : "地址不对，填服务器的域名，例如 beam.awe0.com")
+        }
+        if case .found(let url) = serverCheck {
             server = url
-            advance(to: .username)
-        case .username:
-            guard let name = MatrixUserID.localpart(fromInput: usernameText) else {
-                return reject(usernameText.isEmpty ? "先填用户名" : "用户名只能有小写字母、数字和 . _ = - / +")
-            }
+            return advance(to: mode == nil ? .mode : .username)
+        }
+        serverTask?.cancel()
+        let text = serverText
+        await working {
+            let url = try await app.matrix.discoverHomeserver(text)
+            guard serverText == text else { return }
+            serverCheck = .found(url)
+            server = url
+            advance(to: mode == nil ? .mode : .username)
+        } onError: { error in
+            if self.serverText == text { self.serverCheck = .failed }
+            self.fail(error)
+        }
+    }
+
+    private func submitUsername(_ app: AppModel) async {
+        guard let name = MatrixUserID.localpart(fromInput: usernameText) else {
+            return reject(usernameText.isEmpty ? "先填用户名" : MatrixAccountError.invalidUsername.message)
+        }
+        guard let server else { return edit(.server) }
+        if mode == .register {
+            // 注册前先查一下有没有被占，被占了当场说，不等到最后一步。
+            await working {
+                try await app.matrix.checkUsernameAvailable(name, on: server)
+                localpart = name
+                advance(to: .password)
+            } onError: { self.fail($0) }
+        } else {
             localpart = name
             advance(to: .password)
-        case .password:
-            guard !password.isEmpty else { return reject("先填密码") }
-            guard let server, let localpart else { return edit(.server) }
-            isSigningIn = true
-            defer { isSigningIn = false }
-            do {
-                try await app.signIn(SignInRequest(homeserver: server, localpart: localpart, password: password))
-                confirmations += 1
-            } catch {
-                reject("登录没成功，检查一下用户名和密码")
+        }
+    }
+
+    private func submitPassword(_ app: AppModel) async {
+        guard !password.isEmpty else { return reject("先填密码") }
+        if mode == .register {
+            guard password.count >= 8 else { return reject("密码至少 8 位") }
+            return advance(to: .invite)
+        }
+        guard let server, let localpart else { return edit(.server) }
+        await working {
+            try await app.signIn(SignInRequest(homeserver: server, localpart: localpart, password: password))
+            confirmations += 1
+        } onError: { self.fail($0) }
+    }
+
+    private func submitInvite(_ app: AppModel) async {
+        let code = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return reject("先填邀请码") }
+        guard let server, let localpart else { return edit(.server) }
+        await working {
+            try await app.register(RegisterRequest(
+                homeserver: server, localpart: localpart, password: password, registrationToken: code))
+            confirmations += 1
+        } onError: { error in
+            // 用户名、密码的问题退回那一步说，邀请码不对就留在这一步。
+            switch error as? MatrixAccountError {
+            case .usernameTaken, .invalidUsername, .usernameReserved: self.step = .username
+            case .weakPassword: self.step = .password
+            default: break
             }
+            self.fail(error)
+        }
+    }
+
+    private func working(_ body: () async throws -> Void, onError: (any Error) -> Void) async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await body()
+        } catch is CancellationError {
+        } catch {
+            onError(error)
         }
     }
 
@@ -128,6 +282,10 @@ final class SignInModel {
         error = nil
         confirmations += 1
         step = next
+    }
+
+    private func fail(_ error: any Error) {
+        reject((error as? MatrixAccountError)?.message ?? "没成功，稍后再试")
     }
 
     private func reject(_ message: String) {

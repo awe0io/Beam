@@ -132,32 +132,3 @@ import Testing
         #expect(MatrixUserID.localpart(fromInput: "a b") == nil)
     }
 }
-
-@Suite struct PlaceholderMatrixSessionTests {
-    private let server = URL(string: "https://beam.example.com")!
-
-    @Test func signsInWithoutNetworkAndSignsOut() async throws {
-        let session = PlaceholderMatrixSession()
-        #expect(await session.restore() == nil)
-
-        let info = try await session.signIn(SignInRequest(homeserver: server, localpart: "@Lin", password: "secret"))
-        #expect(info.userID.description == "@lin:beam.example.com")
-        #expect(info.homeserver == server)
-        #expect(await session.restore() == info)
-        #expect(await session.keyBackupState() == .unknown)
-
-        await session.signOut()
-        #expect(await session.restore() == nil)
-    }
-
-    @Test func rejectsIncompleteRequests() async {
-        let session = PlaceholderMatrixSession()
-        await #expect(throws: MatrixSessionError.invalidRequest) {
-            try await session.signIn(SignInRequest(homeserver: server, localpart: "lin", password: ""))
-        }
-        await #expect(throws: MatrixSessionError.invalidRequest) {
-            try await session.signIn(SignInRequest(homeserver: server, localpart: "a b", password: "x"))
-        }
-        #expect(await session.restore() == nil)
-    }
-}

@@ -64,9 +64,19 @@ struct MeView: View {
             }
 
             Section {
-                Button("退出登录", role: .destructive) {
+                // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时就地转圈。
+                Button(role: .destructive) {
                     Task { await app.signOut() }
+                } label: {
+                    HStack {
+                        Text("退出登录")
+                        Spacer()
+                        if app.isSigningOut {
+                            ProgressView()
+                        }
+                    }
                 }
+                .disabled(app.isSigningOut)
             }
         }
         .formStyle(.grouped)
@@ -99,7 +109,7 @@ struct MeView: View {
         case .disabled:
             StatusCard(tone: .danger, title: "聊天记录未备份", detail: "换手机或重装后会看不到以前的消息，去设置聊天恢复密码。")
         case .unknown:
-            StatusCard(tone: .neutral, title: "还没连上服务器", detail: "这一版只有界面骨架，聊天、备份和传文件下个版本接入。")
+            StatusCard(tone: .neutral, title: "聊天记录备份还没接入", detail: "账号已经登录到服务器，聊天、备份和传文件下个版本接入。")
         }
     }
 }

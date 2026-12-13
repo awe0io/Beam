@@ -1,6 +1,9 @@
 import BeamCore
 import Foundation
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// 整个 App 的状态：当前账号和聊天记录备份状态。界面只通过它碰 Matrix。
 @MainActor
@@ -8,60 +11,80 @@ import Observation
 final class AppModel {
     private(set) var session: SessionInfo?
     private(set) var keyBackup: KeyBackupState = .unknown
+    /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
+    private(set) var signInNotice: String?
+    private(set) var isSigningOut = false
 
-    @ObservationIgnored private let matrix: any MatrixSession
+    @ObservationIgnored let matrix: any MatrixSession
+    @ObservationIgnored private var isValidating = false
 
-    init(matrix: any MatrixSession = PlaceholderMatrixSession(), session: SessionInfo? = nil) {
+    /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
+    init(matrix: any MatrixSession) {
         self.matrix = matrix
-        self.session = session
+        session = matrix.restoredSession
     }
 
-    /// 启动时用的那一个。UI 测试（截图）可以让它直接以演示账号登录。
+    /// 启动时用的那一个：凭据存钥匙串。UI 测试（截图）可以让它直接以演示账号登录，
+    /// 或用只在内存里的凭据（每次从干净的登录页开始）。
     static func launch() -> AppModel {
         #if DEBUG
         if let session = UITestLaunch.signedInSession {
-            return AppModel(matrix: PlaceholderMatrixSession(signedIn: session), session: session)
+            return AppModel(matrix: PlaceholderMatrixSession(signedIn: session))
         }
-        if UITestLaunch.isActive { return AppModel() }
+        if UITestLaunch.isActive {
+            return AppModel(matrix: RESTMatrixSession(store: InMemoryCredentialStore(), deviceName: deviceName))
+        }
         #endif
-        // 上次登录过就直接进主界面，装新版本、重开 App 都不用再登录。
-        if let saved = SavedSession.load() {
-            return AppModel(matrix: PlaceholderMatrixSession(signedIn: saved), session: saved)
-        }
-        return AppModel()
+        return AppModel(matrix: RESTMatrixSession(store: KeychainCredentialStore(), deviceName: deviceName))
+    }
+
+    /// 在“已登录的设备”里显示的名字。
+    private static var deviceName: String {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? "Beam iPad" : "Beam iPhone"
+        #else
+        "Beam Mac"
+        #endif
     }
 
     func signIn(_ request: SignInRequest) async throws {
-        let info = try await matrix.signIn(request)
-        keyBackup = await matrix.keyBackupState()
+        adopt(try await matrix.signIn(request))
+    }
+
+    func register(_ request: RegisterRequest) async throws {
+        adopt(try await matrix.register(request))
+    }
+
+    private func adopt(_ info: SessionInfo) {
+        signInNotice = nil
         session = info
-        SavedSession.save(info)
+        Task { keyBackup = await matrix.keyBackupState() }
     }
 
-    func signOut() async {
-        await matrix.signOut()
-        keyBackup = .unknown
+    /// 启动、回到前台时在后台核对令牌。服务器明确说失效才退回登录页；连不上就保持登录，下次再验。
+    func validateSession() async {
+        guard let checking = session, !isValidating, !isSigningOut else { return }
+        isValidating = true
+        defer { isValidating = false }
+        let result = await matrix.validate()
+        guard result == .invalid, session == checking else { return }
         session = nil
-        SavedSession.clear()
-    }
-}
-
-/// 记住登录的账号。现在登录还是占位（不连服务器、没有令牌），只存账号和服务器地址，放 UserDefaults；
-/// M1 接上真实登录后，访问令牌和 Matrix 的会话交给 SDK 存进钥匙串，这里换成恢复那份会话。
-private enum SavedSession {
-    private static let key = "savedSession"
-
-    static func load() -> SessionInfo? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(SessionInfo.self, from: data)
+        keyBackup = .unknown
+        signInNotice = "登录已失效，请重新登录"
     }
 
-    static func save(_ session: SessionInfo) {
-        guard let data = try? JSONEncoder().encode(session) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+    /// 先让服务器作废令牌，再清钥匙串；服务器连不上也照样退出。
+    func signOut() async {
+        guard session != nil, !isSigningOut else { return }
+        isSigningOut = true
+        await matrix.signOut()
+        isSigningOut = false
+        keyBackup = .unknown
+        signInNotice = nil
+        session = nil
     }
 
-    static func clear() {
-        UserDefaults.standard.removeObject(forKey: key)
+    func dismissSignInNotice() {
+        signInNotice = nil
     }
 }

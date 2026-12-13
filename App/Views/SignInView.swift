@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// 分步登录（硬规则 18）：一次一项，输入时当场校验（合格了框里出现绿勾），
-/// 提交没过就晃一下、给警告触感，过了给成功触感、进下一步；做完的项收成顶部的小条，点了回去改。
-/// 减弱动态效果时只淡入淡出，不晃。
+/// 分步登录 / 注册（硬规则 18）：服务器 →（登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，一次一项。
+/// 输入时当场校验（合格了框里出现绿勾，服务器一步在后台找服务器时转圈），提交时按钮就地转圈；
+/// 没过或服务器拒绝就晃一下、给警告触感、出一句人话；过了给成功触感、进下一步；
+/// 做完的项收成顶部的小条，点了回去改。减弱动态效果时只淡入淡出，不晃。
 struct SignInView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,6 +14,10 @@ struct SignInView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if let notice = app.signInNotice {
+                        noticeCard(notice)
+                            .transition(.opacity)
+                    }
                     if !model.completed.isEmpty {
                         completedSteps
                             .transition(.opacity)
@@ -28,22 +33,54 @@ struct SignInView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.beamBackground)
-            .navigationTitle("登录")
+            .navigationTitle(model.mode == .register ? "注册" : "登录")
             .beamLargeTitle()
             .safeAreaInset(edge: .bottom) {
-                submitButton
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .frame(maxWidth: 560)
+                if model.step != .mode {
+                    submitButton
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .frame(maxWidth: 560)
+                }
             }
         }
         .sensoryFeedback(.success, trigger: model.confirmations)
         .sensoryFeedback(.warning, trigger: model.rejections)
-        .onAppear { focusedStep = model.step }
+        .onAppear {
+            focusedStep = model.step
+            model.serverTextChanged(using: app)
+        }
         .onChange(of: model.step) { _, step in focusedStep = step }
-        .onChange(of: model.serverText) { model.inputChanged() }
-        .onChange(of: model.usernameText) { model.inputChanged() }
-        .onChange(of: model.password) { model.inputChanged() }
+        // 等服务器时输入框禁用会丢焦点，等完了放回去。
+        .onChange(of: model.isWorking) { _, working in
+            if !working { focusedStep = model.step }
+        }
+        .onChange(of: model.serverText) { model.serverTextChanged(using: app) }
+        .onChange(of: model.usernameText) { inputChanged() }
+        .onChange(of: model.password) { inputChanged() }
+        .onChange(of: model.inviteCode) { inputChanged() }
+    }
+
+    private func inputChanged() {
+        model.inputChanged()
+        app.dismissSignInNotice()
+    }
+
+    /// 被服务器退出时的一句提醒（蓝色：提醒，不是出错）。和下面的输入框同宽、左对齐（硬规则 15）。
+    private func noticeCard(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(StatusTone.progress.color)
+                .frame(width: 8, height: 8)
+            Text(text)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(StatusTone.progress.color)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .frame(minHeight: 44)
+        .background(StatusTone.progress.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 26))
+        .accessibilityElement(children: .combine)
     }
 
     private var stepTransition: AnyTransition {
@@ -82,7 +119,7 @@ struct SignInView: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isSigningIn)
+                .disabled(model.isWorking)
                 .accessibilityLabel("\(item.step.label)：\(item.value)")
                 .accessibilityHint("回去修改")
             }
@@ -94,13 +131,17 @@ struct SignInView: View {
     private var question: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.step.question)
+                Text(model.question)
                     .font(.system(size: 24, weight: .bold))
-                Text(model.step.hint)
+                Text(model.hint)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            field
+            if model.step == .mode {
+                modeChoices
+            } else {
+                field
+            }
             if let error = model.error {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote)
@@ -116,15 +157,20 @@ struct SignInView: View {
             input
                 .focused($focusedStep, equals: model.step)
                 .onSubmit(submit)
-                .submitLabel(model.step == .password ? .go : .next)
+                .submitLabel(model.submitTitle == "继续" ? .next : .go)
                 .autocorrectionDisabled()
-                .modifier(FieldTraits(step: model.step))
-                .disabled(model.isSigningIn)
-            if model.currentInputIsValid {
+                .modifier(FieldTraits(step: model.step, mode: model.mode))
+                .disabled(model.isWorking)
+            if model.step == .server, model.serverCheck == .checking {
+                ProgressView()
+                    .controlSize(.small)
+                    .transition(.opacity)
+                    .accessibilityLabel("正在找服务器")
+            } else if model.currentInputIsValid {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .transition(.scale.combined(with: .opacity))
-                    .accessibilityLabel("格式正确")
+                    .accessibilityLabel(model.step == .server ? "找到了服务器" : "格式正确")
             }
         }
         .font(.body)
@@ -136,7 +182,53 @@ struct SignInView: View {
                 .strokeBorder(Color.red.opacity(model.error == nil ? 0 : 1), lineWidth: 1)
         }
         .animation(Motion.snappy(reduceMotion), value: model.currentInputIsValid)
-        .keyframeAnimator(initialValue: CGFloat.zero, trigger: reduceMotion ? 0 : model.rejections) { content, offset in
+        .animation(Motion.snappy(reduceMotion), value: model.serverCheck)
+        .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
+    }
+
+    /// 选登录还是注册：两行整行可点的按钮，点了直接进下一步（不是单选控件，硬规则 1、2）。
+    private var modeChoices: some View {
+        VStack(spacing: 8) {
+            modeRow(.signIn, title: "登录", detail: "已经有账号", identifier: "signin-mode-signin")
+            modeRow(.register, title: "注册新账号", detail: "需要邀请码", identifier: "signin-mode-register")
+        }
+    }
+
+    private func modeRow(_ mode: SignInModel.Mode, title: String, detail: String, identifier: String) -> some View {
+        Button {
+            model.choose(mode)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .frame(minHeight: 53)
+            .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
+            .contentShape(RoundedRectangle(cornerRadius: 26))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// 没过校验时左右晃一下。
+private struct Shake: ViewModifier {
+    let trigger: Int
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: CGFloat.zero, trigger: trigger) { content, offset in
             content.offset(x: offset)
         } keyframes: { _ in
             KeyframeTrack {
@@ -148,7 +240,9 @@ struct SignInView: View {
             }
         }
     }
+}
 
+extension SignInView {
     @ViewBuilder private var input: some View {
         switch model.step {
         case .server:
@@ -160,6 +254,11 @@ struct SignInView: View {
         case .password:
             SecureField("密码", text: $model.password)
                 .accessibilityIdentifier("signin-password")
+        case .invite:
+            TextField("邀请码", text: $model.inviteCode)
+                .accessibilityIdentifier("signin-invite")
+        case .mode:
+            EmptyView()
         }
     }
 
@@ -169,9 +268,9 @@ struct SignInView: View {
     private var submitButton: some View {
         Button(action: submit) {
             ZStack {
-                Text(model.step == .password ? "登录" : "继续")
-                    .opacity(model.isSigningIn ? 0 : 1)
-                if model.isSigningIn {
+                Text(model.submitTitle)
+                    .opacity(model.isWorking ? 0 : 1)
+                if model.isWorking {
                     ProgressView()
                 }
             }
@@ -180,7 +279,7 @@ struct SignInView: View {
         }
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.capsule)
-        .disabled(model.isSigningIn)
+        .disabled(model.isWorking)
         .accessibilityIdentifier("signin-submit")
     }
 
@@ -192,6 +291,7 @@ struct SignInView: View {
 /// 各步输入框的键盘和自动填充。macOS 没有这些。
 private struct FieldTraits: ViewModifier {
     let step: SignInModel.Step
+    let mode: SignInModel.Mode?
 
     @ViewBuilder func body(content: Content) -> some View {
         #if os(iOS)
@@ -204,10 +304,14 @@ private struct FieldTraits: ViewModifier {
         case .username:
             content
                 .textContentType(.username)
+                .keyboardType(.asciiCapable)
                 .textInputAutocapitalization(.never)
         case .password:
             content
-                .textContentType(.password)
+                .textContentType(mode == .register ? .newPassword : .password)
+        case .invite, .mode:
+            content
+                .textInputAutocapitalization(.never)
         }
         #else
         content

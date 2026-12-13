@@ -1,7 +1,7 @@
 import Foundation
 
 /// Matrix 用户 ID：`@localpart:server`。
-public struct MatrixUserID: Hashable, Sendable, Codable, CustomStringConvertible {
+public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
     public var localpart: String
     public var server: String
 
