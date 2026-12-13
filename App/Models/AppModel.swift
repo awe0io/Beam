@@ -277,9 +277,10 @@ final class AppModel {
 
     /// 软退出后重新输入密码：同一台设备换新令牌，用原来的库和数据库密钥重建聊天服务。
     func reauthenticate(password: String) async throws {
-        guard needsPassword else { return }
+        // 另一个窗口正在退出：不重新登录，也不动旧的聊天服务（退出要用它删库）。
+        guard needsPassword, !isSigningOut else { return }
         let info = try await matrix.reauthenticate(password: password)
-        guard needsPassword, session != nil else { return }
+        guard needsPassword, session != nil, !isSigningOut else { return }
         chat = nil
         session = info
         needsPassword = false
