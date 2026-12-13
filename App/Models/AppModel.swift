@@ -238,8 +238,10 @@ final class AppModel {
         guard let checking = session, !isValidating, !isSigningOut else { return }
         isValidating = true
         defer { isValidating = false }
+        let generation = sessionGeneration
         let result = await matrix.validate()
-        guard session == checking else { return }
+        // 核对期间换了账号或重新输入密码换了令牌（SessionInfo 不变，看 sessionGeneration）：结果作废。
+        guard session == checking, sessionGeneration == generation else { return }
         switch result {
         case .invalid:
             await tearDownChat()

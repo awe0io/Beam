@@ -103,6 +103,7 @@ public actor RESTMatrixSession: MatrixSession {
     private let store: any CredentialStore
     private let deviceName: String
     private var current: MatrixCredentials?
+    private var reauthenticating: Task<SessionInfo, Error>?
 
     /// - Parameter deviceName: 新登录的设备在“已登录的设备”里显示的名字，比如“Beam iPhone”。
     public init(store: any CredentialStore, deviceName: String, client: MatrixAccountClient = MatrixAccountClient()) {
@@ -153,17 +154,29 @@ public actor RESTMatrixSession: MatrixSession {
             try await client.whoami(checking)
             return .valid
         } catch MatrixAccountError.invalidToken {
-            // 核对期间换了账号（退出再登录），就不动新的那份。
-            if current == checking { forget() }
+            // 核对期间凭据换了（退出再登录、重新输入密码换了令牌）：这个结果说的是旧令牌，不算数。
+            guard current == checking else { return current == nil ? .signedOut : .valid }
+            forget()
             return .invalid
         } catch MatrixAccountError.softLoggedOut {
+            guard current == checking else { return current == nil ? .signedOut : .valid }
             return .softLoggedOut
         } catch {
             return .unreachable
         }
     }
 
+    /// 多个窗口同时提交时只发一次登录：同一个设备 ID 登录两次，后回来的那次作废令牌会把设备删掉，
+    /// 前一次的重新登录也就白做了。后来的直接等前一次的结果。
     public func reauthenticate(password: String) async throws -> SessionInfo {
+        if let pending = reauthenticating { return try await pending.value }
+        let task = Task { try await self.performReauthenticate(password: password) }
+        reauthenticating = task
+        defer { reauthenticating = nil }
+        return try await task.value
+    }
+
+    private func performReauthenticate(password: String) async throws -> SessionInfo {
         guard let old = current, let user = MatrixUserID(old.userID) else { throw MatrixAccountError.invalidToken }
         let fresh = try await client.login(
             homeserver: old.homeserver, localpart: user.localpart, password: password, deviceName: deviceName, deviceID: old.deviceID)
