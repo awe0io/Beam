@@ -1,0 +1,46 @@
+name: PR size
+
+# 按改动行数（不算文档和锁文件）给 PR 打 size 标签：XS（不到 10）、S（不到 50）、
+# M（不到 200）、L（不到 500）、XL。用这个令牌打的标签不会触发别的工作流，
+# Apple 工作流不会因此再跑一轮。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  size:
+    name: Size label
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - run: |
+          set -euo pipefail
+          lines=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+            --jq '.[] | select(.filename | test("^docs/|\\.md$|\\.lock$|\\.resolved$") | not) | .additions + .deletions' \
+            | awk '{ n += $1 } END { print n + 0 }')
+          if   [ "$lines" -lt 10 ];  then size=XS
+          elif [ "$lines" -lt 50 ];  then size=S
+          elif [ "$lines" -lt 200 ]; then size=M
+          elif [ "$lines" -lt 500 ]; then size=L
+          else size=XL; fi
+          echo "$lines 行：size/$size"
+          # 用 REST，不用 `gh pr edit`：它的 GraphQL 查询会撞上已停用的经典 Projects 报错。
+          # 打一个还不存在的标签会自动建出来。
+          have=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
+          for s in XS S M L XL; do
+            if [ "$s" != "$size" ] && grep -qx "size/$s" <<< "$have"; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/size%2F$s" >/dev/null
+            fi
+          done
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f "labels[]=size/$size" >/dev/null

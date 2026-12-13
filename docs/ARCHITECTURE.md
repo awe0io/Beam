@@ -23,6 +23,20 @@
 - 分享扩展只把文件引用交给主 App 排队，自己不加密不上传。
 - 首次注册就自动开启密钥备份，引导保存"聊天恢复密码"（可存 iCloud 钥匙串）。
 
+## Mac 端的 Matrix SDK（待定）
+M0 查到的事实（matrix-rust-components-swift 26.12.11，对应 matrix-rust-sdk `e80ca8e`）：
+- 它的 `Package.swift` 只声明了 iOS 16，二进制 `MatrixSDKFFI.xcframework` 里只有 `ios-arm64` 和 `ios-arm64-simulator` 两份静态库，**没有 macOS，也没有 Mac Catalyst 和 x86_64 模拟器**。导入的模块名是 `MatrixRustSDK`。
+- 上游 matrix-rust-sdk 的 `cargo xtask swift build-framework` 本身支持 macOS 目标（有 `--macos-deployment-target`），只是官方发布时没编。
+
+现在的做法：`BeamKit` 里纯 Swift 的 `BeamCore`（`MatrixSession` 协议、格式化、校验）两个平台都用；连 Matrix 的 `BeamMatrix` 只在 iOS 上依赖 `MatrixRustSDK`（SwiftPM 条件依赖），macOS 上是空模块。Mac 目标只链接 `BeamCore`，登录先用占位实现。模拟器只编 arm64。
+
+可选的路（M2“Mac 端完善”之前要定，需要用户拍板）：
+1. **自己编带 macOS 的 xcframework**：在 CI 的 mac 上用上游 xtask，钉在和官方 Swift 绑定同一个 matrix-rust-sdk 提交，加 `aarch64-apple-darwin`（需要的话再加 x86_64），产物发到本仓库 Release，`BeamKit` 用 `binaryTarget(url:checksum:)` 引用。Mac 是原生 SwiftUI。代价：和“不自己重包 matrix-sdk”这条冲突；每次升级 SDK 要在 mac 上编一次 Rust（几十分钟）。
+2. **Mac 上先跑 iPad 版**（Apple 芯片的 Mac 直接运行 iOS App）：零成本，但不是原生 Mac 界面（菜单栏快捷投递、拖放、窗口行为受限），Intel Mac 不能用。
+3. **请上游加 macOS 切片**：给 element-hq/matrix-rust-components-swift 提 issue。上游工具已支持，改动小，但时间不由我们定。
+
+建议：先做 3，同时按 1 准备；上游一直不加就走 1。
+
 ## 界面（按 ui-design 规范）
 - 底栏：聊天 / 文件 / 我。随滚动收放；正在传输时挂底栏附件（iOS 26.1+，没有传输时不显示）。
 - 聊天列表顶部固定"我的设备"（自己所有设备的私人房间）；右上角"+"：添加好友、扫码登录电脑、新建群。

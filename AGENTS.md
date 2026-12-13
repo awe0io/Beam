@@ -29,12 +29,29 @@
 
 ## 目录（随里程碑补全）
 
-- `App/`：iOS + macOS 应用（SwiftUI 多平台）。工程由 `project.yml` 用 XcodeGen 生成，`.xcodeproj` 不进仓库。
-- `BeamKit/`：Swift Package，逻辑尽量放这里，方便测试。
+- `project.yml`：XcodeGen 工程描述，`.xcodeproj` 不进仓库（`xcodegen generate` 生成）。三个目标：
+  - `Beam`：iOS 26 应用，bundle id `io.awe0.beam`，链接 `BeamCore` 和 `BeamMatrix`。
+  - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，只链接 `BeamCore`（官方 Matrix SDK 没有 macOS 版本，见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
+  - `BeamUITests`：iPhone 上截图用的 UI 测试。
+- `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
+  - `BeamApp.swift`：入口；没登录走分步登录（`SignInView`），登录后进 `MainView`（iOS 底栏三栏，随滚动收放；Mac 用 `NavigationSplitView` 侧边栏）。
+  - `Models/`：`AppModel`（当前账号，界面只通过它碰 `MatrixSession`）、`SignInModel`（服务器 → 用户名 → 密码，一次一项）。
+  - `Views/`：聊天 / 文件 / 我 三页、登录页、共用组件（空状态、状态卡片、占位 Sheet）。
+  - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
+  - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
+- `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。
+  - `BeamCore`：纯 Swift，两个平台都用。`MatrixSession` 协议和占位实现 `PlaceholderMatrixSession`（M1 换成真实登录）、`MatrixUserID`、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
+  - `BeamMatrix`：连 Matrix 的那一层，只在 iOS 上依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在 `Package.swift` 的 `matrixSDK`），macOS 上是空模块。
+  - `Tests/BeamCoreTests`：`swift test` 跑的单元测试（Swift Testing）。
+- `BeamUITests/`：UI 测试，逐页截图；`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（M3 起）。
 - `desktop/`：Windows 端 Tauri（M4 起）。
-- `server/`：tuwunel、tusd、Caddy 的配置和部署脚本。
+- `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。
 - `scripts/`：开发和 CI 脚本。
+  - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
+  - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。
+  - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
+- `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 预览包 / 发版）、`screenshots.yml`、`pr-size.yml`、`preview-cleanup.yml`、`rerun-stranded.yml`。
 
 ## 构建和测试
 
