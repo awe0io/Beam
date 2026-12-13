@@ -29,6 +29,8 @@ struct QRScannerView: UIViewControllerRepresentable {
 final class QRScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onScan: ((Data) -> Void)?
     private let session = AVCaptureSession()
+    /// 开关相机都排在这一条串行队列上：快速停了又开时按先后执行，最后的状态跟最后一次要求一致。
+    private let sessionQueue = DispatchQueue(label: "io.awe0.beam.qr-scanner")
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var isConfigured = false
 
@@ -56,12 +58,12 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
         previewLayer?.frame = view.bounds
     }
 
-    /// 开关相机。AVCaptureSession 的开关会卡住线程，苹果建议放到主线程外做（它内部自己加锁）。
+    /// 开关相机。AVCaptureSession 的开关会卡住线程，苹果建议放到主线程外的串行队列上做。
     func setScanning(_ scanning: Bool) {
         loadViewIfNeeded()
         guard isConfigured else { return }
         nonisolated(unsafe) let session = session
-        DispatchQueue.global(qos: .userInitiated).async {
+        sessionQueue.async {
             if scanning, !session.isRunning {
                 session.startRunning()
             } else if !scanning, session.isRunning {
