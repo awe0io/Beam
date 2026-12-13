@@ -274,6 +274,8 @@ final class ConversationModel {
         if let membershipWarning { error = membershipWarning; return }
         Task {
             for item in items {
+                // 发到一半有了不该有的人：剩下的不发了。
+                if let membershipWarning { error = membershipWarning; break }
                 do {
                     guard let picked = try await item.loadTransferable(type: PickedOriginal.self) else {
                         error = "有一项没读出来，跳过了"
@@ -308,6 +310,7 @@ final class ConversationModel {
         Task {
             let limit = await room.uploadLimit()
             for url in urls {
+                if let membershipWarning { error = membershipWarning; break }
                 do {
                     if let limit, let size = OutgoingFiles.size(ofImported: url), size > limit {
                         error = "“\(url.lastPathComponent)”有 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: limit)) 的上限。大文件直连传输下个阶段开放。"
@@ -340,6 +343,7 @@ final class ConversationModel {
 
     func retry(_ messageID: String) {
         guard let room else { return }
+        if let membershipWarning { error = membershipWarning; return }
         Task {
             do { try await room.retrySend(messageID: messageID) } catch { self.error = error.localizedDescription }
         }

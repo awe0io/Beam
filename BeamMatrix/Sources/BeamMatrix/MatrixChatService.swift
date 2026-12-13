@@ -407,7 +407,8 @@ public actor MatrixChatService: ChatService {
     /// 查全部房间，不只聊天列表已经加载的那一页。
     private func existingMyDevicesRoom(_ client: Client) async -> String? {
         for room in client.rooms() where room.membership() == .joined && room.rawName() == "我的设备" {
-            guard room.activeMembersCount() == 1, await room.isEncrypted() else { continue }
+            // 人数还没同步到（0）也要问清楚，不然会把别的设备建好的那个跳过、又新建一个。
+            guard await room.isEncrypted(), await Self.onlyMe(in: room, userID: credentials.userID) else { continue }
             return room.id()
         }
         return nil
@@ -691,7 +692,13 @@ final class MatrixChatRoom: ChatRoom {
         state.broadcast.subscribe()
     }
 
+    /// 有了不该有的人就不发（最后一道关：界面上挡过了，这里再挡一次，异步准备文件期间有人进来也挡得住）。
+    private func ensureAllowedToSend() throws {
+        if let warning = warning.withLock({ $0 }) { throw ChatServiceError.failed(warning) }
+    }
+
     func send(text: String) async throws {
+        try ensureAllowedToSend()
         do {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
             _ = try await timeline.send(msg: content)
@@ -701,6 +708,7 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     func retrySend(messageID: String) async throws {
+        try ensureAllowedToSend()
         guard let id = state.sendID(for: messageID) else { return }
         do {
             // 不可恢复的失败要 retrySend 解开；断网这类可恢复的，SDK 停的是整个会话的发送，要重新打开。
@@ -728,6 +736,7 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     func send(file: OutgoingFile) async throws {
+        try ensureAllowedToSend()
         if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
             throw ChatServiceError.failed(
                 "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。大文件直连传输下个阶段开放。")
@@ -737,6 +746,8 @@ final class MatrixChatRoom: ChatRoom {
         if file.kind == .image, let video = file.livePhotoVideo {
             extraContent = try await uploadLivePhotoVideo(video, photoName: file.filename)
         }
+        // 传实况视频的时候可能有人进来了：交给 SDK 前再看一次。
+        try ensureAllowedToSend()
         let params = UploadParameters(
             source: .file(filename: file.url.path(percentEncoded: false)),
             caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: extraContent
