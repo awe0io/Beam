@@ -16,7 +16,7 @@
 信令一律走 Matrix **to-device 加密消息**（只发给对方已验证的设备），不写进聊天时间线；票据 60 秒过期、用一次就作废；文件分块根哈希写在信令里防篡改。
 
 ## iOS 细节
-- 选照片用 PHPicker，`preferredAssetRepresentationMode = .current`，`loadFileRepresentation` 取原文件，不经 UIImage 重编码；iCloud 原件下载显示进度。Live Photo = 照片 + MOV 两份，收到后用 PHAssetCreationRequest 合回实况照片。
+- 选照片用 PHPicker，`preferredAssetRepresentationMode = .current`，`loadFileRepresentation` 取原文件，不经 UIImage 重编码；iCloud 原件下载显示进度。Live Photo = 照片 + MOV 两份：发一条普通 `m.image`（别的客户端当静态照片），内容里加 `io.awe0.beam.live_photo` 字段带上加密的 MOV（EncryptedFile v2，自己用 AES-256-CTR 加密再 `uploadMedia`，SDK 的上传不加密；格式和测试见 `BeamCore/LivePhoto.swift`）。收到后用 `PHLivePhoto.request(withResourceFileURLs:)` 播放，用 PHAssetCreationRequest（`.photo` + `.pairedVideo`）存回相册。
 - 发给"我的设备"保留全部 EXIF；发给别人时提示可去掉位置信息。HDR 缩略图做色调映射。
 - 局域网发现用 Network.framework（NWBrowser/NWListener + NSBonjourServices），不用原始 UDP 多播（要特殊权限）。mDNS 只广播一次性匿名标识。
 - 局域网直传要求停在前台（屏幕常亮）；切后台自动转成 URLSession 后台分块中转，Live Activity 显示进度。

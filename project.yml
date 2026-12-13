@@ -51,6 +51,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
+        # 收到的实况照片存回相册（只要“仅添加”权限）。
+        NSPhotoLibraryAddUsageDescription: 把聊天里收到的实况照片存到你的相册。
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         NSAppTransportSecurity:

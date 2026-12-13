@@ -549,9 +549,14 @@ final class MatrixChatRoom: ChatRoom {
             throw ChatServiceError.failed(
                 "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。大文件直连传输下个阶段开放。")
         }
+        // 实况照片：先把配对的视频加密传上去，照片消息里带上它（见 LivePhotoContent）。
+        var extraContent: String?
+        if file.kind == .image, let video = file.livePhotoVideo {
+            extraContent = try await uploadLivePhotoVideo(video, photoName: file.filename)
+        }
         let params = UploadParameters(
             source: .file(filename: file.url.path(percentEncoded: false)),
-            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: nil
+            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: extraContent
         )
         let size = file.size.map { UInt64(max(0, $0)) }
         let width = file.width.map { UInt64(max(0, $0)) }
@@ -577,6 +582,26 @@ final class MatrixChatRoom: ChatRoom {
             try await handle.join()
         } catch {
             throw ChatServiceError.failed("“\(file.filename)”没发出去，请稍后再试")
+        }
+    }
+
+    /// 实况照片的视频一般几 MB，读进内存加密后整段上传（SDK 的 uploadMedia 不加密，所以自己加）。
+    private func uploadLivePhotoVideo(_ url: URL, photoName: String) async throws -> String {
+        // 视频单独一个上传，也要看服务器的上限。
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           let limit = try? await client.getMaxMediaUploadSize(), UInt64(size) > limit {
+            throw ChatServiceError.failed(
+                "“\(photoName)”的实况视频 \(FileSize.string(bytes: Int64(size)))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。")
+        }
+        do {
+            let media = try await Task.detached(priority: .userInitiated) {
+                try EncryptedMedia.encrypt(try Data(contentsOf: url))
+            }.value
+            let mxc = try await client.uploadMedia(
+                mimeType: "application/octet-stream", data: media.ciphertext, progressWatcher: nil)
+            return try LivePhotoContent.extraContentJSON(video: media, url: mxc, mimeType: "video/quicktime")
+        } catch {
+            throw ChatServiceError.failed("“\(photoName)”的实况视频没传上去，请稍后再试")
         }
     }
 
@@ -668,7 +693,13 @@ enum MessageMapping {
     }
 
     static func message(from item: TimelineItem) -> ChatMessage? {
-        guard let event = item.asEvent(), let kind = kind(of: event.content) else { return nil }
+        guard let event = item.asEvent(), var kind = kind(of: event.content) else { return nil }
+        // 图片消息看看是不是实况照片（自己刚发、还没回到服务器的本地回显读不到原始 JSON，先当静态图）。
+        if case .attachment(var attachment) = kind, attachment.kind == .image,
+           let json = event.lazyProvider.latestJson(), json.contains(LivePhotoContent.key) {
+            attachment.livePhotoVideo = LivePhotoContent.video(inEventJSON: json)
+            kind = .attachment(attachment)
+        }
         let sendState: ChatMessage.SendState = switch event.localSendState {
         case nil, .some(.sent): .sent
         case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
