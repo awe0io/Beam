@@ -705,7 +705,7 @@ final class MatrixChatRoom: ChatRoom {
             _ = try await timeline.abortSend(itemId: id, target: .event)
             // 删掉的是断网这类可恢复的失败时，SDK 停掉的会话发送不会自己打开，后面的消息会一直排着。
             // 人数不对停掉的不打开。
-            if gate.warning(for: id) == nil { room.enableSendQueue(enable: true) }
+            if gate.warning(for: self.id) == nil { room.enableSendQueue(enable: true) }
         } catch {
             throw ChatServiceError.failed("没删掉，请稍后再试")
         }
