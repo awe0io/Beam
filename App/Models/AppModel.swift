@@ -237,9 +237,8 @@ final class AppModel {
     func signOutRisk() async -> SignOutRisk {
         if unsavedRecoveryKey != nil { return .unsavedRecoveryKey }
         guard let chat else { return .none }
-        if recovery == .enabled {
-            return await chat.finishBackupUpload(timeout: .seconds(15)) ? .none : .backupNotUploaded
-        }
+        // 不看界面上的 recovery（刚启动时可能还是 unknown）：服务按 SDK 的状态判断要不要等。
+        if !(await chat.finishBackupUpload(timeout: .seconds(15))) { return .backupNotUploaded }
         return await chat.signOutRisk()
     }
 
