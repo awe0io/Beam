@@ -9,9 +9,9 @@ import UniformTypeIdentifiers
 enum LivePhotos {
     /// 相册里选的这一项是实况照片的话，把配对的视频（.mov 原文件）拷出来；不是或拿不到就是 nil。
     /// 照片那一份照旧用 `PickedOriginal` 拿原文件（HEIC），两份文件里的配对标识是同一个。
+    /// 不先看 `supportedContentTypes`：按原始格式（`.current`）取时，实况照片可能只报静态图的类型。
     static func pairedVideo(of item: PhotosPickerItem) async -> URL? {
         guard
-            item.supportedContentTypes.contains(where: { $0.conforms(to: .livePhoto) }),
             let livePhoto = try? await item.loadTransferable(type: PHLivePhoto.self),
             let resource = PHAssetResource.assetResources(for: livePhoto).first(where: { $0.type == .pairedVideo }),
             let folder = try? OutgoingFiles.stagingFolder()
