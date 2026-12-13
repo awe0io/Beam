@@ -119,8 +119,8 @@ private struct MePlaceholderPage: View {
             .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarVisibility(.hidden, for: .tabBar)
             #endif
+            .hidesTabBarWithTransition()
     }
 }
 
@@ -154,7 +154,7 @@ private struct AdvancedView: View {
         .navigationTitle("高级")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(.hidden, for: .tabBar)
         #endif
+        .hidesTabBarWithTransition()
     }
 }
