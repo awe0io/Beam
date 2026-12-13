@@ -14,14 +14,31 @@ public struct MatrixCredentials: Codable, Sendable, Equatable {
     /// 一起存、一起删。旧版本存的凭据没有这一项（nil）：那时建的库没加密，继续按不加密打开，
     /// 下次重新登录才换成加密库，不迁移、不丢东西。
     public var storeKey: Data?
+    /// 扫码登录（OAuth）的会话才有：SDK 用它换新的访问令牌。用过一次就作废，
+    /// 旧的再拿去用，服务器会把整台设备删掉，所以只能经 `CredentialVault` 更新。
+    public var refreshToken: String?
+    /// 扫码登录（OAuth）的会话才有：SDK 的 `Session.oauthData`（客户端 ID 和签发方，JSON）。
+    public var oauthData: String?
+    /// 本机数据库目录名。扫码登录前还不知道用户 ID 和设备 ID，先起一个随机名字，登录后随凭据存下来；
+    /// 密码登录的没有（nil），目录按用户 ID + 设备 ID 算。
+    public var storeFolder: String?
 
-    public init(userID: String, deviceID: String, homeserver: URL, accessToken: String, storeKey: Data? = nil) {
+    public init(
+        userID: String, deviceID: String, homeserver: URL, accessToken: String, storeKey: Data? = nil,
+        refreshToken: String? = nil, oauthData: String? = nil, storeFolder: String? = nil
+    ) {
         self.userID = userID
         self.deviceID = deviceID
         self.homeserver = homeserver
         self.accessToken = accessToken
         self.storeKey = storeKey
+        self.refreshToken = refreshToken
+        self.oauthData = oauthData
+        self.storeFolder = storeFolder
     }
+
+    /// 扫码登录（OAuth）的会话：令牌由 SDK 自己刷新，失效了只能重新扫码，不能用密码登录接着用。
+    public var usesOAuth: Bool { oauthData != nil }
 
     /// 新的随机数据库密钥。
     public static func makeStoreKey() -> Data {
@@ -275,6 +292,48 @@ public struct MatrixAccountClient: Sendable {
             if error == .invalidToken || error == .softLoggedOut { return }
             throw error
         }
+    }
+
+    /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
+    /// 出错不抛（退出时本机照样清），服务器上残留的设备用户可以在“已登录的设备”里再删。
+    public func revoke(_ credentials: MatrixCredentials) async {
+        guard let endpoint = await revocationEndpoint(homeserver: credentials.homeserver),
+              let clientID = Self.oauthClientID(credentials.oauthData) else { return }
+        var tokens: [(String, String)] = []
+        if let refresh = credentials.refreshToken { tokens.append((refresh, "refresh_token")) }
+        tokens.append((credentials.accessToken, "access_token"))
+        for (token, hint) in tokens {
+            var request = URLRequest(url: endpoint)
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Self.formBody(["token": token, "token_type_hint": hint, "client_id": clientID])
+            _ = try? await session.data(for: request)
+        }
+    }
+
+    private func revocationEndpoint(homeserver: URL) async -> URL? {
+        let url = homeserver.appending(path: "_matrix/client/v1/auth_metadata")
+        guard let result = try? await session.data(from: url),
+              (result.1 as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: result.0) as? [String: Any],
+              let text = object["revocation_endpoint"] as? String else { return nil }
+        return URL(string: text)
+    }
+
+    /// SDK 的 `oauthData` 是 JSON，取出里面的 `client_id`。
+    static func oauthClientID(_ oauthData: String?) -> String? {
+        guard let data = oauthData?.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["client_id"] as? String
+    }
+
+    static func formBody(_ fields: [String: String]) -> Data {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return fields.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }
+            .joined(separator: "&")
+            .data(using: .utf8) ?? Data()
     }
 
     // MARK: 收发
