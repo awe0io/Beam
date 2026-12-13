@@ -221,13 +221,14 @@ struct MeView: View {
                 Button {
                     Task { await app.pushPendingName() }
                 } label: {
-                    Label("新昵称还没同步，连上网后自动重试。点这里现在重试", systemImage: "arrow.clockwise")
+                    Label("新昵称还没同步，点这里重试", systemImage: "arrow.clockwise")
                         .font(.footnote)
-                        .foregroundStyle(Color.accentColor)
                         .multilineTextAlignment(.center)
-                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                // 按钮要有边界（规范第 2 条）：蓝色胶囊（进行中的事用蓝色）。连上网后也会自动重试。
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(.accentColor)
                 .opacity(headerOpacity)
                 .accessibilityIdentifier("name-retry")
             }
@@ -394,7 +395,8 @@ struct MeView: View {
 
     private var backupCard: some View {
         let (tone, title, detail): (StatusTone, String, String) = switch app.recovery {
-        case .enabled: (.success, "聊天记录已备份", "换手机或重装后，用聊天恢复密码就能找回。")
+        // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
+        case .enabled: (.success, "聊天恢复密码已开启", "换手机或重装后，用聊天恢复密码就能找回以前的消息。")
         case .disabled: (.danger, "聊天记录未备份", "换手机或重装后会看不到以前的消息，去开启聊天恢复密码。")
         case .needsRecoveryKey: (.progress, "这台设备还没找回以前的消息", "去“聊天恢复密码”输入那时保存的恢复密码。")
         case .unknown: (.neutral, "正在核对聊天记录备份", "连上服务器后显示是否已备份。")

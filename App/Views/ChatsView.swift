@@ -103,12 +103,15 @@ struct ChatsView: View {
             NavigationStack {
                 RecoveryKeyView()
                     .toolbar {
-                        // 恢复密码亮出来以后，要点“我已经存好了”才能关。
+                        // 恢复密码亮出来以后，要点“我已经存好了”才能关。iOS 下拉就能关，
+                        // 不放多余的关闭按钮（规范第 14 条）；Mac 的 Sheet 没有手势，要留一个。
+                        #if os(macOS)
                         if app.unsavedRecoveryKey == nil {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("完成") { isShowingRecovery = false }
                             }
                         }
+                        #endif
                     }
             }
             .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
