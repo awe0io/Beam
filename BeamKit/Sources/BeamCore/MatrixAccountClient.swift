@@ -52,8 +52,13 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case registrationClosed
     /// 服务器要求的注册步骤 Beam 不会做（比如邮箱验证、人机验证）。
     case unsupportedRegistration
-    /// 访问令牌失效（M_UNKNOWN_TOKEN / M_MISSING_TOKEN），要重新登录。
+    /// 访问令牌失效（M_UNKNOWN_TOKEN），要重新登录，本机数据清掉。
     case invalidToken
+    /// 软退出（M_UNKNOWN_TOKEN + soft_logout: true）：令牌作废了，但这台设备还在，
+    /// 重新输入密码、用同一个设备 ID 登录后接着用本机的聊天记录和钥匙。
+    case softLoggedOut
+    /// 重新输入密码时服务器给了个新设备（原来那台设备已经被删了），本机数据用不上了。
+    case deviceReplaced
     case rateLimited
     /// 服务器回的东西看不懂。
     case invalidResponse
@@ -78,6 +83,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .registrationClosed: "这个服务器现在不开放注册"
         case .unsupportedRegistration: "这个服务器的注册方式 Beam 还不支持"
         case .invalidToken: "登录已失效，请重新登录"
+        case .softLoggedOut: "登录已过期，输入密码继续"
+        case .deviceReplaced: "这台设备已经在服务器上被移除了，要退出后重新登录"
         case .rateLimited: "试得太频繁了，等一会儿再试"
         case .invalidResponse: "服务器的回应看不懂，稍后再试"
         case .server: "服务器出了点问题，稍后再试"
@@ -92,9 +99,11 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     }
 
     /// 按 HTTP 状态码和 Matrix errcode 归类。
-    public static func from(status: Int, errcode: String?, during operation: Operation) -> MatrixAccountError {
+    /// 401 只有服务器明说 M_UNKNOWN_TOKEN 才算令牌失效；没有 errcode 的 401（代理、网关出错）、
+    /// M_MISSING_TOKEN（请求头被弄丢了，Beam 自己总会带）都当作暂时的服务器错误，不清本机数据。
+    public static func from(status: Int, errcode: String?, softLogout: Bool = false, during operation: Operation) -> MatrixAccountError {
         switch errcode {
-        case "M_UNKNOWN_TOKEN", "M_MISSING_TOKEN": return .invalidToken
+        case "M_UNKNOWN_TOKEN": return softLogout ? .softLoggedOut : .invalidToken
         case "M_USER_DEACTIVATED": return .accountDeactivated
         case "M_USER_IN_USE": return .usernameTaken
         case "M_INVALID_USERNAME": return .invalidUsername
@@ -110,7 +119,6 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         default: break
         }
         if status == 429 { return .rateLimited }
-        if status == 401, operation == .authenticated { return .invalidToken }
         return .server(status: status, errcode: errcode)
     }
 }
@@ -170,8 +178,11 @@ public struct MatrixAccountClient: Sendable {
     // MARK: 登录、注册
 
     /// `POST /_matrix/client/v3/login`，用户名 + 密码。
-    public func login(homeserver: URL, localpart: String, password: String, deviceName: String) async throws -> MatrixCredentials {
-        let body = LoginBody(identifier: .init(user: localpart), password: password, deviceName: deviceName)
+    /// - Parameter deviceID: 软退出后重新输入密码时带上原来的设备 ID，服务器就沿用这台设备（钥匙和聊天记录都还能用）。
+    public func login(
+        homeserver: URL, localpart: String, password: String, deviceName: String, deviceID: String? = nil
+    ) async throws -> MatrixCredentials {
+        let body = LoginBody(identifier: .init(user: localpart), password: password, deviceName: deviceName, deviceID: deviceID)
         let (data, response) = try await send("POST", homeserver.appending(path: "_matrix/client/v3/login"), body: body)
         guard response.statusCode == 200 else { throw Self.error(from: data, status: response.statusCode, during: .login) }
         return try credentials(from: data, homeserver: homeserver)
@@ -261,7 +272,7 @@ public struct MatrixAccountClient: Sendable {
             "POST", credentials.homeserver.appending(path: "_matrix/client/v3/logout"), body: EmptyBody(), token: credentials.accessToken)
         guard response.statusCode == 200 else {
             let error = Self.error(from: data, status: response.statusCode, during: .authenticated)
-            if error == .invalidToken { return }
+            if error == .invalidToken || error == .softLoggedOut { return }
             throw error
         }
     }
@@ -301,7 +312,7 @@ public struct MatrixAccountClient: Sendable {
 
     static func error(from data: Data, status: Int, during operation: MatrixAccountError.Operation) -> MatrixAccountError {
         let body = try? JSONDecoder().decode(ErrorBody.self, from: data)
-        return .from(status: status, errcode: body?.errcode, during: operation)
+        return .from(status: status, errcode: body?.errcode, softLogout: body?.softLogout ?? false, during: operation)
     }
 }
 
@@ -318,6 +329,12 @@ extension MatrixAccountClient {
         var flows: [Flow]?
         var session: String?
         var completed: [String]?
+        var softLogout: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case errcode, error, flows, session, completed
+            case softLogout = "soft_logout"
+        }
     }
 
     private struct WellKnown: Decodable {
@@ -346,10 +363,12 @@ extension MatrixAccountClient {
         var identifier: Identifier
         var password: String
         var deviceName: String
+        var deviceID: String?
 
         enum CodingKeys: String, CodingKey {
             case type, identifier, password
             case deviceName = "initial_device_display_name"
+            case deviceID = "device_id"
         }
     }
 

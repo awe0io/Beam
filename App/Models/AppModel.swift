@@ -38,6 +38,13 @@ final class AppModel {
     @ObservationIgnored private var roomsTask: Task<Void, Never>?
     @ObservationIgnored private var profileTask: Task<Void, Never>?
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
+    @ObservationIgnored private var authTask: Task<Void, Never>?
+    /// 现在前台有哪些窗口（Mac / iPad 多窗口）：最后一个退到后台才停同步。
+    @ObservationIgnored private var activeScenes: Set<UUID> = []
+    /// 软退出：令牌被服务器作废了，但本机数据还在，等用户重新输入密码（主界面上盖一层）。
+    private(set) var needsPassword = false
+    /// 换了一个聊天服务（重新输入密码后）就加一：主界面按它重建，旧会话页不再拿着旧的连接。
+    private(set) var sessionGeneration = 0
     /// 正在替哪个聊天服务传昵称（退出后换了账号，旧的那次传完不能动新账号的状态）。
     @ObservationIgnored private var pushingNameFor: (any ChatService)?
 
@@ -101,7 +108,7 @@ final class AppModel {
     /// 登录后建聊天服务、订阅聊天列表、开始同步。已经建了就只是重新开始同步（回到前台时）。
     func startChat() async {
         // 正在退出时（凭据已经清了、聊天服务正在删库）回到前台，不能再建服务。
-        guard session != nil, !isSigningOut else { return }
+        guard session != nil, !isSigningOut, !needsPassword else { return }
         if chat == nil {
             guard let credentials = await matrix.credentials(), session != nil, !isSigningOut, chat == nil else {
                 // 演示账号（UI 测试）没有凭据，聊天列表是空的。真账号没凭据就什么也不建，下次登录再建。
@@ -129,6 +136,11 @@ final class AppModel {
             recoveryTask = Task { [weak self] in
                 for await status in service.recoveryStatus() {
                     self?.recovery = status
+                }
+            }
+            authTask = Task { [weak self] in
+                for await isSoft in service.authErrors() {
+                    await self?.handleAuthError(isSoft: isSoft, from: service)
                 }
             }
         }
@@ -191,14 +203,22 @@ final class AppModel {
         MatrixChatService(credentials: credentials)
     }
 
-    /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。
-    private func tearDownChat() async {
+    /// 不再接收这个聊天服务推来的东西（换服务或退出时）。
+    private func cancelSubscriptions() {
         roomsTask?.cancel()
         roomsTask = nil
         profileTask?.cancel()
         profileTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
+        authTask?.cancel()
+        authTask = nil
+    }
+
+    /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。
+    private func tearDownChat() async {
+        cancelSubscriptions()
+        needsPassword = false
         recovery = .unknown
         unsavedRecoveryKey = nil
         if let session { UserDefaults.standard.removeObject(forKey: Self.pendingNameKey(session)) }
@@ -218,11 +238,69 @@ final class AppModel {
         guard let checking = session, !isValidating, !isSigningOut else { return }
         isValidating = true
         defer { isValidating = false }
+        let generation = sessionGeneration
         let result = await matrix.validate()
-        guard result == .invalid, session == checking else { return }
-        await tearDownChat()
-        session = nil
-        signInNotice = "登录已失效，请重新登录"
+        // 核对期间换了账号或重新输入密码换了令牌（SessionInfo 不变，看 sessionGeneration）：结果作废。
+        guard session == checking, sessionGeneration == generation else { return }
+        switch result {
+        case .invalid:
+            await tearDownChat()
+            session = nil
+            signInNotice = "登录已失效，请重新登录"
+        case .softLoggedOut:
+            await enterSoftLogout()
+        case .valid, .unreachable, .signedOut:
+            break
+        }
+    }
+
+    /// SDK 说令牌不认了。软退出直接让用户输密码；说彻底失效的，先问服务器确认（确认失效才清本机数据），
+    /// 问不到也按软退出处理：输了密码还能接着用，不会因为一次误判丢掉聊天记录。
+    private func handleAuthError(isSoft: Bool, from service: any ChatService) async {
+        guard chat === service else { return }
+        if !isSoft {
+            await validateSession()
+            guard session != nil, chat === service else { return }
+        }
+        await enterSoftLogout()
+    }
+
+    /// 软退出：停掉聊天服务、放开数据库（不删），主界面上盖一层“输入密码继续”。
+    private func enterSoftLogout() async {
+        guard session != nil, !needsPassword, !isSigningOut else { return }
+        needsPassword = true
+        cancelSubscriptions()
+        chatProblem = nil
+        // 服务留着（已关）：用户选“退出这个账号”时还要用它删库。
+        await chat?.close()
+    }
+
+    /// 软退出后重新输入密码：同一台设备换新令牌，用原来的库和数据库密钥重建聊天服务。
+    func reauthenticate(password: String) async throws {
+        // 另一个窗口正在退出：不重新登录，也不动旧的聊天服务（退出要用它删库）。
+        guard needsPassword, !isSigningOut else { return }
+        let info = try await matrix.reauthenticate(password: password)
+        guard needsPassword, session != nil, !isSigningOut else { return }
+        chat = nil
+        session = info
+        needsPassword = false
+        sessionGeneration += 1
+        await startChat()
+    }
+
+    /// 前台窗口数从 0 变 1：核对令牌、开始同步。
+    func sceneBecameActive(_ id: UUID) async {
+        let wasIdle = activeScenes.isEmpty
+        activeScenes.insert(id)
+        guard wasIdle else { return }
+        await validateSession()
+        await startChat()
+    }
+
+    /// 最后一个前台窗口退到后台（或关掉）：停同步。
+    func sceneWentAway(_ id: UUID) async {
+        guard activeScenes.remove(id) != nil, activeScenes.isEmpty else { return }
+        await pauseChat()
     }
 
     /// `chat` 是发起这次操作的聊天服务：等的时候退出或换了账号，就不把旧账号的恢复密码显示出来。
