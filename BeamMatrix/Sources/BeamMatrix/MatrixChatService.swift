@@ -87,7 +87,26 @@ public actor MatrixChatService: ChatService {
         if tornDown || Task.isCancelled { throw CancellationError() }
     }
 
+    /// 半途失败（比如建同步服务时断网）：把已经挂上的全撤掉、放开 Client。
+    /// 不然下次重试会对同一个数据库再建一个 Client，旧的订阅也一直挂着。
     private func bootstrap() async throws {
+        do {
+            try await bootstrapSteps()
+        } catch {
+            await syncService?.stop()
+            for handle in handles { handle.cancel() }
+            handles = []
+            gate.stopAll()
+            roomUpdatesTask?.cancel()
+            roomUpdatesTask = nil
+            roomListEntries = nil
+            syncService = nil
+            client = nil
+            throw error
+        }
+    }
+
+    private func bootstrapSteps() async throws {
         let client = try await buildClient()
         try checkAlive()
         // 发文件时时间线里的本地回显带上传进度。
@@ -360,7 +379,7 @@ public actor MatrixChatService: ChatService {
                 nil
             }
             let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate)
-            if let limit { gate.watch(room, limit: limit) }
+            if let limit { gate.watch(room, limit: limit, me: credentials.userID, client: client) }
             return chat
         } catch let error as ChatServiceError {
             throw error
@@ -376,7 +395,8 @@ public actor MatrixChatService: ChatService {
         // 已有的私聊里挑一个加密、还只有两个人的；被拉进第三个人的不再当私聊用，新建一个。
         if let rooms = try? client.getDmRooms(userId: userID) {
             for room in rooms where room.membership() == .joined || room.membership() == .invited {
-                guard room.activeMembersCount() <= 2, await room.isEncrypted() else { continue }
+                guard room.activeMembersCount() <= 2, await room.isEncrypted(),
+                      await Self.onlyMembers([credentials.userID, userID], in: room) else { continue }
                 return room.id()
             }
         }
@@ -429,18 +449,30 @@ public actor MatrixChatService: ChatService {
     private func existingMyDevicesRoom(_ client: Client) async -> String? {
         for room in client.rooms() where room.membership() == .joined && room.rawName() == "我的设备" {
             // 人数还没同步到（0）也要问清楚，不然会把别的设备建好的那个跳过、又新建一个。
-            guard await room.isEncrypted(), await Self.onlyMe(in: room, userID: credentials.userID) else { continue }
+            // 核对不清（问不到服务器）的也跳过：宁可新建一个，也不往可能有别人的会话里发。
+            guard await room.isEncrypted(), await Self.onlyMe(in: room, userID: credentials.userID) == true else { continue }
             return room.id()
         }
         return nil
     }
 
-    /// 这个房间里是不是只有自己。人数还没同步到（0）时问服务器；问不到先信它，会话里还会一直盯着人数。
-    private static func onlyMe(in room: Room, userID: String) async -> Bool {
+    /// 房间里已加入或被邀请的人都在这几个人里面（本机记着的成员列表；拿不到算不是）。
+    private static func onlyMembers(_ allowed: Set<String>, in room: Room) async -> Bool {
+        guard let members = try? await room.membersNoSync() else { return false }
+        while let chunk = members.nextChunk(chunkSize: 100) {
+            if chunk.contains(where: { ($0.membership == .join || $0.membership == .invite) && !allowed.contains($0.userId) }) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// 这个房间里是不是只有自己。人数还没同步到（0）时问服务器；问不到是 nil（不知道）。
+    private static func onlyMe(in room: Room, userID: String) async -> Bool? {
         let count = room.activeMembersCount()
         if count == 1 { return true }
         if count > 1 { return false }
-        guard let members = try? await room.members() else { return true }
+        guard let members = try? await room.members() else { return nil }
         var others = false
         while let chunk = members.nextChunk(chunkSize: 100) {
             if chunk.contains(where: { $0.userId != userID && ($0.membership == .join || $0.membership == .invite) }) {
@@ -460,7 +492,8 @@ public actor MatrixChatService: ChatService {
             room.membership() == .joined
         else { return nil }
         // 别的客户端往里拉了人：不再当“我的设备”（会新建一个），旧的当普通群显示。
-        guard await Self.onlyMe(in: room, userID: credentials.userID) else { return nil }
+        // 核对不清（离线）先照旧认它：打开后 MembershipGate 核对完之前不让发。
+        guard await Self.onlyMe(in: room, userID: credentials.userID) != false else { return nil }
         return id
     }
 
@@ -1072,20 +1105,49 @@ private final class FirstResult<Value: Sendable>: @unchecked Sendable {
     }
 }
 
-/// 人数不对的会话（“我的设备”里有了别人、私聊里不止两个人）：
+/// 人不对的会话（“我的设备”里有了别人、私聊里不止两个人或对方换了人）：
 /// 停掉它的发送队列，离线时排着的、正在上传的附件也就发不出去；记下提示给会话界面。
-/// 服务一直盯着打开过的这类会话，会话关了也盯，人数恢复了再打开队列。
+/// 服务一直盯着打开过的这类会话，会话关了也盯，成员恢复了再打开队列。
+///
+/// 按成员 ID 核对，不只数人数：私聊里原来的人走了、换了一个人进来，人数还是两个。
+/// 核对不清（成员列表拿不到）时不让发，宁可晚发也不发错人。
 final class MembershipGate: Sendable {
+    private struct Watched {
+        let room: Room
+        /// 最多几个人：“我的设备” 1，私聊 2。
+        let limit: UInt64
+        let me: String
+        let client: Client
+        /// 上次核对时的人数（活跃、已加入、被邀请），变了才重新核对。
+        var counts: [UInt64] = []
+        /// 第几次核对，晚回来的旧结果不算数。
+        var generation = 0
+        /// 核对完了（不管结果是什么）。核对完之前不让发，但不在界面上闪一条提醒。
+        var verified = false
+    }
+
     private struct State {
         var warnings: [String: String] = [:]
         var broadcasts: [String: Broadcast<String?>] = [:]
-        var watches: [String: TaskHandle] = [:]
+        var watched: [String: Watched] = [:]
+        var handles: [String: TaskHandle] = [:]
     }
 
     private let state = Mutex(State())
 
+    static let checkingText = "正在核对这个会话里有谁，稍等一下再发。"
+    static let unknownText = "还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。"
+    static let myDevicesText = "“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。"
+    static let crowdText = "这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。"
+    static let swappedText = "这个对话里的人换了，不是原来那位，先不让发。"
+
+    /// 发送前查：有提醒，或者还没核对完，都不让发。
     func warning(for roomID: String) -> String? {
-        state.withLock { $0.warnings[roomID] }
+        state.withLock { state in
+            if let warning = state.warnings[roomID] { return warning }
+            if let watched = state.watched[roomID], !watched.verified { return Self.checkingText }
+            return nil
+        }
     }
 
     func warnings(for roomID: String) -> AsyncStream<String?> {
@@ -1097,54 +1159,108 @@ final class MembershipGate: Sendable {
         return stream
     }
 
-    /// 人数 0 是还没同步到，不算。
-    func watch(_ room: Room, limit: UInt64) {
+    func watch(_ room: Room, limit: UInt64, me: String, client: Client) {
         let id = room.id()
-        guard state.withLock({ $0.watches[id] == nil }) else { return }
-        let count = room.activeMembersCount()
-        if count > 0 { update(room, count: count, limit: limit) }
-        let handle = room.subscribeToRoomInfoUpdates(listener: RoomInfoUpdates { [weak self] info in
-            if info.activeMembersCount > 0 { self?.update(room, count: info.activeMembersCount, limit: limit) }
-        })
-        let duplicate = state.withLock { state -> Bool in
-            if state.watches[id] != nil { return true }
-            state.watches[id] = handle
-            return false
+        let isNew = state.withLock { state -> Bool in
+            guard state.watched[id] == nil else { return false }
+            state.watched[id] = Watched(room: room, limit: limit, me: me, client: client)
+            return true
         }
-        if duplicate { handle.cancel() }
+        guard isNew else { return }
+        // 核对完之前先停住队列（上次离线排着的也先别发）。
+        room.enableSendQueue(enable: false)
+        verify(id)
+        let handle = room.subscribeToRoomInfoUpdates(listener: RoomInfoUpdates { [weak self] info in
+            self?.infoChanged(id, counts: [info.activeMembersCount, info.joinedMembersCount, info.invitedMembersCount])
+        })
+        state.withLock { $0.handles[id] = handle }
     }
 
-    /// 重连时 SDK 把所有会话的队列都打开了，人数不对的关回去。
+    /// 重连时 SDK 把所有会话的队列都打开了：不让发的关回去；没核对清楚的趁有网再核对一次。
     func reapply(_ client: Client) {
-        let blocked = state.withLock { Array($0.warnings.keys) }
+        let (blocked, unknown) = state.withLock { state -> ([String], [String]) in
+            let blocked = state.watched.filter { state.warnings[$0.key] != nil || !$0.value.verified }.map(\.key)
+            let unknown = state.warnings.filter { $0.value == Self.unknownText }.map(\.key)
+            return (blocked, unknown)
+        }
         for id in blocked {
             (try? client.getRoom(roomId: id))?.enableSendQueue(enable: false)
         }
+        for id in unknown { verify(id) }
     }
 
     func stopAll() {
         let handles = state.withLock { state -> [TaskHandle] in
-            defer { state.watches = [:] }
-            return Array(state.watches.values)
+            defer {
+                state.handles = [:]
+                state.watched = [:]
+            }
+            return Array(state.handles.values)
         }
         for handle in handles { handle.cancel() }
     }
 
-    private func update(_ room: Room, count: UInt64, limit: UInt64) {
-        let id = room.id()
-        let text: String? = count > limit
-            ? (limit == 1
-               ? "“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。"
-               : "这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。")
-            : nil
-        let broadcast = state.withLock { state -> Broadcast<String?>? in
-            guard state.warnings[id] != text else { return nil }
-            state.warnings[id] = text
-            return Self.broadcast(for: id, in: &state)
+    /// 会话信息一直在变（未读数等），人数变了才重新核对。
+    private func infoChanged(_ id: String, counts: [UInt64]) {
+        let changed = state.withLock { state -> Bool in
+            guard var watched = state.watched[id], watched.counts != counts else { return false }
+            watched.counts = counts
+            state.watched[id] = watched
+            return true
         }
-        guard let broadcast else { return }
-        room.enableSendQueue(enable: text == nil)
-        broadcast.send(text)
+        if changed { verify(id) }
+    }
+
+    private func verify(_ id: String) {
+        guard let started = state.withLock({ state -> (Watched, Int)? in
+            guard var watched = state.watched[id] else { return nil }
+            watched.generation += 1
+            state.watched[id] = watched
+            return (watched, watched.generation)
+        }) else { return }
+        let (watched, generation) = started
+        Task {
+            let text = await Self.check(watched)
+            let broadcast = state.withLock { state -> Broadcast<String?>? in
+                guard var current = state.watched[id], current.generation == generation else { return nil }
+                current.verified = true
+                state.watched[id] = current
+                state.warnings[id] = text
+                return Self.broadcast(for: id, in: &state)
+            }
+            guard let broadcast else { return }
+            watched.room.enableSendQueue(enable: text == nil)
+            broadcast.send(text)
+        }
+    }
+
+    /// 核对成员：先看本机记着的成员列表，里面连自己都没有（还没拉过）就问服务器。
+    private static func check(_ watched: Watched) async -> String? {
+        var result = await others(in: watched, network: false)
+        if result == nil { result = await others(in: watched, network: true) }
+        guard let others = result else { return unknownText }
+        if watched.limit == 1 { return others.isEmpty ? nil : myDevicesText }
+        if others.count > 1 { return crowdText }
+        // 私聊：剩下的那个人得是 m.direct 里记着这个会话的那位。
+        if let other = others.first {
+            let rooms = (try? watched.client.getDmRooms(userId: other)) ?? []
+            if !rooms.contains(where: { $0.id() == watched.room.id() }) { return swappedText }
+        }
+        return nil
+    }
+
+    /// 除了自己以外，已加入或被邀请的人。拿不到、或者列表里没有自己（不完整）时是 nil。
+    private static func others(in watched: Watched, network: Bool) async -> Set<String>? {
+        let iterator = network ? try? await watched.room.members() : try? await watched.room.membersNoSync()
+        guard let iterator else { return nil }
+        var others: Set<String> = []
+        var sawMe = false
+        while let chunk = iterator.nextChunk(chunkSize: 100) {
+            for member in chunk where member.membership == .join || member.membership == .invite {
+                if member.userId == watched.me { sawMe = true } else { others.insert(member.userId) }
+            }
+        }
+        return sawMe ? others : nil
     }
 
     private static func broadcast(for roomID: String, in state: inout State) -> Broadcast<String?> {

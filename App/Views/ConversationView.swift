@@ -23,6 +23,11 @@ struct ConversationView: View {
         }
     }
 
+    private var locationTitle: String {
+        let count = model.locationQuestion?.count ?? 0
+        return count > 1 ? "有 \(count) 项带着拍摄位置" : "这一项带着拍摄位置"
+    }
+
     /// 群聊里别人的消息上面写名字；私聊和“我的设备”不写。
     private var showsSenderNames: Bool {
         if case .room(_, _, let isDirect) = route { return !isDirect }
@@ -54,6 +59,23 @@ struct ConversationView: View {
             .quickLookPreview($model.previewURL)
             .sheet(item: $model.livePhoto) { files in
                 LivePhotoViewer(files: files)
+            }
+            // 发给别人的照片带拍摄位置（#20）：去掉位置不重新压缩，画质不变。
+            .confirmationDialog(
+                locationTitle,
+                // 点了按钮也会走到这里（先于还是后于按钮不一定）：放到下一轮，按钮先处理完，这里就什么也不做；
+                // 只有点空白处关掉时才当作取消。
+                isPresented: Binding(
+                    get: { model.locationQuestion != nil },
+                    set: { presented in if !presented { Task { @MainActor in model.answerLocation(removing: nil) } } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("去掉位置再发") { model.answerLocation(removing: true) }
+                Button("照原样发") { model.answerLocation(removing: false) }
+                Button("取消", role: .cancel) { model.answerLocation(removing: nil) }
+            } message: {
+                Text("对方能从照片里看到拍摄地点。去掉位置只删这一项信息，画质不变。")
             }
             .alert("没成功", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("好") {}
@@ -89,8 +111,11 @@ struct ConversationView: View {
                 if !model.reachedStart {
                     if model.olderFailed {
                         // 没网等情况加载失败时不当作到头了，留一个重试入口。
+                        // 按钮要有边界（规范第 2 条）：胶囊底色，不做光秃秃的文字。
                         Button("没加载出更早的消息，点一下重试") { model.loadOlder() }
                             .font(.footnote)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
                             .padding(.vertical, 12)
                     } else {
                         ProgressView()
@@ -204,6 +229,22 @@ final class ConversationModel {
     private(set) var allowedImages: Set<String> = []
     var draft = ""
     var error: String?
+    /// 要发给别人的照片、视频里带拍摄位置：等用户选去不去掉（#20）。
+    var locationQuestion: LocationQuestion?
+    /// “我的设备”只有自己：照片原样发，不问位置。
+    @ObservationIgnored private var isMyDevices = false
+
+    struct PreparedFile {
+        var file: OutgoingFile
+        /// 实况照片的视频没读出来，只发了静态照片。
+        var lostVideo: Bool
+    }
+
+    struct LocationQuestion: Identifiable {
+        let id = UUID()
+        var files: [PreparedFile]
+        var count: Int
+    }
     /// 下好的原文件，用系统的快速查看打开（能存相册、分享、用别的 App 打开）。
     var previewURL: URL?
     /// 下好的实况照片（照片 + 视频），用实况照片查看器打开。
@@ -234,6 +275,7 @@ final class ConversationModel {
 
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
     func run(_ route: ChatRoute, chat: (any ChatService)?) async {
+        if case .myDevices = route { isMyDevices = true }
         if room == nil {
             guard let chat else {
                 phase = .failed("还在连接服务器，请稍后再试")
@@ -281,14 +323,13 @@ final class ConversationModel {
         }
     }
 
-    /// 相册里选的，按顺序一个个发原文件。
+    /// 相册里选的：先把原文件都拿出来；发给别人、又带拍摄位置时先问一句（#20），再按顺序一个个发。
     func send(photos items: [PhotosPickerItem]) {
-        guard let room else { return }
+        guard room != nil else { return }
         if let membershipWarning { error = membershipWarning; return }
         Task {
+            var prepared: [PreparedFile] = []
             for item in items {
-                // 发到一半有了不该有的人：剩下的不发了。
-                if let membershipWarning { error = membershipWarning; break }
                 do {
                     guard let picked = try await item.loadTransferable(type: PickedOriginal.self) else {
                         error = "有一项没读出来，跳过了"
@@ -304,14 +345,65 @@ final class ConversationModel {
                         case .failed: lostVideo = true
                         }
                     }
-                    defer { OutgoingFiles.discard(file) }
-                    try await room.send(file: file)
-                    if lostVideo {
-                        error = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
-                    }
+                    prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
                 } catch {
                     self.error = error.localizedDescription
                 }
+            }
+            if !isMyDevices {
+                var withLocation = 0
+                for item in prepared {
+                    if await LocationPrivacy.hasLocation(item.file) { withLocation += 1 }
+                }
+                if withLocation > 0 {
+                    locationQuestion = LocationQuestion(files: prepared, count: withLocation)
+                    return
+                }
+            }
+            await send(prepared, removingLocation: false)
+        }
+    }
+
+    /// 回答位置的问题：nil 是取消（都不发）。
+    func answerLocation(removing: Bool?) {
+        guard let question = locationQuestion else { return }
+        locationQuestion = nil
+        guard let removing else {
+            question.files.forEach { OutgoingFiles.discard($0.file) }
+            return
+        }
+        Task { await send(question.files, removingLocation: removing) }
+    }
+
+    private func send(_ prepared: [PreparedFile], removingLocation: Bool) async {
+        guard let room else {
+            prepared.forEach { OutgoingFiles.discard($0.file) }
+            return
+        }
+        for (index, item) in prepared.enumerated() {
+            // 发到一半有了不该有的人：剩下的不发了。
+            if let membershipWarning {
+                error = membershipWarning
+                prepared[index...].forEach { OutgoingFiles.discard($0.file) }
+                break
+            }
+            defer { OutgoingFiles.discard(item.file) }
+            do {
+                var file = item.file
+                var droppedVideo = false
+                if removingLocation, await LocationPrivacy.hasLocation(file) {
+                    droppedVideo = file.livePhotoVideo != nil
+                    file = try await LocationPrivacy.stripped(file)
+                }
+                defer { if file != item.file { OutgoingFiles.discard(file) } }
+                try await room.send(file: file)
+                if item.lostVideo {
+                    error = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
+                } else if droppedVideo {
+                    error = "“\(file.filename)”是实况照片，视频里也带着位置，去掉位置后只发了静态照片。"
+                }
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }
@@ -532,9 +624,11 @@ private struct MessageBubble: View {
                 Button {
                     isShowingFailure = true
                 } label: {
+                    // 图标 28pt，点按范围 44pt（规范：点按范围至少 44×44）。
                     Image(systemName: "exclamationmark.circle.fill")
                         .foregroundStyle(.red)
                         .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
