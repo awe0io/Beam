@@ -16,6 +16,9 @@ settings:
 packages:
   BeamKit:
     path: BeamKit
+  # 只有 iOS：官方预编译的 Matrix SDK 没有 macOS 版本。
+  BeamMatrix:
+    path: BeamMatrix
 targets:
   # iOS 和 macOS 两个应用目标共用 App/ 的 SwiftUI 源码，平台差异用 #if os(...)。
   Beam:
@@ -27,12 +30,14 @@ targets:
       - package: BeamKit
         product: BeamCore
       # 官方预编译的 Matrix SDK 只有 iOS 版本，只有 iOS 目标链接它。
-      - package: BeamKit
+      - package: BeamMatrix
         product: BeamMatrix
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam
         PRODUCT_NAME: Beam
+        # 应用图标还没定（界面规范硬规则 13：先出几个方向给用户挑）。XcodeGen 默认填 AppIcon，没有这个图标集会编译失败。
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
@@ -79,6 +84,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam
         PRODUCT_NAME: Beam
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_STYLE: Automatic
     info:

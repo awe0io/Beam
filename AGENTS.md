@@ -30,7 +30,7 @@
 ## 目录（随里程碑补全）
 
 - `project.yml`：XcodeGen 工程描述，`.xcodeproj` 不进仓库（`xcodegen generate` 生成）。三个目标：
-  - `Beam`：iOS 26 应用，bundle id `io.awe0.beam`，链接 `BeamCore` 和 `BeamMatrix`。
+  - `Beam`：iOS 26 应用，bundle id `io.awe0.beam`，链接 `BeamCore`（BeamKit）和 `BeamMatrix`。
   - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，只链接 `BeamCore`（官方 Matrix SDK 没有 macOS 版本，见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
@@ -39,10 +39,10 @@
   - `Views/`：聊天 / 文件 / 我 三页、登录页、共用组件（空状态、状态卡片、占位 Sheet）。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
-- `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。
+- `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
   - `BeamCore`：纯 Swift，两个平台都用。`MatrixSession` 协议和占位实现 `PlaceholderMatrixSession`（M1 换成真实登录）、`MatrixUserID`、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
-  - `BeamMatrix`：连 Matrix 的那一层，只在 iOS 上依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在 `Package.swift` 的 `matrixSDK`），macOS 上是空模块。
-  - `Tests/BeamCoreTests`：`swift test` 跑的单元测试（Swift Testing）。
+  - `Tests/BeamCoreTests`：单元测试（Swift Testing）。
+- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，只给 iOS 用：依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在它的 `Package.swift` 的 `matrixSDK`），官方库没有 macOS 版本。不要并回 BeamKit：SwiftPM 的平台条件依赖不管编译，`swift test` 会在 macOS 上去编它而失败。
 - `BeamUITests/`：UI 测试，逐页截图；`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（M3 起）。
 - `desktop/`：Windows 端 Tauri（M4 起）。

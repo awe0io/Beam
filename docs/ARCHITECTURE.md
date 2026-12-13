@@ -28,7 +28,7 @@ M0 查到的事实（matrix-rust-components-swift 26.12.11，对应 matrix-rust-
 - 它的 `Package.swift` 只声明了 iOS 16，二进制 `MatrixSDKFFI.xcframework` 里只有 `ios-arm64` 和 `ios-arm64-simulator` 两份静态库，**没有 macOS，也没有 Mac Catalyst 和 x86_64 模拟器**。导入的模块名是 `MatrixRustSDK`。
 - 上游 matrix-rust-sdk 的 `cargo xtask swift build-framework` 本身支持 macOS 目标（有 `--macos-deployment-target`），只是官方发布时没编。
 
-现在的做法：`BeamKit` 里纯 Swift 的 `BeamCore`（`MatrixSession` 协议、格式化、校验）两个平台都用；连 Matrix 的 `BeamMatrix` 只在 iOS 上依赖 `MatrixRustSDK`（SwiftPM 条件依赖），macOS 上是空模块。Mac 目标只链接 `BeamCore`，登录先用占位实现。模拟器只编 arm64。
+现在的做法：`BeamKit` 包里纯 Swift 的 `BeamCore`（`MatrixSession` 协议、格式化、校验）两个平台都用，在 macOS 上 `swift test`；连 Matrix 的是单独的 `BeamMatrix` 包，只给 iOS 用。不放进同一个包用平台条件依赖：SwiftPM 的条件只管链接、不管编译，`swift test` 在 macOS 上照样去编 `MatrixRustSDK`，找不到 macOS 的库就失败（M0 第一轮 CI 踩过）。Mac 目标只链接 `BeamCore`，登录先用占位实现。模拟器只编 arm64。
 
 可选的路（M2“Mac 端完善”之前要定，需要用户拍板）：
 1. **自己编带 macOS 的 xcframework**：在 CI 的 mac 上用上游 xtask，钉在和官方 Swift 绑定同一个 matrix-rust-sdk 提交，加 `aarch64-apple-darwin`（需要的话再加 x86_64），产物发到本仓库 Release，`BeamKit` 用 `binaryTarget(url:checksum:)` 引用。Mac 是原生 SwiftUI。代价：和“不自己重包 matrix-sdk”这条冲突；每次升级 SDK 要在 mac 上编一次 Rust（几十分钟）。
