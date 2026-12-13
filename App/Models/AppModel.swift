@@ -38,7 +38,8 @@ final class AppModel {
     @ObservationIgnored private var roomsTask: Task<Void, Never>?
     @ObservationIgnored private var profileTask: Task<Void, Never>?
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
-    @ObservationIgnored private var isPushingName = false
+    /// 正在替哪个聊天服务传昵称（退出后换了账号，旧的那次传完不能动新账号的状态）。
+    @ObservationIgnored private var pushingNameFor: (any ChatService)?
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
@@ -115,7 +116,7 @@ final class AppModel {
                 for await profile in service.ownProfile() {
                     self?.profile = profile
                     // 服务器那边已经是新昵称了（比如上次其实传成功了），就不用再传。
-                    if let self, let pending = self.pendingName, profile.displayName == pending, !self.isPushingName {
+                    if let self, let pending = self.pendingName, profile.displayName == pending, self.pushingNameFor == nil {
                         self.setPendingName(nil)
                     }
                 }
@@ -144,16 +145,19 @@ final class AppModel {
 
     /// 把记下的昵称传上去。失败了留着，界面显示一行蓝字，点了或下次连上时再试。
     func pushPendingName() async {
-        guard let chat, !isPushingName else { return }
-        isPushingName = true
-        defer { isPushingName = false }
+        guard let chat, pushingNameFor !== chat else { return }
+        pushingNameFor = chat
+        defer { if pushingNameFor === chat { pushingNameFor = nil } }
         // 传的过程中用户又改了一次：传完这次接着传新的，直到传完最新的那个。
         while let name = pendingName {
             do {
                 try await chat.setDisplayName(name)
+                // 等的时候退出了（或换了账号）：这次的结果不算数。
+                guard self.chat === chat else { return }
                 if pendingName == name { setPendingName(nil) }
                 nameSyncFailed = false
             } catch {
+                guard self.chat === chat else { return }
                 nameSyncFailed = true
                 return
             }

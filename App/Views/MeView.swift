@@ -489,8 +489,9 @@ private struct EditNameSheet: View {
                         .submitLabel(.done)
                         .onSubmit { dismiss() }
                         // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
+                        // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
                         .onChange(of: name) { _, new in
-                            if new.count > Self.maxLength { name = String(new.prefix(Self.maxLength)) }
+                            if new != original, new.count > Self.maxLength { name = String(new.prefix(Self.maxLength)) }
                         }
                 } footer: {
                     Text("别人在聊天里看到的名字。")
