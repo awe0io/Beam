@@ -32,11 +32,15 @@ struct MeView: View {
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
     @State private var avatarError: String?
-    /// 头部头像占位在屏幕上的位置、列表滚了多少：用来让头像跟着滚动缩进灵动岛。
-    @State private var avatarSlotMinY: CGFloat?
+    /// 头部头像、昵称占位在屏幕上的位置，导航栏标题的位置，列表滚了多少：用来让头像缩进灵动岛、昵称停进导航栏。
+    @State private var avatarSlotMaxY: CGFloat?
+    @State private var nameSlotMidY: CGFloat?
+    @State private var navTitleMidY: CGFloat?
     @State private var scrollOffset: CGFloat = 0
 
     private static let avatarSize: CGFloat = 104
+    /// 头像比列表内容的顶往上伸出多少。
+    private static let avatarLift: CGFloat = 28
 
     private var displayName: String {
         app.profile.displayName ?? app.session?.userID.localpart ?? ""
@@ -120,14 +124,17 @@ struct MeView: View {
             scrollOffset = offset
         }
         .overlay { islandAvatar }
+        .overlay { stickyName }
         .navigationTitle("我")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            // 头部已经有大头像和名字，导航栏不写标题（用户不要名字再出现在导航栏里）。
+            // 导航栏不写标题：头部的昵称滚上来会自己停在这里当标题（用户不要两层名字）。这里只量标题的位置。
             ToolbarItem(placement: .principal) {
-                Color.clear.frame(width: 1, height: 1)
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { navTitleMidY = $0 }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("编辑") { isEditingName = true }
@@ -166,24 +173,29 @@ struct MeView: View {
     }
 
     /// 居中的大头像（点了换头像）、昵称、账号。
+    /// 头像和昵称都画在整页的浮层里（头像要缩进灵动岛、昵称要停进导航栏），这里只占位置、报告位置。
     private var header: some View {
         VStack(spacing: 10) {
-            // 头像本身画在整页的浮层里（能飞出列表、缩进灵动岛），这里只占位置、报告位置。
+            // 头像往上提一截，上半部分伸进导航栏那一行、正好在灵动岛下面（照 Telegram）。
             Color.clear
-                .frame(width: Self.avatarSize, height: Self.avatarSize)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { avatarSlotMinY = $0 }
+                .frame(width: Self.avatarSize, height: Self.avatarSize - Self.avatarLift)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { avatarSlotMaxY = $0 }
                 .accessibilityHidden(true)
 
             VStack(spacing: 4) {
                 Text(displayName)
                     .font(.title2.weight(.semibold))
                     .lineLimit(1)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { nameSlotMidY = $0 }
                 if let session = app.session {
                     Text(session.userID.description)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .lineLimit(1)
+                        .opacity(1 - min(1, max(0, scrollOffset) / 40))
                 }
             }
         }
@@ -191,7 +203,7 @@ struct MeView: View {
         .padding(.bottom, 4)
     }
 
-    // MARK: 头像缩进灵动岛（照 Telegram）
+    // MARK: 头像融进灵动岛、昵称停进导航栏（照 Telegram，用户 2026-12-13 给的录屏）
 
     /// 窗口顶部安全区（不含导航栏）。有灵动岛的机型 ≥ 51（14 Pro 起 59 / 62）。
     private var windowTopInset: CGFloat {
@@ -208,46 +220,49 @@ struct MeView: View {
 
     private var hasIsland: Bool { windowTopInset >= 51 }
 
-    /// 灵动岛中心离屏幕顶 29.5pt（岛顶 11pt、高 37pt；用户 16 Pro 录屏量出来约 31pt）。没有岛就是屏幕顶。
+    /// 灵动岛中心离屏幕顶 29.5pt（岛顶 11pt、高 37pt）。没有岛就当作屏幕顶。
     private var islandCenterY: CGFloat { hasIsland ? 29.5 : 0 }
+    private var islandBottomY: CGFloat { hasIsland ? 48 : windowTopInset }
 
-    /// 头像中心滚到这个高度之前一直是原大小：这时头像上沿正好碰到导航栏，之后才边缩边进岛。
-    private var shrinkStartY: CGFloat { islandCenterY + Self.avatarSize }
+    /// 头像缩到最后的大小：和灵动岛一样高。
+    private static let endScale: CGFloat = 36 / avatarSize
 
-    /// 头像中心现在在屏幕上的高度（跟着列表滚动 1:1 走）。
+    /// 头像中心跟着内容 1:1 走（往上滚的同时慢慢缩小）。
     private var avatarCenterY: CGFloat? {
-        avatarSlotMinY.map { $0 + Self.avatarSize / 2 }
+        avatarSlotMaxY.map { $0 - Self.avatarSize / 2 }
     }
 
-    /// 0：还没碰到导航栏，原大小；1：中心正好到灵动岛中心，完全融进去。
-    private var islandProgress: CGFloat {
-        guard let center = avatarCenterY else { return 0 }
-        let span = shrinkStartY - islandCenterY
-        return min(1, max(0, (shrinkStartY - center) / span))
+    /// 0：原位；1：中心到了灵动岛中心，整个藏进岛里。
+    private func travel(center: CGFloat) -> CGFloat {
+        let restCenter = center + max(0, scrollOffset)
+        let span = max(1, restCenter - islandCenterY)
+        return min(1, max(0, scrollOffset / span))
     }
 
-    /// 往上滚：头像先跟着内容原样往上走；上沿碰到导航栏后边缩小边往灵动岛走，最后一段变黑、变糊，
-    /// 同时和灵动岛之间拉出一条黑色的“粘连”（metaball），到岛中心时整个融进去。没有岛的机型缩小淡出。
+    /// 往上滚：头像跟着内容走，从第一下就开始边缩小边变暗变糊；上沿碰到灵动岛下沿时已经全黑，
+    /// 再往上就是一团黑色和岛粘在一起（metaball）、钻进岛里。暗下去的快慢按头像上沿离岛下沿的距离算，
+    /// 所以永远是“碰到岛才全黑”，不会还没到岛就没了。没有岛的机型改成淡出。
     /// 往下拉：头像稍微放大。只有在原位附近能点（点了换头像）。
     @ViewBuilder private var islandAvatar: some View {
         if let center = avatarCenterY {
             GeometryReader { proxy in
-                let t = islandProgress
+                let u = travel(center: center)
                 let stretch = 1 + min(0.12, max(0, -scrollOffset) / 500)
-                let endScale: CGFloat = 36 / Self.avatarSize
-                let scale = t > 0 ? 1 - t * (1 - endScale) : stretch
+                let scale = scrollOffset > 0 ? 1 - u * (1 - Self.endScale) : stretch
                 let diameter = Self.avatarSize * scale
+                let restGap = max(1, center + max(0, scrollOffset) - Self.avatarSize / 2 - islandBottomY)
+                let gap = center - diameter / 2 - islandBottomY
+                let darkness = min(1, max(0, 1 - gap / restGap))
                 let originY = proxy.frame(in: .global).minY
                 let localCenter = CGPoint(x: proxy.size.width / 2, y: center - originY)
-                let darkness = hasIsland ? min(1, max(0, (t - 0.7) / 0.3)) : 0
                 ZStack {
-                    if hasIsland, t > 0.55 {
+                    if hasIsland, darkness > 0.75, u < 1 {
                         IslandGoo(
                             islandCenter: CGPoint(x: proxy.size.width / 2, y: islandCenterY - originY),
                             avatarCenter: localCenter,
                             avatarDiameter: diameter
                         )
-                        .opacity(min(1, (t - 0.55) / 0.2))
+                        .opacity(min(1, (darkness - 0.75) / 0.2))
                         .allowsHitTesting(false)
                     }
                     Button {
@@ -260,17 +275,39 @@ struct MeView: View {
                                     ProgressView().tint(.white)
                                 }
                             }
-                            .overlay { Circle().fill(.black.opacity(darkness)) }
-                            .blur(radius: hasIsland ? max(0, t - 0.8) * 20 : 0)
+                            .overlay { Circle().fill(.black.opacity(hasIsland ? darkness : 0)) }
+                            .blur(radius: darkness * 12)
                     }
                     .buttonStyle(.plain)
                     .disabled(isUploadingAvatar || app.chat == nil)
                     .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
                     .scaleEffect(scale)
-                    .opacity(t >= 1 ? 0 : (hasIsland ? 1 : 1 - t))
-                    .allowsHitTesting(t < 0.1)
+                    .opacity(u >= 1 ? 0 : (hasIsland ? 1 : 1 - darkness))
+                    .allowsHitTesting(scrollOffset < 8)
                     .position(localCenter)
                 }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    /// 昵称跟着内容往上走，到导航栏中间就停住、缩成标题大小，当导航栏标题用（同一个昵称，不是两层）。
+    @ViewBuilder private var stickyName: some View {
+        if let slot = nameSlotMidY {
+            GeometryReader { proxy in
+                // 量不到导航栏（比如 Mac）就一直跟着内容走。
+                let bar = navTitleMidY ?? -.infinity
+                let y = max(bar, slot)
+                // 离导航栏中间还有 30pt 时开始从 title2（22）缩到 headline（17）。
+                let closeness = 1 - min(1, max(0, (slot - bar) / 30))
+                Text(displayName)
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(1)
+                    .scaleEffect(1 - closeness * (1 - 17 / 22))
+                    .frame(maxWidth: proxy.size.width - 160)
+                    .position(x: proxy.size.width / 2, y: y - proxy.frame(in: .global).minY)
+                    .allowsHitTesting(false)
+                    .accessibilityAddTraits(.isHeader)
             }
             .ignoresSafeArea()
         }
