@@ -433,13 +433,13 @@ public actor MatrixChatService: ChatService {
         await encryption.waitForE2eeInitializationTasks()
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            // 比 recover 多一步：服务器上的备份和恢复密码对不上（旧备份）时顺手修好，而不是一直报错。
-            try await encryption.recoverAndFixBackup(recoveryKey: trimmed)
+            // 只用 recover：recoverAndFixBackup 在备份对不上（SDK 里网络出错也可能走到这）时会删掉服务器上的备份重建，
+            // 新设备还没拿到以前的钥匙，删了就再也找不回以前的消息。
+            try await encryption.recover(recoveryKey: trimmed)
+        } catch RecoveryError.Client {
+            throw ChatServiceError.failed("暂时连不上服务器，请稍后再试")
         } catch {
-            // Client(...) 是网络或服务器的问题；其余（解不开密钥库、导入失败）都是密码不对。
-            if String(describing: error).contains("Client(") {
-                throw ChatServiceError.failed("暂时连不上服务器，请稍后再试")
-            }
+            // 密钥库的错误里既有密码不对，也有网络问题（SDK 包在一起），不敢断定是密码错。
             throw ChatServiceError.wrongRecoveryKey
         }
     }
@@ -456,15 +456,26 @@ public actor MatrixChatService: ChatService {
         }
     }
 
-    public func finishBackupUpload(timeout: Duration) async {
-        guard let client else { return }
+    public func finishBackupUpload(timeout: Duration) async -> Bool {
+        guard let client else { return true }
         let encryption = client.encryption()
-        guard encryption.recoveryState() == .enabled else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { try? await encryption.waitForBackupUploadSteadyState(progressListener: nil) }
-            group.addTask { try? await Task.sleep(for: timeout) }
-            await group.next()
-            group.cancelAll()
+        guard encryption.recoveryState() == .enabled else { return true }
+        // 不用 TaskGroup：SDK 的调用不响应取消，TaskGroup 退出时还得等它结束，超时就形同虚设。
+        // 谁先回来算谁的，SDK 那边让它自己跑完。
+        return await withCheckedContinuation { continuation in
+            let once = FirstResult(continuation)
+            Task {
+                do {
+                    try await encryption.waitForBackupUploadSteadyState(progressListener: nil)
+                    once.resume(true)
+                } catch {
+                    once.resume(false)
+                }
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                once.resume(false)
+            }
         }
     }
 
@@ -788,6 +799,24 @@ private final class ProfileUpdates: ProfileListener {
 
     func onUpdate(profile: UserProfile) {
         handler(profile)
+    }
+}
+
+/// 好几个任务抢着回结果，只认第一个。
+private final class FirstResult<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Value) {
+        let pending = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume(returning: value)
     }
 }
 

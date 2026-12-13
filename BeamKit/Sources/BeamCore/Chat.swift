@@ -221,7 +221,7 @@ extension ChatServiceError: LocalizedError {
         case .userNotFound: "找不到这个用户，检查一下用户名"
         case .cannotChatWithSelf: "这是你自己，自己的设备之间用“我的设备”互传"
         case .roomNotFound: "找不到这个聊天"
-        case .wrongRecoveryKey: "恢复密码不对。它是开启备份时给你的一串字符，不是登录密码"
+        case .wrongRecoveryKey: "没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次"
         case .failed(let message): message
         }
     }
@@ -247,6 +247,10 @@ public enum SignOutRisk: Sendable, Equatable {
     case losesHistory
     /// 问不到服务器，不知道是不是最后一台。
     case unknown
+    /// 刚给的恢复密码用户还没点“已经存好”。
+    case unsavedRecoveryKey
+    /// 开了恢复密码，但这台设备上还有钥匙没传上去（没网或等超时了）。
+    case backupNotUploaded
 }
 
 /// 自己的资料：昵称和头像（头像是已经下载好的图片数据）。
@@ -317,8 +321,8 @@ public protocol ChatService: AnyObject, Sendable {
     func recover(with key: String) async throws
     /// 退出前看看会不会丢聊天记录。
     func signOutRisk() async -> SignOutRisk
-    /// 退出前等还没传完的钥匙传上去（最多等 `timeout`）。
-    func finishBackupUpload(timeout: Duration) async
+    /// 退出前等还没传完的钥匙传上去（最多等 `timeout`）。传完了（或没开恢复密码、没什么要传）返回 true。
+    func finishBackupUpload(timeout: Duration) async -> Bool
 }
 
 /// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
@@ -357,5 +361,5 @@ public final class UnavailableChatService: ChatService {
     public func resetRecoveryKey() async throws -> String { throw ChatServiceError.unavailable }
     public func recover(with key: String) async throws { throw ChatServiceError.unavailable }
     public func signOutRisk() async -> SignOutRisk { .none }
-    public func finishBackupUpload(timeout: Duration) async {}
+    public func finishBackupUpload(timeout: Duration) async -> Bool { true }
 }

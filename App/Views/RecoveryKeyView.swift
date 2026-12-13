@@ -188,7 +188,7 @@ struct RecoveryKeyView: View {
             defer { isWorking = false }
             do {
                 // 存在 AppModel 里：开着的时候用户关了页面，回来还能看到这串恢复密码。
-                app.showRecoveryKey(try await action(chat))
+                app.showRecoveryKey(try await action(chat), from: chat)
                 copied = false
             } catch {
                 self.error = error.localizedDescription

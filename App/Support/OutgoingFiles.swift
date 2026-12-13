@@ -40,7 +40,8 @@ enum OutgoingFiles {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
         var file = OutgoingFile(
             url: url, kind: kind(of: type), filename: url.lastPathComponent,
-            mimeType: type?.preferredMIMEType, size: size)
+            // 没扩展名、系统不认识的格式也照原样发：SDK 不收空的 MIME 类型。
+            mimeType: type?.preferredMIMEType ?? "application/octet-stream", size: size)
         switch file.kind {
         case .image:
             if let size = imageSize(url) {

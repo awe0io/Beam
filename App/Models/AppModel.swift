@@ -98,11 +98,14 @@ final class AppModel {
 
     /// 登录后建聊天服务、订阅聊天列表、开始同步。已经建了就只是重新开始同步（回到前台时）。
     func startChat() async {
-        guard session != nil else { return }
+        // 正在退出时（凭据已经清了、聊天服务正在删库）回到前台，不能再建服务。
+        guard session != nil, !isSigningOut else { return }
         if chat == nil {
-            guard let credentials = await matrix.credentials(), session != nil, chat == nil else {
-                // 演示账号（UI 测试）没有凭据，聊天列表是空的。
-                if chat == nil { chat = UnavailableChatService() }
+            guard let credentials = await matrix.credentials(), session != nil, !isSigningOut, chat == nil else {
+                // 演示账号（UI 测试）没有凭据，聊天列表是空的。真账号没凭据就什么也不建，下次登录再建。
+                #if DEBUG
+                if UITestLaunch.signedInSession != nil, chat == nil { chat = UnavailableChatService() }
+                #endif
                 return
             }
             let service = Self.makeChatService(credentials)
@@ -158,6 +161,8 @@ final class AppModel {
                 nameSyncFailed = false
             } catch {
                 guard self.chat === chat else { return }
+                // 传的过程中用户又改了：接着试新的（这次失败的那个已经不要了）。
+                if pendingName != name { continue }
                 nameSyncFailed = true
                 return
             }
@@ -217,7 +222,9 @@ final class AppModel {
         signInNotice = "登录已失效，请重新登录"
     }
 
-    func showRecoveryKey(_ key: String) {
+    /// `chat` 是发起这次操作的聊天服务：等的时候退出或换了账号，就不把旧账号的恢复密码显示出来。
+    func showRecoveryKey(_ key: String, from chat: any ChatService) {
+        guard self.chat === chat, !isSigningOut else { return }
         unsavedRecoveryKey = key
     }
 
@@ -226,15 +233,19 @@ final class AppModel {
     }
 
     /// 退出前看会不会丢聊天记录（最后一台设备又没开恢复密码），界面据此决定要不要红字提醒。
+    /// 依次看：恢复密码存好了没有 → 钥匙传完没有（最多等 15 秒）→ 是不是最后一台又没开恢复密码。
     func signOutRisk() async -> SignOutRisk {
-        await chat?.signOutRisk() ?? .none
+        if unsavedRecoveryKey != nil { return .unsavedRecoveryKey }
+        guard let chat else { return .none }
+        // 不看界面上的 recovery（刚启动时可能还是 unknown）：服务按 SDK 的状态判断要不要等。
+        if !(await chat.finishBackupUpload(timeout: .seconds(15))) { return .backupNotUploaded }
+        return await chat.signOutRisk()
     }
 
     /// 先等还没传完的钥匙传上去（最多 15 秒），再让服务器作废令牌、清钥匙串；服务器连不上也照样退出。
     func signOut() async {
         guard session != nil, !isSigningOut else { return }
         isSigningOut = true
-        await chat?.finishBackupUpload(timeout: .seconds(15))
         await chat?.stop()
         await matrix.signOut()
         await tearDownChat()
