@@ -4,7 +4,7 @@
 // 适配 Swift 6 并发（KVO 回调回到主线程执行、Task 代替 DispatchQueue），缩进改成 4 格。
 //
 // 做法：不画假的灵动岛。头像本身挂在页面最上层，用 Telegram 的遮罩关键帧把它裁成“被吸进岛下沿”的形状，
-// 同时盖一层变黑、变糊的罩子，到最后整块变黑、藏在真岛下面。浅色深色模式都看得出来。
+// 同时盖一层变黑、变糊的罩子，到最后整块变黑、藏在真岛下面。深色模式下变暗推迟（见 update）。
 
 #if os(iOS)
 import SwiftUI
@@ -54,7 +54,13 @@ private final class DynamicIslandCoverView: UIView {
 
     func update(_ value: CGFloat) {
         let clampedProgress = min(1, max(0, value))
-        fadeView.alpha = min(1, max(0, -0.25 + clampedProgress * 1.55))
+        // Beam 改动：深色模式下吸进岛的“颈部”是黑的，和黑背景分不出来；头像一变暗就跟着看不见了
+        // （用户 2026-12-13 录屏）。所以深色模式下变暗、变糊推迟到进度 0.4 之后才开始，
+        // 头像被裁成水滴形往上吸的大半程都还亮着，快进岛时才暗下去。浅色模式照原样。
+        let coverProgress = traitCollection.userInterfaceStyle == .dark
+            ? max(0, (clampedProgress - 0.4) / 0.6)
+            : clampedProgress
+        fadeView.alpha = min(1, max(0, -0.25 + coverProgress * 1.55))
 
         guard clampedProgress > 0 else {
             animator?.stopAnimation(true)
@@ -64,7 +70,7 @@ private final class DynamicIslandCoverView: UIView {
             return
         }
 
-        var blurProgress = clampedProgress
+        var blurProgress = coverProgress
         let createdAnimator = prepareAnimatorIfNeeded()
         if blurProgress > 0.99, createdAnimator {
             blurProgress = 0.99
