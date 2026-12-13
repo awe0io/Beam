@@ -29,7 +29,9 @@ enum AutoDownload: String, CaseIterable, Identifiable {
 /// 见 THIRD_PARTY_NOTICES.md）：头像跟着内容往上走、边缩小边变糊变淡；同时一个黑色圆和灵动岛形状的黑色胶囊
 /// 一起模糊再按透明度截断（metaball），黑圆靠近时和岛粘成一团、钻进岛里，岛顺势鼓一下。
 /// 名字和账号是吊在顶上的分组头：往上滚时名字缩小停在顶上、账号淡出；滚到一半松手自动展开或收起。
-/// 去掉了原项目读灵动岛位置的私有接口，改按顶部安全区判断机型。
+/// 灵动岛位置和原项目一样用 `UIScreen._exclusionArea` 量（写死的数对不上会露出一圈，用户 16 Pro 录屏看到过）。
+/// 和原项目不同的两处：岛形不放大（放大了一定比真岛大、露边），头像变暗变糊放慢到快进岛时才完全看不见
+/// （原来滚 45pt 就没了，深色模式下看不出进岛，用户 2026-12-13 反馈）。
 struct MeView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
@@ -129,8 +131,10 @@ struct MeView: View {
     private var percentage: CGFloat { min(offset, Metrics.avatarSize) }
 
     private var avatarScale: CGFloat { min(1 - percentage / 1.2 / 100, 1) }
-    private var avatarOpacity: CGFloat { min(1 - percentage * 2.2 / 100, 1) }
-    private var avatarBlur: CGFloat { 1 - min(1 - percentage * 3.5 / 100, 1) }
+    /// 原项目 2.2 倍、模糊最多 3.5：滚 45pt 头像就没了，离岛还远，深色模式下看着只是淡掉。
+    /// 改成走到岛跟前（p≈95）才完全淡掉，越往上越糊。浅色模式下淡掉时露出下面的黑圆，等于变黑进岛。
+    private var avatarOpacity: CGFloat { min(1 - percentage * 1.05 / 100, 1) }
+    private var avatarBlur: CGFloat { max(0, percentage) / 100 * 10 }
     private var headerOpacity: CGFloat { min(1 - percentage / 100, 1) }
     private var titleFontSize: CGFloat { interpolate(18, 30) }
     private var subtitleFontSize: CGFloat { interpolate(13, 16) }
@@ -139,13 +143,6 @@ struct MeView: View {
     private func interpolate(_ minValue: CGFloat, _ maxValue: CGFloat) -> CGFloat {
         let value = minValue + (maxValue - minValue) * ((100 - percentage) / 100)
         return min(max(value, minValue), maxValue)
-    }
-
-    /// 灵动岛快吃到黑圆时鼓一下（最大 1.1 倍），吃完回原样。
-    private func islandScale(height: CGFloat) -> CGFloat {
-        guard height > 0 else { return 1 }
-        let factor = min(max(abs(offset / 1.5 - height) / height, 0), 1)
-        return factor * (1 - 1.1) + 1.1
     }
 
     // MARK: 头像、粘连、列表
@@ -183,9 +180,9 @@ struct MeView: View {
                 }
             }
         } symbols: {
+            // 比真岛每边小 1pt，整个藏在真岛下面；不放大（原项目会鼓到 1.1 倍，一定露边）。
             Capsule(style: .continuous)
-                .frame(width: cutout.size.width, height: cutout.size.height)
-                .scaleEffect(cutout.kind == .island ? islandScale(height: cutout.size.height) : 1)
+                .frame(width: max(0, cutout.size.width - 2), height: max(0, cutout.size.height - 2))
                 .tag("island")
             Circle()
                 .fill(.black)
@@ -455,8 +452,10 @@ private struct MeChevron: View {
 }
 
 #if os(iOS)
-/// 屏幕顶上的挖孔。原项目用私有接口 `UIScreen._exclusionArea` 量，这里不用私有接口，按顶部安全区判断：
-/// ≥ 51 是灵动岛（14 Pro 起 59 / 62），44…50 是刘海，更小的没有挖孔。
+/// 屏幕顶上的挖孔（灵动岛 / 刘海）的位置和大小。
+/// 和原项目一样先用私有接口 `UIScreen._exclusionArea` 量系统报的真实位置；量不到再按顶部安全区估：
+/// ≥ 51 是灵动岛，岛上沿 ≈ 安全区 − 48（16 Pro 安全区 62、岛上沿 14，用户录屏量的；14 Pro 59 → 11），
+/// 44…50 是刘海，更小的没有挖孔。
 struct ScreenCutout {
     enum Kind { case island, notch, none }
 
@@ -466,19 +465,38 @@ struct ScreenCutout {
     let size: CGSize
 
     @MainActor static var current: ScreenCutout {
-        let inset = UIApplication.shared.connectedScenes
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return none }
+        let window = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .safeAreaInsets.top ?? 0
-        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        if isPhone, inset >= 51 {
-            return ScreenCutout(kind: .island, top: 11.33, size: CGSize(width: 125, height: 36.67))
+            .first(where: \.isKeyWindow)
+        if let screen = window?.screen, let rect = systemCutoutFrame(of: screen) {
+            // 灵动岛离屏幕顶有距离，刘海贴着顶。
+            return ScreenCutout(kind: rect.minY > 0 ? .island : .notch, top: rect.minY, size: rect.size)
         }
-        if isPhone, inset >= 44 {
+        let inset = window?.safeAreaInsets.top ?? 0
+        if inset >= 51 {
+            return ScreenCutout(kind: .island, top: inset - 48, size: CGSize(width: 125, height: 36.67))
+        }
+        if inset >= 44 {
             return ScreenCutout(kind: .notch, top: 0, size: CGSize(width: 94, height: 32))
         }
-        return ScreenCutout(kind: .none, top: 0, size: .zero)
+        return none
+    }
+
+    private static let none = ScreenCutout(kind: .none, top: 0, size: .zero)
+
+    /// 系统报的挖孔位置（屏幕点）。没有挖孔或系统不支持时返回 nil。
+    @MainActor private static func systemCutoutFrame(of screen: UIScreen) -> CGRect? {
+        let key = "_exclusionArea"
+        guard
+            screen.responds(to: NSSelectorFromString(key)),
+            let area = screen.value(forKey: key) as? NSObject,
+            area.responds(to: NSSelectorFromString("rect")),
+            let rect = area.value(forKey: "rect") as? CGRect,
+            !rect.isEmpty
+        else { return nil }
+        return rect
     }
 }
 #endif
