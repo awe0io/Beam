@@ -108,3 +108,23 @@ enum PlaceholderFeature: String, Identifiable {
         }
     }
 }
+
+/// 引导流程（欢迎页、登录注册）唯一的提交按钮：玻璃胶囊，居中，宽 220、高约 44。
+/// 不做整宽，用户嫌整宽 50 高的按钮太大（2026-12-13）。
+struct OnboardingButtonLabel: View {
+    let title: String
+    var isWorking = false
+
+    var body: some View {
+        ZStack {
+            Text(title)
+                .opacity(isWorking ? 0 : 1)
+            if isWorking {
+                ProgressView()
+            }
+        }
+        .font(.body.weight(.semibold))
+        .frame(width: 220)
+        .padding(.vertical, 5)
+    }
+}

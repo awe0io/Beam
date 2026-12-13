@@ -101,14 +101,12 @@ struct WelcomeView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            // 引导流程里唯一的提交按钮，可以整宽（硬规则 19）。
+            // 引导流程里唯一的提交按钮：居中的玻璃胶囊，不整宽（硬规则 19）。
             Button {
                 continued += 1
                 onContinue()
             } label: {
-                Text("继续")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 50)
+                OnboardingButtonLabel(title: "继续")
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)

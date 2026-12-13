@@ -38,9 +38,8 @@ struct SignInView: View {
             .safeAreaInset(edge: .bottom) {
                 if model.step != .mode {
                     submitButton
-                        .padding(.horizontal, 16)
                         .padding(.bottom, 8)
-                        .frame(maxWidth: 560)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -264,18 +263,10 @@ extension SignInView {
 
     // MARK: 提交
 
-    /// 引导流程里唯一的提交按钮，可以整宽（硬规则 19）。
+    /// 引导流程里唯一的提交按钮：居中的玻璃胶囊，不整宽（硬规则 19）。
     private var submitButton: some View {
         Button(action: submit) {
-            ZStack {
-                Text(model.submitTitle)
-                    .opacity(model.isWorking ? 0 : 1)
-                if model.isWorking {
-                    ProgressView()
-                }
-            }
-            .font(.body.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 50)
+            OnboardingButtonLabel(title: model.submitTitle, isWorking: model.isWorking)
         }
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.capsule)
