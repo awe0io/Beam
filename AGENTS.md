@@ -61,7 +61,7 @@
   - 先有一个 Linux 上的 Plan 任务决定这一轮干什么，没事干就不占 mac。
   - PR 上只占一台 mac：`BeamKit` 的 `swift test`，再用 XcodeGen 生成工程给模拟器编译 iOS 和 macOS。同一分支推了新提交自动取消旧的那轮。
   - 预览包：PR 加标签 `🚀 预览包`，另打一个免签 IPA，发成预发布 `pr-<编号>`（不占版本号），链接贴在 PR 评论里；再推就换新的，PR 关掉时 `preview-cleanup.yml` 删掉。动效、手感改动先发预览包给用户试，用户说行了再合并。
-  - 截图只手动跑：`gh workflow run screenshots.yml --ref <分支>`，改界面的 PR 合并前跑一次。
+  - 截图只手动跑：`gh workflow run screenshots.yml --ref <分支>`，用户要看才跑。
   - `pr-size.yml` 按改动行数打 `size/XS`…`size/XL`（用 REST 打标签）。
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。
 - mac 任务跑在 `macos-26` 镜像。
@@ -73,7 +73,7 @@
 
 ## 合并和发版
 
-- squash 合并。CI 绿、Codex 审查意见处理完就合；动效、手感类等用户点头。合并后删分支。
+- squash 合并。CI 绿、Codex 意见看过就合（不等它重审）；动效、手感类等用户点头。合并后删分支。
 - 攒着发版：每天日本时间 21:00 跑一轮，main 上 App 相关代码自上一个正式版以来有改动才打免签 IPA、发 Release；要马上出版就 `gh workflow run apple.yml --ref main`。
 - 版本号 `x.y.z`，每位一位数，在最新正式 Release 上加一，9 往前进位；`VERSION` 是起点。预览包不算。
 - 签名：用户没有付费开发者账号，但有一张证书（第三方分发证书）。先发免签 IPA；之后把证书和描述文件放进仓库 Secrets 做正式签名。推送（APNs）能不能用取决于那张证书的描述文件带不带 `aps-environment`，接入前先核实。
