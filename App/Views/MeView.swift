@@ -47,6 +47,10 @@ struct MeView: View {
     private enum Metrics {
         static let avatarSize: CGFloat = 100
         static let avatarTopPadding: CGFloat = 8
+        /// 头像上面再空出的高度。Telegram 的遮罩是一个固定在屏幕上、中心离顶 126pt 的圆，头像得从它下面滚上来，
+        /// 正好对齐时才开始吸。原来头像中心只有 120pt（16 Pro：安全区 62 + 8 + 50），一滚遮罩就把头像上沿切掉一截
+        /// （用户反馈“上半部分一帧缩小”）。加 14 后 16 Pro 是 134、14 Pro 是 131，都在遮罩下面。
+        static let avatarExtraTop: CGFloat = 14
         /// 滚动停在这个范围里就自动展开或收起头部。
         static let snapRange: CGFloat = 80
     }
@@ -179,6 +183,7 @@ struct MeView: View {
         .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
         .accessibilityAddTraits(.isButton)
         .frame(maxWidth: .infinity)
+        .padding(.top, Metrics.avatarExtraTop)
         .padding(.bottom, Metrics.avatarTopPadding)
     }
 
