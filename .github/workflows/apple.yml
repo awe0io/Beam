@@ -1,0 +1,293 @@
+name: Apple
+
+# PR 上编译和测试：BeamKit 的 swift test，再用 XcodeGen 生成工程，给模拟器编译
+# iOS（连 UI 测试）、编译 macOS。PR 加了标签「🚀 预览包」就再打一个免签 IPA，
+# 发成预发布 pr-<编号>，链接贴在 PR 评论里，合并前先装到手机上试。
+# 发版攒着发，不是每合一个发一版：每天日本时间 21:00，main 上 App 自上一个
+# 正式版以来有改动才发；要马上出一版就手动：
+#
+#   gh workflow run apple.yml --ref main
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ["**.md", "docs/**", "server/**", "scripts/dev-tuwunel.sh"]
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # PR 上加了别的标签什么都不跑（见各任务的 if），也不能取消这个分支上正在跑的那轮：单独一组。
+  group: apple-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != '🚀 预览包' && format('-{0}', github.run_id) || '' }}
+  # 同一分支推了新提交，取消还在跑的旧一轮，把 mac 腾出来。main 上一轮接一轮：每轮都可能发版。
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  # 在 Linux 上决定这一轮干什么，没事干的那轮不去排 mac。
+  plan:
+    name: Plan
+    if: github.event.action != 'labeled' || github.event.label.name == '🚀 预览包'
+    runs-on: ubuntu-latest
+    outputs:
+      # 编译和测试（每个 PR；有东西要发的发版轮）。
+      build: ${{ steps.plan.outputs.build }}
+      # 打真机 IPA。
+      ipa: ${{ steps.plan.outputs.ipa }}
+      # 给模拟器编译 iOS 和 UI 测试、编译 macOS。
+      simulator: ${{ steps.plan.outputs.simulator }}
+      release: ${{ steps.plan.outputs.release }}
+      preview: ${{ steps.plan.outputs.preview }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'schedule'
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          # 别人 fork 来的 PR 不打：它的令牌发不了预发布。
+          PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, '🚀 预览包') }}
+        run: |
+          set -euo pipefail
+          build=false ipa=false simulator=false release=false preview=false
+          if [ "$EVENT" = pull_request ]; then
+            build=true simulator=true
+            if [ "$PREVIEW" = true ]; then ipa=true preview=true; fi
+          elif [ "$REF" != refs/heads/main ]; then
+            # 在别的分支上手动跑：只编译和测试。
+            build=true simulator=true
+          else
+            release=true
+            if [ "$EVENT" = schedule ]; then
+              # 晚上那轮：App 自上一个正式版以来有改动才发。查正式版时排除预发布（预览包）。
+              latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
+                | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
+              if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App BeamKit BeamMatrix project.yml VERSION; then
+                echo "v$latest 以来 App 没有改动"
+                release=false
+              fi
+            fi
+            if [ "$release" = true ]; then build=true ipa=true; fi
+          fi
+          echo "build=$build ipa=$ipa simulator=$simulator release=$release preview=$preview"
+          {
+            echo "build=$build"
+            echo "ipa=$ipa"
+            echo "simulator=$simulator"
+            echo "release=$release"
+            echo "preview=$preview"
+          } >> "$GITHUB_OUTPUT"
+
+  # 一个任务做完，一次推送只等一台 mac（mac 才是瓶颈，活本身几分钟）。
+  build:
+    name: Build and test
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Show toolchain
+        run: xcodebuild -version && swift --version
+      - name: Version
+        id: version
+        # x.y.z，每位一位数（用户定的）：在最新正式版上加一，9 往前进位（1.0.9 → 1.1.0）。
+        # VERSION 是起点，也可以手动改大来跳版本。main 上一轮接一轮，不会两轮撞同一个号。
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          start=$(tr -d '[:space:]' < VERSION)
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
+            | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
+          version=$start
+          if [ -n "$latest" ]; then
+            IFS=. read -r a b c <<< "$latest"
+            n=$((a * 100 + b * 10 + c + 1))
+            next="$((n / 100)).$((n / 10 % 10)).$((n % 10))"
+            # 取两者大的：VERSION 改得比下一版还大才起作用。
+            version=$(printf '%s\n%s\n' "$start" "$next" | sort -V | tail -n 1)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: BeamKit tests
+        run: swift test --package-path BeamKit
+      # PR 上测试挂了也照样编译 App，一轮看全两边的错。
+      - name: Install XcodeGen
+        if: ${{ !cancelled() }}
+        run: brew install xcodegen
+      - name: Generate the project
+        if: ${{ !cancelled() }}
+        run: xcodegen generate
+      # 官方预编译的 Matrix SDK 只有 arm64 的模拟器库，所以模拟器只编 arm64。
+      - name: Build iOS for the simulator
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Beam.xcodeproj \
+            -scheme Beam \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            build-for-testing | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      - name: Build macOS
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Beam.xcodeproj \
+            -scheme BeamMac \
+            -configuration Debug \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      - name: Build the unsigned app for devices
+        if: needs.plan.outputs.ipa == 'true'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Beam.xcodeproj \
+            -scheme Beam \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      - name: Package the IPA
+        if: needs.plan.outputs.ipa == 'true'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          # 预览包的文件名写明是哪个 PR、哪个提交。
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          app="build/DerivedData/Build/Products/Release-iphoneos/Beam.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$APP_VERSION"
+          test -d "$app/Frameworks/MatrixRustSDK.framework" || { echo "::error::Matrix SDK 没嵌进 App"; exit 1; }
+          mkdir -p build/ipa/Payload
+          cp -R "$app" build/ipa/Payload/
+          name="Beam-$APP_VERSION"
+          if [ -n "$PR" ]; then name="Beam-pr$PR-${SHA:0:7}"; fi
+          (cd build/ipa && zip -qry "../../$name-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.ipa == 'true'
+        with:
+          name: beam-ipa
+          path: Beam-*-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub Release
+    # 晚上那轮，或在 main 最新提交上手动：gh workflow run apple.yml --ref main
+    if: needs.plan.outputs.release == 'true'
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: beam-ipa
+          path: release
+      - name: Publish
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -- *.ipa > SHA256SUMS.txt)
+          tag="v$VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Beam $VERSION" \
+              --generate-notes \
+              --latest
+          fi
+          gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
+
+  preview:
+    name: Preview build
+    if: needs.plan.outputs.preview == 'true'
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    # 和 preview-cleanup.yml 共用一组：发布和删除轮流来，后来的那个看得到前一个做了什么。
+    concurrency:
+      group: preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: beam-ipa
+          path: preview
+      # 每个 PR 一个预发布，每次推送换成新的 IPA；PR 关掉时 preview-cleanup.yml 删掉。
+      - name: Publish the prerelease
+        run: |
+          set -euo pipefail
+          # 编译期间 PR 关掉了：清理已经跑过或在等这个任务，这时再发会留下删不掉的预览包。
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .state)" != open ]; then
+            echo "PR #$PR 已关闭，不发预览包"
+            echo "closed=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          tag="pr-$PR"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          fi
+          gh release create "$tag" preview/*.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" \
+            --title "PR #$PR 预览包" \
+            --notes "#$PR 在 ${SHA:0:7} 上的预览包，版本号按下一版 $VERSION 写。不是正式版：合并后等晚上的发版。PR 关掉时这个预览包会删掉。" \
+            --prerelease \
+            --latest=false
+          url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[0].url')
+          echo "url=$url" >> "$GITHUB_ENV"
+      - name: Link it in the pull request
+        if: env.closed != 'true'
+        run: |
+          set -euo pipefail
+          marker='<!-- beam-preview -->'
+          body="$marker
+          📱 **预览包**（${SHA:0:7}）：$url
+
+          用 AltStore / SideStore 装上试；再推提交会换成新的。"
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          fi

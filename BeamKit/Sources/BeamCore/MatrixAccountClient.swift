@@ -1,0 +1,371 @@
+import Foundation
+
+/// 登录成功后服务器发的凭据。存进钥匙串（`CredentialStore`），不含密码。
+/// M1 接 matrix-rust-sdk 时，把它交给 SDK 的 `restoreSession`。
+public struct MatrixCredentials: Codable, Sendable, Equatable {
+    /// 完整的 Matrix ID，`@lin:beam.awe0.com`。
+    public var userID: String
+    public var deviceID: String
+    /// 服务器的客户端地址（发现得到的 base_url）。
+    public var homeserver: URL
+    public var accessToken: String
+
+    public init(userID: String, deviceID: String, homeserver: URL, accessToken: String) {
+        self.userID = userID
+        self.deviceID = deviceID
+        self.homeserver = homeserver
+        self.accessToken = accessToken
+    }
+}
+
+/// 账号接口出的错，`message` 是给用户看的一句人话。
+public enum MatrixAccountError: Error, Sendable, Equatable {
+    /// 连不上服务器（断网、域名不对、超时）。
+    case cannotConnect
+    /// 地址能连上，但不是 Matrix 服务器。
+    case notMatrixServer
+    /// 登录时用户名或密码不对（M_FORBIDDEN）。
+    case wrongCredentials
+    case accountDeactivated
+    case usernameTaken
+    case invalidUsername
+    /// 用户名在保留的范围里（M_EXCLUSIVE）。
+    case usernameReserved
+    case weakPassword
+    /// 注册令牌（邀请码）不对。
+    case invalidRegistrationToken
+    /// 服务器不开放注册。
+    case registrationClosed
+    /// 服务器要求的注册步骤 Beam 不会做（比如邮箱验证、人机验证）。
+    case unsupportedRegistration
+    /// 访问令牌失效（M_UNKNOWN_TOKEN / M_MISSING_TOKEN），要重新登录。
+    case invalidToken
+    case rateLimited
+    /// 服务器回的东西看不懂。
+    case invalidResponse
+    /// 其他服务器错误。
+    case server(status: Int, errcode: String?)
+
+    public var message: String {
+        switch self {
+        case .cannotConnect: "连不上服务器，检查一下网络和地址"
+        case .notMatrixServer: "这个地址上没有 Matrix 服务器，检查一下"
+        case .wrongCredentials: "用户名或密码不对"
+        case .accountDeactivated: "这个账号已经停用了"
+        case .usernameTaken: "这个用户名已经有人用了，换一个"
+        case .invalidUsername: "用户名只能有小写字母、数字和 . _ = - / +"
+        case .usernameReserved: "这个用户名不能用，换一个"
+        case .weakPassword: "密码太简单了，换个长一点的"
+        case .invalidRegistrationToken: "邀请码不对，再核对一下"
+        case .registrationClosed: "这个服务器现在不开放注册"
+        case .unsupportedRegistration: "这个服务器的注册方式 Beam 还不支持"
+        case .invalidToken: "登录已失效，请重新登录"
+        case .rateLimited: "试得太频繁了，等一会儿再试"
+        case .invalidResponse: "服务器的回应看不懂，稍后再试"
+        case .server: "服务器出了点问题，稍后再试"
+        }
+    }
+
+    /// 发生在哪个接口上：同一个 errcode 在不同接口上意思不一样（M_FORBIDDEN 登录时是密码不对）。
+    public enum Operation: Sendable {
+        case login, register, authenticated
+    }
+
+    /// 按 HTTP 状态码和 Matrix errcode 归类。
+    public static func from(status: Int, errcode: String?, during operation: Operation) -> MatrixAccountError {
+        switch errcode {
+        case "M_UNKNOWN_TOKEN", "M_MISSING_TOKEN": return .invalidToken
+        case "M_USER_DEACTIVATED": return .accountDeactivated
+        case "M_USER_IN_USE": return .usernameTaken
+        case "M_INVALID_USERNAME": return .invalidUsername
+        case "M_EXCLUSIVE": return .usernameReserved
+        case "M_WEAK_PASSWORD": return .weakPassword
+        case "M_LIMIT_EXCEEDED": return .rateLimited
+        case "M_FORBIDDEN":
+            switch operation {
+            case .login: return .wrongCredentials
+            case .register: return .registrationClosed
+            case .authenticated: break
+            }
+        default: break
+        }
+        if status == 429 { return .rateLimited }
+        if status == 401, operation == .authenticated { return .invalidToken }
+        return .server(status: status, errcode: errcode)
+    }
+}
+
+/// Matrix 客户端-服务器接口里账号相关的几个（发现、登录、注册、whoami、退出），
+/// 纯 URLSession，iOS 和 macOS 都能用。不存任何东西，存凭据是 `RESTMatrixSession` 的事。
+public struct MatrixAccountClient: Sendable {
+    private let session: URLSession
+
+    public init(session: URLSession = MatrixAccountClient.defaultSession) {
+        self.session = session
+    }
+
+    public static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 20
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+
+    // MARK: 服务器发现
+
+    /// 用户填的服务器（`beam.awe0.com`）→ 客户端地址。先读 `/.well-known/matrix/client` 的
+    /// `m.homeserver.base_url`，没有就用填的地址本身；再用 `/_matrix/client/versions` 确认是 Matrix 服务器。
+    public func discoverHomeserver(_ input: String) async throws -> URL {
+        guard let server = HomeserverAddress.normalize(input) else { throw MatrixAccountError.notMatrixServer }
+        let base = await wellKnownBaseURL(for: server) ?? server
+        let (data, response) = try await send("GET", base.appending(path: "_matrix/client/versions"))
+        guard response.statusCode == 200,
+              let versions = try? JSONDecoder().decode(VersionsResponse.self, from: data),
+              !versions.versions.isEmpty
+        else { throw MatrixAccountError.notMatrixServer }
+        return base
+    }
+
+    /// `.well-known` 读不到、格式不对都当作没有（很多服务器不配），不算错。
+    private func wellKnownBaseURL(for server: URL) async -> URL? {
+        guard let (data, response) = try? await send("GET", server.appending(path: ".well-known/matrix/client")),
+              response.statusCode == 200,
+              let body = try? JSONDecoder().decode(WellKnown.self, from: data),
+              let raw = body.homeserver?.baseURL
+        else { return nil }
+        return Self.trimmedBaseURL(raw)
+    }
+
+    /// `https://beam.awe0.com/` → `https://beam.awe0.com`；只认 http / https。
+    static func trimmedBaseURL(_ raw: String) -> URL? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") { text.removeLast() }
+        guard let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              url.host(percentEncoded: false)?.isEmpty == false
+        else { return nil }
+        return url
+    }
+
+    // MARK: 登录、注册
+
+    /// `POST /_matrix/client/v3/login`，用户名 + 密码。
+    public func login(homeserver: URL, localpart: String, password: String, deviceName: String) async throws -> MatrixCredentials {
+        let body = LoginBody(identifier: .init(user: localpart), password: password, deviceName: deviceName)
+        let (data, response) = try await send("POST", homeserver.appending(path: "_matrix/client/v3/login"), body: body)
+        guard response.statusCode == 200 else { throw Self.error(from: data, status: response.statusCode, during: .login) }
+        return try credentials(from: data, homeserver: homeserver)
+    }
+
+    /// `GET /_matrix/client/v3/register/available`：注册时在“用户名”一步先查一下，被占了当场说。
+    public func checkUsernameAvailable(homeserver: URL, localpart: String) async throws {
+        var components = URLComponents(url: homeserver.appending(path: "_matrix/client/v3/register/available"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "username", value: localpart)]
+        guard let url = components?.url else { throw MatrixAccountError.invalidResponse }
+        let (data, response) = try await send("GET", url)
+        guard response.statusCode == 200 else { throw Self.error(from: data, status: response.statusCode, during: .register) }
+        guard let body = try? JSONDecoder().decode(AvailableResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
+        if !body.available { throw MatrixAccountError.usernameTaken }
+    }
+
+    /// `POST /_matrix/client/v3/register`，走交互式认证（UIAA）：先不带 auth 发一次，服务器回 401
+    /// 和要做的步骤（flows）、session；再带 `m.login.registration_token`（邀请码）重发。
+    /// 服务器直接开放注册（200）或要 `m.login.dummy` 也能走通。
+    public func register(
+        homeserver: URL, localpart: String, password: String, registrationToken: String?, deviceName: String
+    ) async throws -> MatrixCredentials {
+        let url = homeserver.appending(path: "_matrix/client/v3/register")
+        var auth: AuthBody?
+        var usedToken = false
+        // 每轮完成一步，最多几步就够了；防止服务器一直要同一步时死循环。
+        for _ in 0..<4 {
+            let body = RegisterBody(username: localpart, password: password, deviceName: deviceName, auth: auth)
+            let (data, response) = try await send("POST", url, body: body)
+            if response.statusCode == 200 { return try credentials(from: data, homeserver: homeserver) }
+            guard response.statusCode == 401,
+                  let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),
+                  let flows = challenge.flows, let session = challenge.session
+            else { throw Self.error(from: data, status: response.statusCode, during: .register) }
+
+            // 带了邀请码还被打回来（M_FORBIDDEN），就是邀请码不对。
+            if usedToken, challenge.errcode == "M_FORBIDDEN" { throw MatrixAccountError.invalidRegistrationToken }
+            if let errcode = challenge.errcode, errcode != "M_FORBIDDEN" {
+                throw MatrixAccountError.from(status: 401, errcode: errcode, during: .register)
+            }
+
+            let completed = Set(challenge.completed ?? [])
+            guard let next = Self.nextStage(flows: flows, completed: completed) else {
+                throw MatrixAccountError.unsupportedRegistration
+            }
+            switch next {
+            case Self.registrationTokenStage:
+                guard let token = registrationToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
+                    throw MatrixAccountError.invalidRegistrationToken
+                }
+                auth = AuthBody(type: next, session: session, token: token)
+                usedToken = true
+            default:
+                auth = AuthBody(type: next, session: session, token: nil)
+            }
+        }
+        throw MatrixAccountError.unsupportedRegistration
+    }
+
+    static let registrationTokenStage = "m.login.registration_token"
+    static let supportedStages: Set<String> = [registrationTokenStage, "m.login.dummy"]
+
+    /// 挑一条每一步 Beam 都会做的 flow，返回它下一步还没完成的那步；没有能走的 flow 返回 nil。
+    static func nextStage(flows: [Flow], completed: Set<String>) -> String? {
+        for flow in flows where flow.stages.allSatisfy(supportedStages.contains) {
+            if let next = flow.stages.first(where: { !completed.contains($0) }) { return next }
+        }
+        return nil
+    }
+
+    // MARK: 带令牌的接口
+
+    /// `GET /_matrix/client/v3/account/whoami`：令牌还有效就返回用户 ID；失效抛 `.invalidToken`。
+    @discardableResult
+    public func whoami(_ credentials: MatrixCredentials) async throws -> String {
+        let (data, response) = try await send(
+            "GET", credentials.homeserver.appending(path: "_matrix/client/v3/account/whoami"), token: credentials.accessToken)
+        guard response.statusCode == 200 else { throw Self.error(from: data, status: response.statusCode, during: .authenticated) }
+        guard let body = try? JSONDecoder().decode(WhoAmIResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
+        return body.userID
+    }
+
+    /// `POST /_matrix/client/v3/logout`：让服务器作废这个令牌（这台设备从“已登录的设备”里消失）。
+    /// 令牌本来就失效了也算成功。
+    public func logout(_ credentials: MatrixCredentials) async throws {
+        let (data, response) = try await send(
+            "POST", credentials.homeserver.appending(path: "_matrix/client/v3/logout"), body: EmptyBody(), token: credentials.accessToken)
+        guard response.statusCode == 200 else {
+            let error = Self.error(from: data, status: response.statusCode, during: .authenticated)
+            if error == .invalidToken { return }
+            throw error
+        }
+    }
+
+    // MARK: 收发
+
+    private func send(_ method: String, _ url: URL, body: (any Encodable)? = nil, token: String? = nil) async throws -> (Data, HTTPURLResponse) {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+        }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw MatrixAccountError.invalidResponse }
+            return (data, http)
+        } catch let error as MatrixAccountError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw MatrixAccountError.cannotConnect
+        }
+    }
+
+    private func credentials(from data: Data, homeserver: URL) throws -> MatrixCredentials {
+        guard let body = try? JSONDecoder().decode(LoginResponse.self, from: data),
+              let deviceID = body.deviceID
+        else { throw MatrixAccountError.invalidResponse }
+        return MatrixCredentials(userID: body.userID, deviceID: deviceID, homeserver: homeserver, accessToken: body.accessToken)
+    }
+
+    static func error(from data: Data, status: Int, during operation: MatrixAccountError.Operation) -> MatrixAccountError {
+        let body = try? JSONDecoder().decode(ErrorBody.self, from: data)
+        return .from(status: status, errcode: body?.errcode, during: operation)
+    }
+}
+
+// MARK: - 请求和响应的格式（Matrix 规范 v1.x）
+
+extension MatrixAccountClient {
+    struct Flow: Decodable, Equatable {
+        var stages: [String]
+    }
+
+    struct ErrorBody: Decodable {
+        var errcode: String?
+        var error: String?
+        var flows: [Flow]?
+        var session: String?
+        var completed: [String]?
+    }
+
+    private struct WellKnown: Decodable {
+        struct Homeserver: Decodable {
+            var baseURL: String?
+            enum CodingKeys: String, CodingKey { case baseURL = "base_url" }
+        }
+        var homeserver: Homeserver?
+        enum CodingKeys: String, CodingKey { case homeserver = "m.homeserver" }
+    }
+
+    private struct VersionsResponse: Decodable {
+        var versions: [String]
+    }
+
+    private struct AvailableResponse: Decodable {
+        var available: Bool
+    }
+
+    private struct LoginBody: Encodable {
+        struct Identifier: Encodable {
+            var type = "m.id.user"
+            var user: String
+        }
+        var type = "m.login.password"
+        var identifier: Identifier
+        var password: String
+        var deviceName: String
+
+        enum CodingKeys: String, CodingKey {
+            case type, identifier, password
+            case deviceName = "initial_device_display_name"
+        }
+    }
+
+    private struct AuthBody: Encodable {
+        var type: String
+        var session: String
+        var token: String?
+    }
+
+    private struct RegisterBody: Encodable {
+        var username: String
+        var password: String
+        var deviceName: String
+        var auth: AuthBody?
+
+        enum CodingKeys: String, CodingKey {
+            case username, password, auth
+            case deviceName = "initial_device_display_name"
+        }
+    }
+
+    private struct EmptyBody: Encodable {}
+
+    private struct LoginResponse: Decodable {
+        var userID: String
+        var accessToken: String
+        var deviceID: String?
+        enum CodingKeys: String, CodingKey {
+            case userID = "user_id"
+            case accessToken = "access_token"
+            case deviceID = "device_id"
+        }
+    }
+
+    private struct WhoAmIResponse: Decodable {
+        var userID: String
+        enum CodingKeys: String, CodingKey { case userID = "user_id" }
+    }
+}

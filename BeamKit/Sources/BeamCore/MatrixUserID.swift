@@ -1,0 +1,46 @@
+import Foundation
+
+/// Matrix 用户 ID：`@localpart:server`。
+public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
+    public var localpart: String
+    public var server: String
+
+    public init(localpart: String, server: String) {
+        self.localpart = localpart
+        self.server = server
+    }
+
+    /// 解析完整的 `@alice:example.com`；格式不对返回 nil。
+    public init?(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("@"), let colon = text.firstIndex(of: ":") else { return nil }
+        let localpart = String(text[text.index(after: text.startIndex)..<colon])
+        let server = String(text[text.index(after: colon)...])
+        guard Self.isValidLocalpart(localpart), !server.isEmpty, !server.contains(where: \.isWhitespace) else {
+            return nil
+        }
+        self.init(localpart: localpart, server: server)
+    }
+
+    public var description: String { "@\(localpart):\(server)" }
+
+    /// 规范里新账号允许的字符：小写字母、数字和 `. _ = - / +`，最长 255。
+    public static func isValidLocalpart(_ localpart: String) -> Bool {
+        guard !localpart.isEmpty, localpart.utf8.count <= 255 else { return false }
+        return localpart.unicodeScalars.allSatisfy { scalar in
+            switch scalar {
+            case "a"..."z", "0"..."9", ".", "_", "=", "-", "/", "+": true
+            default: false
+            }
+        }
+    }
+
+    /// 登录页“用户名”一步的输入：去掉空白、转小写；填了完整 ID（`@alice:example.com`）
+    /// 或带 `@` 的也认，只取用户名部分。不合规返回 nil。
+    public static func localpart(fromInput input: String) -> String? {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasPrefix("@") { text.removeFirst() }
+        if let colon = text.firstIndex(of: ":") { text = String(text[..<colon]) }
+        return isValidLocalpart(text) ? text : nil
+    }
+}

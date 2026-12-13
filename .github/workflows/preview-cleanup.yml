@@ -1,0 +1,30 @@
+name: Preview cleanup
+
+# PR 关掉时（合并了或没合）删掉它的预览包（apple.yml，「🚀 预览包」）：合进去的东西等下一个正式版。
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+# 和 apple.yml 的 preview 任务共用一组，两边轮流来（见那边的说明）。
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete the preview build
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: pr-${{ github.event.pull_request.number }}
+    steps:
+      - run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          else
+            echo "这个 PR 没有预览包"
+          fi

@@ -1,0 +1,35 @@
+name: Rerun stranded jobs
+
+# macOS runner 紧张：任务常常等 15 分钟没分到机器就被取消。这个工作流在 Linux 机器上
+# （不缺）盯着，碰到这种就自动重跑，直到分到机器。别的原因失败的不管。
+# 见 scripts/rerun-stranded.sh。
+on:
+  workflow_run:
+    workflows: [Apple, Screenshots, Recording]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+# 每一轮一个盯着的：重跑那一轮结束时还会再触发一个。
+concurrency:
+  group: rerun-stranded-${{ github.event.workflow_run.id }}
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      # 脚本永远从默认分支拿，不用那一轮所在分支上的。
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/rerun-stranded.sh
+          sparse-checkout-cone-mode: false
+      - name: Rerun until the jobs get a machine
+        run: scripts/rerun-stranded.sh "$RUN_ID"

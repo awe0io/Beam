@@ -1,0 +1,85 @@
+import XCTest
+
+/// 截图：iPhone 上浅色、深色各截一套 聊天 / 文件 / 我 三页，外加欢迎页和登录第一步。
+/// `scripts/screenshots.sh` 跑它，把附件按名字导出来（`iphone-light-1-chats.png`）。
+/// 同时是冒烟测试：三个标签页、欢迎页和登录页都得出来。
+///
+/// 主界面用 `BEAM_UITEST_SIGNED_IN` 直接以演示账号进去（App 的 UITestLaunch，只在 Debug 里）。
+final class ScreenshotTests: XCTestCase {
+    private let appearances = ["light", "dark"]
+
+    @MainActor
+    func testScreens() {
+        continueAfterFailure = false
+        for appearance in appearances {
+            tabs(appearance)
+            signIn(appearance)
+        }
+    }
+
+    @MainActor
+    private func tabs(_ appearance: String) {
+        let app = launch(appearance, signedIn: true)
+
+        wait(for: app.navigationBars["聊天"], "the chats tab", in: appearance)
+        XCTAssertTrue(app.staticTexts["我的设备"].exists)
+        capture("1-chats", appearance)
+
+        tab(app, "文件")
+        wait(for: app.navigationBars["文件"], "the files tab", in: appearance)
+        capture("2-files", appearance)
+
+        tab(app, "我")
+        wait(for: app.navigationBars["我"], "the me tab", in: appearance)
+        capture("3-me", appearance)
+        app.terminate()
+    }
+
+    @MainActor
+    private func signIn(_ appearance: String) {
+        let app = launch(appearance, signedIn: false)
+        let welcome = app.buttons["welcome-continue"]
+        wait(for: welcome, "the welcome page", in: appearance)
+        capture("4-welcome", appearance)
+        welcome.tap()
+        wait(for: app.textFields["signin-server"], "the sign-in server step", in: appearance)
+        capture("5-signin", appearance)
+        app.terminate()
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func launch(_ appearance: String, signedIn: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["BEAM_UITEST_APPEARANCE"] = appearance
+        if signedIn { app.launchEnvironment["BEAM_UITEST_SIGNED_IN"] = "1" }
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func tab(_ app: XCUIApplication, _ name: String) {
+        let button = app.tabBars.buttons[name].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no tab \(name)")
+        button.tap()
+    }
+
+    @MainActor
+    private func wait(for element: XCUIElement, _ what: String, in appearance: String) {
+        if !element.waitForExistence(timeout: 15) {
+            capture("failed-\(what.replacingOccurrences(of: " ", with: "-"))", appearance)
+            XCTFail("\(appearance): \(what) did not show up")
+        }
+    }
+
+    /// 等动画停下再截。
+    @MainActor
+    private func capture(_ name: String, _ appearance: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "iphone-\(appearance)-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

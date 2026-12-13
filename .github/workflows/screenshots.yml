@@ -1,0 +1,46 @@
+name: Screenshots
+
+# UI 测试在 iPhone 模拟器上截 聊天 / 文件 / 我（和登录第一步），浅色深色各一套，
+# 传成 artifact「screenshots」。占一台 mac，只手动跑，改界面的 PR 合并前跑一次：
+#
+#   gh workflow run screenshots.yml --ref <分支>
+#   gh run download <run id> -n screenshots -D <目录>
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 只要最新的截图。和 apple.yml 分开，发版不用等它。
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  screens:
+    name: Screenshots
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the project
+        run: xcodegen generate
+      - name: Screenshots (UI tests on iPhone)
+        run: scripts/screenshots.sh screenshots
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 14
