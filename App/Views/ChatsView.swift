@@ -184,21 +184,6 @@ private struct RoomRow: View {
     }
 }
 
-/// 名字首字的圆形头像（还没接头像图片）。
-struct Avatar: View {
-    let name: String
-    var size: CGFloat = 44
-
-    var body: some View {
-        Text(name.first.map { String($0).uppercased() } ?? "?")
-            .font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(Color.accentColor)
-            .frame(width: size, height: size)
-            .background(Color.accentColor.opacity(0.15), in: Circle())
-            .accessibilityHidden(true)
-    }
-}
-
 /// 聊天里的时间写法。
 enum ChatTime {
     /// 列表里：今天写“14:05”，昨天写“昨天”，更早写“12月9日”。

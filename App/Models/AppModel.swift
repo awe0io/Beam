@@ -19,12 +19,15 @@ final class AppModel {
     private(set) var rooms: [RoomSummary] = []
     /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
     private(set) var chatProblem: String?
+    /// 自己的昵称和头像（“我”页顶部）。
+    private(set) var profile = OwnProfile()
     /// 登录后的聊天服务；没登录是 nil。
     private(set) var chat: (any ChatService)?
 
     @ObservationIgnored let matrix: any MatrixSession
     @ObservationIgnored private var isValidating = false
     @ObservationIgnored private var roomsTask: Task<Void, Never>?
+    @ObservationIgnored private var profileTask: Task<Void, Never>?
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
@@ -89,6 +92,11 @@ final class AppModel {
                     self?.rooms = rooms
                 }
             }
+            profileTask = Task { [weak self] in
+                for await profile in service.ownProfile() {
+                    self?.profile = profile
+                }
+            }
         }
         guard let chat else { return }
         do {
@@ -117,6 +125,9 @@ final class AppModel {
     private func tearDownChat() async {
         roomsTask?.cancel()
         roomsTask = nil
+        profileTask?.cancel()
+        profileTask = nil
+        profile = OwnProfile()
         let chat = self.chat
         self.chat = nil
         rooms = []

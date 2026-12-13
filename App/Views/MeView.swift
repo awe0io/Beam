@@ -1,6 +1,8 @@
 import BeamCore
+import PhotosUI
 import SwiftUI
 #if os(iOS)
+import UIKit
 // 官方预编译的 Matrix SDK 只有 iOS 版本，只有 iOS 目标链接 BeamMatrix。
 import BeamMatrix
 #endif
@@ -20,46 +22,75 @@ enum AutoDownload: String, CaseIterable, Identifiable {
     }
 }
 
-/// “我”：顶部状态卡片（聊天记录备份），下面是分组列表。
+/// “我”：顶部大头像、昵称和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
+/// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改昵称。
 struct MeView: View {
     @Environment(AppModel.self) private var app
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
+    @State private var isEditingName = false
+    @State private var isPickingAvatar = false
+    @State private var pickedAvatar: PhotosPickerItem?
+    @State private var isUploadingAvatar = false
+    @State private var avatarError: String?
+
+    private var displayName: String {
+        app.profile.displayName ?? app.session?.userID.localpart ?? ""
+    }
 
     var body: some View {
         Form {
+            Section {
+                header
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            }
+
+            #if os(iOS)
+            Section {
+                Button {
+                    isPickingAvatar = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "camera")
+                            .frame(width: 30)
+                        Text(app.profile.avatar == nil ? "设置头像" : "更换头像")
+                        Spacer()
+                        if isUploadingAvatar { ProgressView() }
+                    }
+                }
+                .disabled(isUploadingAvatar || app.chat == nil)
+            } footer: {
+                if let avatarError {
+                    Text(avatarError).foregroundStyle(.red)
+                }
+            }
+            #endif
+
             Section {
                 backupCard
             }
 
             Section {
-                if let session = app.session {
-                    LabeledContent("账号", value: session.userID.description)
-                        .textSelection(.enabled)
+                NavigationLink(value: MeRoute.devices) {
+                    SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange)
+                }
+                NavigationLink(value: MeRoute.recoveryKey) {
+                    SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue)
                 }
             }
 
             Section {
-                NavigationLink(value: MeRoute.devices) {
-                    Text("已登录的设备")
-                }
-                NavigationLink(value: MeRoute.recoveryKey) {
-                    Text("聊天恢复密码")
-                }
-            }
-
-            Section("存储与自动下载") {
                 // 单选用系统菜单，改了就生效（硬规则 1、10）。
-                Picker("自动下载文件", selection: $autoDownload) {
+                Picker(selection: $autoDownload) {
                     ForEach(AutoDownload.allCases) { option in
                         Text(option.title).tag(option)
                     }
+                } label: {
+                    SettingsRowLabel("自动下载文件", systemImage: "arrow.down.circle.fill", color: .green)
                 }
                 .pickerStyle(.menu)
-            }
-
-            Section {
                 NavigationLink(value: MeRoute.advanced) {
-                    Text("高级")
+                    SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray)
                 }
             }
 
@@ -81,7 +112,30 @@ struct MeView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("我")
-        .beamLargeTitle()
+        // 头部已经有大头像和名字，导航栏不再写标题。
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("编辑") { isEditingName = true }
+                    .disabled(app.chat == nil)
+            }
+        }
+        .sheet(isPresented: $isEditingName) {
+            EditNameSheet(original: displayName)
+        }
+        #if os(iOS)
+        .photosPicker(isPresented: $isPickingAvatar, selection: $pickedAvatar, matching: .images)
+        .onChange(of: pickedAvatar) { _, item in
+            guard let item else { return }
+            pickedAvatar = nil
+            upload(item)
+        }
+        #endif
         .navigationDestination(for: MeRoute.self) { route in
             switch route {
             case .devices:
@@ -102,6 +156,65 @@ struct MeView: View {
         }
     }
 
+    /// 居中的大头像（点了换头像）、昵称、账号。
+    private var header: some View {
+        VStack(spacing: 10) {
+            Button {
+                isPickingAvatar = true
+            } label: {
+                Avatar(name: displayName, image: app.profile.avatar, size: 104)
+                    .overlay {
+                        if isUploadingAvatar {
+                            Circle().fill(.black.opacity(0.35))
+                            ProgressView().tint(.white)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .disabled(isUploadingAvatar || app.chat == nil)
+            .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
+
+            VStack(spacing: 4) {
+                Text(displayName)
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(1)
+                if let session = app.session {
+                    Text(session.userID.description)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 4)
+    }
+
+    #if os(iOS)
+    /// 头像缩到 512 再传（头像不是互传的文件，可以压）。
+    private func upload(_ item: PhotosPickerItem) {
+        guard let chat = app.chat else { return }
+        isUploadingAvatar = true
+        avatarError = nil
+        Task {
+            defer { isUploadingAvatar = false }
+            do {
+                guard
+                    let data = try await item.loadTransferable(type: Data.self),
+                    let jpeg = AvatarImage.jpeg(from: data)
+                else {
+                    avatarError = "这张图片读不出来，换一张试试"
+                    return
+                }
+                try await chat.setAvatar(jpeg, mimeType: "image/jpeg")
+            } catch {
+                avatarError = error.localizedDescription
+            }
+        }
+    }
+    #endif
+
     @ViewBuilder private var backupCard: some View {
         switch app.keyBackup {
         case .enabled:
@@ -109,10 +222,97 @@ struct MeView: View {
         case .disabled:
             StatusCard(tone: .danger, title: "聊天记录未备份", detail: "换手机或重装后会看不到以前的消息，去设置聊天恢复密码。")
         case .unknown:
-            StatusCard(tone: .neutral, title: "聊天记录备份还没接入", detail: "账号已经登录到服务器，聊天、备份和传文件下个版本接入。")
+            StatusCard(tone: .neutral, title: "聊天记录备份还没接入", detail: "接入后换手机或重装也能找回以前的消息。")
         }
     }
 }
+
+/// 设置列表的一行：系统设置那样的彩色小方块图标 + 名字。
+private struct SettingsRowLabel: View {
+    let title: String
+    let systemImage: String
+    let color: Color
+
+    init(_ title: String, systemImage: String, color: Color) {
+        self.title = title
+        self.systemImage = systemImage
+        self.color = color
+    }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+    }
+}
+
+/// 改昵称：改了就保存（硬规则 10），关掉 Sheet 或按键盘上的“完成”时提交。
+private struct EditNameSheet: View {
+    let original: String
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("昵称", text: $name)
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { dismiss() }
+                } footer: {
+                    Text("别人在聊天里看到的名字。")
+                }
+            }
+            .navigationTitle("昵称")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+        }
+        .onAppear {
+            name = original
+            focused = true
+        }
+        .onDisappear(perform: save)
+        #if os(iOS)
+        .presentationDetents([.medium])
+        #else
+        .frame(minWidth: 380, minHeight: 200)
+        #endif
+    }
+
+    private func save() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != original, let chat = app.chat else { return }
+        Task { try? await chat.setDisplayName(trimmed) }
+    }
+}
+
+#if os(iOS)
+enum AvatarImage {
+    /// 读图片、缩到最长边 512、转 JPEG。读不出来返回 nil。
+    static func jpeg(from data: Data, maxSide: CGFloat = 512) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return resized.jpegData(compressionQuality: 0.85)
+    }
+}
+#endif
 
 enum MeRoute: Hashable {
     case devices, recoveryKey, advanced

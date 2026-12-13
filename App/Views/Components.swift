@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// 空状态：系统的 ContentUnavailableView，放在可用空间的上三分之一处，不放正中（硬规则 11）。
 struct EmptyState: View {
@@ -123,5 +128,40 @@ struct OnboardingButtonLabel: View {
         .font(.body.weight(.semibold))
         .frame(width: 220)
         .padding(.vertical, 5)
+    }
+}
+
+/// 圆形头像：有图片用图片，没有就用名字首字（浅强调色底、强调色字）。
+struct Avatar: View {
+    let name: String
+    var image: Data? = nil
+    var size: CGFloat = 44
+
+    var body: some View {
+        Group {
+            if let picture = Self.picture(from: image) {
+                picture
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Text(name.first.map { String($0).uppercased() } ?? "?")
+                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.accentColor.opacity(0.15))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
+
+    private static func picture(from data: Data?) -> Image? {
+        guard let data else { return nil }
+        #if os(iOS)
+        return UIImage(data: data).map { Image(uiImage: $0) }
+        #else
+        return NSImage(data: data).map { Image(nsImage: $0) }
+        #endif
     }
 }

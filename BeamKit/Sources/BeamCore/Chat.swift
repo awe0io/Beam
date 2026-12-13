@@ -164,6 +164,17 @@ extension ChatServiceError: LocalizedError {
     }
 }
 
+/// 自己的资料：昵称和头像（头像是已经下载好的图片数据）。
+public struct OwnProfile: Sendable, Equatable {
+    public var displayName: String?
+    public var avatar: Data?
+
+    public init(displayName: String? = nil, avatar: Data? = nil) {
+        self.displayName = displayName
+        self.avatar = avatar
+    }
+}
+
 /// 打开的一个会话。用完调 `close()`。
 public protocol ChatRoom: AnyObject, Sendable {
     var id: String { get }
@@ -195,6 +206,11 @@ public protocol ChatService: AnyObject, Sendable {
     func myDevicesRoom() async throws -> String
     func acceptInvite(roomID: String) async throws
     func declineInvite(roomID: String) async throws
+    /// 自己的昵称和头像，变了就推一份新的。
+    func ownProfile() -> AsyncStream<OwnProfile>
+    func setDisplayName(_ name: String) async throws
+    /// 上传新头像（已经缩好的 JPEG / PNG）。
+    func setAvatar(_ data: Data, mimeType: String) async throws
 }
 
 /// Mac 版（还没有 Matrix SDK）和 UI 测试用：列表是空的，打开会话报“暂时不能聊天”。
@@ -217,4 +233,11 @@ public final class UnavailableChatService: ChatService {
     public func myDevicesRoom() async throws -> String { throw ChatServiceError.unavailable }
     public func acceptInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
     public func declineInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
+
+    public func ownProfile() -> AsyncStream<OwnProfile> {
+        AsyncStream { $0.finish() }
+    }
+
+    public func setDisplayName(_ name: String) async throws { throw ChatServiceError.unavailable }
+    public func setAvatar(_ data: Data, mimeType: String) async throws { throw ChatServiceError.unavailable }
 }

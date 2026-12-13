@@ -14,6 +14,9 @@ public actor MatrixChatService: ChatService {
     private let credentials: MatrixCredentials
     private let paths: StorePaths
     private let roomsBroadcast = Broadcast<[RoomSummary]>()
+    private let profileBroadcast = Broadcast<OwnProfile>()
+    private var profile = OwnProfile()
+    private var avatarURL: String?
 
     private var client: Client?
     private var syncService: SyncService?
@@ -74,6 +77,13 @@ public actor MatrixChatService: ChatService {
 
         myDevicesRoomID = await loadMyDevicesRoomID(client)
         await publishRooms()
+
+        if let handle = try? client.subscribeToOwnProfile(listener: ProfileUpdates { [weak self] profile in
+            Task { await self?.apply(profile) }
+        }) {
+            handles.append(handle)
+        }
+        await refreshProfile()
     }
 
     private func buildClient() async throws -> Client {
@@ -252,6 +262,50 @@ public actor MatrixChatService: ChatService {
         let client = try readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do { try await room.leave() } catch { throw ChatServiceError.failed("没能拒绝，请稍后再试") }
+    }
+
+    // MARK: 自己的资料
+
+    public nonisolated func ownProfile() -> AsyncStream<OwnProfile> {
+        profileBroadcast.subscribe()
+    }
+
+    public func setDisplayName(_ name: String) async throws {
+        let client = try readyClient()
+        do { try await client.setDisplayName(name: name) } catch { throw ChatServiceError.failed("没改成，请稍后再试") }
+        await refreshProfile()
+    }
+
+    public func setAvatar(_ data: Data, mimeType: String) async throws {
+        let client = try readyClient()
+        do { try await client.uploadAvatar(mimeType: mimeType, data: data) } catch { throw ChatServiceError.failed("头像没传上去，请稍后再试") }
+        await refreshProfile()
+    }
+
+    private func refreshProfile() async {
+        guard let client, let profile = try? await client.getProfile(userId: credentials.userID) else { return }
+        await apply(profile)
+    }
+
+    /// 头像地址变了才重新下载。
+    private func apply(_ update: UserProfile) async {
+        var next = profile
+        next.displayName = update.displayName
+        if update.avatarUrl != avatarURL {
+            avatarURL = update.avatarUrl
+            next.avatar = nil
+            if let url = update.avatarUrl, let client, let source = try? MediaSource.fromUrl(url: url) {
+                // 服务器不出缩略图就下原图。
+                if let thumbnail = try? await client.getMediaThumbnail(mediaSource: source, width: 512, height: 512, animated: false) {
+                    next.avatar = thumbnail
+                } else {
+                    next.avatar = try? await client.getMediaContent(mediaSource: source, progressWatcher: nil)
+                }
+            }
+        }
+        guard next != profile else { return }
+        profile = next
+        profileBroadcast.send(next)
     }
 
     private func readyClient() throws -> Client {
@@ -434,6 +488,18 @@ private final class RoomListListener: RoomListEntriesListener {
 
     func onUpdate(roomEntriesUpdate: [RoomListEntriesUpdate]) {
         continuation.yield(roomEntriesUpdate)
+    }
+}
+
+private final class ProfileUpdates: ProfileListener {
+    private let handler: @Sendable (UserProfile) -> Void
+
+    init(_ handler: @escaping @Sendable (UserProfile) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(profile: UserProfile) {
+        handler(profile)
     }
 }
 
