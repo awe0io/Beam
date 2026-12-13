@@ -11,13 +11,6 @@ struct BeamApp: App {
                 .environment(app)
                 #if DEBUG
                 .preferredColorScheme(UITestLaunch.colorScheme)
-                #if os(iOS)
-                .task {
-                    // 等窗口建好再放慢。
-                    await Task.yield()
-                    UITestLaunch.applyAnimationSpeed()
-                }
-                #endif
                 #endif
         }
         #if os(macOS)

@@ -14,7 +14,7 @@ public struct SignInRequest: Sendable, Equatable {
 }
 
 /// 登录之后的账号信息。
-public struct SessionInfo: Sendable, Equatable {
+public struct SessionInfo: Sendable, Equatable, Codable {
     public var userID: MatrixUserID
     public var homeserver: URL
     public var deviceID: String?

@@ -43,17 +43,16 @@
   - `BeamCore`：纯 Swift，两个平台都用。`MatrixSession` 协议和占位实现 `PlaceholderMatrixSession`（M1 换成真实登录）、`MatrixUserID`、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，只给 iOS 用：依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在它的 `Package.swift` 的 `matrixSDK`），官方库没有 macOS 版本。不要并回 BeamKit：SwiftPM 的平台条件依赖不管编译，`swift test` 会在 macOS 上去编它而失败。
-- `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它；`TabBarTransitionTests` 进出二级页面（返回按钮、右滑一半松手、完整右滑），`scripts/record-tabbar.sh` 边录屏边跑它，看底栏是不是跟着转场淡入淡出。
+- `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（M3 起）。
 - `desktop/`：Windows 端 Tauri（M4 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。
 - `scripts/`：开发和 CI 脚本。
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
   - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。
-  - `record-tabbar.sh`：iPhone 模拟器上边录屏边跑 `TabBarTransitionTests`，输出 `tabbar.mp4`。
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动），`source` 进来用。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
-- `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 预览包 / 发版）、`screenshots.yml`、`recording.yml`、`pr-size.yml`、`preview-cleanup.yml`、`rerun-stranded.yml`。
+- `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 预览包 / 发版）、`screenshots.yml`、`pr-size.yml`、`preview-cleanup.yml`、`rerun-stranded.yml`。
 
 ## 构建和测试
 
@@ -63,7 +62,6 @@
   - PR 上只占一台 mac：`BeamKit` 的 `swift test`，再用 XcodeGen 生成工程给模拟器编译 iOS 和 macOS。同一分支推了新提交自动取消旧的那轮。
   - 预览包：PR 加标签 `🚀 预览包`，另打一个免签 IPA，发成预发布 `pr-<编号>`（不占版本号），链接贴在 PR 评论里；再推就换新的，PR 关掉时 `preview-cleanup.yml` 删掉。动效、手感改动先发预览包给用户试，用户说行了再合并。
   - 截图只手动跑：`gh workflow run screenshots.yml --ref <分支>`，改界面的 PR 合并前跑一次。
-  - 录屏只手动跑（`recording.yml`）：PR 上加标签 `🎬 录屏`（再录就去掉再加上），或 `gh workflow run recording.yml --ref <分支>`（这个文件进了 main 以后才能用）。动了转场、底栏显隐的改动跑一次，下载 `recording` 用 ffmpeg 抽帧逐帧看。
   - `pr-size.yml` 按改动行数打 `size/XS`…`size/XL`（用 REST 打标签）。
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。
 - mac 任务跑在 `macos-26` 镜像。
