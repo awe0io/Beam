@@ -48,6 +48,11 @@
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。
 - mac 任务跑在 `macos-26` 镜像。
 
+## 正式服
+
+- `https://beam.awe0.com`（tuwunel，在这台 Linux 上，Docker 容器 `beam-tuwunel`）。配置、位置、升级回滚见 `server/deploy/README.md`。
+- 动线上服务（改配置、升级、清数据）前先跟用户说清影响和回滚办法。别在正式服上注册测试账号：第一个注册的账号会成为管理员，测试用本机临时 tuwunel。
+
 ## 合并和发版
 
 - squash 合并。CI 绿、Codex 审查意见处理完就合；动效、手感类等用户点头。合并后删分支。

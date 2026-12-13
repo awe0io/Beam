@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew the Let's Encrypt certificate for beam.awe0.com
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/certbot renew --quiet --non-interactive --cert-name beam.awe0.com --config-dir /opt/1panel/www/sites/beam/certbot --work-dir /var/lib/letsencrypt-beam --logs-dir /var/log/letsencrypt-beam --no-directory-hooks --deploy-hook "/usr/bin/docker exec 1Panel-openresty-7LEH openresty -s reload"
