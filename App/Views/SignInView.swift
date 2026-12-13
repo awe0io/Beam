@@ -9,6 +9,8 @@ struct SignInView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = SignInModel()
     @FocusState private var focusedStep: SignInModel.Step?
+    /// 电脑上“用手机扫码登录”的 Sheet。
+    @State private var isShowingQRSignIn = false
 
     var body: some View {
         NavigationStack {
@@ -58,6 +60,11 @@ struct SignInView: View {
         .onChange(of: model.usernameText) { inputChanged() }
         .onChange(of: model.password) { inputChanged() }
         .onChange(of: model.inviteCode) { inputChanged() }
+        .sheet(isPresented: $isShowingQRSignIn) {
+            if let server = model.server {
+                QRSignInView(homeserver: server)
+            }
+        }
     }
 
     private func inputChanged() {
@@ -185,18 +192,24 @@ struct SignInView: View {
         .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
     }
 
-    /// 选登录还是注册：两行整行可点的按钮，点了直接进下一步（不是单选控件，硬规则 1、2）。
+    /// 选登录还是注册：整行可点的按钮，点了直接进下一步（不是单选控件，硬规则 1、2）。
+    /// 电脑上第一行是“用手机扫码登录”：手机上已经登录了就不用再输密码，还能直接拿到聊天记录的钥匙。
     private var modeChoices: some View {
         VStack(spacing: 8) {
-            modeRow(.signIn, title: "登录", detail: "已经有账号", identifier: "signin-mode-signin")
-            modeRow(.register, title: "注册新账号", detail: "需要邀请码", identifier: "signin-mode-register")
+            #if os(macOS)
+            modeRow(title: "用手机扫码登录", detail: "iPhone 上已经登录了 Beam，用这个最省事", identifier: "signin-mode-qr") {
+                isShowingQRSignIn = true
+            }
+            modeRow(title: "用账号密码登录", detail: "已经有账号", identifier: "signin-mode-signin") { model.choose(.signIn) }
+            #else
+            modeRow(title: "登录", detail: "已经有账号", identifier: "signin-mode-signin") { model.choose(.signIn) }
+            #endif
+            modeRow(title: "注册新账号", detail: "需要邀请码", identifier: "signin-mode-register") { model.choose(.register) }
         }
     }
 
-    private func modeRow(_ mode: SignInModel.Mode, title: String, detail: String, identifier: String) -> some View {
-        Button {
-            model.choose(mode)
-        } label: {
+    private func modeRow(title: String, detail: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -222,8 +235,8 @@ struct SignInView: View {
     }
 }
 
-/// 没过校验时左右晃一下。
-private struct Shake: ViewModifier {
+/// 没过校验时左右晃一下（扫码登录的核对码输入框也用）。
+struct Shake: ViewModifier {
     let trigger: Int
 
     func body(content: Content) -> some View {

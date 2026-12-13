@@ -51,10 +51,20 @@ public actor MatrixChatService: ChatService {
     /// 重建 Client 时也从它取最新的，绝不拿旧的 refresh token 去刷新（服务器会删掉整台设备）。
     private let vault: CredentialVault?
 
+    /// 扫码登录时建好、已经登录的 Client：第一次启动直接用它，不再恢复一次（见 MatrixQRLogin）。
+    private var prebuiltClient: Client?
+
     public init(credentials: MatrixCredentials, vault: CredentialVault? = nil) {
         self.credentials = credentials
         self.vault = vault
         paths = StorePaths(credentials: credentials)
+    }
+
+    init(credentials: MatrixCredentials, vault: CredentialVault?, client: Client) {
+        self.credentials = credentials
+        self.vault = vault
+        paths = StorePaths(credentials: credentials)
+        prebuiltClient = client
     }
 
     // MARK: 同步
@@ -112,7 +122,20 @@ public actor MatrixChatService: ChatService {
     }
 
     private func bootstrapSteps() async throws {
-        let client = try await buildClient()
+        let client: Client
+        if let prebuilt = prebuiltClient {
+            prebuiltClient = nil
+            client = prebuilt
+            // 登录成功到凭据存进 vault 之间 SDK 若刷新过令牌，那次写回没处落脚（vault 还是空的）：补写一次，
+            // 免得下次启动拿旧的 refresh token 去刷新（服务器会删掉整台设备）。
+            if let session = try? client.session() {
+                vault?.refreshTokens(
+                    userID: session.userId, deviceID: session.deviceId,
+                    accessToken: session.accessToken, refreshToken: session.refreshToken, oauthData: session.oauthData)
+            }
+        } else {
+            client = try await buildClient()
+        }
         try checkAlive()
         // 发文件时时间线里的本地回显带上传进度。
         client.enableSendQueueUploadProgress(enable: true)
@@ -668,6 +691,17 @@ public actor MatrixChatService: ChatService {
                 once.resume(false)
             }
         }
+    }
+
+    // MARK: 扫码登录电脑
+
+    public func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant {
+        let client = try await readyClient()
+        // 二维码是电脑（新设备）显示的才对；已登录设备显示的那种（reciprocate）Beam 不用。
+        guard let data = try? QrCodeData.fromBytes(bytes: qrCode), data.intent() == .login else {
+            throw QRLoginError.notLoginCode
+        }
+        return try MatrixQRGrant(client: client, qrCode: data)
     }
 
     /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
@@ -1446,7 +1480,10 @@ struct StorePaths: Sendable {
 
     init(credentials: MatrixCredentials) {
         // 扫码登录的库目录是登录前起的随机名字，随凭据存着；密码登录的按用户 ID + 设备 ID 算。
-        let folder = credentials.storeFolder ?? Self.folderName(userID: credentials.userID, deviceID: credentials.deviceID)
+        self.init(folder: credentials.storeFolder ?? Self.folderName(userID: credentials.userID, deviceID: credentials.deviceID))
+    }
+
+    init(folder: String) {
         let fileManager = FileManager.default
         data = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Matrix", directoryHint: .isDirectory)

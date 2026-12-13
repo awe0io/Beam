@@ -53,6 +53,9 @@ targets:
         UILaunchScreen: {}
         # 收到的实况照片存回相册（只要“仅添加”权限）。
         NSPhotoLibraryAddUsageDescription: 把聊天里收到的实况照片存到你的相册。
+        # 扫电脑上的登录二维码；让电脑登录前先确认是机主本人。
+        NSCameraUsageDescription: 扫电脑上的二维码，让电脑登录你的 Beam 账号。
+        NSFaceIDUsageDescription: 让电脑登录你的账号前，先确认是你本人。
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         NSAppTransportSecurity:

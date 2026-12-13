@@ -52,6 +52,10 @@ final class AppModel {
     private(set) var sessionGeneration = 0
     /// 正在替哪个聊天服务传昵称（退出后换了账号，旧的那次传完不能动新账号的状态）。
     @ObservationIgnored private var pushingNameFor: (any ChatService)?
+    /// 扫码登录（电脑）时已经建好、登录好的聊天服务：startChat 直接用它，不再建一个。
+    @ObservationIgnored private var prebuiltChat: (deviceID: String, service: any ChatService)?
+    /// 服务器支持扫码登录电脑：手机上才显示“扫码登录电脑”。
+    private(set) var supportsQRLogin = false
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
@@ -107,6 +111,20 @@ final class AppModel {
         adopt(info)
     }
 
+    /// 电脑扫码登录成功：存凭据，用登录时那个 Client 接着同步。存不进（另一个窗口抢先登录了、钥匙串坏了）
+    /// 就作废这次的令牌、删掉刚建的库。
+    func adoptQRLogin(_ result: QRLoginResult) async throws {
+        let info: SessionInfo
+        do {
+            info = try await matrix.adoptQRLogin(result.credentials)
+        } catch {
+            await result.service.wipe()
+            throw error
+        }
+        prebuiltChat = (result.credentials.deviceID, result.service)
+        adopt(info)
+    }
+
     private func adopt(_ info: SessionInfo) {
         signInNotice = nil
         session = info
@@ -128,7 +146,13 @@ final class AppModel {
                 #endif
                 return
             }
-            let service = Self.makeChatService(credentials, vault: matrix.vault)
+            let service: any ChatService
+            if let prebuilt = prebuiltChat, prebuilt.deviceID == credentials.deviceID {
+                service = prebuilt.service
+            } else {
+                service = Self.makeChatService(credentials, vault: matrix.vault)
+            }
+            prebuiltChat = nil
             chat = service
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
@@ -180,6 +204,20 @@ final class AppModel {
         } catch {
             chatProblem = "暂时连不上服务器，聊天记录稍后同步"
         }
+    }
+
+    // MARK: 扫码登录电脑
+
+    /// 问一下服务器支不支持扫码登录电脑（进“我”页、打开“+”菜单前），失败就先不显示入口，下次再问。
+    func refreshQRLoginSupport() async {
+        guard session != nil else { return }
+        supportsQRLogin = await matrix.supportsQRLogin()
+    }
+
+    /// 手机扫到电脑上的二维码：开始给电脑授权。
+    func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant {
+        guard let chat, !needsPassword, !isSigningOut else { throw QRLoginError("还没连上服务器，稍后再试") }
+        return try await chat.grantQRLogin(qrCode)
     }
 
     /// 改昵称：先记下来、界面马上显示新的，再传服务器；没传成就等下次连上（回到前台、重新同步）再传。
@@ -263,6 +301,7 @@ final class AppModel {
         pendingName = nil
         nameSyncFailed = false
         profile = OwnProfile()
+        supportsQRLogin = false
         let chat = self.chat
         self.chat = nil
         rooms = []

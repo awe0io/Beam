@@ -355,6 +355,9 @@ public protocol ChatService: AnyObject, Sendable {
     func signOutRisk() async -> SignOutRisk
     /// 退出前等还没传完的钥匙传上去（最多等 `timeout`）。传完了（或没开恢复密码、没什么要传）返回 true。
     func finishBackupUpload(timeout: Duration) async -> Bool
+    /// 扫到电脑上的登录二维码（`QRPayload.decode` 取出的字节）后，给电脑授权登录。
+    /// 二维码不对抛 `QRLoginError.notLoginCode`。
+    func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant
 }
 
 /// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
@@ -406,4 +409,5 @@ public final class UnavailableChatService: ChatService {
     public func recover(with key: String) async throws { throw ChatServiceError.unavailable }
     public func signOutRisk() async -> SignOutRisk { .none }
     public func finishBackupUpload(timeout: Duration) async -> Bool { true }
+    public func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant { throw ChatServiceError.unavailable }
 }

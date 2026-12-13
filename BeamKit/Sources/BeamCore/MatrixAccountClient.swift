@@ -312,12 +312,29 @@ public struct MatrixAccountClient: Sendable {
     }
 
     private func revocationEndpoint(homeserver: URL) async -> URL? {
+        guard let text = await authMetadata(homeserver: homeserver)?["revocation_endpoint"] as? String else { return nil }
+        return URL(string: text)
+    }
+
+    /// 服务器支不支持扫码登录电脑（手机给电脑授权）：OAuth 元数据里有设备授权地址、并且支持 device_code。
+    /// 连不上、服务器没开 OAuth 都算不支持，手机上就不显示“扫码登录电脑”。
+    public func supportsQRLogin(homeserver: URL) async -> Bool {
+        guard let metadata = await authMetadata(homeserver: homeserver) else { return false }
+        return Self.supportsDeviceGrant(metadata)
+    }
+
+    static func supportsDeviceGrant(_ metadata: [String: Any]) -> Bool {
+        guard let endpoint = metadata["device_authorization_endpoint"] as? String, !endpoint.isEmpty,
+              let grants = metadata["grant_types_supported"] as? [String] else { return false }
+        return grants.contains("urn:ietf:params:oauth:grant-type:device_code")
+    }
+
+    /// 服务器的 OAuth 元数据（MSC2965 `auth_metadata`），没开 OAuth 或连不上是 nil。
+    private func authMetadata(homeserver: URL) async -> [String: Any]? {
         let url = homeserver.appending(path: "_matrix/client/v1/auth_metadata")
         guard let result = try? await session.data(from: url),
-              (result.1 as? HTTPURLResponse)?.statusCode == 200,
-              let object = try? JSONSerialization.jsonObject(with: result.0) as? [String: Any],
-              let text = object["revocation_endpoint"] as? String else { return nil }
-        return URL(string: text)
+              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: result.0) as? [String: Any]
     }
 
     /// SDK 的 `oauthData` 是 JSON，取出里面的 `client_id`。
