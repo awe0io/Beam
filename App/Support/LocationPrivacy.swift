@@ -34,6 +34,9 @@ enum LocationPrivacy {
     static func stripped(_ file: OutgoingFile) async throws -> OutgoingFile {
         let folder = try OutgoingFiles.stagingFolder()
         let destination = folder.appending(path: file.filename)
+        // 没成功（包括去不掉、不用去）就把新建的暂存目录删掉，大视频不在磁盘上留到下次清理。
+        var succeeded = false
+        defer { if !succeeded { try? FileManager.default.removeItem(at: folder) } }
         switch file.kind {
         case .image:
             guard copyImageWithoutLocation(from: file.url, to: destination) else { throw Failure(filename: file.filename) }
@@ -44,6 +47,7 @@ enum LocationPrivacy {
         }
         var result = await OutgoingFiles.describe(destination)
         result.livePhotoVideo = nil
+        succeeded = true
         return result
     }
 

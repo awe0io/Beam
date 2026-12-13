@@ -1134,6 +1134,9 @@ final class MembershipGate: Sendable {
     }
 
     private let state = Mutex(State())
+    /// 开始核对（停队列）和核对完（按结果开队列）在这把锁里一气做完：旧的结果不会在新一轮停掉队列之后又把它打开。
+    /// 先拿它再拿 state。
+    private let queueLock = Mutex(())
 
     static let checkingText = "正在核对这个会话里有谁，稍等一下再发。"
     static let unknownText = "还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。"
@@ -1212,28 +1215,35 @@ final class MembershipGate: Sendable {
     }
 
     private func verify(_ id: String) {
-        guard let started = state.withLock({ state -> (Watched, Int)? in
-            guard var watched = state.watched[id] else { return nil }
-            watched.generation += 1
-            // 人变了：上次核对的结果不再算数，核对完之前不让发（发送前查和队列都停住）。
-            watched.verified = false
-            state.watched[id] = watched
-            return (watched, watched.generation)
-        }) else { return }
+        let started = queueLock.withLock { _ -> (Watched, Int)? in
+            guard let started = state.withLock({ state -> (Watched, Int)? in
+                guard var watched = state.watched[id] else { return nil }
+                watched.generation += 1
+                // 人变了：上次核对的结果不再算数，核对完之前不让发（发送前查和队列都停住）。
+                watched.verified = false
+                state.watched[id] = watched
+                return (watched, watched.generation)
+            }) else { return nil }
+            started.0.room.enableSendQueue(enable: false)
+            return started
+        }
+        guard let started else { return }
         let (watched, generation) = started
-        watched.room.enableSendQueue(enable: false)
         Task {
             let text = await Self.check(watched)
-            let broadcast = state.withLock { state -> Broadcast<String?>? in
-                guard var current = state.watched[id], current.generation == generation else { return nil }
-                current.verified = true
-                state.watched[id] = current
-                state.warnings[id] = text
-                return Self.broadcast(for: id, in: &state)
+            let broadcast = queueLock.withLock { _ -> Broadcast<String?>? in
+                let broadcast = state.withLock { state -> Broadcast<String?>? in
+                    guard var current = state.watched[id], current.generation == generation else { return nil }
+                    current.verified = true
+                    state.watched[id] = current
+                    state.warnings[id] = text
+                    return Self.broadcast(for: id, in: &state)
+                }
+                // 还是最新一轮的结果才动队列；已经有新一轮在核对，就让它停着。
+                if broadcast != nil { watched.room.enableSendQueue(enable: text == nil) }
+                return broadcast
             }
-            guard let broadcast else { return }
-            watched.room.enableSendQueue(enable: text == nil)
-            broadcast.send(text)
+            broadcast?.send(text)
         }
     }
 
@@ -1342,6 +1352,9 @@ final class Broadcast<Value: Sendable>: Sendable {
     }
 
     private let state = Mutex(State())
+    /// 开始核对（停队列）和核对完（按结果开队列）在这把锁里一气做完：旧的结果不会在新一轮停掉队列之后又把它打开。
+    /// 先拿它再拿 state。
+    private let queueLock = Mutex(())
 
     /// 登记和补发最新值在同一把锁里，`send` 也在锁里推，保证订阅者拿到的顺序和发出的顺序一致
     /// （`yield` 不会阻塞，放在锁里没问题）。
