@@ -19,6 +19,12 @@ public actor MatrixChatService: ChatService {
     private let recoveryBroadcast = Broadcast<RecoveryStatus>()
     private let authBroadcast = Broadcast<Bool>()
     private let syncBroadcast = Broadcast<SyncStatus>()
+    /// 这台设备验证了没有、验证过程中的事（见 DeviceVerification.swift）。
+    private let verificationBroadcast = Broadcast<DeviceVerification>()
+    private let verificationRelay = EventRelay<VerificationEvent>()
+    /// SDK 的验证控制器：加密层初始化完就拿着，拿过之后 SDK 才会把收到的验证请求转给我们。
+    private var verificationController: SessionVerificationController?
+    private var verificationDelegate: VerificationDelegate?
     /// 启动或同步失败后下一次重试前等多久，失败一次翻一倍，最多 60 秒，连上后归位。
     private var retryDelay: Duration = .seconds(2)
     /// 收到过令牌失效：不再自动重连（不然会一直拿失效的令牌刷 401），等 AppModel 处理。
@@ -195,9 +201,17 @@ public actor MatrixChatService: ChatService {
         handles.append(encryption.recoveryStateListener(listener: RecoveryListener { state in
             recovery.send(Self.status(state))
         }))
-        Task {
+        // 这台设备验证了没有，和恢复密码一样：先报现在的，跟着 SDK 推，初始化完再报一次。
+        let verification = verificationBroadcast
+        verification.send(DeviceVerification(encryption.verificationState()))
+        handles.append(encryption.verificationStateListener(listener: VerificationStateUpdates { state in
+            verification.send(DeviceVerification(state))
+        }))
+        Task { [weak self] in
             await encryption.waitForE2eeInitializationTasks()
             recovery.send(Self.status(encryption.recoveryState()))
+            verification.send(DeviceVerification(encryption.verificationState()))
+            await self?.setUpVerificationController()
         }
     }
 
@@ -342,6 +356,11 @@ public actor MatrixChatService: ChatService {
         roomEntries = []
         roomsBroadcast.send([])
         recoveryBroadcast.send(.unknown)
+        verificationController?.setDelegate(delegate: nil)
+        verificationController = nil
+        verificationDelegate?.detach()
+        verificationDelegate = nil
+        verificationBroadcast.send(.unknown)
     }
 
     // MARK: 聊天列表
@@ -702,6 +721,96 @@ public actor MatrixChatService: ChatService {
             throw QRLoginError.notLoginCode
         }
         return try MatrixQRGrant(client: client, qrCode: data)
+    }
+
+    // MARK: 设备验证
+
+    public nonisolated func deviceVerification() -> AsyncStream<DeviceVerification> {
+        verificationBroadcast.subscribe()
+    }
+
+    public nonisolated func verificationEvents() -> AsyncStream<VerificationEvent> {
+        verificationRelay.subscribe()
+    }
+
+    public func canVerifyWithOtherDevice() async -> Bool {
+        guard let client else { return false }
+        return (try? await client.encryption().hasDevicesToVerifyAgainst()) ?? false
+    }
+
+    public func requestVerification() async throws {
+        let controller = try await readyVerificationController()
+        verificationDelegate?.beginFlow()
+        do {
+            try await controller.requestDeviceVerification()
+        } catch {
+            throw ChatServiceError.failed("没发出验证请求，稍后再试")
+        }
+    }
+
+    public func acceptVerification(_ request: VerificationRequest) async throws {
+        let controller = try await readyVerificationController()
+        verificationDelegate?.beginFlow()
+        do {
+            // 先认领这个请求，accept 才知道接的是哪个（不认领 accept 什么也不做）。
+            try await controller.acknowledgeVerificationRequest(senderId: request.senderID, flowId: request.flowID)
+            try await controller.acceptVerificationRequest()
+        } catch {
+            throw ChatServiceError.failed("没接上这次验证，可能已经过期了。在另一台设备上重新发起")
+        }
+        // 发起的一方一般会自己开始比对（Beam 是自动的，有的客户端要用户点一下）；
+        // 3 秒还没开始就由这边开始。对方已经开始了的话 SDK 什么也不做。
+        let delegate = verificationDelegate
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if delegate?.hasStartedSas == false { try? await controller.startSasVerification() }
+        }
+    }
+
+    public func declineVerification(_ request: VerificationRequest) async {
+        guard let controller = try? await readyVerificationController() else { return }
+        verificationDelegate?.beginFlow()
+        // 认领了才能取消这个请求（控制器只能取消它手上的那个）。
+        guard (try? await controller.acknowledgeVerificationRequest(senderId: request.senderID, flowId: request.flowID)) != nil
+        else { return }
+        try? await controller.cancelVerification()
+    }
+
+    public func confirmVerification(matches: Bool) async throws {
+        guard let controller = verificationController else { throw ChatServiceError.unavailable }
+        do {
+            if matches {
+                try await controller.approveVerification()
+            } else {
+                try await controller.declineVerification()
+            }
+        } catch {
+            throw ChatServiceError.failed("没成功，再试一次")
+        }
+    }
+
+    public func cancelVerification() async {
+        try? await verificationController?.cancelVerification()
+    }
+
+    /// 拿验证控制器、挂上代理。只拿一次，常驻持有（加密层初始化完之后才能拿）。
+    private func setUpVerificationController() async {
+        guard verificationController == nil, !tornDown, let client else { return }
+        guard let controller = try? await client.getSessionVerificationController(),
+              verificationController == nil, !tornDown, self.client === client else { return }
+        let delegate = VerificationDelegate(ownUserID: credentials.userID, relay: verificationRelay, controller: controller)
+        controller.setDelegate(delegate: delegate)
+        verificationController = controller
+        verificationDelegate = delegate
+    }
+
+    private func readyVerificationController() async throws -> SessionVerificationController {
+        if let verificationController { return verificationController }
+        let client = try await readyClient()
+        await client.encryption().waitForE2eeInitializationTasks()
+        await setUpVerificationController()
+        guard let verificationController else { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
+        return verificationController
     }
 
     /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
@@ -1442,9 +1551,6 @@ final class Broadcast<Value: Sendable>: Sendable {
     }
 
     private let state = Mutex(State())
-    /// 开始核对（停队列）和核对完（按结果开队列）在这把锁里一气做完：旧的结果不会在新一轮停掉队列之后又把它打开。
-    /// 先拿它再拿 state。
-    private let queueLock = Mutex(())
 
     /// 登记和补发最新值在同一把锁里，`send` 也在锁里推，保证订阅者拿到的顺序和发出的顺序一致
     /// （`yield` 不会阻塞，放在锁里没问题）。

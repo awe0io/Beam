@@ -1,0 +1,127 @@
+import BeamCore
+import Foundation
+import MatrixRustSDK
+import Synchronization
+
+// 设备验证（docs/M2.md §2.1）：SDK 的 SessionVerificationController 推来的事 → BeamCore 的 VerificationEvent。
+
+/// 只往后推、不补发的事件流：验证的事过去了就过去了，晚订阅的人不该再收到旧请求。
+final class EventRelay<Value: Sendable>: Sendable {
+    private let subscribers = Mutex<[UUID: AsyncStream<Value>.Continuation]>([:])
+
+    func subscribe() -> AsyncStream<Value> {
+        let (stream, continuation) = AsyncStream<Value>.makeStream()
+        let id = UUID()
+        continuation.onTermination = { [weak self] _ in
+            _ = self?.subscribers.withLock { $0.removeValue(forKey: id) }
+        }
+        subscribers.withLock { $0[id] = continuation }
+        return stream
+    }
+
+    func send(_ value: Value) {
+        subscribers.withLock { subscribers in
+            for continuation in subscribers.values { continuation.yield(value) }
+        }
+    }
+}
+
+/// 挂在 SDK 验证控制器上的代理。只转发自己账号的设备发来的请求（好友的用户验证 M2 不做）。
+final class VerificationDelegate: SessionVerificationControllerDelegate {
+    private let ownUserID: String
+    private let relay: EventRelay<VerificationEvent>
+    /// 取消原因要回头问控制器。控制器也持有这个代理，退出时 `detach` 断开，免得互相拉着不释放。
+    private let controller: Mutex<SessionVerificationController?>
+    /// 这一轮已经开始比对了（取消时看哪一段的取消原因；接受请求后要不要由这边开始比对）。
+    private let sasStarted = Mutex(false)
+
+    init(ownUserID: String, relay: EventRelay<VerificationEvent>, controller: SessionVerificationController) {
+        self.ownUserID = ownUserID
+        self.relay = relay
+        self.controller = Mutex(controller)
+    }
+
+    var hasStartedSas: Bool { sasStarted.withLock { $0 } }
+
+    /// 新的一轮开始（发起或接受请求前）。
+    func beginFlow() {
+        sasStarted.withLock { $0 = false }
+    }
+
+    func detach() {
+        controller.withLock { $0 = nil }
+    }
+
+    func didReceiveVerificationRequest(details: SessionVerificationRequestDetails) {
+        guard details.senderProfile.userId == ownUserID else { return }
+        relay.send(.request(VerificationRequest(
+            flowID: details.flowId,
+            senderID: details.senderProfile.userId,
+            deviceID: details.deviceId,
+            deviceName: details.deviceDisplayName
+        )))
+    }
+
+    func didAcceptVerificationRequest() {
+        relay.send(.accepted)
+        // 我们发起的请求被另一台设备接了：由这边开始比对（对方先开始了的话 SDK 什么也不做）。
+        guard let controller = controller.withLock({ $0 }) else { return }
+        Task { try? await controller.startSasVerification() }
+    }
+
+    func didStartSasVerification() {
+        sasStarted.withLock { $0 = true }
+        relay.send(.started)
+    }
+
+    func didReceiveVerificationData(data: SessionVerificationData) {
+        switch data {
+        case .emojis(let emojis, _):
+            relay.send(.codes(.emojis(emojis.map {
+                VerificationEmoji(symbol: $0.symbol(), englishName: $0.description())
+            })))
+        case .decimals(let values):
+            relay.send(.codes(.decimals(values)))
+        }
+    }
+
+    func didFail() {
+        relay.send(.failed)
+    }
+
+    func didCancel() {
+        let controller = controller.withLock { $0 }
+        let started = hasStartedSas
+        // 比对开始后取消的看比对那段的原因，之前的看请求那段的。
+        let info = (started ? controller?.sasCancelInfo() : nil) ?? controller?.requestCancelInfo() ?? controller?.sasCancelInfo()
+        let reason = info.map { VerificationCancel(code: $0.cancelCode, reason: $0.reason, cancelledByUs: $0.cancelledByUs) }
+        relay.send(.cancelled(reason ?? .other("")))
+    }
+
+    func didFinish() {
+        relay.send(.finished)
+    }
+}
+
+/// 这台设备的验证状态变了。
+final class VerificationStateUpdates: VerificationStateListener {
+    private let handler: @Sendable (VerificationState) -> Void
+
+    init(_ handler: @escaping @Sendable (VerificationState) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(status: VerificationState) {
+        handler(status)
+    }
+}
+
+extension DeviceVerification {
+    init(_ state: VerificationState) {
+        switch state {
+        case .unknown: self = .unknown
+        case .verified: self = .verified
+        case .unverified: self = .unverified
+        }
+    }
+}

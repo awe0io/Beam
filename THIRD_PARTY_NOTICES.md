@@ -46,3 +46,9 @@ SOFTWARE.```
 [Element X iOS](https://github.com/element-hq/element-x-ios) 的 `QRCodeScannerView.swift` 和
 `AVMetadataMachineReadableCodeObject.swift`（后者又基于 PetrusM 的 gist），按 Beam 的需要重写。
 Element X iOS 以 AGPL-3.0-only 发布，版权归 Element Creations Ltd. 和 New Vector Ltd.。
+
+## Matrix 规范（matrix-org/matrix-spec）
+
+设备验证时表情的中文名（`BeamKit/Sources/BeamCore/Verification.swift` 的 `VerificationEmoji.chineseNames`）取自
+[matrix-spec](https://github.com/matrix-org/matrix-spec) 的 `data-definitions/sas-emoji.json`（zh_Hans 翻译），
+以 Apache-2.0 发布，版权归 The Matrix.org Foundation C.I.C.。

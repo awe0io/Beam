@@ -6,6 +6,27 @@ import BeamMatrix
 import UIKit
 #endif
 
+/// 一次设备验证走到哪了。
+enum VerificationStep: Equatable {
+    /// 这边发起了，等另一台设备点“接受”。
+    case waitingForOtherDevice
+    /// 双方接上了，正在准备比对。
+    case preparing
+    case comparing(VerificationCodes)
+    /// 这边点了“一样”，等另一台设备也确认。
+    case confirming
+    case done
+    case failed(String)
+
+    /// 结束了（成功或失败），不用再告诉对方取消。
+    var isOver: Bool {
+        switch self {
+        case .done, .failed: true
+        default: false
+        }
+    }
+}
+
 /// 整个 App 的状态：当前账号、聊天列表、聊天记录备份状态。界面只通过它碰 Matrix。
 @MainActor
 @Observable
@@ -56,6 +77,16 @@ final class AppModel {
     @ObservationIgnored private var prebuiltChat: (deviceID: String, service: any ChatService)?
     /// 服务器支持扫码登录电脑：手机上才显示“扫码登录电脑”。
     private(set) var supportsQRLogin = false
+    /// 这台设备验证了没有：没验证时聊天页顶部提醒去验证。
+    private(set) var deviceVerification: DeviceVerification = .unknown
+    /// 自己的另一台设备发来的验证请求，等用户回答（主界面弹窗）。
+    private(set) var incomingVerification: VerificationRequest?
+    /// 正在进行的验证，nil 是没有。
+    private(set) var verification: VerificationStep?
+    /// 这次验证是另一台设备发起、这边接受的（主界面弹 Sheet）；这边发起的在“验证这台设备”的 Sheet 里走。
+    private(set) var verificationIsIncoming = false
+    @ObservationIgnored private var verificationStatusTask: Task<Void, Never>?
+    @ObservationIgnored private var verificationEventsTask: Task<Void, Never>?
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
@@ -195,6 +226,16 @@ final class AppModel {
                     await self?.handleAuthError(isSoft: isSoft, from: service)
                 }
             }
+            verificationStatusTask = Task { [weak self] in
+                for await status in service.deviceVerification() {
+                    self?.deviceVerification = status
+                }
+            }
+            verificationEventsTask = Task { [weak self] in
+                for await event in service.verificationEvents() {
+                    self?.handle(event)
+                }
+            }
         }
         guard let chat else { return }
         do {
@@ -218,6 +259,112 @@ final class AppModel {
     func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant {
         guard let chat, !needsPassword, !isSigningOut else { throw QRLoginError("还没连上服务器，稍后再试") }
         return try await chat.grantQRLogin(qrCode)
+    }
+
+    // MARK: 设备验证
+
+    func canVerifyWithOtherDevice() async -> Bool {
+        await chat?.canVerifyWithOtherDevice() ?? false
+    }
+
+    /// 请自己的另一台设备来验证这台。
+    func startVerification() async {
+        guard let chat, verification == nil || verification?.isOver == true else { return }
+        incomingVerification = nil
+        verificationIsIncoming = false
+        verification = .waitingForOtherDevice
+        do {
+            try await chat.requestVerification()
+        } catch {
+            guard self.chat === chat, verification == .waitingForOtherDevice else { return }
+            verification = .failed(Self.message(error))
+        }
+    }
+
+    /// 另一台设备的请求：是本人的，接受。状态当场改（弹窗的收起回调晚一拍才到，看到已经答过就不再当成拒绝）。
+    func acceptIncomingVerification() {
+        guard let chat, let request = incomingVerification else { return }
+        incomingVerification = nil
+        verificationIsIncoming = true
+        verification = .preparing
+        Task {
+            do {
+                try await chat.acceptVerification(request)
+            } catch {
+                guard self.chat === chat, verification == .preparing else { return }
+                verification = .failed(Self.message(error))
+            }
+        }
+    }
+
+    /// 另一台设备的请求：不是本人的，拒绝（对方马上知道）。
+    func declineIncomingVerification() {
+        guard let chat, let request = incomingVerification else { return }
+        incomingVerification = nil
+        Task { await chat.declineVerification(request) }
+    }
+
+    /// 比对表情：一样就确认，不一样就停下。
+    func answerVerification(matches: Bool) async {
+        guard let chat, case .comparing = verification else { return }
+        verification = .confirming
+        do {
+            try await chat.confirmVerification(matches: matches)
+            if !matches { verification = .failed(Self.mismatchText) }
+        } catch {
+            guard self.chat === chat else { return }
+            verification = .failed(Self.message(error))
+        }
+    }
+
+    /// 关掉验证页：还在进行就告诉对方取消，免得它干等到超时。
+    func closeVerification() {
+        guard let step = verification else { return }
+        verification = nil
+        if !step.isOver, let chat { Task { await chat.cancelVerification() } }
+    }
+
+    private static let mismatchText = "两边的表情不一样，已停止验证。可能有人冒充，先别信任那台设备。"
+
+    private func handle(_ event: VerificationEvent) {
+        switch event {
+        case .request(let request):
+            // 正在验证时不接新的（两边同时发起之类）。
+            guard verification == nil || verification?.isOver == true else { return }
+            incomingVerification = request
+        case .accepted, .started:
+            if verification == .waitingForOtherDevice { verification = .preparing }
+        case .codes(let codes):
+            guard verification != nil, verification?.isOver == false else { return }
+            verification = .comparing(codes)
+        case .finished:
+            guard verification != nil else { return }
+            verification = .done
+        case .cancelled(let reason):
+            // 还没回答，对方就撤回了请求：弹窗收起。
+            if verification == nil || verification?.isOver == true {
+                incomingVerification = nil
+                return
+            }
+            switch reason {
+            case .acceptedElsewhere, .byUs:
+                verification = nil
+            case .timedOut:
+                verification = .failed("超时了，另一台设备没有回应。再试一次")
+            case .mismatch:
+                verification = .failed(Self.mismatchText)
+            case .other:
+                verification = .failed("另一台设备取消了验证")
+            }
+        case .failed:
+            guard verification != nil, verification?.isOver == false else { return }
+            verification = .failed("验证没成功，再试一次")
+        }
+    }
+
+    private static func message(_ error: any Error) -> String {
+        if case ChatServiceError.failed(let message) = error { return message }
+        return "没成功，稍后再试"
     }
 
     /// 改昵称：先记下来、界面马上显示新的，再传服务器；没传成就等下次连上（回到前台、重新同步）再传。
@@ -287,6 +434,13 @@ final class AppModel {
         authTask = nil
         syncTask?.cancel()
         syncTask = nil
+        verificationStatusTask?.cancel()
+        verificationStatusTask = nil
+        verificationEventsTask?.cancel()
+        verificationEventsTask = nil
+        deviceVerification = .unknown
+        incomingVerification = nil
+        verification = nil
     }
 
     /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。

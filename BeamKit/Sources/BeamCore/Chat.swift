@@ -358,6 +358,24 @@ public protocol ChatService: AnyObject, Sendable {
     /// 扫到电脑上的登录二维码（`QRPayload.decode` 取出的字节）后，给电脑授权登录。
     /// 二维码不对抛 `QRLoginError.notLoginCode`。
     func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant
+
+    // 设备验证（见 Verification.swift）
+    /// 这台设备验证了没有：先报一次现在的，之后跟着变。
+    func deviceVerification() -> AsyncStream<DeviceVerification>
+    /// 验证过程中的事（收到请求、表情、完成、取消）。
+    func verificationEvents() -> AsyncStream<VerificationEvent>
+    /// 这个账号还有别的设备能用来验证这台。
+    func canVerifyWithOtherDevice() async -> Bool
+    /// 请自己的其他设备来验证这台。
+    func requestVerification() async throws
+    /// 接受另一台设备发来的请求，开始比对。
+    func acceptVerification(_ request: VerificationRequest) async throws
+    /// 拒绝另一台设备发来的请求（不是本人的设备），对方马上知道。
+    func declineVerification(_ request: VerificationRequest) async
+    /// 两边的表情一样（true）还是不一样（false）。
+    func confirmVerification(matches: Bool) async throws
+    /// 中途放弃，免得对方干等到超时。
+    func cancelVerification() async
 }
 
 /// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
@@ -410,4 +428,19 @@ public final class UnavailableChatService: ChatService {
     public func signOutRisk() async -> SignOutRisk { .none }
     public func finishBackupUpload(timeout: Duration) async -> Bool { true }
     public func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant { throw ChatServiceError.unavailable }
+    public func deviceVerification() -> AsyncStream<DeviceVerification> {
+        let (stream, continuation) = AsyncStream.makeStream(of: DeviceVerification.self)
+        continuation.yield(.verified)
+        continuation.finish()
+        return stream
+    }
+    public func verificationEvents() -> AsyncStream<VerificationEvent> {
+        AsyncStream { $0.finish() }
+    }
+    public func canVerifyWithOtherDevice() async -> Bool { false }
+    public func requestVerification() async throws { throw ChatServiceError.unavailable }
+    public func acceptVerification(_ request: VerificationRequest) async throws { throw ChatServiceError.unavailable }
+    public func declineVerification(_ request: VerificationRequest) async {}
+    public func confirmVerification(matches: Bool) async throws { throw ChatServiceError.unavailable }
+    public func cancelVerification() async {}
 }
