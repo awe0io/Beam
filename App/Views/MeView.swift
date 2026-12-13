@@ -24,121 +24,72 @@ enum AutoDownload: String, CaseIterable, Identifiable {
 
 /// “我”：顶部大头像、昵称和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
 /// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改昵称。
+///
+/// 头像往上滚时融进灵动岛的动效移植自 stolyarenkoks/Dynamic-Island-SwiftUI-Demo（MIT，
+/// 见 THIRD_PARTY_NOTICES.md）：头像跟着内容往上走、边缩小边变糊变淡；同时一个黑色圆和灵动岛形状的黑色胶囊
+/// 一起模糊再按透明度截断（metaball），黑圆靠近时和岛粘成一团、钻进岛里，岛顺势鼓一下。
+/// 名字和账号是吊在顶上的分组头：往上滚时名字缩小停在顶上、账号淡出；滚到一半松手自动展开或收起。
+/// 去掉了原项目读灵动岛位置的私有接口，改按顶部安全区判断机型。
 struct MeView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
     @State private var isEditingName = false
     @State private var isPickingAvatar = false
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
     @State private var avatarError: String?
-    /// 头部头像、昵称占位在屏幕上的位置，导航栏标题的位置，列表滚了多少：用来让头像缩进灵动岛、昵称停进导航栏。
-    @State private var avatarSlotMaxY: CGFloat?
-    @State private var nameSlotMidY: CGFloat?
-    @State private var navTitleMidY: CGFloat?
-    @State private var scrollOffset: CGFloat = 0
+    /// 列表往上滚了多少（原位是 0，往下拉是负数）。
+    @State private var offset: CGFloat = 0
+    /// 切到后台时先藏起黑色的岛形，免得多任务界面的截图里露出来。
+    @State private var isIslandShapeVisible = true
 
-    private static let avatarSize: CGFloat = 104
-    /// 头像比列表内容的顶往上伸出多少。
-    private static let avatarLift: CGFloat = 28
+    private enum Metrics {
+        static let avatarSize: CGFloat = 100
+        static let avatarTopPadding: CGFloat = 8
+        /// 滚动停在这个范围里就自动展开或收起头部。
+        static let snapRange: CGFloat = 80
+    }
+
+    private static let avatarID = "avatar"
+    private static let headerID = "header"
 
     private var displayName: String {
         app.profile.displayName ?? app.session?.userID.localpart ?? ""
     }
 
     var body: some View {
-        Form {
-            Section {
-                header
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-            }
-
-            #if os(iOS)
-            Section {
-                Button {
-                    isPickingAvatar = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "camera")
-                            .frame(width: 30)
-                        Text(app.profile.avatar == nil ? "设置头像" : "更换头像")
-                        Spacer()
-                        if isUploadingAvatar { ProgressView() }
-                    }
+        GeometryReader { bounds in
+            ZStack(alignment: .top) {
+                #if os(iOS)
+                let cutout = ScreenCutout.current
+                if cutout.kind != .none, isIslandShapeVisible {
+                    islandGoo(cutout: cutout, safeTop: bounds.safeAreaInsets.top)
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
                 }
-                .disabled(isUploadingAvatar || app.chat == nil)
-            } footer: {
-                if let avatarError {
-                    Text(avatarError).foregroundStyle(.red)
-                }
-            }
-            #endif
-
-            Section {
-                backupCard
-            }
-
-            Section {
-                NavigationLink(value: MeRoute.devices) {
-                    SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange)
-                }
-                NavigationLink(value: MeRoute.recoveryKey) {
-                    SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue)
-                }
-            }
-
-            Section {
-                // 单选用系统菜单，改了就生效（硬规则 1、10）。
-                Picker(selection: $autoDownload) {
-                    ForEach(AutoDownload.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                } label: {
-                    SettingsRowLabel("自动下载文件", systemImage: "arrow.down.circle.fill", color: .green)
-                }
-                .pickerStyle(.menu)
-                NavigationLink(value: MeRoute.advanced) {
-                    SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray)
-                }
-            }
-
-            Section {
-                // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时就地转圈。
-                Button(role: .destructive) {
-                    Task { await app.signOut() }
-                } label: {
-                    HStack {
-                        Text("退出登录")
-                        Spacer()
-                        if app.isSigningOut {
-                            ProgressView()
-                        }
-                    }
-                }
-                .disabled(app.isSigningOut)
+                #endif
+                avatar
+                scrollView
+                #if os(iOS)
+                topBar
+                #endif
             }
         }
-        .formStyle(.grouped)
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-            scrollOffset = offset
-        }
-        .overlay { islandAvatar }
-        .overlay { stickyName }
-        .navigationTitle("我")
+        .background(Color.beamBackground)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        #else
+        .navigationTitle("我")
         .toolbar {
-            // 导航栏不写标题：头部的昵称滚上来会自己停在这里当标题（用户不要两层名字）。这里只量标题的位置。
-            ToolbarItem(placement: .principal) {
-                Color.clear
-                    .frame(width: 1, height: 1)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { navTitleMidY = $0 }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button("编辑") { isEditingName = true }
-                    .disabled(app.chat == nil)
+            ToolbarItem(placement: .primaryAction) { editButton }
+        }
+        #endif
+        .onChange(of: scenePhase) { _, phase in
+            let isActive = phase == .active
+            let duration = isActive ? 0.3 : 0
+            withAnimation(.linear(duration: duration).delay(duration)) {
+                isIslandShapeVisible = isActive
             }
         }
         .sheet(isPresented: $isEditingName) {
@@ -172,145 +123,253 @@ struct MeView: View {
         }
     }
 
-    /// 居中的大头像（点了换头像）、昵称、账号。
-    /// 头像和昵称都画在整页的浮层里（头像要缩进灵动岛、昵称要停进导航栏），这里只占位置、报告位置。
-    private var header: some View {
-        VStack(spacing: 10) {
-            // 头像往上提一截，上半部分伸进导航栏那一行、正好在灵动岛下面（照 Telegram）。
-            Color.clear
-                .frame(width: Self.avatarSize, height: Self.avatarSize - Self.avatarLift)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { avatarSlotMaxY = $0 }
-                .accessibilityHidden(true)
+    // MARK: 滚动带动的参数（原项目 ProfileViewModel 的算法）
 
-            VStack(spacing: 4) {
-                Text(displayName)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(1)
-                    .opacity(0)
-                    .accessibilityHidden(true)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midY } action: { nameSlotMidY = $0 }
-                if let session = app.session {
-                    Text(session.userID.description)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .lineLimit(1)
-                        .opacity(1 - min(1, max(0, scrollOffset) / 40))
+    /// 0…100：头部收起了多少。往下拉时是负数。
+    private var percentage: CGFloat { min(offset, Metrics.avatarSize) }
+
+    private var avatarScale: CGFloat { min(1 - percentage / 1.2 / 100, 1) }
+    private var avatarOpacity: CGFloat { min(1 - percentage * 2.2 / 100, 1) }
+    private var avatarBlur: CGFloat { 1 - min(1 - percentage * 3.5 / 100, 1) }
+    private var headerOpacity: CGFloat { min(1 - percentage / 100, 1) }
+    private var titleFontSize: CGFloat { interpolate(18, 30) }
+    private var subtitleFontSize: CGFloat { interpolate(13, 16) }
+    private var headerBottomPadding: CGFloat { interpolate(0, 18) }
+
+    private func interpolate(_ minValue: CGFloat, _ maxValue: CGFloat) -> CGFloat {
+        let value = minValue + (maxValue - minValue) * ((100 - percentage) / 100)
+        return min(max(value, minValue), maxValue)
+    }
+
+    /// 灵动岛快吃到黑圆时鼓一下（最大 1.1 倍），吃完回原样。
+    private func islandScale(height: CGFloat) -> CGFloat {
+        guard height > 0 else { return 1 }
+        let factor = min(max(abs(offset / 1.5 - height) / height, 0), 1)
+        return factor * (1 - 1.1) + 1.1
+    }
+
+    // MARK: 头像、粘连、列表
+
+    /// 真正的头像：在列表下面一层，跟着滚动往上走（最多走到只剩一成），边缩小边变糊变淡。
+    private var avatar: some View {
+        Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize)
+            .overlay {
+                if isUploadingAvatar {
+                    Circle().fill(.black.opacity(0.35))
+                    ProgressView().tint(.white)
+                }
+            }
+            .scaleEffect(avatarScale)
+            .blur(radius: avatarBlur)
+            .opacity(avatarOpacity)
+            .offset(y: max(-offset, -Metrics.avatarSize * 0.9))
+            .padding(.top, Metrics.avatarTopPadding)
+            .accessibilityHidden(true)
+    }
+
+    #if os(iOS)
+    /// 黑色胶囊（灵动岛 / 刘海）和黑色圆一起模糊再截断：两者靠近时连成一体。
+    private func islandGoo(cutout: ScreenCutout, safeTop: CGFloat) -> some View {
+        Canvas { context, size in
+            context.addFilter(.alphaThreshold(min: 0.5, color: .black))
+            context.addFilter(.blur(radius: 6))
+            context.drawLayer { layer in
+                if let island = layer.resolveSymbol(id: "island") {
+                    layer.draw(island, at: CGPoint(x: size.width / 2, y: cutout.top + cutout.size.height / 2))
+                }
+                if let circle = layer.resolveSymbol(id: "circle") {
+                    let y = safeTop + Metrics.avatarTopPadding + Metrics.avatarSize / 2
+                    layer.draw(circle, at: CGPoint(x: size.width / 2, y: y))
+                }
+            }
+        } symbols: {
+            Capsule(style: .continuous)
+                .frame(width: cutout.size.width, height: cutout.size.height)
+                .scaleEffect(cutout.kind == .island ? islandScale(height: cutout.size.height) : 1)
+                .tag("island")
+            Circle()
+                .fill(.black)
+                .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
+                .scaleEffect(avatarScale)
+                .offset(y: max(-offset, -Metrics.avatarSize * 0.8))
+                .tag("circle")
+        }
+    }
+    #endif
+
+    private var scrollView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    avatarTapArea
+                        .id(Self.avatarID)
+                    Section {
+                        rows
+                    } header: {
+                        header
+                            .id(Self.headerID)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in
+                offset = value
+            }
+            .onScrollPhaseChange { _, phase in
+                // 停在半截就自动展开或收起，不会卡在头像半大不小的样子。
+                guard phase == .idle, offset > 0, offset < Metrics.snapRange else { return }
+                let collapse = offset > Metrics.snapRange / 2
+                withAnimation {
+                    proxy.scrollTo(collapse ? Self.headerID : Self.avatarID, anchor: .top)
                 }
             }
         }
+        // 列表从头像上沿开始，往上滚的内容不会盖到状态栏和灵动岛那一块（那里留给头像和粘连）。
+        .padding(.top, Metrics.avatarTopPadding)
+    }
+
+    /// 头像在列表下面一层，点不到；在列表里同一位置放一块透明的圆，点了换头像。
+    private var avatarTapArea: some View {
+        Button {
+            isPickingAvatar = true
+        } label: {
+            Color.clear
+                .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isUploadingAvatar || app.chat == nil)
+        .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
         .frame(maxWidth: .infinity)
-        .padding(.bottom, 4)
+        .padding(.bottom, Metrics.avatarTopPadding)
     }
 
-    // MARK: 头像融进灵动岛、昵称停进导航栏（照 Telegram，用户 2026-12-13 给的录屏）
-
-    /// 窗口顶部安全区（不含导航栏）。有灵动岛的机型 ≥ 51（14 Pro 起 59 / 62）。
-    private var windowTopInset: CGFloat {
-        #if os(iOS)
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .safeAreaInsets.top ?? 0
-        #else
-        0
-        #endif
+    /// 吊在顶上的名字和账号：往上滚时名字缩到导航栏标题大小、停在顶上，账号淡出。
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text(displayName)
+                .font(.system(size: titleFontSize, weight: .semibold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            if let session = app.session {
+                Text(session.userID.description)
+                    .font(.system(size: subtitleFontSize))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .opacity(headerOpacity)
+            }
+        }
+        .padding(.bottom, headerBottomPadding)
+        // 停在顶上时左右让出“编辑”按钮的位置。
+        .padding(.horizontal, 88)
+        .frame(maxWidth: .infinity)
+        .background(Color.beamBackground)
     }
 
-    private var hasIsland: Bool { windowTopInset >= 51 }
+    #if os(iOS)
+    /// 原项目的顶栏：没有系统导航栏，右上角自己放“编辑”。
+    private var topBar: some View {
+        HStack {
+            Spacer()
+            editButton
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+    }
+    #endif
 
-    /// 灵动岛中心离屏幕顶 29.5pt（岛顶 11pt、高 37pt）。没有岛就当作屏幕顶。
-    private var islandCenterY: CGFloat { hasIsland ? 29.5 : 0 }
-    private var islandBottomY: CGFloat { hasIsland ? 48 : windowTopInset }
-
-    /// 头像缩到最后的大小：和灵动岛一样高。
-    private static let endScale: CGFloat = 36 / avatarSize
-
-    /// 头像中心跟着内容 1:1 走（往上滚的同时慢慢缩小）。
-    private var avatarCenterY: CGFloat? {
-        avatarSlotMaxY.map { $0 - Self.avatarSize / 2 }
+    private var editButton: some View {
+        Button("编辑") { isEditingName = true }
+            #if os(iOS)
+            .buttonStyle(.glass)
+            #endif
+            .disabled(app.chat == nil)
     }
 
-    /// 0：原位；1：中心到了灵动岛中心，整个藏进岛里。
-    private func travel(center: CGFloat) -> CGFloat {
-        let restCenter = center + max(0, scrollOffset)
-        let span = max(1, restCenter - islandCenterY)
-        return min(1, max(0, scrollOffset / span))
-    }
-
-    /// 往上滚：头像跟着内容走，从第一下就开始边缩小边变暗变糊；上沿碰到灵动岛下沿时已经全黑，
-    /// 再往上就是一团黑色和岛粘在一起（metaball）、钻进岛里。暗下去的快慢按头像上沿离岛下沿的距离算，
-    /// 所以永远是“碰到岛才全黑”，不会还没到岛就没了。没有岛的机型改成淡出。
-    /// 往下拉：头像稍微放大。只有在原位附近能点（点了换头像）。
-    @ViewBuilder private var islandAvatar: some View {
-        if let center = avatarCenterY {
-            GeometryReader { proxy in
-                let u = travel(center: center)
-                let stretch = 1 + min(0.12, max(0, -scrollOffset) / 500)
-                let scale = scrollOffset > 0 ? 1 - u * (1 - Self.endScale) : stretch
-                let diameter = Self.avatarSize * scale
-                let restGap = max(1, center + max(0, scrollOffset) - Self.avatarSize / 2 - islandBottomY)
-                let gap = center - diameter / 2 - islandBottomY
-                let darkness = min(1, max(0, 1 - gap / restGap))
-                let originY = proxy.frame(in: .global).minY
-                let localCenter = CGPoint(x: proxy.size.width / 2, y: center - originY)
-                ZStack {
-                    if hasIsland, darkness > 0.75, u < 1 {
-                        IslandGoo(
-                            islandCenter: CGPoint(x: proxy.size.width / 2, y: islandCenterY - originY),
-                            avatarCenter: localCenter,
-                            avatarDiameter: diameter
-                        )
-                        .opacity(min(1, (darkness - 0.75) / 0.2))
-                        .allowsHitTesting(false)
-                    }
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            #if os(iOS)
+            VStack(alignment: .leading, spacing: 8) {
+                MeGroup {
                     Button {
                         isPickingAvatar = true
                     } label: {
-                        Avatar(name: displayName, image: app.profile.avatar, size: Self.avatarSize)
-                            .overlay {
-                                if isUploadingAvatar {
-                                    Circle().fill(.black.opacity(0.35))
-                                    ProgressView().tint(.white)
-                                }
+                        MeRow {
+                            Label {
+                                Text(app.profile.avatar == nil ? "设置头像" : "更换头像")
+                            } icon: {
+                                Image(systemName: "camera").frame(width: 30)
                             }
-                            .overlay { Circle().fill(.black.opacity(hasIsland ? darkness : 0)) }
-                            .blur(radius: darkness * 12)
+                            .foregroundStyle(.tint)
+                        } trailing: {
+                            if isUploadingAvatar { ProgressView() }
+                        }
                     }
                     .buttonStyle(.plain)
                     .disabled(isUploadingAvatar || app.chat == nil)
-                    .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
-                    .scaleEffect(scale)
-                    .opacity(u >= 1 ? 0 : (hasIsland ? 1 : 1 - darkness))
-                    .allowsHitTesting(scrollOffset < 8)
-                    .position(localCenter)
+                }
+                if let avatarError {
+                    Text(avatarError)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 16)
                 }
             }
-            .ignoresSafeArea()
-        }
-    }
+            #endif
 
-    /// 昵称跟着内容往上走，到导航栏中间就停住、缩成标题大小，当导航栏标题用（同一个昵称，不是两层）。
-    @ViewBuilder private var stickyName: some View {
-        if let slot = nameSlotMidY {
-            GeometryReader { proxy in
-                // 量不到导航栏（比如 Mac）就一直跟着内容走。
-                let bar = navTitleMidY ?? -.infinity
-                let y = max(bar, slot)
-                // 离导航栏中间还有 30pt 时开始从 title2（22）缩到 headline（17）。
-                let closeness = 1 - min(1, max(0, (slot - bar) / 30))
-                Text(displayName)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(1)
-                    .scaleEffect(1 - closeness * (1 - 17 / 22))
-                    .frame(maxWidth: proxy.size.width - 160)
-                    .position(x: proxy.size.width / 2, y: y - proxy.frame(in: .global).minY)
-                    .allowsHitTesting(false)
-                    .accessibilityAddTraits(.isHeader)
+            backupCard
+
+            MeGroup {
+                NavigationLink(value: MeRoute.devices) {
+                    MeRow { SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
+                }
+                .buttonStyle(.plain)
+                MeDivider()
+                NavigationLink(value: MeRoute.recoveryKey) {
+                    MeRow { SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue) } trailing: { MeChevron() }
+                }
+                .buttonStyle(.plain)
             }
-            .ignoresSafeArea()
+
+            MeGroup {
+                // 单选用系统菜单，改了就生效（硬规则 1、10）。
+                MeRow {
+                    SettingsRowLabel("自动下载文件", systemImage: "arrow.down.circle.fill", color: .green)
+                } trailing: {
+                    Picker("自动下载文件", selection: $autoDownload) {
+                        ForEach(AutoDownload.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                MeDivider()
+                NavigationLink(value: MeRoute.advanced) {
+                    MeRow { SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
+                }
+                .buttonStyle(.plain)
+            }
+
+            MeGroup {
+                // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时就地转圈。
+                Button(role: .destructive) {
+                    Task { await app.signOut() }
+                } label: {
+                    MeRow {
+                        Text("退出登录").foregroundStyle(.red)
+                    } trailing: {
+                        if app.isSigningOut { ProgressView() }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(app.isSigningOut)
+            }
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 32)
     }
 
     #if os(iOS)
@@ -337,17 +396,92 @@ struct MeView: View {
     }
     #endif
 
-    @ViewBuilder private var backupCard: some View {
-        switch app.keyBackup {
-        case .enabled:
-            StatusCard(tone: .success, title: "聊天记录已备份", detail: "换手机或重装后，用聊天恢复密码就能找回。")
-        case .disabled:
-            StatusCard(tone: .danger, title: "聊天记录未备份", detail: "换手机或重装后会看不到以前的消息，去设置聊天恢复密码。")
-        case .unknown:
-            StatusCard(tone: .neutral, title: "聊天记录备份还没接入", detail: "接入后换手机或重装也能找回以前的消息。")
+    private var backupCard: some View {
+        let (tone, title, detail): (StatusTone, String, String) = switch app.keyBackup {
+        case .enabled: (.success, "聊天记录已备份", "换手机或重装后，用聊天恢复密码就能找回。")
+        case .disabled: (.danger, "聊天记录未备份", "换手机或重装后会看不到以前的消息，去设置聊天恢复密码。")
+        case .unknown: (.neutral, "聊天记录备份还没接入", "接入后换手机或重装也能找回以前的消息。")
         }
+        return StatusCard(tone: tone, title: title, detail: detail)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tone.color.opacity(0.12), in: .rect(cornerRadius: meGroupCornerRadius, style: .continuous))
     }
 }
+
+/// 分组卡片的圆角，和 iOS 26 系统分组列表一致。
+private let meGroupCornerRadius: CGFloat = 26
+
+/// 列表里的一组：和系统分组列表一样的圆角卡片。
+private struct MeGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(Color.beamSurface, in: .rect(cornerRadius: meGroupCornerRadius, style: .continuous))
+    }
+}
+
+/// 组里的一行：左边内容，右边附件，整行可点。
+private struct MeRow<Leading: View, Trailing: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            leading
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+        .contentShape(.rect)
+    }
+}
+
+private struct MeDivider: View {
+    var body: some View {
+        Divider().padding(.leading, 58)
+    }
+}
+
+private struct MeChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+    }
+}
+
+#if os(iOS)
+/// 屏幕顶上的挖孔。原项目用私有接口 `UIScreen._exclusionArea` 量，这里不用私有接口，按顶部安全区判断：
+/// ≥ 51 是灵动岛（14 Pro 起 59 / 62），44…50 是刘海，更小的没有挖孔。
+struct ScreenCutout {
+    enum Kind { case island, notch, none }
+
+    let kind: Kind
+    /// 挖孔上沿离屏幕顶多远、多大。
+    let top: CGFloat
+    let size: CGSize
+
+    @MainActor static var current: ScreenCutout {
+        let inset = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets.top ?? 0
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        if isPhone, inset >= 51 {
+            return ScreenCutout(kind: .island, top: 11.33, size: CGSize(width: 125, height: 36.67))
+        }
+        if isPhone, inset >= 44 {
+            return ScreenCutout(kind: .notch, top: 0, size: CGSize(width: 94, height: 32))
+        }
+        return ScreenCutout(kind: .none, top: 0, size: .zero)
+    }
+}
+#endif
 
 /// 设置列表的一行：系统设置那样的彩色小方块图标 + 名字。
 private struct SettingsRowLabel: View {
@@ -481,6 +615,13 @@ private struct AdvancedView: View {
                     .monospaced()
                 #endif
             }
+
+            Section("开源致谢") {
+                // 原项目许可要求注明作者并附仓库链接。
+                Link(destination: URL(string: "https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo")!) {
+                    LabeledContent("头像融进灵动岛的动效", value: "Konstantin Stolyarenko")
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("高级")
@@ -488,27 +629,5 @@ private struct AdvancedView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .hidesTabBarWithTransition()
-    }
-}
-
-/// 头像和灵动岛之间的黑色粘连：岛形胶囊和头像大小的圆一起模糊再按透明度截断，靠近时自然连成一体。
-private struct IslandGoo: View {
-    let islandCenter: CGPoint
-    let avatarCenter: CGPoint
-    let avatarDiameter: CGFloat
-
-    var body: some View {
-        Canvas { context, _ in
-            context.addFilter(.alphaThreshold(min: 0.5, color: .black))
-            context.addFilter(.blur(radius: 7))
-            context.drawLayer { layer in
-                let island = CGRect(x: islandCenter.x - 63, y: islandCenter.y - 18.5, width: 126, height: 37)
-                layer.fill(Path(roundedRect: island, cornerRadius: 18.5), with: .color(.black))
-                let circle = CGRect(
-                    x: avatarCenter.x - avatarDiameter / 2, y: avatarCenter.y - avatarDiameter / 2,
-                    width: avatarDiameter, height: avatarDiameter)
-                layer.fill(Path(ellipseIn: circle), with: .color(.black))
-            }
-        }
     }
 }
