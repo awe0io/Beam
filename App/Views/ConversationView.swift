@@ -121,6 +121,9 @@ struct ConversationView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
+                        // .plain 按钮只认标签里画出来的像素：不加这行只有中间的“+”字形能点，
+                        // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Circle())
@@ -139,6 +142,7 @@ struct ConversationView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(model.canSend ? .white : .secondary)
                         .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(model.canSend ? .regular.tint(.accentColor).interactive() : .regular, in: Circle())

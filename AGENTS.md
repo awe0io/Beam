@@ -70,6 +70,10 @@
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。
 - mac 任务跑在 `macos-26` 镜像。
 
+## SwiftUI 踩过的坑
+
+- `.buttonStyle(.plain)` 的按钮只认标签里实际画出来的像素，`.frame` 撑出来的透明部分点不到。图标按钮（尤其套了 `.glassEffect(.interactive())` 的圆按钮）一定给标签加 `.contentShape(...)`，否则玻璃按下会亮、动作却时灵时不灵（2026-12-13 用户录屏查出来的，聊天输入栏的“+”）。
+
 ## 正式服
 
 - `https://beam.awe0.com`（tuwunel，在这台 Linux 上，Docker 容器 `beam-tuwunel`）。配置、位置、升级回滚见 `server/deploy/README.md`。
