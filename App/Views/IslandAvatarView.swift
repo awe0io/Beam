@@ -7,6 +7,7 @@
 // 同时盖一层变黑、变糊的罩子，到最后整块变黑、藏在真岛下面。浅色深色模式都看得出来。
 
 #if os(iOS)
+import SwiftUI
 import UIKit
 
 private final class DynamicIslandCoverView: UIView {
