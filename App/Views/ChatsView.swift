@@ -16,12 +16,19 @@ struct ChatsView: View {
     @State private var opened: ChatRoute?
     @State private var invite: RoomSummary?
     @State private var inviteError: String?
+    @State private var isShowingRecovery = false
 
     var body: some View {
         List {
             Section {
                 NavigationLink(value: ChatRoute.myDevices) {
                     MyDevicesRow()
+                }
+            }
+            // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
+            if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
+                Section {
+                    RecoveryReminder(status: app.recovery) { isShowingRecovery = true }
                 }
             }
             if let problem = app.chatProblem {
@@ -81,6 +88,23 @@ struct ChatsView: View {
         }
         .sheet(item: $placeholder) { feature in
             PlaceholderSheet(feature: feature)
+        }
+        .sheet(isPresented: $isShowingRecovery) {
+            NavigationStack {
+                RecoveryKeyView()
+                    .toolbar {
+                        // 恢复密码亮出来以后，要点“我已经存好了”才能关。
+                        if app.unsavedRecoveryKey == nil {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { isShowingRecovery = false }
+                            }
+                        }
+                    }
+            }
+            .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
+            #if os(macOS)
+            .frame(minWidth: 460, minHeight: 420)
+            #endif
         }
         .sheet(isPresented: $isAddingFriend) {
             AddFriendSheet { roomID, name in

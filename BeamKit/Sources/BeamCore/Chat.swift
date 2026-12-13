@@ -208,6 +208,8 @@ public enum ChatServiceError: Error, Sendable, Equatable {
     /// 不能和自己开私聊（自己的设备之间用“我的设备”）。
     case cannotChatWithSelf
     case roomNotFound
+    /// 输入的聊天恢复密码不对。
+    case wrongRecoveryKey
     /// 服务器或 SDK 的错误，已经是能给人看的话。
     case failed(String)
 }
@@ -219,9 +221,32 @@ extension ChatServiceError: LocalizedError {
         case .userNotFound: "找不到这个用户，检查一下用户名"
         case .cannotChatWithSelf: "这是你自己，自己的设备之间用“我的设备”互传"
         case .roomNotFound: "找不到这个聊天"
+        case .wrongRecoveryKey: "恢复密码不对。它是开启备份时给你的一串字符，不是登录密码"
         case .failed(let message): message
         }
     }
+}
+
+/// 聊天恢复密码（Matrix 的恢复密钥 + 服务器上的密钥备份）的状态。
+public enum RecoveryStatus: Sendable, Equatable {
+    /// 还不知道（刚启动、还在和服务器核对，或断网）。
+    case unknown
+    /// 已开启，这台设备也拿到了全部钥匙。
+    case enabled
+    /// 没开启：换手机或重装后会看不到以前的消息。
+    case disabled
+    /// 这个账号开过，但这台设备还没输入恢复密码，以前的消息解不开。
+    case needsRecoveryKey
+}
+
+/// 退出登录前要不要提醒。
+public enum SignOutRisk: Sendable, Equatable {
+    /// 放心退。
+    case none
+    /// 这是最后一台登录着的设备，又没开聊天恢复密码：退了以前的消息就再也看不到了。
+    case losesHistory
+    /// 问不到服务器，不知道是不是最后一台。
+    case unknown
 }
 
 /// 自己的资料：昵称和头像（头像是已经下载好的图片数据）。
@@ -279,6 +304,21 @@ public protocol ChatService: AnyObject, Sendable {
     func setDisplayName(_ name: String) async throws
     /// 上传新头像（已经缩好的 JPEG / PNG）。
     func setAvatar(_ data: Data, mimeType: String) async throws
+
+    // 聊天恢复密码
+
+    /// 恢复密码的状态，变了就推一份新的。
+    func recoveryStatus() -> AsyncStream<RecoveryStatus>
+    /// 开启：生成恢复密码，把以前消息的钥匙备份到服务器。返回恢复密码（只有这一次能看到）。
+    func enableRecovery() async throws -> String
+    /// 换一个新的恢复密码（旧的作废），返回新的。
+    func resetRecoveryKey() async throws -> String
+    /// 在这台设备上输入恢复密码，解开以前的消息。
+    func recover(with key: String) async throws
+    /// 退出前看看会不会丢聊天记录。
+    func signOutRisk() async -> SignOutRisk
+    /// 退出前等还没传完的钥匙传上去（最多等 `timeout`）。
+    func finishBackupUpload(timeout: Duration) async
 }
 
 /// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
@@ -308,4 +348,14 @@ public final class UnavailableChatService: ChatService {
 
     public func setDisplayName(_ name: String) async throws { throw ChatServiceError.unavailable }
     public func setAvatar(_ data: Data, mimeType: String) async throws { throw ChatServiceError.unavailable }
+
+    public func recoveryStatus() -> AsyncStream<RecoveryStatus> {
+        AsyncStream { $0.finish() }
+    }
+
+    public func enableRecovery() async throws -> String { throw ChatServiceError.unavailable }
+    public func resetRecoveryKey() async throws -> String { throw ChatServiceError.unavailable }
+    public func recover(with key: String) async throws { throw ChatServiceError.unavailable }
+    public func signOutRisk() async -> SignOutRisk { .none }
+    public func finishBackupUpload(timeout: Duration) async {}
 }
