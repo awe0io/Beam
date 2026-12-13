@@ -25,6 +25,11 @@ final class AppModel {
     private(set) var chatProblem: String?
     /// 自己的昵称和头像（“我”页顶部）。
     private(set) var profile = OwnProfile()
+    /// 改了但还没传到服务器的昵称（没网、服务器没回）：界面先显示它，连上后自动重试。
+    /// 按账号存在 UserDefaults 里，App 被杀掉重开也还会接着传。
+    private(set) var pendingName: String?
+    /// 上一次传昵称失败了（“我”页显示一行蓝字，点了重试）。
+    private(set) var nameSyncFailed = false
     /// 登录后的聊天服务；没登录是 nil。
     private(set) var chat: (any ChatService)?
 
@@ -33,11 +38,13 @@ final class AppModel {
     @ObservationIgnored private var roomsTask: Task<Void, Never>?
     @ObservationIgnored private var profileTask: Task<Void, Never>?
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
+    @ObservationIgnored private var isPushingName = false
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
         self.matrix = matrix
         session = matrix.restoredSession
+        if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
     }
 
@@ -75,6 +82,7 @@ final class AppModel {
     private func adopt(_ info: SessionInfo) {
         signInNotice = nil
         session = info
+        pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(info))
         Task { await startChat() }
     }
 
@@ -99,6 +107,10 @@ final class AppModel {
             profileTask = Task { [weak self] in
                 for await profile in service.ownProfile() {
                     self?.profile = profile
+                    // 服务器那边已经是新昵称了（比如上次其实传成功了），就不用再传。
+                    if let self, let pending = self.pendingName, profile.displayName == pending, !self.isPushingName {
+                        self.setPendingName(nil)
+                    }
                 }
             }
             recoveryTask = Task { [weak self] in
@@ -111,9 +123,42 @@ final class AppModel {
         do {
             try await chat.start()
             chatProblem = nil
+            await pushPendingName()
         } catch {
             chatProblem = "暂时连不上服务器，聊天记录稍后同步"
         }
+    }
+
+    /// 改昵称：先记下来、界面马上显示新的，再传服务器；没传成就等下次连上（回到前台、重新同步）再传。
+    func rename(_ name: String) async {
+        setPendingName(name)
+        await pushPendingName()
+    }
+
+    /// 把记下的昵称传上去。失败了留着，界面显示一行蓝字，点了或下次连上时再试。
+    func pushPendingName() async {
+        guard let name = pendingName, let chat, !isPushingName else { return }
+        isPushingName = true
+        defer { isPushingName = false }
+        do {
+            try await chat.setDisplayName(name)
+            // 传的过程中用户又改了一次，就别清掉新的那次。
+            if pendingName == name { setPendingName(nil) }
+            nameSyncFailed = false
+        } catch {
+            nameSyncFailed = true
+        }
+    }
+
+    private func setPendingName(_ name: String?) {
+        pendingName = name
+        if name == nil { nameSyncFailed = false }
+        guard let session else { return }
+        UserDefaults.standard.set(name, forKey: Self.pendingNameKey(session))
+    }
+
+    private static func pendingNameKey(_ session: SessionInfo) -> String {
+        "pendingDisplayName.\(session.userID)"
     }
 
     /// 退到后台时停止同步，回到前台再开始。
@@ -135,6 +180,9 @@ final class AppModel {
         recoveryTask = nil
         recovery = .unknown
         unsavedRecoveryKey = nil
+        if let session { UserDefaults.standard.removeObject(forKey: Self.pendingNameKey(session)) }
+        pendingName = nil
+        nameSyncFailed = false
         profile = OwnProfile()
         let chat = self.chat
         self.chat = nil
