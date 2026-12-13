@@ -32,10 +32,9 @@ struct MeView: View {
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
     @State private var avatarError: String?
-    /// 头部头像占位在屏幕上的位置、列表滚了多少、顶部安全区：用来让头像跟着滚动缩进灵动岛。
+    /// 头部头像占位在屏幕上的位置、列表滚了多少：用来让头像跟着滚动缩进灵动岛。
     @State private var avatarSlotMinY: CGFloat?
     @State private var scrollOffset: CGFloat = 0
-    @State private var safeTop: CGFloat = 0
 
     private static let avatarSize: CGFloat = 104
 
@@ -120,19 +119,15 @@ struct MeView: View {
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             scrollOffset = offset
         }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
         .overlay { islandAvatar }
         .navigationTitle("我")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            // 头部有大头像和名字时导航栏不写标题；头像缩进灵动岛后名字淡入到导航栏。
+            // 头部已经有大头像和名字，导航栏不写标题（用户不要名字再出现在导航栏里）。
             ToolbarItem(placement: .principal) {
-                Text(displayName)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .opacity(min(1, max(0, (islandProgress - 0.8) / 0.2)))
+                Color.clear.frame(width: 1, height: 1)
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("编辑") { isEditingName = true }
@@ -196,50 +191,86 @@ struct MeView: View {
         .padding(.bottom, 4)
     }
 
-    /// 头像从原位到灵动岛的进度（0 在原位，1 正好进到灵动岛里），跟着列表滚动走。
-    private var islandProgress: CGFloat {
-        guard let avatarSlotMinY else { return 0 }
-        let restCenter = avatarSlotMinY + scrollOffset + Self.avatarSize / 2
-        let distance = restCenter - islandCenterY
-        guard distance > 1 else { return 0 }
-        return min(1, max(0, scrollOffset / distance))
+    // MARK: 头像缩进灵动岛（照 Telegram）
+
+    /// 窗口顶部安全区（不含导航栏）。有灵动岛的机型 ≥ 51（14 Pro 起 59 / 62）。
+    private var windowTopInset: CGFloat {
+        #if os(iOS)
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets.top ?? 0
+        #else
+        0
+        #endif
     }
 
-    /// 有灵动岛的机型顶部安全区 ≥ 51（14 Pro 起 59 / 62），岛的中心大约在安全区的一半处。
-    private var hasIsland: Bool { safeTop >= 51 }
-    private var islandCenterY: CGFloat { hasIsland ? safeTop / 2 : 0 }
+    private var hasIsland: Bool { windowTopInset >= 51 }
 
-    /// 像 Telegram：往上滚时头像边缩小边往上走，接近灵动岛时变黑、变糊，最后融进岛里；
-    /// 没有灵动岛的机型就缩小淡出。往下拉时头像稍微放大。头像只在原位附近能点（点了换头像）。
+    /// 灵动岛中心离屏幕顶 29.5pt（岛顶 11pt、高 37pt；用户 16 Pro 录屏量出来约 31pt）。没有岛就是屏幕顶。
+    private var islandCenterY: CGFloat { hasIsland ? 29.5 : 0 }
+
+    /// 头像中心滚到这个高度之前一直是原大小：这时头像上沿正好碰到导航栏，之后才边缩边进岛。
+    private var shrinkStartY: CGFloat { islandCenterY + Self.avatarSize }
+
+    /// 头像中心现在在屏幕上的高度（跟着列表滚动 1:1 走）。
+    private var avatarCenterY: CGFloat? {
+        avatarSlotMinY.map { $0 + Self.avatarSize / 2 }
+    }
+
+    /// 0：还没碰到导航栏，原大小；1：中心正好到灵动岛中心，完全融进去。
+    private var islandProgress: CGFloat {
+        guard let center = avatarCenterY else { return 0 }
+        let span = shrinkStartY - islandCenterY
+        return min(1, max(0, (shrinkStartY - center) / span))
+    }
+
+    /// 往上滚：头像先跟着内容原样往上走；上沿碰到导航栏后边缩小边往灵动岛走，最后一段变黑、变糊，
+    /// 同时和灵动岛之间拉出一条黑色的“粘连”（metaball），到岛中心时整个融进去。没有岛的机型缩小淡出。
+    /// 往下拉：头像稍微放大。只有在原位附近能点（点了换头像）。
     @ViewBuilder private var islandAvatar: some View {
-        if let avatarSlotMinY {
+        if let center = avatarCenterY {
             GeometryReader { proxy in
                 let t = islandProgress
                 let stretch = 1 + min(0.12, max(0, -scrollOffset) / 500)
-                let endScale: CGFloat = 34 / Self.avatarSize
+                let endScale: CGFloat = 36 / Self.avatarSize
                 let scale = t > 0 ? 1 - t * (1 - endScale) : stretch
-                let centerY = avatarSlotMinY + Self.avatarSize / 2 - proxy.frame(in: .global).minY
-                let darkness = hasIsland ? min(1, max(0, (t - 0.55) / 0.45)) : 0
-                Button {
-                    isPickingAvatar = true
-                } label: {
-                    Avatar(name: displayName, image: app.profile.avatar, size: Self.avatarSize)
-                        .overlay {
-                            if isUploadingAvatar {
-                                Circle().fill(.black.opacity(0.35))
-                                ProgressView().tint(.white)
+                let diameter = Self.avatarSize * scale
+                let originY = proxy.frame(in: .global).minY
+                let localCenter = CGPoint(x: proxy.size.width / 2, y: center - originY)
+                let darkness = hasIsland ? min(1, max(0, (t - 0.7) / 0.3)) : 0
+                ZStack {
+                    if hasIsland, t > 0.55 {
+                        IslandGoo(
+                            islandCenter: CGPoint(x: proxy.size.width / 2, y: islandCenterY - originY),
+                            avatarCenter: localCenter,
+                            avatarDiameter: diameter
+                        )
+                        .opacity(min(1, (t - 0.55) / 0.2))
+                        .allowsHitTesting(false)
+                    }
+                    Button {
+                        isPickingAvatar = true
+                    } label: {
+                        Avatar(name: displayName, image: app.profile.avatar, size: Self.avatarSize)
+                            .overlay {
+                                if isUploadingAvatar {
+                                    Circle().fill(.black.opacity(0.35))
+                                    ProgressView().tint(.white)
+                                }
                             }
-                        }
-                        .overlay { Circle().fill(.black.opacity(darkness)) }
-                        .blur(radius: hasIsland ? max(0, t - 0.6) * 15 : 0)
+                            .overlay { Circle().fill(.black.opacity(darkness)) }
+                            .blur(radius: hasIsland ? max(0, t - 0.8) * 20 : 0)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isUploadingAvatar || app.chat == nil)
+                    .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
+                    .scaleEffect(scale)
+                    .opacity(t >= 1 ? 0 : (hasIsland ? 1 : 1 - t))
+                    .allowsHitTesting(t < 0.1)
+                    .position(localCenter)
                 }
-                .buttonStyle(.plain)
-                .disabled(isUploadingAvatar || app.chat == nil)
-                .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
-                .scaleEffect(scale)
-                .opacity(t >= 1 ? 0 : (hasIsland ? 1 : 1 - t))
-                .allowsHitTesting(t < 0.3)
-                .position(x: proxy.size.width / 2, y: centerY)
             }
             .ignoresSafeArea()
         }
@@ -420,5 +451,27 @@ private struct AdvancedView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .hidesTabBarWithTransition()
+    }
+}
+
+/// 头像和灵动岛之间的黑色粘连：岛形胶囊和头像大小的圆一起模糊再按透明度截断，靠近时自然连成一体。
+private struct IslandGoo: View {
+    let islandCenter: CGPoint
+    let avatarCenter: CGPoint
+    let avatarDiameter: CGFloat
+
+    var body: some View {
+        Canvas { context, _ in
+            context.addFilter(.alphaThreshold(min: 0.5, color: .black))
+            context.addFilter(.blur(radius: 7))
+            context.drawLayer { layer in
+                let island = CGRect(x: islandCenter.x - 63, y: islandCenter.y - 18.5, width: 126, height: 37)
+                layer.fill(Path(roundedRect: island, cornerRadius: 18.5), with: .color(.black))
+                let circle = CGRect(
+                    x: avatarCenter.x - avatarDiameter / 2, y: avatarCenter.y - avatarDiameter / 2,
+                    width: avatarDiameter, height: avatarDiameter)
+                layer.fill(Path(ellipseIn: circle), with: .color(.black))
+            }
+        }
     }
 }
