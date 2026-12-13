@@ -60,7 +60,7 @@ struct MeView: View {
     private static let headerID = "header"
 
     private var displayName: String {
-        app.profile.displayName ?? app.session?.userID.localpart ?? ""
+        app.pendingName ?? app.profile.displayName ?? app.session?.userID.localpart ?? ""
     }
 
     var body: some View {
@@ -211,6 +211,21 @@ struct MeView: View {
                     .textSelection(.enabled)
                     .lineLimit(1)
                     .opacity(headerOpacity)
+            }
+            // 新昵称没传到服务器：蓝字提醒（进行中的事用蓝色），点了马上重试。
+            if app.nameSyncFailed {
+                Button {
+                    Task { await app.pushPendingName() }
+                } label: {
+                    Label("新昵称还没同步，连上网后自动重试。点这里现在重试", systemImage: "arrow.clockwise")
+                        .font(.footnote)
+                        .foregroundStyle(Color.accentColor)
+                        .multilineTextAlignment(.center)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .opacity(headerOpacity)
+                .accessibilityIdentifier("name-retry")
             }
         }
         .padding(.bottom, headerBottomPadding)
@@ -461,6 +476,8 @@ private struct EditNameSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    /// 点了“取消”（Mac 上按 Esc）就不保存；iPhone 下滑关掉照样保存。
+    @State private var cancelled = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -471,6 +488,11 @@ private struct EditNameSheet: View {
                         .focused($focused)
                         .submitLabel(.done)
                         .onSubmit { dismiss() }
+                        // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
+                        // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
+                        .onChange(of: name) { _, new in
+                            if new != original, new.count > Self.maxLength { name = String(new.prefix(Self.maxLength)) }
+                        }
                 } footer: {
                     Text("别人在聊天里看到的名字。")
                 }
@@ -479,6 +501,18 @@ private struct EditNameSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        cancelled = true
+                        dismiss()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
         }
         .onAppear {
             name = original
@@ -492,10 +526,12 @@ private struct EditNameSheet: View {
         #endif
     }
 
+    private static let maxLength = 64
+
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != original, let chat = app.chat else { return }
-        Task { try? await chat.setDisplayName(trimmed) }
+        guard !cancelled, !trimmed.isEmpty, trimmed != original, app.chat != nil else { return }
+        Task { await app.rename(trimmed) }
     }
 }
 
