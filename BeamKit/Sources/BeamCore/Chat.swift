@@ -49,7 +49,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         /// 还在发；带文件时有上传进度（0…1）。
         case sending(progress: Double?)
         case sent
-        case failed
+        /// 没发出去。`reason` 是给人看的原因；`canRetry` 为 false 时只能删掉（比如要发的文件已经不在了）。
+        case failed(reason: String, canRetry: Bool)
     }
 
     /// 时间线里稳定的 ID（本地回显和服务器回执是同一个）。
@@ -246,6 +247,16 @@ public enum RecoveryStatus: Sendable, Equatable {
     case needsRecoveryKey
 }
 
+/// 同步的连接状态。
+public enum SyncStatus: Sendable, Equatable {
+    /// 正在连（刚启动、重连中）。
+    case connecting
+    /// 连上了。
+    case online
+    /// 连不上（断网、服务器挂了），SDK 会自己等网络回来再连。
+    case offline
+}
+
 /// 退出登录前要不要提醒。
 public enum SignOutRisk: Sendable, Equatable {
     /// 放心退。
@@ -281,6 +292,10 @@ public protocol ChatRoom: AnyObject, Sendable {
     func uploadLimit() async -> Int64?
     /// 发原文件（不压缩）。超过服务器上限时报错。
     func send(file: OutgoingFile) async throws
+    /// 重发一条没发出去的消息（同时重新打开这个会话的发送，断网失败后 SDK 会把它停掉）。
+    func retrySend(messageID: String) async throws
+    /// 删掉一条没发出去的消息（不再发）。
+    func discardUnsent(messageID: String) async throws
     /// 下载附件的原文件到本机，返回文件地址（下过的直接用缓存）。
     func download(_ attachment: Attachment) async throws -> URL
     /// 下载图片附件的数据，用来在气泡里显示。
@@ -305,6 +320,8 @@ public protocol ChatService: AnyObject, Sendable {
     func close() async
     /// 服务器说令牌不认了（SDK 推的）：true 是软退出（重新输入密码就能接着用），false 是彻底失效。
     func authErrors() -> AsyncStream<Bool>
+    /// 同步连上了没有（聊天页顶部的“没连上服务器”看它）。
+    func syncStatus() -> AsyncStream<SyncStatus>
     /// 聊天列表（不含“我的设备”），按最近活动排，每次有变化推一整份。
     func rooms() -> AsyncStream<[RoomSummary]>
     func open(roomID: String) async throws -> any ChatRoom
@@ -369,6 +386,10 @@ public final class UnavailableChatService: ChatService {
     }
 
     public func close() async {}
+
+    public func syncStatus() -> AsyncStream<SyncStatus> {
+        AsyncStream { $0.finish() }
+    }
 
     public func authErrors() -> AsyncStream<Bool> {
         AsyncStream { $0.finish() }

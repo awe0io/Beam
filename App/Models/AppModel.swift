@@ -39,6 +39,7 @@ final class AppModel {
     @ObservationIgnored private var profileTask: Task<Void, Never>?
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
     @ObservationIgnored private var authTask: Task<Void, Never>?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
     /// 现在前台有哪些窗口（Mac / iPad 多窗口）：最后一个退到后台才停同步。
     @ObservationIgnored private var activeScenes: Set<UUID> = []
     /// 软退出：令牌被服务器作废了，但本机数据还在，等用户重新输入密码（主界面上盖一层）。
@@ -60,7 +61,10 @@ final class AppModel {
         _ = NetworkStatus.shared
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: NetworkStatus.didReconnect) {
-                await self?.pushPendingName()
+                // 网络回来了：有窗口在前台才马上重连（都在后台时等回到前台再连），再补传昵称。
+                guard let self, self.hasActiveScene else { continue }
+                await self.startChat()
+                await self.pushPendingName()
             }
         }
     }
@@ -138,6 +142,21 @@ final class AppModel {
                     self?.recovery = status
                 }
             }
+            // 同步的连接状态驱动聊天页顶部的“没连上服务器”：服务自己重连成功后也会消失。
+            syncTask = Task { [weak self] in
+                for await status in service.syncStatus() {
+                    guard let self else { return }
+                    switch status {
+                    case .online:
+                        self.chatProblem = nil
+                        await self.pushPendingName()
+                    case .offline:
+                        self.chatProblem = "暂时连不上服务器，聊天记录稍后同步"
+                    case .connecting:
+                        break
+                    }
+                }
+            }
             authTask = Task { [weak self] in
                 for await isSoft in service.authErrors() {
                     await self?.handleAuthError(isSoft: isSoft, from: service)
@@ -213,6 +232,8 @@ final class AppModel {
         recoveryTask = nil
         authTask?.cancel()
         authTask = nil
+        syncTask?.cancel()
+        syncTask = nil
     }
 
     /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。
@@ -287,6 +308,8 @@ final class AppModel {
         sessionGeneration += 1
         await startChat()
     }
+
+    private var hasActiveScene: Bool { !activeScenes.isEmpty }
 
     /// 前台窗口数从 0 变 1：核对令牌、开始同步。
     func sceneBecameActive(_ id: UUID) async {

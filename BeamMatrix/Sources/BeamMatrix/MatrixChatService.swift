@@ -18,6 +18,9 @@ public actor MatrixChatService: ChatService {
     private let profileBroadcast = Broadcast<OwnProfile>()
     private let recoveryBroadcast = Broadcast<RecoveryStatus>()
     private let authBroadcast = Broadcast<Bool>()
+    private let syncBroadcast = Broadcast<SyncStatus>()
+    /// 启动或同步失败后下一次重试前等多久，失败一次翻一倍，最多 60 秒，连上后归位。
+    private var retryDelay: Duration = .seconds(2)
     /// 收到过令牌失效：不再自动重连（不然会一直拿失效的令牌刷 401），等 AppModel 处理。
     private var authFailed = false
     private var profile = OwnProfile()
@@ -54,10 +57,24 @@ public actor MatrixChatService: ChatService {
             return
         }
         if let starting { return try await starting.value }
+        syncBroadcast.send(.connecting)
         let task = Task { try await self.bootstrap() }
         starting = task
         defer { starting = nil }
-        try await task.value
+        do {
+            try await task.value
+        } catch {
+            // 启动这一步就失败了（刚登录就断网、服务器没响应）：过一会儿自己再试，不用等切到后台再回来。
+            if !(error is CancellationError) {
+                syncBroadcast.send(.offline)
+                scheduleRetry()
+            }
+            throw error
+        }
+    }
+
+    public nonisolated func syncStatus() -> AsyncStream<SyncStatus> {
+        syncBroadcast.subscribe()
     }
 
     /// 每次 await 回来先看服务还在不在（等的时候可能已经退出登录），不在就别再挂任何东西。
@@ -78,7 +95,11 @@ public actor MatrixChatService: ChatService {
             handles.append(handle)
         }
 
-        let syncService = try await client.syncService().finish()
+        // 发送队列：订阅错误的同时，SDK 会把上次没发完的消息重新排上（冷启动后接着发）。
+        handles.append(client.subscribeToSendQueueStatus(listener: SendQueueErrors()))
+
+        // 离线模式：断网时 SDK 进 offline 并自己探测网络，回来了自动回到 running。
+        let syncService = try await client.syncService().withOfflineMode().finish()
         try checkAlive()
         let roomList = try await syncService.roomListService().allRooms()
         try checkAlive()
@@ -94,10 +115,9 @@ public actor MatrixChatService: ChatService {
             }
         }
 
-        // 同步出错（断网、服务器重启）过一会儿自己重来。
+        // 同步状态：连上了就重新打开发送（断网失败后 SDK 会停掉发送队列）；出错或意外停了就过一会儿重来。
         handles.append(syncService.state(listener: SyncStateListener { [weak self] state in
-            guard state == .error else { return }
-            Task { await self?.scheduleRetry() }
+            Task { await self?.syncStateChanged(state) }
         }))
         self.syncService = syncService
         if wantsSync { await syncService.start() }
@@ -166,12 +186,39 @@ public actor MatrixChatService: ChatService {
     }
 
     private func scheduleRetry() {
-        guard wantsSync, !authFailed, retryTask == nil else { return }
+        guard wantsSync, !authFailed, !tornDown, retryTask == nil else { return }
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, .seconds(60))
         retryTask = Task {
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: delay)
             retryTask = nil
-            guard !Task.isCancelled, wantsSync, !tornDown else { return }
-            await syncService?.start()
+            guard !Task.isCancelled, wantsSync, !authFailed, !tornDown else { return }
+            if let syncService {
+                await syncService.start()
+            } else {
+                // 还没启动起来过：整个再启动一次（失败了 start 里会再排下一次）。
+                try? await start()
+            }
+        }
+    }
+
+    private func syncStateChanged(_ state: SyncServiceState) async {
+        guard !tornDown else { return }
+        switch state {
+        case .running:
+            retryDelay = .seconds(2)
+            syncBroadcast.send(.online)
+            await client?.enableAllSendQueues(enable: true)
+        case .offline:
+            syncBroadcast.send(.offline)
+        case .error:
+            syncBroadcast.send(.offline)
+            scheduleRetry()
+        case .terminated:
+            // 我们自己停的（退到后台）不算；想同步却停了就重来。
+            if wantsSync { scheduleRetry() }
+        case .idle:
+            break
         }
     }
 
@@ -581,6 +628,28 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
+    func retrySend(messageID: String) async throws {
+        guard let id = state.sendID(for: messageID) else { return }
+        do {
+            // 不可恢复的失败要 retrySend 解开；断网这类可恢复的，SDK 停的是整个会话的发送，要重新打开。
+            _ = try await timeline.retrySend(itemId: id, target: .event)
+            room.enableSendQueue(enable: true)
+        } catch {
+            throw ChatServiceError.failed("没能重发，请稍后再试")
+        }
+    }
+
+    func discardUnsent(messageID: String) async throws {
+        guard let id = state.sendID(for: messageID) else { return }
+        do {
+            _ = try await timeline.abortSend(itemId: id, target: .event)
+            // 删掉的是断网这类可恢复的失败时，SDK 停掉的会话发送不会自己打开，后面的消息会一直排着。
+            room.enableSendQueue(enable: true)
+        } catch {
+            throw ChatServiceError.failed("没删掉，请稍后再试")
+        }
+    }
+
     /// 原文件照原样交给 SDK（它加密后上传），不转码、不压缩。
     func uploadLimit() async -> Int64? {
         (try? await client.getMaxMediaUploadSize()).map { Int64(clamping: $0) }
@@ -728,6 +797,13 @@ private final class TimelineState: TimelineListener {
         }
         broadcast.send(messages)
     }
+
+    /// 重发、删除未发出的消息要用 SDK 的事件 / 事务 ID。
+    func sendID(for messageID: String) -> EventOrTransactionId? {
+        items.withLock { items in
+            items.first { $0.uniqueId().id == messageID }?.asEvent()?.eventOrTransactionId
+        }
+    }
 }
 
 // MARK: - SDK 类型换算
@@ -748,7 +824,7 @@ enum MessageMapping {
         let sendState: ChatMessage.SendState = switch event.localSendState {
         case nil, .some(.sent): .sent
         case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
-        case .some(.sendingFailed): .failed
+        case .some(.sendingFailed(let error, _)): .failed(reason: reason(error), canRetry: canRetry(error))
         }
         return ChatMessage(
             id: item.uniqueId().id,
@@ -792,6 +868,25 @@ enum MessageMapping {
         default:
             return nil
         }
+    }
+
+    /// 发送失败的原因换成给人看的话。
+    static func reason(_ error: QueueWedgeError) -> String {
+        switch error {
+        case .insecureDevices, .identityViolations, .crossVerificationRequired:
+            "对方的设备或身份有变化，为了安全先没发。确认后可以重发"
+        case .expiredAccessToken: "登录过期了，重新登录后再重发"
+        case .missingMediaContent: "要发的文件已经不在了，只能删掉重新选"
+        case .invalidMimeType: "这个文件类型发不了"
+        case .genericApiError: "没发出去，可以重发"
+        }
+    }
+
+    /// 文件已经不在了，重发也是失败，只给“删除”。
+    static func canRetry(_ error: QueueWedgeError) -> Bool {
+        if case .missingMediaContent = error { return false }
+        if case .invalidMimeType = error { return false }
+        return true
     }
 
     static func fraction(_ progress: MediaUploadProgress) -> Double {
@@ -894,6 +989,11 @@ private final class FirstResult<Value: Sendable>: @unchecked Sendable {
         }
         pending?.resume(returning: value)
     }
+}
+
+/// 发送队列的错误只用来让 SDK 把没发完的消息重新排上；每条消息的失败原因在时间线里（EventSendState）。
+private final class SendQueueErrors: SendQueueRoomErrorListener {
+    func onError(roomId: String, error: ClientError) {}
 }
 
 private final class AuthDelegate: ClientDelegate {
