@@ -1,8 +1,8 @@
 import BeamCore
 import Foundation
 import Observation
-#if os(iOS)
 import BeamMatrix
+#if os(iOS)
 import UIKit
 #endif
 
@@ -113,12 +113,7 @@ final class AppModel {
     }
 
     private static func makeChatService(_ credentials: MatrixCredentials) -> any ChatService {
-        #if os(iOS)
         MatrixChatService(credentials: credentials)
-        #else
-        // Mac 版还没有 Matrix SDK（docs/ARCHITECTURE.md“Mac 端的 Matrix SDK”）。
-        UnavailableChatService()
-        #endif
     }
 
     /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。

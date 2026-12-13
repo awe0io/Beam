@@ -257,7 +257,7 @@ public protocol ChatRoom: AnyObject, Sendable {
 }
 
 /// 登录之后的聊天：同步、聊天列表、会话、私聊、“我的设备”。
-/// iOS 上是 BeamMatrix 的 `MatrixChatService`；Mac 版还没有 SDK，用 `UnavailableChatService`。
+/// 实现是 BeamMatrix 的 `MatrixChatService`（iOS 和 Mac）；UI 测试用 `UnavailableChatService`。
 public protocol ChatService: AnyObject, Sendable {
     /// 恢复登录、开始同步。可以重复调。
     func start() async throws
@@ -281,7 +281,7 @@ public protocol ChatService: AnyObject, Sendable {
     func setAvatar(_ data: Data, mimeType: String) async throws
 }
 
-/// Mac 版（还没有 Matrix SDK）和 UI 测试用：列表是空的，打开会话报“暂时不能聊天”。
+/// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
 public final class UnavailableChatService: ChatService {
     public init() {}
 

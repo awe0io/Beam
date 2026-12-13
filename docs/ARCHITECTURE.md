@@ -23,19 +23,12 @@
 - 分享扩展只把文件引用交给主 App 排队，自己不加密不上传。
 - 首次注册就自动开启密钥备份，引导保存"聊天恢复密码"（可存 iCloud 钥匙串）。
 
-## Mac 端的 Matrix SDK（待定）
-M0 查到的事实（matrix-rust-components-swift 26.12.11，对应 matrix-rust-sdk `e80ca8e`）：
-- 它的 `Package.swift` 只声明了 iOS 16，二进制 `MatrixSDKFFI.xcframework` 里只有 `ios-arm64` 和 `ios-arm64-simulator` 两份静态库，**没有 macOS，也没有 Mac Catalyst 和 x86_64 模拟器**。导入的模块名是 `MatrixRustSDK`。
-- 上游 matrix-rust-sdk 的 `cargo xtask swift build-framework` 本身支持 macOS 目标（有 `--macos-deployment-target`），只是官方发布时没编。
+## Mac 端的 Matrix SDK（定了）
+M1 起 iOS 和 Mac 都用 **matrix-org/matrix-rust-components-swift**（Apache-2.0，官方每两周发一版）。它的 `Package.swift` 声明 iOS 16 + macOS 12，`MatrixSDKFFI.xcframework` 里有 `ios-arm64`、`ios-arm64_x86_64-simulator`、`macos-arm64_x86_64` 三份，静态链接。版本钉在 `BeamMatrix/Package.swift` 的 `matrixSDK`（26.12.07 = matrix-rust-sdk `190527d`）。
 
-现在的做法：`BeamKit` 包里纯 Swift 的 `BeamCore`（`MatrixSession` 协议、格式化、校验）两个平台都用，在 macOS 上 `swift test`；连 Matrix 的是单独的 `BeamMatrix` 包，只给 iOS 用。不放进同一个包用平台条件依赖：SwiftPM 的条件只管链接、不管编译，`swift test` 在 macOS 上照样去编 `MatrixRustSDK`，找不到 macOS 的库就失败（M0 第一轮 CI 踩过）。Mac 目标只链接 `BeamCore`，登录先用占位实现。模拟器只编 arm64。
+M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X 专用，只有 iOS 切片、动态库），所以当时 Mac 只能登录不能聊天；Gemini 查方案时发现了 matrix-org 这一份，就不用自己编了。
 
-可选的路（M2“Mac 端完善”之前要定，需要用户拍板）：
-1. **自己编带 macOS 的 xcframework**：在 CI 的 mac 上用上游 xtask，钉在和官方 Swift 绑定同一个 matrix-rust-sdk 提交，加 `aarch64-apple-darwin`（需要的话再加 x86_64），产物发到本仓库 Release，`BeamKit` 用 `binaryTarget(url:checksum:)` 引用。Mac 是原生 SwiftUI。代价：和“不自己重包 matrix-sdk”这条冲突；每次升级 SDK 要在 mac 上编一次 Rust（几十分钟）。
-2. **Mac 上先跑 iPad 版**（Apple 芯片的 Mac 直接运行 iOS App）：零成本，但不是原生 Mac 界面（菜单栏快捷投递、拖放、窗口行为受限），Intel Mac 不能用。
-3. **请上游加 macOS 切片**：给 element-hq/matrix-rust-components-swift 提 issue。上游工具已支持，改动小，但时间不由我们定。
-
-建议：先做 3，同时按 1 准备；上游一直不加就走 1。
+`BeamMatrix` 仍是单独的包、不并回 `BeamKit`：BeamKit 的 `swift test` 不用拉 100 多 MB 的二进制。
 
 ## 界面（按 ui-design 规范）
 - 底栏：聊天 / 文件 / 我。随滚动收放；正在传输时挂底栏附件（iOS 26.1+，没有传输时不显示）。
