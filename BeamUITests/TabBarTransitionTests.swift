@@ -12,6 +12,8 @@ final class TabBarTransitionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["BEAM_UITEST_APPEARANCE"] = "light"
         app.launchEnvironment["BEAM_UITEST_SIGNED_IN"] = "1"
+        // 动画放慢到 1/3：CI 模拟器录屏一秒只录几帧，不放慢的话一次转场只录到头尾两帧。
+        app.launchEnvironment["BEAM_UITEST_ANIMATION_SPEED"] = "0.33"
         app.launch()
         XCTAssertTrue(app.navigationBars["聊天"].waitForExistence(timeout: 15), "the chats tab did not show up")
         pause(2)
