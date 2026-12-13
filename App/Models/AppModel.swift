@@ -46,6 +46,13 @@ final class AppModel {
         session = matrix.restoredSession
         if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
+        // 断网又连上时，把没传成的昵称再传一次（同步自己会重连，但不经过这里）。
+        _ = NetworkStatus.shared
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: NetworkStatus.didReconnect) {
+                await self?.pushPendingName()
+            }
+        }
     }
 
     /// 启动时用的那一个：凭据存钥匙串。UI 测试（截图）可以让它直接以演示账号登录，
@@ -137,16 +144,19 @@ final class AppModel {
 
     /// 把记下的昵称传上去。失败了留着，界面显示一行蓝字，点了或下次连上时再试。
     func pushPendingName() async {
-        guard let name = pendingName, let chat, !isPushingName else { return }
+        guard let chat, !isPushingName else { return }
         isPushingName = true
         defer { isPushingName = false }
-        do {
-            try await chat.setDisplayName(name)
-            // 传的过程中用户又改了一次，就别清掉新的那次。
-            if pendingName == name { setPendingName(nil) }
-            nameSyncFailed = false
-        } catch {
-            nameSyncFailed = true
+        // 传的过程中用户又改了一次：传完这次接着传新的，直到传完最新的那个。
+        while let name = pendingName {
+            do {
+                try await chat.setDisplayName(name)
+                if pendingName == name { setPendingName(nil) }
+                nameSyncFailed = false
+            } catch {
+                nameSyncFailed = true
+                return
+            }
         }
     }
 
