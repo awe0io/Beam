@@ -258,9 +258,19 @@ final class ConversationModel {
                         continue
                     }
                     var file = await OutgoingFiles.describe(picked.url)
-                    // 实况照片连配对的视频一起发；拿不到视频就只发照片。
-                    if file.kind == .image { file.livePhotoVideo = await LivePhotos.pairedVideo(of: item) }
+                    // 实况照片连配对的视频一起发；视频没拿到就只发照片，并告诉用户。
+                    var lostVideo = false
+                    if file.kind == .image {
+                        switch await LivePhotos.pairedVideo(of: item) {
+                        case .none: break
+                        case .video(let url): file.livePhotoVideo = url
+                        case .failed: lostVideo = true
+                        }
+                    }
                     try await room.send(file: file)
+                    if lostVideo {
+                        error = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
+                    }
                 } catch {
                     self.error = error.localizedDescription
                 }

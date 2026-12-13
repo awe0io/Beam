@@ -587,6 +587,12 @@ final class MatrixChatRoom: ChatRoom {
 
     /// 实况照片的视频一般几 MB，读进内存加密后整段上传（SDK 的 uploadMedia 不加密，所以自己加）。
     private func uploadLivePhotoVideo(_ url: URL, photoName: String) async throws -> String {
+        // 视频单独一个上传，也要看服务器的上限。
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           let limit = try? await client.getMaxMediaUploadSize(), UInt64(size) > limit {
+            throw ChatServiceError.failed(
+                "“\(photoName)”的实况视频 \(FileSize.string(bytes: Int64(size)))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。")
+        }
         do {
             let media = try await Task.detached(priority: .userInitiated) {
                 try EncryptedMedia.encrypt(try Data(contentsOf: url))

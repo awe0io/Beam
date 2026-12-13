@@ -7,15 +7,23 @@ import UniformTypeIdentifiers
 /// 实况照片：发送时从相册拿配对的视频，接收后还原成实况照片播放、存回相册。
 /// 消息格式见 `LivePhotoContent`。
 enum LivePhotos {
-    /// 相册里选的这一项是实况照片的话，把配对的视频（.mov 原文件）拷出来；不是或拿不到就是 nil。
+    enum PairedVideo {
+        /// 不是实况照片。
+        case none
+        case video(URL)
+        /// 是实况照片，但视频没拿到（还在 iCloud 上没下下来、空间不够等）。
+        case failed
+    }
+
+    /// 相册里选的这一项是实况照片的话，把配对的视频（.mov 原文件）拷出来。
     /// 照片那一份照旧用 `PickedOriginal` 拿原文件（HEIC），两份文件里的配对标识是同一个。
     /// 不先看 `supportedContentTypes`：按原始格式（`.current`）取时，实况照片可能只报静态图的类型。
-    static func pairedVideo(of item: PhotosPickerItem) async -> URL? {
+    static func pairedVideo(of item: PhotosPickerItem) async -> PairedVideo {
+        guard let livePhoto = try? await item.loadTransferable(type: PHLivePhoto.self) else { return .none }
         guard
-            let livePhoto = try? await item.loadTransferable(type: PHLivePhoto.self),
             let resource = PHAssetResource.assetResources(for: livePhoto).first(where: { $0.type == .pairedVideo }),
             let folder = try? OutgoingFiles.stagingFolder()
-        else { return nil }
+        else { return .failed }
         let destination = folder.appending(path: resource.originalFilename.isEmpty ? "LivePhoto.mov" : resource.originalFilename)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
@@ -25,9 +33,9 @@ enum LivePhotos {
                     if let error { continuation.resume(throwing: error) } else { continuation.resume() }
                 }
             }
-            return destination
+            return .video(destination)
         } catch {
-            return nil
+            return .failed
         }
     }
 
