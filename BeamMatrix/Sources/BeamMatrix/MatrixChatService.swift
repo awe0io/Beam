@@ -1214,7 +1214,8 @@ final class MembershipGate: Sendable {
         if changed { verify(id) }
     }
 
-    private func verify(_ id: String) {
+    /// - Parameter attempt: 第几次重试“核对不清楚”（成员没拉到）。连着网也可能偶尔失败，隔一会儿自己再试几次。
+    private func verify(_ id: String, attempt: Int = 0) {
         let started = queueLock.withLock { _ -> (Watched, Int)? in
             guard let started = state.withLock({ state -> (Watched, Int)? in
                 guard var watched = state.watched[id] else { return nil }
@@ -1229,7 +1230,8 @@ final class MembershipGate: Sendable {
         }
         guard let started else { return }
         let (watched, generation) = started
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             let text = await Self.check(watched)
             let broadcast = queueLock.withLock { _ -> Broadcast<String?>? in
                 let broadcast = state.withLock { state -> Broadcast<String?>? in
@@ -1243,13 +1245,21 @@ final class MembershipGate: Sendable {
                 if broadcast != nil { watched.room.enableSendQueue(enable: text == nil) }
                 return broadcast
             }
-            broadcast?.send(text)
+            guard let broadcast else { return }
+            broadcast.send(text)
+            // 没核对清楚：5、10、20、40、80 秒后再试（期间人数变了、重连了会另起一轮，这里的就作废）。
+            guard text == Self.unknownText, attempt < 5 else { return }
+            try? await Task.sleep(for: .seconds(5 << attempt))
+            let stillCurrent = state.withLock { $0.watched[id]?.generation == generation }
+            if stillCurrent { verify(id, attempt: attempt + 1) }
         }
     }
 
     /// 核对成员：先看本机记着的成员列表，里面连自己都没有（还没拉过）就问服务器。
     private static func check(_ watched: Watched) async -> String? {
         var result = await others(in: watched, network: false)
+        // 本机的成员列表可能不全（有自己、但少了别人）：和会话报的人数（已加入 + 被邀请）对不上就问服务器。
+        if let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
         if result == nil { result = await others(in: watched, network: true) }
         guard let others = result else { return unknownText }
         if watched.limit == 1 { return others.isEmpty ? nil : myDevicesText }

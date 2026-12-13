@@ -240,6 +240,13 @@ final class ConversationModel {
     /// “我的设备”只有自己：照片原样发，不问位置。
     @ObservationIgnored private var isMyDevices = false
 
+    /// 会话页关了（准备照片的任务结束后模型才释放）：还在等回答的几批照片没人能答了，暂存的原文件删掉。
+    isolated deinit {
+        for question in [locationQuestion].compactMap({ $0 }) + queuedQuestions {
+            question.files.forEach { OutgoingFiles.discard($0.file) }
+        }
+    }
+
     struct PreparedFile {
         var file: OutgoingFile
         /// 实况照片的视频没读出来，只发了静态照片。
