@@ -45,7 +45,7 @@ M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X �
 ## 里程碑
 - M0 仓库、AGENTS.md、DESIGN.md、云端工作流（照 Keel）；服务器 tuwunel + Caddy + tusd 部署，邀请码注册。
 - M1 iOS/Mac：注册登录、聊天列表、会话、E2EE 文本、小文件原画质收发、"我的设备"、密钥备份。
-- M2 扫码登录电脑、设备验证、Mac 端完善。
+- M2 扫码登录电脑、设备验证、Mac 端完善。方案见 [docs/M2.md](M2.md)。
 - M3 传输引擎：iroh 直连/打洞 + tusd 离线中转 + 断点续传 + 后台转中转。
 - M4 Windows（Tauri）。
 - M5 推送、分享扩展、Live Activity、Live Photo。
