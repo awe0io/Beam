@@ -5,7 +5,7 @@ name: Rerun stranded jobs
 # 见 scripts/rerun-stranded.sh。
 on:
   workflow_run:
-    workflows: [Apple, Screenshots]
+    workflows: [Apple, Screenshots, Recording]
     types: [completed]
 
 permissions:

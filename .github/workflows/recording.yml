@@ -1,0 +1,55 @@
+name: Recording
+
+# 在 iPhone 模拟器上边录屏边跑 BeamUITests/TabBarTransitionTests，看底栏是不是跟着
+# 转场进度淡入淡出（docs/DESIGN.md 硬规则 8）。录屏传成 artifact「recording」。
+# 占一台 mac，不在每次推送时跑，两种触发方式：
+#
+#   PR 上加标签「🎬 录屏」（要再录一次就去掉再加上）
+#   gh workflow run recording.yml --ref <分支>    # 这个文件到了默认分支以后才能用
+#   gh run download <run id> -n recording -D <目录>
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 只要最新的录屏。和 apple.yml 分开，PR 的编译不用等它。
+concurrency:
+  group: recording-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != '🎬 录屏' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  record:
+    name: Record the tab bar transitions
+    # PR 上加了别的标签不跑，不去排 mac。
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == '🎬 录屏'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # PR 上录 PR 分支本身的提交，不录和 main 的合并结果。
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the project
+        run: xcodegen generate
+      - name: Record (UI test on iPhone)
+        run: scripts/record-tabbar.sh recordings
+      - name: Upload the recording
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: recording
+          path: recordings/
+          if-no-files-found: warn
+          retention-days: 14
