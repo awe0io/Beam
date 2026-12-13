@@ -102,10 +102,13 @@ public struct Attachment: Sendable, Equatable, Hashable {
     public var duration: TimeInterval?
     /// SDK 的媒体来源（JSON，含加密密钥），下载时交回给 SDK。
     public var source: String
+    /// 实况照片配对的视频（只有 Beam 发的实况照片有，见 `LivePhotoContent`）。
+    public var livePhotoVideo: LivePhotoVideo?
 
     public init(
         kind: ChatMessage.AttachmentKind, filename: String, mimeType: String? = nil, size: Int64? = nil,
-        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, source: String
+        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, source: String,
+        livePhotoVideo: LivePhotoVideo? = nil
     ) {
         self.kind = kind
         self.filename = filename
@@ -115,6 +118,7 @@ public struct Attachment: Sendable, Equatable, Hashable {
         self.height = height
         self.duration = duration
         self.source = source
+        self.livePhotoVideo = livePhotoVideo
     }
 
     /// 气泡里显示图片的宽高比（高 / 宽），不知道就当 3:4。限制在 1:3 到 3:1 之间。
@@ -134,11 +138,14 @@ public struct OutgoingFile: Sendable, Equatable {
     public var width: Int?
     public var height: Int?
     public var duration: TimeInterval?
+    /// 实况照片配对的视频（.mov），和照片一起发。
+    public var livePhotoVideo: URL?
 
     public init(
         url: URL, kind: ChatMessage.AttachmentKind, filename: String, mimeType: String? = nil, size: Int64? = nil,
-        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil
+        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, livePhotoVideo: URL? = nil
     ) {
+        self.livePhotoVideo = livePhotoVideo
         self.url = url
         self.kind = kind
         self.filename = filename

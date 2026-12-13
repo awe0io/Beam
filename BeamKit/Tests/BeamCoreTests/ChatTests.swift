@@ -83,3 +83,61 @@ import Testing
         #expect(Attachment(kind: .image, filename: "a", width: 0, height: 10, source: "").aspectRatio == 0.75)
     }
 }
+
+@Suite struct LivePhotoTests {
+    private func hex(_ string: String) -> Data {
+        var data = Data()
+        var index = string.startIndex
+        while index < string.endIndex {
+            let next = string.index(index, offsetBy: 2)
+            data.append(UInt8(string[index..<next], radix: 16)!)
+            index = next
+        }
+        return data
+    }
+
+    /// NIST SP 800-38A F.5.5（CTR-AES256）的前两块，第二块的计数器要从 …ff 进位。
+    @Test func aesCTRMatchesNISTVector() throws {
+        let key = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+        let iv = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")
+        let plaintext = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51")
+        let media = try EncryptedMedia.encrypt(plaintext, key: key, iv: iv)
+        #expect(media.ciphertext == hex("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5"))
+        #expect(try EncryptedMedia.aesCTR(media.ciphertext, key: key, iv: iv) == plaintext)
+    }
+
+    @Test func randomKeyRoundTripsAndIVCounterStartsAtZero() throws {
+        let plaintext = Data((0..<1000).map { UInt8($0 % 251) })
+        let media = try EncryptedMedia.encrypt(plaintext)
+        #expect(media.key.count == 32)
+        #expect(media.iv.count == 16)
+        #expect(media.iv.suffix(8) == Data(count: 8))
+        #expect(media.ciphertext != plaintext)
+        #expect(try EncryptedMedia.aesCTR(media.ciphertext, key: media.key, iv: media.iv) == plaintext)
+    }
+
+    @Test func extraContentRoundTripsThroughEventJSON() throws {
+        let media = try EncryptedMedia.encrypt(Data(repeating: 7, count: 100))
+        let extra = try LivePhotoContent.extraContentJSON(video: media, url: "mxc://beam.awe0.com/abc", mimeType: "video/quicktime")
+        let content = try #require(JSONSerialization.jsonObject(with: Data(extra.utf8)) as? [String: Any])
+        let event = try JSONSerialization.data(withJSONObject: ["type": "m.room.message", "content": content.merging(["msgtype": "m.image"]) { $1 }])
+        let video = try #require(LivePhotoContent.video(inEventJSON: String(decoding: event, as: UTF8.self)))
+        #expect(video.mimeType == "video/quicktime")
+        #expect(video.size == 100)
+        let source = try #require(JSONSerialization.jsonObject(with: Data(video.source.utf8)) as? [String: Any])
+        let file = try #require(source["file"] as? [String: Any])
+        #expect(file["url"] as? String == "mxc://beam.awe0.com/abc")
+        #expect(file["v"] as? String == "v2")
+        let key = try #require(file["key"] as? [String: Any])
+        #expect(key["alg"] as? String == "A256CTR")
+        #expect((key["k"] as? String)?.contains("=") == false)
+        let attachment = Attachment(kind: .image, filename: "IMG_0001.HEIC", source: "{}", livePhotoVideo: video)
+        #expect(attachment.livePhotoVideoAttachment?.filename == "IMG_0001.mov")
+        #expect(attachment.livePhotoVideoAttachment?.kind == .video)
+    }
+
+    @Test func plainImageHasNoLivePhoto() {
+        #expect(LivePhotoContent.video(inEventJSON: #"{"content":{"msgtype":"m.image","body":"a.jpg"}}"#) == nil)
+        #expect(LivePhotoContent.video(inEventJSON: "not json") == nil)
+    }
+}
