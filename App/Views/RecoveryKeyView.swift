@@ -48,6 +48,9 @@ struct RecoveryKeyView: View {
         .onChange(of: app.recovery) { error = nil }
     }
 
+    /// 自己在做，或者注册后的自动设置正在开（这时点按钮会撞上）。
+    private var isBusy: Bool { isWorking || app.isChangingRecovery }
+
     // MARK: 各个状态
 
     private var checking: some View {
@@ -83,7 +86,7 @@ struct RecoveryKeyView: View {
             } label: {
                 rowLabel("换一个新的恢复密码")
             }
-            .disabled(isWorking || app.chat == nil)
+            .disabled(isBusy || app.chat == nil)
         } footer: {
             footer("弄丢了恢复密码时用：旧的作废，给你一个新的。")
         }
@@ -160,14 +163,14 @@ struct RecoveryKeyView: View {
         } label: {
             rowLabel(title)
         }
-        .disabled(isWorking || app.chat == nil)
+        .disabled(isBusy || app.chat == nil)
     }
 
     private func rowLabel(_ title: String) -> some View {
         HStack {
             Text(title)
             Spacer()
-            if isWorking { ProgressView() }
+            if isBusy { ProgressView() }
         }
         .contentShape(.rect)
     }
@@ -181,14 +184,14 @@ struct RecoveryKeyView: View {
     }
 
     private func run(_ action: @escaping (any ChatService) async throws -> String) {
-        guard let chat = app.chat, !isWorking else { return }
+        guard app.chat != nil, !isWorking, !app.isChangingRecovery else { return }
         isWorking = true
         error = nil
         Task {
             defer { isWorking = false }
             do {
                 // 存在 AppModel 里：开着的时候用户关了页面，回来还能看到这串恢复密码。
-                app.showRecoveryKey(try await action(chat), from: chat)
+                try await app.changeRecovery(action)
                 copied = false
             } catch {
                 self.error = error.localizedDescription

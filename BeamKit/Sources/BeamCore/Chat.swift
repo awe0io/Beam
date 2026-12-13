@@ -304,8 +304,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     func imageData(for attachment: Attachment) async throws -> Data
     /// 往前加载更早的消息。返回 true 表示已经到最早了。
     func loadOlder() async throws -> Bool
-    /// 标为已读（打开会话、收到新消息时）。
-    func markAsRead() async
+    /// 把最新的消息标为已读。没发成（断网）返回 false，界面下次再发。
+    func markAsRead() async -> Bool
     func close()
 }
 
@@ -326,6 +326,8 @@ public protocol ChatService: AnyObject, Sendable {
     func syncStatus() -> AsyncStream<SyncStatus>
     /// 聊天列表（不含“我的设备”），按最近活动排，每次有变化推一整份。
     func rooms() -> AsyncStream<[RoomSummary]>
+    /// 聊天列表一页一页地给（很多会话时），滑到底时要下一页。
+    func loadMoreRooms() async
     func open(roomID: String) async throws -> any ChatRoom
     /// 和某人的私聊：已有就用那个，没有就建一个加密的并邀请对方。返回会话 ID。
     func directChat(with user: MatrixUserID) async throws -> String
@@ -362,6 +364,8 @@ public final class UnavailableChatService: ChatService {
     public func start() async throws {}
     public func stop() async {}
     public func wipe() async {}
+
+    public func loadMoreRooms() async {}
 
     public func rooms() -> AsyncStream<[RoomSummary]> {
         AsyncStream { continuation in

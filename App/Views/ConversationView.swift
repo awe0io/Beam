@@ -11,6 +11,7 @@ struct ConversationView: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = ConversationModel()
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
@@ -39,6 +40,9 @@ struct ConversationView: View {
             .hidesTabBarWithTransition()
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task { await model.run(route, chat: app.chat) }
+            .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
+            .onAppear { model.setOnScreen(true) }
+            .onDisappear { model.setOnScreen(false) }
             // 点“+”从底部弹出附件面板（像 Telegram）：系统相册网格直接嵌在里面，右上角“发送”。
             // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
             .sheet(isPresented: $isAttaching) {
@@ -100,6 +104,10 @@ struct ConversationView: View {
                 ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames)) { row in
                     MessageRowView(row: row, model: model)
                 }
+                // 最底下的这条线露出来，才算用户看到了最后一条消息（已读回执看它）。
+                Color.clear
+                    .frame(height: 1)
+                    .onScrollVisibilityChange { model.setAtBottom($0) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -203,7 +211,13 @@ final class ConversationModel {
 
     @ObservationIgnored private var room: (any ChatRoom)?
     @ObservationIgnored private var isLoadingOlder = false
+    /// 上一次成功标成已读的那条（别人发的最后一条）。
     @ObservationIgnored private var lastReadID: String?
+    /// 用户看得到最后一条：滑到了底、窗口在前台、页面没被盖住或切走。都满足才发已读。
+    @ObservationIgnored private var isAtBottom = false
+    @ObservationIgnored private var isSceneActive = false
+    @ObservationIgnored private var isOnScreen = false
+    @ObservationIgnored private var isMarkingRead = false
     /// 解码好的缩略图，最多留 60 张（图多的聊天往上翻不会一直涨内存），内存紧时系统也会清。
     @ObservationIgnored private let thumbnails: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
@@ -249,7 +263,7 @@ final class ConversationModel {
         defer { warningTask.cancel() }
         for await messages in room.messages() {
             self.messages = messages
-            await markReadIfNeeded(room)
+            markReadIfNeeded()
         }
     }
 
@@ -408,11 +422,36 @@ final class ConversationModel {
         }
     }
 
-    /// 最后一条换了才发已读回执。
-    private func markReadIfNeeded(_ room: any ChatRoom) async {
-        guard let last = messages.last, last.id != lastReadID else { return }
-        lastReadID = last.id
-        await room.markAsRead()
+    func setAtBottom(_ atBottom: Bool) {
+        isAtBottom = atBottom
+        markReadIfNeeded()
+    }
+
+    func setSceneActive(_ active: Bool) {
+        isSceneActive = active
+        markReadIfNeeded()
+    }
+
+    func setOnScreen(_ onScreen: Bool) {
+        isOnScreen = onScreen
+        markReadIfNeeded()
+    }
+
+    /// 别人发来了新消息、用户也看得到最后一条时才发已读回执（往上翻历史时不算看过）。
+    /// 没发成（断网）不记下，下次来消息、滑到底、回到前台时再发。
+    private func markReadIfNeeded() {
+        guard isAtBottom, isSceneActive, isOnScreen, !isMarkingRead, let room,
+              let last = messages.last(where: { !$0.isOwn }), last.id != lastReadID else { return }
+        isMarkingRead = true
+        Task { [weak self] in
+            let marked = await room.markAsRead()
+            guard let self else { return }
+            isMarkingRead = false
+            guard marked else { return }
+            lastReadID = last.id
+            // 发的时候又来了新消息：再看一次。
+            markReadIfNeeded()
+        }
     }
 }
 
