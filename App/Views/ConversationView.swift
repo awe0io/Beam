@@ -72,9 +72,16 @@ struct ConversationView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if !model.reachedStart {
-                    ProgressView()
-                        .padding(.vertical, 12)
-                        .onAppear { model.loadOlder() }
+                    if model.olderFailed {
+                        // 没网等情况加载失败时不当作到头了，留一个重试入口。
+                        Button("没加载出更早的消息，点一下重试") { model.loadOlder() }
+                            .font(.footnote)
+                            .padding(.vertical, 12)
+                    } else {
+                        ProgressView()
+                            .padding(.vertical, 12)
+                            .onAppear { model.loadOlder() }
+                    }
                 }
                 if model.messages.isEmpty, model.reachedStart {
                     emptyHint
@@ -170,6 +177,8 @@ final class ConversationModel {
     private(set) var phase: Phase = .loading
     private(set) var messages: [ChatMessage] = []
     private(set) var reachedStart = false
+    /// 上一次加载更早的消息失败了（等用户点重试）。
+    private(set) var olderFailed = false
     /// 正在下载原文件的消息。
     private(set) var downloading: Set<String> = []
     /// 用户点过、允许下载的图片（不受“自动下载”设置限制）。
@@ -182,7 +191,12 @@ final class ConversationModel {
     @ObservationIgnored private var room: (any ChatRoom)?
     @ObservationIgnored private var isLoadingOlder = false
     @ObservationIgnored private var lastReadID: String?
-    @ObservationIgnored private var thumbnails: [String: CGImage] = [:]
+    /// 解码好的缩略图，最多留 60 张（图多的聊天往上翻不会一直涨内存），内存紧时系统也会清。
+    @ObservationIgnored private let thumbnails: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 60
+        return cache
+    }()
 
     var canSend: Bool {
         room != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -271,7 +285,7 @@ final class ConversationModel {
     /// 气泡里的图片要不要现在下载：自己正在发的、点过的、已经下过的直接显示；
     /// 其他的看“我 → 自动下载文件”（从不 / 仅无线局域网 / 总是）。
     func shouldLoadImage(_ attachment: Attachment, isSending: Bool) -> Bool {
-        if isSending || allowedImages.contains(attachment.source) || thumbnails[attachment.source] != nil { return true }
+        if isSending || allowedImages.contains(attachment.source) || thumbnails.object(forKey: attachment.source as NSString) != nil { return true }
         let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
         switch AutoDownload(rawValue: raw) ?? .wifi {
         case .always: return true
@@ -297,7 +311,7 @@ final class ConversationModel {
 
     /// 气泡里显示的图片：下载后缩到最长边 900 像素，按方向转好，记在内存里。
     func thumbnail(for attachment: Attachment) async -> CGImage? {
-        if let cached = thumbnails[attachment.source] { return cached }
+        if let cached = thumbnails.object(forKey: attachment.source as NSString) { return cached }
         guard let room, let data = try? await room.imageData(for: attachment) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -308,20 +322,21 @@ final class ConversationModel {
             let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
-        thumbnails[attachment.source] = image
+        thumbnails.setObject(image, forKey: attachment.source as NSString)
         return image
     }
 
     func loadOlder() {
         guard let room, !isLoadingOlder, !reachedStart else { return }
         isLoadingOlder = true
+        olderFailed = false
         Task {
             defer { isLoadingOlder = false }
             do {
                 reachedStart = try await room.loadOlder()
             } catch {
-                // 加载不了更早的就先停在这里，不反复转圈。
-                reachedStart = true
+                // 先停在这里不反复转圈，但不当作到头了：显示重试。
+                olderFailed = true
             }
         }
     }

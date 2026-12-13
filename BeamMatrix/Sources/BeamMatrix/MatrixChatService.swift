@@ -18,6 +18,8 @@ public actor MatrixChatService: ChatService {
     private let profileBroadcast = Broadcast<OwnProfile>()
     private var profile = OwnProfile()
     private var avatarURL: String?
+    /// 每次处理资料更新加一，用来丢掉被后来的更新赶超的结果。
+    private var profileGeneration = 0
 
     private var client: Client?
     private var syncService: SyncService?
@@ -337,7 +339,11 @@ public actor MatrixChatService: ChatService {
 
     /// 头像地址变了才重新下载；下载失败不记地址，下次资料更新或刷新时再试。
     private func apply(_ update: UserProfile) async {
+        // 下载头像要等；等的时候来了更新的资料，就丢掉这次的结果，免得旧头像盖掉新的。
+        profileGeneration += 1
+        let generation = profileGeneration
         var next = profile
+        var nextURL = avatarURL
         next.displayName = update.displayName
         if update.avatarUrl != avatarURL {
             if let url = update.avatarUrl {
@@ -351,14 +357,16 @@ public actor MatrixChatService: ChatService {
                     }
                     if let data {
                         next.avatar = data
-                        avatarURL = url
+                        nextURL = url
                     }
                 }
             } else {
                 next.avatar = nil
-                avatarURL = nil
+                nextURL = nil
             }
         }
+        guard generation == profileGeneration else { return }
+        avatarURL = nextURL
         guard next != profile else { return }
         profile = next
         profileBroadcast.send(next)
