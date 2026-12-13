@@ -1,0 +1,19 @@
+# Xcode / XcodeGen
+*.xcodeproj/
+xcuserdata/
+*.xcuserstate
+build/
+DerivedData/
+.build/
+.swiftpm/
+Package.resolved
+
+# macOS
+.DS_Store
+
+# Local tools
+.env
+.env.local
+Generated/
+__pycache__/
+screenshots/
