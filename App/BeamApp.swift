@@ -55,7 +55,8 @@ struct RootView: View {
         .animation(Motion.standard(reduceMotion), value: app.session)
         .animation(Motion.standard(reduceMotion), value: hasSeenWelcome)
         .task { await app.validateSession() }
-        .onChange(of: scenePhase) { _, phase in
+        // initial: 窗口出现时已经在前台也要登记，不然它退到后台时不会停同步。
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active:
                 Task { await app.sceneBecameActive(sceneID) }
