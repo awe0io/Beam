@@ -1,0 +1,13 @@
+# Beam 正式服。仓库里的副本：server/deploy/docker-compose.yml
+services:
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel:v2.1.0
+    container_name: beam-tuwunel
+    restart: unless-stopped
+    environment:
+      TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
+    volumes:
+      - /opt/beam/tuwunel:/etc/tuwunel:ro
+      - /opt/beam/data:/var/lib/tuwunel
+    ports:
+      - "127.0.0.1:6167:8008"

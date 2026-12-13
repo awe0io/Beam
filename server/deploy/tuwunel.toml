@@ -1,0 +1,28 @@
+# Beam 正式服 tuwunel 配置。仓库里的副本：server/deploy/tuwunel.toml
+[global]
+server_name = "beam.awe0.com"
+database_path = "/var/lib/tuwunel"
+
+[global.http]
+# 聊天里的小附件走 Matrix 媒体；大文件以后走 tusd，不走这里。
+max_request_size = "100 MiB"
+receive_timeout = 300
+
+[global.http.listen]
+address = ["0.0.0.0"]
+port = 8008
+
+[global.registration]
+enable = true
+token_file = "/etc/tuwunel/registration_token"
+displayname_suffix = ""
+
+[global.federation]
+enable = false
+
+[global.well_known]
+client = "https://beam.awe0.com"
+
+[global.authentication.oidc]
+# 内置 OIDC：新一代客户端登录和扫码登录电脑（MSC4108/4388）要用它。
+native_auth = true
