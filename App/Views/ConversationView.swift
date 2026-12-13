@@ -267,6 +267,7 @@ final class ConversationModel {
                         case .failed: lostVideo = true
                         }
                     }
+                    defer { OutgoingFiles.discard(file) }
                     try await room.send(file: file)
                     if lostVideo {
                         error = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
@@ -292,7 +293,9 @@ final class ConversationModel {
                     let staged = try await Task.detached(priority: .userInitiated) {
                         try OutgoingFiles.stageImported(url)
                     }.value
-                    try await room.send(file: await OutgoingFiles.describe(staged))
+                    let file = await OutgoingFiles.describe(staged)
+                    defer { OutgoingFiles.discard(file) }
+                    try await room.send(file: file)
                 } catch {
                     self.error = error.localizedDescription
                 }

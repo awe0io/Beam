@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// 登录成功后服务器发的凭据。存进钥匙串（`CredentialStore`），不含密码。
 /// M1 接 matrix-rust-sdk 时，把它交给 SDK 的 `restoreSession`。
@@ -9,12 +10,25 @@ public struct MatrixCredentials: Codable, Sendable, Equatable {
     /// 服务器的客户端地址（发现得到的 base_url）。
     public var homeserver: URL
     public var accessToken: String
+    /// 本机聊天数据库（SDK 的 SQLite）的加密密钥，32 字节随机数，和令牌存在同一个钥匙串项里，
+    /// 一起存、一起删。旧版本存的凭据没有这一项（nil）：那时建的库没加密，继续按不加密打开，
+    /// 下次重新登录才换成加密库，不迁移、不丢东西。
+    public var storeKey: Data?
 
-    public init(userID: String, deviceID: String, homeserver: URL, accessToken: String) {
+    public init(userID: String, deviceID: String, homeserver: URL, accessToken: String, storeKey: Data? = nil) {
         self.userID = userID
         self.deviceID = deviceID
         self.homeserver = homeserver
         self.accessToken = accessToken
+        self.storeKey = storeKey
+    }
+
+    /// 新的随机数据库密钥。
+    public static func makeStoreKey() -> Data {
+        var key = Data(count: 32)
+        let status = key.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+        precondition(status == errSecSuccess, "系统随机数不可用")
+        return key
     }
 }
 
@@ -45,6 +59,10 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case invalidResponse
     /// 其他服务器错误。
     case server(status: Int, errcode: String?)
+    /// 另一个窗口已经登录了。
+    case alreadySignedIn
+    /// 登录成功了，但凭据存不进钥匙串。
+    case keychainFailed
 
     public var message: String {
         switch self {
@@ -63,6 +81,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .rateLimited: "试得太频繁了，等一会儿再试"
         case .invalidResponse: "服务器的回应看不懂，稍后再试"
         case .server: "服务器出了点问题，稍后再试"
+        case .alreadySignedIn: "已经在另一个窗口登录了"
+        case .keychainFailed: "登录信息没存进钥匙串，请再试一次"
         }
     }
 

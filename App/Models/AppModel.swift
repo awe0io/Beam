@@ -44,6 +44,8 @@ final class AppModel {
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
         self.matrix = matrix
+        // 上次没发完的副本、旧版本的下载目录：这时还没有在发的东西，整个清掉。
+        OutgoingFiles.sweep()
         session = matrix.restoredSession
         if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
@@ -208,6 +210,7 @@ final class AppModel {
         rooms = []
         chatProblem = nil
         await chat?.wipe()
+        OutgoingFiles.sweep()
     }
 
     /// 启动、回到前台时在后台核对令牌。服务器明确说失效才退回登录页；连不上就保持登录，下次再验。

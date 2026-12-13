@@ -312,6 +312,8 @@ private let credentials = MatrixCredentials(
         let info = try await session.signIn(SignInRequest(homeserver: base, localpart: "lin", password: "pw"))
         #expect(info == SessionInfo(userID: MatrixUserID(localpart: "lin", server: "beam.example.com"), homeserver: base, deviceID: "D2"))
         #expect(try store.load()?.accessToken == "abc")
+        // 新登录配一把 32 字节的数据库密钥，和令牌存在一起。
+        #expect(try store.load()?.storeKey?.count == 32)
 
         // 重开 App：从存的凭据恢复，不联网。
         let reopened = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: makeClient { _ in .offline })
@@ -320,6 +322,33 @@ private let credentials = MatrixCredentials(
         await session.signOut()
         #expect(try store.load() == nil)
         #expect(StubServer.shared.log.isEmpty == false)
+    }
+
+    @Test func secondSignInIsRejectedAndItsTokenRevoked() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v3/login":
+                .json(200, #"{"user_id":"@bob:beam.example.com","access_token":"other","device_id":"D3"}"#)
+            case "/_matrix/client/v3/logout":
+                .json(200, "{}")
+            default:
+                notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.alreadySignedIn) {
+            try await session.signIn(SignInRequest(homeserver: base, localpart: "bob", password: "pw"))
+        }
+        // 先登录的那个原样留着。
+        #expect(try store.load() == credentials)
+        #expect(await session.credentials() == credentials)
+    }
+
+    @Test func oldCredentialsWithoutStoreKeyStillDecode() throws {
+        let json = #"{"userID":"@lin:beam.example.com","deviceID":"D","homeserver":"https://beam.example.com","accessToken":"t"}"#
+        let decoded = try JSONDecoder().decode(MatrixCredentials.self, from: Data(json.utf8))
+        #expect(decoded.storeKey == nil)
+        #expect(decoded.accessToken == "t")
     }
 
     @Test func signOutClearsEvenWhenOffline() async throws {
