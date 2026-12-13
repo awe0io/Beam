@@ -60,6 +60,8 @@ public enum SessionValidation: Sendable, Equatable {
     case invalid
     /// 没核对成（断网、服务器出错）。保持登录，下次再验。
     case unreachable
+    /// 软退出：令牌作废了，但本机数据留着，重新输入密码（`reauthenticate`）后接着用。
+    case softLoggedOut
     /// 本来就没登录。
     case signedOut
 }
@@ -84,6 +86,8 @@ public protocol MatrixSession: Sendable {
     func register(_ request: RegisterRequest) async throws -> SessionInfo
     /// 拿存着的令牌问服务器还认不认（whoami）。失效就清掉本机凭据。
     func validate() async -> SessionValidation
+    /// 软退出后重新输入密码：用同一个设备 ID 登录，换新令牌，数据库密钥沿用。
+    func reauthenticate(password: String) async throws -> SessionInfo
     /// 让服务器作废令牌，再清本机凭据。服务器连不上也照样清本机。
     func signOut() async
     /// 现在登录的凭据（含令牌），交给 Matrix SDK 恢复登录、开始同步。没登录或演示账号是 nil。
@@ -152,9 +156,37 @@ public actor RESTMatrixSession: MatrixSession {
             // 核对期间换了账号（退出再登录），就不动新的那份。
             if current == checking { forget() }
             return .invalid
+        } catch MatrixAccountError.softLoggedOut {
+            return .softLoggedOut
         } catch {
             return .unreachable
         }
+    }
+
+    public func reauthenticate(password: String) async throws -> SessionInfo {
+        guard let old = current, let user = MatrixUserID(old.userID) else { throw MatrixAccountError.invalidToken }
+        let fresh = try await client.login(
+            homeserver: old.homeserver, localpart: user.localpart, password: password, deviceName: deviceName, deviceID: old.deviceID)
+        // 服务器换了设备：原来那台已经被删，本机的钥匙对不上新设备，不能拿旧库接着用。
+        guard fresh.deviceID == old.deviceID, fresh.userID == old.userID else {
+            try? await client.logout(fresh)
+            throw MatrixAccountError.deviceReplaced
+        }
+        // 等的时候已经退出了：作废新令牌，不复活账号。
+        guard current == old else {
+            try? await client.logout(fresh)
+            throw MatrixAccountError.invalidToken
+        }
+        var renewed = fresh
+        renewed.storeKey = old.storeKey
+        do {
+            try store.save(renewed)
+        } catch {
+            try? await client.logout(fresh)
+            throw MatrixAccountError.keychainFailed
+        }
+        current = renewed
+        return SessionInfo(renewed)
     }
 
     public func signOut() async {
@@ -225,6 +257,11 @@ public actor PlaceholderMatrixSession: MatrixSession {
 
     public func validate() async -> SessionValidation {
         current == nil ? .signedOut : .valid
+    }
+
+    public func reauthenticate(password: String) async throws -> SessionInfo {
+        guard let current else { throw MatrixAccountError.invalidToken }
+        return current
     }
 
     public func signOut() async {

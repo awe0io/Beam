@@ -370,6 +370,49 @@ private let credentials = MatrixCredentials(
         #expect(await session.validate() == .signedOut)
     }
 
+    @Test func softLogoutKeepsDataAndReauthenticatesSameDevice() async throws {
+        var keyed = credentials
+        keyed.storeKey = Data(repeating: 9, count: 32)
+        let store = InMemoryCredentialStore(keyed)
+        let expired = makeSession(store: store) { _ in
+            .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"expired","soft_logout":true}"#)
+        }
+        #expect(await expired.validate() == .softLoggedOut)
+        // 软退出不清本机凭据（数据库密钥还在）。
+        #expect(try store.load() == keyed)
+
+        let session = makeSession(store: store) { request in
+            request.path == "/_matrix/client/v3/login"
+                ? .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"token-2","device_id":"DEV1"}"#)
+                : notFound
+        }
+        _ = try await session.reauthenticate(password: "pw")
+        let login = try #require(StubServer.shared.log.last)
+        let body = try #require(login.body.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        #expect(body["device_id"] as? String == "DEV1")
+        let saved = try #require(try store.load())
+        #expect(saved.accessToken == "token-2")
+        #expect(saved.storeKey == keyed.storeKey)
+    }
+
+    @Test func reauthenticateRejectsReplacedDevice() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v3/login":
+                .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"token-3","device_id":"NEW"}"#)
+            case "/_matrix/client/v3/logout":
+                .json(200, "{}")
+            default:
+                notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.deviceReplaced) {
+            try await session.reauthenticate(password: "pw")
+        }
+        #expect(try store.load() == credentials)
+    }
+
     @Test func validateKeepsTokenWhenServerUnreachable() async throws {
         let store = InMemoryCredentialStore(credentials)
         let offline = makeSession(store: store) { _ in .offline }
@@ -398,8 +441,10 @@ private let credentials = MatrixCredentials(
         #expect(MatrixAccountError.from(status: 429, errcode: "M_LIMIT_EXCEEDED", during: .login) == .rateLimited)
         #expect(MatrixAccountError.from(status: 429, errcode: nil, during: .login) == .rateLimited)
         #expect(MatrixAccountError.from(status: 401, errcode: "M_UNKNOWN_TOKEN", during: .authenticated) == .invalidToken)
-        #expect(MatrixAccountError.from(status: 401, errcode: "M_MISSING_TOKEN", during: .authenticated) == .invalidToken)
-        #expect(MatrixAccountError.from(status: 401, errcode: nil, during: .authenticated) == .invalidToken)
+        #expect(MatrixAccountError.from(status: 401, errcode: "M_UNKNOWN_TOKEN", softLogout: true, during: .authenticated) == .softLoggedOut)
+        // 不是服务器明说的令牌失效（代理丢了请求头、网关回的 401）不清本机数据。
+        #expect(MatrixAccountError.from(status: 401, errcode: "M_MISSING_TOKEN", during: .authenticated) == .server(status: 401, errcode: "M_MISSING_TOKEN"))
+        #expect(MatrixAccountError.from(status: 401, errcode: nil, during: .authenticated) == .server(status: 401, errcode: nil))
         #expect(MatrixAccountError.from(status: 500, errcode: nil, during: .login) == .server(status: 500, errcode: nil))
     }
 

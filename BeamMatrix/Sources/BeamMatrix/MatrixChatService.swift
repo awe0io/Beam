@@ -17,6 +17,9 @@ public actor MatrixChatService: ChatService {
     private let roomsBroadcast = Broadcast<[RoomSummary]>()
     private let profileBroadcast = Broadcast<OwnProfile>()
     private let recoveryBroadcast = Broadcast<RecoveryStatus>()
+    private let authBroadcast = Broadcast<Bool>()
+    /// 收到过令牌失效：不再自动重连（不然会一直拿失效的令牌刷 401），等 AppModel 处理。
+    private var authFailed = false
     private var profile = OwnProfile()
     private var avatarURL: String?
     /// 每次处理资料更新加一，用来丢掉被后来的更新赶超的结果。
@@ -44,7 +47,7 @@ public actor MatrixChatService: ChatService {
     // MARK: 同步
 
     public func start() async throws {
-        guard !tornDown else { throw ChatServiceError.unavailable }
+        guard !tornDown, !authFailed else { throw ChatServiceError.unavailable }
         wantsSync = true
         if let syncService {
             await syncService.start()
@@ -68,6 +71,12 @@ public actor MatrixChatService: ChatService {
         // 发文件时时间线里的本地回显带上传进度。
         client.enableSendQueueUploadProgress(enable: true)
         self.client = client
+        // 令牌被服务器作废（软退出或彻底失效）时 SDK 会叫这个。
+        if let handle = try? client.setDelegate(delegate: AuthDelegate { [weak self] isSoft in
+            Task { await self?.handleAuthError(isSoft: isSoft) }
+        }) {
+            handles.append(handle)
+        }
 
         let syncService = try await client.syncService().finish()
         try checkAlive()
@@ -157,7 +166,7 @@ public actor MatrixChatService: ChatService {
     }
 
     private func scheduleRetry() {
-        guard wantsSync, retryTask == nil else { return }
+        guard wantsSync, !authFailed, retryTask == nil else { return }
         retryTask = Task {
             try? await Task.sleep(for: .seconds(3))
             retryTask = nil
@@ -173,7 +182,31 @@ public actor MatrixChatService: ChatService {
         await syncService?.stop()
     }
 
+    public nonisolated func authErrors() -> AsyncStream<Bool> {
+        authBroadcast.subscribe()
+    }
+
+    private func handleAuthError(isSoft: Bool) async {
+        guard !authFailed, !tornDown else { return }
+        authFailed = true
+        wantsSync = false
+        retryTask?.cancel()
+        retryTask = nil
+        await syncService?.stop()
+        authBroadcast.send(isSoft)
+    }
+
+    public func close() async {
+        await shutDown()
+    }
+
     public func wipe() async {
+        await shutDown()
+        paths.remove()
+    }
+
+    /// 停同步、取消所有订阅、放开 Client（数据库连接随之关掉）。可以重复调。
+    private func shutDown() async {
         tornDown = true
         wantsSync = false
         retryTask?.cancel()
@@ -194,7 +227,6 @@ public actor MatrixChatService: ChatService {
         roomEntries = []
         roomsBroadcast.send([])
         recoveryBroadcast.send(.unknown)
-        paths.remove()
     }
 
     // MARK: 聊天列表
@@ -862,6 +894,20 @@ private final class FirstResult<Value: Sendable>: @unchecked Sendable {
         }
         pending?.resume(returning: value)
     }
+}
+
+private final class AuthDelegate: ClientDelegate {
+    private let onAuthError: @Sendable (Bool) -> Void
+
+    init(_ onAuthError: @escaping @Sendable (Bool) -> Void) {
+        self.onAuthError = onAuthError
+    }
+
+    func didReceiveAuthError(isSoftLogout: Bool) {
+        onAuthError(isSoftLogout)
+    }
+
+    func onBackgroundTaskErrorReport(taskName: String, error: BackgroundTaskFailureReason) {}
 }
 
 private final class RecoveryListener: RecoveryStateListener {

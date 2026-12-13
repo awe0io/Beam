@@ -1,0 +1,92 @@
+import BeamCore
+import SwiftUI
+
+/// 软退出后盖在主界面上：服务器作废了令牌，但这台设备和本机的聊天记录、钥匙都还在，
+/// 输入密码就接着用（同一个设备 ID）。不想输也可以退出这个账号（本机数据删掉）。
+struct ReauthenticateSheet: View {
+    @Environment(AppModel.self) private var app
+    @State private var password = ""
+    @State private var isWorking = false
+    @State private var error: String?
+    @State private var isConfirmingSignOut = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    StatusCard(
+                        tone: .progress,
+                        title: "登录已过期",
+                        detail: "服务器要求重新输入密码。这台设备上的聊天记录都还在，输入后接着用。"
+                    )
+                }
+                Section {
+                    if let session = app.session {
+                        LabeledContent("账号", value: session.userID.description)
+                    }
+                    SecureField("密码", text: $password)
+                        .textContentType(.password)
+                        .focused($focused)
+                        .submitLabel(.continue)
+                        .onSubmit(submit)
+                        .onChange(of: password) { error = nil }
+                        .accessibilityIdentifier("reauth-password")
+                } footer: {
+                    if let error {
+                        Text(error).foregroundStyle(.red)
+                    }
+                }
+                Section {
+                    Button(action: submit) {
+                        HStack {
+                            Text("继续")
+                            Spacer()
+                            if isWorking { ProgressView() }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .disabled(isWorking || password.isEmpty)
+                }
+                Section {
+                    Button("退出这个账号", role: .destructive) { isConfirmingSignOut = true }
+                        .disabled(isWorking || app.isSigningOut)
+                } footer: {
+                    Text("忘了密码，或者服务器已经移除了这台设备时用。")
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("输入密码")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .confirmationDialog("退出这个账号？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
+                Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
+            } message: {
+                Text("这台设备上的聊天记录会删掉。开过聊天恢复密码的话，重新登录后输入它还能找回以前的消息。")
+            }
+        }
+        .onAppear { focused = true }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 380)
+        #endif
+    }
+
+    private func submit() {
+        guard !isWorking, !password.isEmpty else { return }
+        isWorking = true
+        error = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await app.reauthenticate(password: password)
+                password = ""
+            } catch let failure as MatrixAccountError {
+                // 密码不对是最常见的；服务器换了设备的话只能退出重登。
+                error = failure.message
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}

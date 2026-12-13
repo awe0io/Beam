@@ -301,6 +301,10 @@ public protocol ChatService: AnyObject, Sendable {
     func stop() async
     /// 停止同步并删掉这个账号在本机的聊天数据库（退出登录时）。
     func wipe() async
+    /// 停止同步、放开数据库，但不删（软退出后重新输入密码前，换新令牌要重建服务）。之后还能 `wipe()`。
+    func close() async
+    /// 服务器说令牌不认了（SDK 推的）：true 是软退出（重新输入密码就能接着用），false 是彻底失效。
+    func authErrors() -> AsyncStream<Bool>
     /// 聊天列表（不含“我的设备”），按最近活动排，每次有变化推一整份。
     func rooms() -> AsyncStream<[RoomSummary]>
     func open(roomID: String) async throws -> any ChatRoom
@@ -361,6 +365,12 @@ public final class UnavailableChatService: ChatService {
     public func setAvatar(_ data: Data, mimeType: String) async throws { throw ChatServiceError.unavailable }
 
     public func recoveryStatus() -> AsyncStream<RecoveryStatus> {
+        AsyncStream { $0.finish() }
+    }
+
+    public func close() async {}
+
+    public func authErrors() -> AsyncStream<Bool> {
         AsyncStream { $0.finish() }
     }
 
