@@ -16,8 +16,6 @@ import AppKit
 /// “我 → 聊天恢复密码”推入它；聊天页顶部的提醒用 Sheet 打开它。
 struct RecoveryKeyView: View {
     @Environment(AppModel.self) private var app
-    /// 刚开启或刚换好的恢复密码，只在这一页显示一次。
-    @State private var revealedKey: String?
     @State private var isWorking = false
     @State private var error: String?
     @State private var input = ""
@@ -26,8 +24,8 @@ struct RecoveryKeyView: View {
 
     var body: some View {
         Form {
-            if let revealedKey {
-                reveal(revealedKey)
+            if let key = app.unsavedRecoveryKey {
+                reveal(key)
             } else {
                 switch app.recovery {
                 case .unknown: checking
@@ -146,7 +144,7 @@ struct RecoveryKeyView: View {
         }
         Section {
             Button {
-                revealedKey = nil
+                app.recoveryKeySaved()
             } label: {
                 rowLabel("我已经存好了")
             }
@@ -189,7 +187,8 @@ struct RecoveryKeyView: View {
         Task {
             defer { isWorking = false }
             do {
-                revealedKey = try await action(chat)
+                // 存在 AppModel 里：开着的时候用户关了页面，回来还能看到这串恢复密码。
+                app.showRecoveryKey(try await action(chat))
                 copied = false
             } catch {
                 self.error = error.localizedDescription
@@ -221,8 +220,15 @@ struct RecoveryKeyView: View {
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)]
         )
         #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(key, forType: .string)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(key, forType: .string)
+        // Mac 的剪贴板没有过期时间：两分钟后还是这串恢复密码就清掉（用户又拷了别的就不动）。
+        let change = pasteboard.changeCount
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(120))
+            if pasteboard.changeCount == change { pasteboard.clearContents() }
+        }
         #endif
         copied = true
     }

@@ -13,6 +13,9 @@ final class AppModel {
     private(set) var session: SessionInfo?
     /// 聊天恢复密码（密钥备份）的状态：“我”页状态卡片、聊天页顶部提醒都看它。
     private(set) var recovery: RecoveryStatus = .unknown
+    /// 刚开启或刚换好的恢复密码，用户点“我已经存好了”之前一直留着（页面关掉再打开还能看到）。
+    /// 只在内存里，不落盘。
+    private(set) var unsavedRecoveryKey: String?
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
     private(set) var isSigningOut = false
@@ -131,6 +134,7 @@ final class AppModel {
         recoveryTask?.cancel()
         recoveryTask = nil
         recovery = .unknown
+        unsavedRecoveryKey = nil
         profile = OwnProfile()
         let chat = self.chat
         self.chat = nil
@@ -149,6 +153,14 @@ final class AppModel {
         await tearDownChat()
         session = nil
         signInNotice = "登录已失效，请重新登录"
+    }
+
+    func showRecoveryKey(_ key: String) {
+        unsavedRecoveryKey = key
+    }
+
+    func recoveryKeySaved() {
+        unsavedRecoveryKey = nil
     }
 
     /// 退出前看会不会丢聊天记录（最后一台设备又没开恢复密码），界面据此决定要不要红字提醒。

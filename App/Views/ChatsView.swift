@@ -93,11 +93,15 @@ struct ChatsView: View {
             NavigationStack {
                 RecoveryKeyView()
                     .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { isShowingRecovery = false }
+                        // 恢复密码亮出来以后，要点“我已经存好了”才能关。
+                        if app.unsavedRecoveryKey == nil {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { isShowingRecovery = false }
+                            }
                         }
                     }
             }
+            .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
             #if os(macOS)
             .frame(minWidth: 460, minHeight: 420)
             #endif
