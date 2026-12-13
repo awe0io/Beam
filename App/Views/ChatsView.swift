@@ -18,6 +18,7 @@ struct ChatsView: View {
     @State private var inviteError: String?
     @State private var isShowingRecovery = false
     @State private var isScanningToSignIn = false
+    @State private var isVerifyingDevice = false
 
     var body: some View {
         List {
@@ -26,8 +27,13 @@ struct ChatsView: View {
                     MyDevicesRow()
                 }
             }
-            // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
-            if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
+            // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
+            if app.deviceVerification == .unverified {
+                Section {
+                    VerifyDeviceReminder { isVerifyingDevice = true }
+                }
+            } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
+                // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
                 Section {
                     RecoveryReminder(status: app.recovery) { isShowingRecovery = true }
                 }
@@ -97,6 +103,9 @@ struct ChatsView: View {
         }
         .sheet(item: $placeholder) { feature in
             PlaceholderSheet(feature: feature)
+        }
+        .sheet(isPresented: $isVerifyingDevice) {
+            VerifyDeviceSheet()
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {

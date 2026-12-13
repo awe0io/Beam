@@ -32,6 +32,12 @@ struct MainView: View {
     #endif
 
     var body: some View {
+        sections
+            // 自己的另一台设备发来验证请求：在哪一页都弹出来问。
+            .modifier(IncomingVerificationPrompt())
+    }
+
+    @ViewBuilder private var sections: some View {
         #if os(iOS)
         TabView(selection: $tab) {
             ForEach(AppSection.allCases) { section in
