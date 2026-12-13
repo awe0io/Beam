@@ -25,16 +25,12 @@ enum AutoDownload: String, CaseIterable, Identifiable {
 /// “我”：顶部大头像、昵称和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
 /// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改昵称。
 ///
-/// 头像往上滚时融进灵动岛的动效移植自 stolyarenkoks/Dynamic-Island-SwiftUI-Demo（MIT，
-/// 见 THIRD_PARTY_NOTICES.md）：头像跟着内容往上走、边缩小边变糊变淡；同时一个黑色圆和灵动岛形状的黑色胶囊
-/// 一起模糊再按透明度截断（metaball），黑圆靠近时和岛粘成一团、钻进岛里，岛顺势鼓一下。
-/// 名字和账号是吊在顶上的分组头：往上滚时名字缩小停在顶上、账号淡出；滚到一半松手自动展开或收起。
-/// 灵动岛位置和原项目一样用 `UIScreen._exclusionArea` 量（写死的数对不上会露出一圈，用户 16 Pro 录屏看到过）。
-/// 和原项目不同的两处：岛形不放大（放大了一定比真岛大、露边），头像变暗变糊放慢到快进岛时才完全看不见
-/// （原来滚 45pt 就没了，深色模式下看不出进岛，用户 2026-12-13 反馈）。
+/// 头像往上滚时被吸进灵动岛的动效移植自 Innei/Yohaku（它照 Telegram 的遮罩动画做的，见 `IslandAvatarView`）：
+/// 不画假的灵动岛，头像本身被裁成吸进岛下沿的形状、变黑变糊，最后藏到真岛下面（用户 2026-12-13 定的）。
+/// 页面结构沿用 stolyarenkoks/Dynamic-Island-SwiftUI-Demo（MIT）：没有系统导航栏，名字和账号是吊在顶上的分组头，
+/// 往上滚时名字缩小停在顶上、账号淡出；滚到一半松手自动展开或收起。见 THIRD_PARTY_NOTICES.md。
 struct MeView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
     @State private var isEditingName = false
     @State private var isPickingAvatar = false
@@ -43,8 +39,10 @@ struct MeView: View {
     @State private var avatarError: String?
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
-    /// 切到后台时先藏起黑色的岛形，免得多任务界面的截图里露出来。
-    @State private var isIslandShapeVisible = true
+    #if os(iOS)
+    /// 交给 UIKit 画的头像图（照片或首字母），头像或昵称变了才重画。
+    @State private var avatarImage: UIImage?
+    #endif
 
     private enum Metrics {
         static let avatarSize: CGFloat = 100
@@ -61,22 +59,11 @@ struct MeView: View {
     }
 
     var body: some View {
-        GeometryReader { bounds in
-            ZStack(alignment: .top) {
-                #if os(iOS)
-                let cutout = ScreenCutout.current
-                if cutout.kind != .none, isIslandShapeVisible {
-                    islandGoo(cutout: cutout, safeTop: bounds.safeAreaInsets.top)
-                        .ignoresSafeArea(edges: .top)
-                        .allowsHitTesting(false)
-                }
-                #endif
-                avatar
-                scrollView
-                #if os(iOS)
-                topBar
-                #endif
-            }
+        ZStack(alignment: .top) {
+            scrollView
+            #if os(iOS)
+            topBar
+            #endif
         }
         .background(Color.beamBackground)
         #if os(iOS)
@@ -87,13 +74,13 @@ struct MeView: View {
             ToolbarItem(placement: .primaryAction) { editButton }
         }
         #endif
-        .onChange(of: scenePhase) { _, phase in
-            let isActive = phase == .active
-            let duration = isActive ? 0.3 : 0
-            withAnimation(.linear(duration: duration).delay(duration)) {
-                isIslandShapeVisible = isActive
-            }
+        #if os(iOS)
+        .task(id: AvatarKey(name: displayName, data: app.profile.avatar)) {
+            let renderer = ImageRenderer(content: Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize))
+            renderer.scale = 3
+            avatarImage = renderer.uiImage
         }
+        #endif
         .sheet(isPresented: $isEditingName) {
             EditNameSheet(original: displayName)
         }
@@ -130,11 +117,6 @@ struct MeView: View {
     /// 0…100：头部收起了多少。往下拉时是负数。
     private var percentage: CGFloat { min(offset, Metrics.avatarSize) }
 
-    private var avatarScale: CGFloat { min(1 - percentage / 1.2 / 100, 1) }
-    /// 原项目 2.2 倍、模糊最多 3.5：滚 45pt 头像就没了，离岛还远，深色模式下看着只是淡掉。
-    /// 改成走到岛跟前（p≈95）才完全淡掉，越往上越糊。浅色模式下淡掉时露出下面的黑圆，等于变黑进岛。
-    private var avatarOpacity: CGFloat { min(1 - percentage * 1.05 / 100, 1) }
-    private var avatarBlur: CGFloat { max(0, percentage) / 100 * 10 }
     private var headerOpacity: CGFloat { min(1 - percentage / 100, 1) }
     private var titleFontSize: CGFloat { interpolate(18, 30) }
     private var subtitleFontSize: CGFloat { interpolate(13, 16) }
@@ -145,54 +127,7 @@ struct MeView: View {
         return min(max(value, minValue), maxValue)
     }
 
-    // MARK: 头像、粘连、列表
-
-    /// 真正的头像：在列表下面一层，跟着滚动往上走（最多走到只剩一成），边缩小边变糊变淡。
-    private var avatar: some View {
-        Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize)
-            .overlay {
-                if isUploadingAvatar {
-                    Circle().fill(.black.opacity(0.35))
-                    ProgressView().tint(.white)
-                }
-            }
-            .scaleEffect(avatarScale)
-            .blur(radius: avatarBlur)
-            .opacity(avatarOpacity)
-            .offset(y: max(-offset, -Metrics.avatarSize * 0.9))
-            .padding(.top, Metrics.avatarTopPadding)
-            .accessibilityHidden(true)
-    }
-
-    #if os(iOS)
-    /// 黑色胶囊（灵动岛 / 刘海）和黑色圆一起模糊再截断：两者靠近时连成一体。
-    private func islandGoo(cutout: ScreenCutout, safeTop: CGFloat) -> some View {
-        Canvas { context, size in
-            context.addFilter(.alphaThreshold(min: 0.5, color: .black))
-            context.addFilter(.blur(radius: 6))
-            context.drawLayer { layer in
-                if let island = layer.resolveSymbol(id: "island") {
-                    layer.draw(island, at: CGPoint(x: size.width / 2, y: cutout.top + cutout.size.height / 2))
-                }
-                if let circle = layer.resolveSymbol(id: "circle") {
-                    let y = safeTop + Metrics.avatarTopPadding + Metrics.avatarSize / 2
-                    layer.draw(circle, at: CGPoint(x: size.width / 2, y: y))
-                }
-            }
-        } symbols: {
-            // 比真岛每边小 1pt，整个藏在真岛下面；不放大（原项目会鼓到 1.1 倍，一定露边）。
-            Capsule(style: .continuous)
-                .frame(width: max(0, cutout.size.width - 2), height: max(0, cutout.size.height - 2))
-                .tag("island")
-            Circle()
-                .fill(.black)
-                .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
-                .scaleEffect(avatarScale)
-                .offset(y: max(-offset, -Metrics.avatarSize * 0.8))
-                .tag("circle")
-        }
-    }
-    #endif
+    // MARK: 列表
 
     private var scrollView: some View {
         ScrollViewReader { proxy in
@@ -225,18 +160,24 @@ struct MeView: View {
         .padding(.top, Metrics.avatarTopPadding)
     }
 
-    /// 头像在列表下面一层，点不到；在列表里同一位置放一块透明的圆，点了换头像。
-    private var avatarTapArea: some View {
-        Button {
-            isPickingAvatar = true
-        } label: {
-            Color.clear
-                .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
-                .contentShape(Circle())
+    /// 列表最上面的头像，点了换头像。头像图由 `IslandAvatarView` 挂在页面最上层画，往上滚时吸进灵动岛。
+    @ViewBuilder private var avatarTapArea: some View {
+        Group {
+            #if os(iOS)
+            IslandAvatar(image: avatarImage)
+            #else
+            Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize)
+            #endif
         }
-        .buttonStyle(.plain)
-        .disabled(isUploadingAvatar || app.chat == nil)
+        .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
+        .contentShape(Circle())
+        .onTapGesture {
+            guard !isUploadingAvatar, app.chat != nil else { return }
+            isPickingAvatar = true
+        }
+        .accessibilityElement()
         .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
+        .accessibilityAddTraits(.isButton)
         .frame(maxWidth: .infinity)
         .padding(.bottom, Metrics.avatarTopPadding)
     }
@@ -451,55 +392,11 @@ private struct MeChevron: View {
     }
 }
 
-#if os(iOS)
-/// 屏幕顶上的挖孔（灵动岛 / 刘海）的位置和大小。
-/// 和原项目一样先用私有接口 `UIScreen._exclusionArea` 量系统报的真实位置；量不到再按顶部安全区估：
-/// ≥ 51 是灵动岛，岛上沿 ≈ 安全区 − 48（16 Pro 安全区 62、岛上沿 14，用户录屏量的；14 Pro 59 → 11），
-/// 44…50 是刘海，更小的没有挖孔。
-struct ScreenCutout {
-    enum Kind { case island, notch, none }
-
-    let kind: Kind
-    /// 挖孔上沿离屏幕顶多远、多大。
-    let top: CGFloat
-    let size: CGSize
-
-    @MainActor static var current: ScreenCutout {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return none }
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
-        if let screen = window?.screen, let rect = systemCutoutFrame(of: screen) {
-            // 灵动岛离屏幕顶有距离，刘海贴着顶。
-            return ScreenCutout(kind: rect.minY > 0 ? .island : .notch, top: rect.minY, size: rect.size)
-        }
-        let inset = window?.safeAreaInsets.top ?? 0
-        if inset >= 51 {
-            return ScreenCutout(kind: .island, top: inset - 48, size: CGSize(width: 125, height: 36.67))
-        }
-        if inset >= 44 {
-            return ScreenCutout(kind: .notch, top: 0, size: CGSize(width: 94, height: 32))
-        }
-        return none
-    }
-
-    private static let none = ScreenCutout(kind: .none, top: 0, size: .zero)
-
-    /// 系统报的挖孔位置（屏幕点）。没有挖孔或系统不支持时返回 nil。
-    @MainActor private static func systemCutoutFrame(of screen: UIScreen) -> CGRect? {
-        let key = "_exclusionArea"
-        guard
-            screen.responds(to: NSSelectorFromString(key)),
-            let area = screen.value(forKey: key) as? NSObject,
-            area.responds(to: NSSelectorFromString("rect")),
-            let rect = area.value(forKey: "rect") as? CGRect,
-            !rect.isEmpty
-        else { return nil }
-        return rect
-    }
+/// 头像图重画的依据。
+private struct AvatarKey: Hashable {
+    let name: String
+    let data: Data?
 }
-#endif
 
 /// 设置列表的一行：系统设置那样的彩色小方块图标 + 名字。
 private struct SettingsRowLabel: View {
@@ -636,8 +533,11 @@ private struct AdvancedView: View {
 
             Section("开源致谢") {
                 // 原项目许可要求注明作者并附仓库链接。
+                Link(destination: URL(string: "https://github.com/Innei/Yohaku")!) {
+                    LabeledContent("头像吸进灵动岛", value: "Innei / Yohaku")
+                }
                 Link(destination: URL(string: "https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo")!) {
-                    LabeledContent("头像融进灵动岛的动效", value: "Konstantin Stolyarenko")
+                    LabeledContent("“我”页头部结构", value: "Konstantin Stolyarenko")
                 }
             }
         }

@@ -1,8 +1,15 @@
 # 第三方代码声明
 
+## Yohaku（Innei）
+
+“我”页头像被吸进灵动岛的效果（`App/Views/IslandAvatarView.swift`）移植自 Innei 的
+[Yohaku](https://github.com/Innei/Yohaku) 里的 `apps/mobile/modules/yohaku/ios/Settings/SettingsAvatarView.swift`（提交 d7c0b80）。
+该文件照 [Telegram iOS](https://github.com/TelegramMessenger/Telegram-iOS) 的 `PeerInfoHeaderNode` 实现，
+遮罩关键帧取自 Telegram 的 `UserAvatarMask.tgs`。Yohaku 仓库没有声明许可，版权归原作者。
+
 ## Dynamic-Island-SwiftUI-Demo
 
-“我”页头像融进灵动岛的动效（`App/Views/MeView.swift`）移植自 Konstantin Stolyarenko 的
+“我”页的页面结构（吊顶的名字和账号、滚到一半自动展开或收起，`App/Views/MeView.swift`）移植自 Konstantin Stolyarenko 的
 [Dynamic-Island-SwiftUI-Demo](https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo)。原许可如下：
 
 ```
