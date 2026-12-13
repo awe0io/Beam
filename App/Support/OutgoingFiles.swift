@@ -9,13 +9,35 @@ import UniformTypeIdentifiers
 /// “文件”给的要安全作用域），再读出类型、大小、宽高、时长，交给 `ChatRoom.send(file:)`。
 /// 不转码、不压缩：HEIC 还是 HEIC，ProRes 还是 ProRes。
 enum OutgoingFiles {
+    private static var outgoingRoot: URL {
+        FileManager.default.temporaryDirectory.appending(path: "Outgoing", directoryHint: .isDirectory)
+    }
+
     /// 每次发送一个新文件夹，文件名保持原样。
     static func stagingFolder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory
-            .appending(path: "Outgoing", directoryHint: .isDirectory)
+        let folder = outgoingRoot
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
+    }
+
+    /// 发完（SDK 已经把文件读进它自己的加密缓存）或发失败后，删掉这次拷的副本（照片和实况视频各一个文件夹）。
+    static func discard(_ file: OutgoingFile) {
+        for url in [file.url, file.livePhotoVideo].compactMap({ $0 }) {
+            let folder = url.deletingLastPathComponent()
+            // 只删我们自己建的 Outgoing/<UUID>/，别的地方一概不动。
+            guard folder.deletingLastPathComponent().standardizedFileURL == outgoingRoot.standardizedFileURL else { continue }
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// 启动时、退出登录时清掉所有发送副本和旧版本留在 Caches/Downloads 的下载（现在下载放在各账号目录里）。
+    static func sweep() {
+        let fileManager = FileManager.default
+        try? fileManager.removeItem(at: outgoingRoot)
+        let legacyDownloads = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Downloads", directoryHint: .isDirectory)
+        try? fileManager.removeItem(at: legacyDownloads)
     }
 
     /// 从“文件”选来的（带安全作用域）拷一份再发。

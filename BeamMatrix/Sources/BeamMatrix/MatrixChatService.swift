@@ -121,8 +121,15 @@ public actor MatrixChatService: ChatService {
     private func buildClient() async throws -> Client {
         try paths.create()
         func builder(_ version: SlidingSyncVersionBuilder) -> ClientBuilder {
-            ClientBuilder()
-                .sessionPaths(dataPath: paths.data.path(percentEncoded: false), cachePath: paths.cache.path(percentEncoded: false))
+            let dataPath = paths.data.path(percentEncoded: false)
+            let cachePath = paths.cache.path(percentEncoded: false)
+            // 有数据库密钥（新登录的）就加密本机的库；旧版本登录的没有，照旧不加密（见 MatrixCredentials.storeKey）。
+            let base = if let key = credentials.storeKey {
+                ClientBuilder().sqliteStore(config: SqliteStoreBuilder(dataPath: dataPath, cachePath: cachePath).key(key: key))
+            } else {
+                ClientBuilder().sessionPaths(dataPath: dataPath, cachePath: cachePath)
+            }
+            return base
                 .homeserverUrl(url: credentials.homeserver.absoluteString)
                 .slidingSyncVersionBuilder(versionBuilder: version)
                 // 聊天恢复密码要求交叉签名已经建好（SDK 默认不建）：不开的话开启恢复后状态停在 incomplete，
@@ -245,7 +252,7 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do {
-            return try await MatrixChatRoom.open(room, client: client)
+            return try await MatrixChatRoom.open(room, client: client, cache: paths.cache)
         } catch let error as ChatServiceError {
             throw error
         } catch {
@@ -498,17 +505,20 @@ final class MatrixChatRoom: ChatRoom {
     private let timeline: Timeline
     private let state: TimelineState
     private let handle: Mutex<TaskHandle?> = Mutex(nil)
+    /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
+    private let cache: URL
 
-    private init(room: Room, client: Client, timeline: Timeline) {
+    private init(room: Room, client: Client, timeline: Timeline, cache: URL) {
         id = room.id()
         self.room = room
         self.client = client
         self.timeline = timeline
+        self.cache = cache
         state = TimelineState()
     }
 
     /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
-    static func open(_ room: Room, client: Client) async throws -> MatrixChatRoom {
+    static func open(_ room: Room, client: Client, cache: URL) async throws -> MatrixChatRoom {
         var state = (try? await room.latestEncryptionState()) ?? .unknown
         if state == .unknown {
             state = await room.isEncrypted() ? .encrypted : .notEncrypted
@@ -520,7 +530,7 @@ final class MatrixChatRoom: ChatRoom {
                 throw ChatServiceError.failed("这个聊天没有开启加密，你也没有权限开启。Beam 只在加密的聊天里收发消息。")
             }
         }
-        let chat = MatrixChatRoom(room: room, client: client, timeline: try await room.timeline())
+        let chat = MatrixChatRoom(room: room, client: client, timeline: try await room.timeline(), cache: cache)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
         return chat
@@ -605,19 +615,22 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
-    /// 下到 Caches/Downloads/<来源的哈希>/<文件名>，下过的直接用。
+    /// 下到 <账号缓存目录>/Downloads/<来源的哈希>/<文件名>，下过的直接用；退出登录时随库删掉。
+    /// SDK 解密时的临时文件也放在账号目录下（MediaTemp），不落到系统的 tmp 里。
     func download(_ attachment: Attachment) async throws -> URL {
-        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
+        let folder = cache
             .appending(path: "Downloads", directoryHint: .isDirectory)
             .appending(path: Self.digest(attachment.source), directoryHint: .isDirectory)
         let destination = folder.appending(path: Self.safeFilename(attachment.filename))
         if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
         do {
             let source = try MediaSource.fromJson(json: attachment.source)
+            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
             let file = try await client.getMediaFile(
                 mediaSource: source, filename: attachment.filename,
                 mimeType: attachment.mimeType ?? "application/octet-stream",
-                useCache: true, tempDir: nil, progressWatcher: nil)
+                useCache: true, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if !(try file.persist(path: destination.path(percentEncoded: false))) {
                 try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))

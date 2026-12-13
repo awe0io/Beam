@@ -105,8 +105,14 @@ public actor RESTMatrixSession: MatrixSession {
         self.client = client
         self.store = store
         self.deviceName = deviceName
-        // 钥匙串读不出来（比如格式变了）当作没登录，重新登录会覆盖它。
-        let saved = try? store.load()
+        // 上次退出时钥匙串没删掉：先补删，删不掉就当没登录，绝不拿旧令牌接着用。
+        var saved: MatrixCredentials?
+        if UserDefaults.standard.bool(forKey: Self.pendingClearKey) {
+            if (try? store.clear()) != nil { UserDefaults.standard.removeObject(forKey: Self.pendingClearKey) }
+        } else {
+            // 钥匙串读不出来（比如格式变了）当作没登录，重新登录会覆盖它。
+            saved = try? store.load()
+        }
         current = saved
         restoredSession = saved.map(SessionInfo.init)
     }
@@ -127,14 +133,14 @@ public actor RESTMatrixSession: MatrixSession {
     public func signIn(_ request: SignInRequest) async throws -> SessionInfo {
         let credentials = try await client.login(
             homeserver: request.homeserver, localpart: request.localpart, password: request.password, deviceName: deviceName)
-        return adopt(credentials)
+        return try await adopt(credentials)
     }
 
     public func register(_ request: RegisterRequest) async throws -> SessionInfo {
         let credentials = try await client.register(
             homeserver: request.homeserver, localpart: request.localpart, password: request.password,
             registrationToken: request.registrationToken, deviceName: deviceName)
-        return adopt(credentials)
+        return try await adopt(credentials)
     }
 
     public func validate() async -> SessionValidation {
@@ -157,17 +163,38 @@ public actor RESTMatrixSession: MatrixSession {
         try? await client.logout(credentials)
     }
 
-    private func adopt(_ credentials: MatrixCredentials) -> SessionInfo {
+    /// 采用新登录的凭据：配上新的数据库密钥，先存进钥匙串再生效。
+    /// - 已经登录着别的（另一个窗口抢先登录了）：不动现在的，把新令牌作废。
+    /// - 存不进钥匙串：不让登录成功（否则下次打开会掉回旧状态），也把新令牌作废。
+    private func adopt(_ fresh: MatrixCredentials) async throws -> SessionInfo {
+        var credentials = fresh
+        credentials.storeKey = MatrixCredentials.makeStoreKey()
+        guard current == nil else {
+            try? await client.logout(fresh)
+            throw MatrixAccountError.alreadySignedIn
+        }
+        do {
+            try store.save(credentials)
+        } catch {
+            try? await client.logout(fresh)
+            throw MatrixAccountError.keychainFailed
+        }
+        UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
         current = credentials
-        // 存不进钥匙串也让这次登录成功，只是下次打开要重新登录。
-        try? store.save(credentials)
         return SessionInfo(credentials)
     }
 
+    /// 钥匙串删不掉时记下来，下次启动先补删（见 init）。
     private func forget() {
         current = nil
-        try? store.clear()
+        do {
+            try store.clear()
+        } catch {
+            UserDefaults.standard.set(true, forKey: Self.pendingClearKey)
+        }
     }
+
+    private static let pendingClearKey = "credentials.pendingClear"
 }
 
 /// 占位实现：不连网络，检查一下输入就当作登录成功，只存在内存里。
