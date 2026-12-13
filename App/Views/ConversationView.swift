@@ -1,5 +1,8 @@
 import BeamCore
+import ImageIO
 import Observation
+import PhotosUI
+import QuickLook
 import SwiftUI
 
 /// 一个会话：消息从旧到新，往上滑到顶加载更早的；底部悬浮的玻璃输入栏。
@@ -10,6 +13,9 @@ struct ConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = ConversationModel()
     @FocusState private var inputFocused: Bool
+    @State private var isPickingPhotos = false
+    @State private var pickedPhotos: [PhotosPickerItem] = []
+    @State private var isImportingFiles = false
 
     private var title: String {
         switch route {
@@ -35,6 +41,19 @@ struct ConversationView: View {
             .hidesTabBarWithTransition()
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task { await model.run(route, chat: app.chat) }
+            // 照片按原始格式取（HEIC、ProRes 原样），不让系统转成 JPEG / H.264。
+            .photosPicker(
+                isPresented: $isPickingPhotos, selection: $pickedPhotos, maxSelectionCount: 20,
+                matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+            .onChange(of: pickedPhotos) { _, items in
+                guard !items.isEmpty else { return }
+                pickedPhotos = []
+                model.send(photos: items)
+            }
+            .fileImporter(isPresented: $isImportingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { model.send(files: urls) }
+            }
+            .quickLookPreview($model.previewURL)
             .alert("没成功", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("好") {}
             } message: {
@@ -67,7 +86,7 @@ struct ConversationView: View {
                     emptyHint
                 }
                 ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames)) { row in
-                    MessageRowView(row: row)
+                    MessageRowView(row: row, model: model)
                 }
             }
             .padding(.horizontal, 12)
@@ -83,7 +102,7 @@ struct ConversationView: View {
             ContentUnavailableView(
                 "还没有互传过",
                 systemImage: "arrow.left.arrow.right",
-                description: Text("发到这里的消息，自己的每台设备都能收到。发照片和文件下个版本开放。")
+                description: Text("发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。")
             )
             .padding(.top, 40)
         } else {
@@ -96,10 +115,24 @@ struct ConversationView: View {
         }
     }
 
-    /// 悬浮的玻璃输入栏：输入框和发送按钮在同一个 GlassEffectContainer 里。
+    /// 悬浮的玻璃输入栏：“+”、输入框和发送按钮在同一个 GlassEffectContainer 里。
     private var inputBar: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
+                Menu {
+                    Button("照片和视频", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
+                    Button("文件", systemImage: "folder") { isImportingFiles = true }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .accessibilityLabel("发送照片或文件")
+                .accessibilityIdentifier("conversation-attach")
                 TextField("消息", text: $model.draft, axis: .vertical)
                     .lineLimit(1...6)
                     .focused($inputFocused)
@@ -140,12 +173,17 @@ final class ConversationModel {
     private(set) var phase: Phase = .loading
     private(set) var messages: [ChatMessage] = []
     private(set) var reachedStart = false
+    /// 正在下载原文件的消息。
+    private(set) var downloading: Set<String> = []
     var draft = ""
     var error: String?
+    /// 下好的原文件，用系统的快速查看打开（能存相册、分享、用别的 App 打开）。
+    var previewURL: URL?
 
     @ObservationIgnored private var room: (any ChatRoom)?
     @ObservationIgnored private var isLoadingOlder = false
     @ObservationIgnored private var lastReadID: String?
+    @ObservationIgnored private var thumbnails: [String: CGImage] = [:]
 
     var canSend: Bool {
         room != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -189,6 +227,70 @@ final class ConversationModel {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    /// 相册里选的，按顺序一个个发原文件。
+    func send(photos items: [PhotosPickerItem]) {
+        guard let room else { return }
+        Task {
+            for item in items {
+                do {
+                    guard let picked = try await item.loadTransferable(type: PickedOriginal.self) else {
+                        error = "有一项没读出来，跳过了"
+                        continue
+                    }
+                    try await room.send(file: await OutgoingFiles.describe(picked.url))
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// “文件”里选的。
+    func send(files urls: [URL]) {
+        guard let room else { return }
+        Task {
+            for url in urls {
+                do {
+                    let staged = try OutgoingFiles.stageImported(url)
+                    try await room.send(file: await OutgoingFiles.describe(staged))
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// 下载原文件，下好用快速查看打开。
+    func open(_ attachment: Attachment, messageID: String) {
+        guard let room, !downloading.contains(messageID) else { return }
+        downloading.insert(messageID)
+        Task {
+            defer { downloading.remove(messageID) }
+            do {
+                previewURL = try await room.download(attachment)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// 气泡里显示的图片：下载后缩到最长边 900 像素，按方向转好，记在内存里。
+    func thumbnail(for attachment: Attachment) async -> CGImage? {
+        if let cached = thumbnails[attachment.source] { return cached }
+        guard let room, let data = try? await room.imageData(for: attachment) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 900,
+        ]
+        guard
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { return nil }
+        thumbnails[attachment.source] = image
+        return image
     }
 
     func loadOlder() {
@@ -245,6 +347,7 @@ struct MessageRow: Identifiable {
 
 private struct MessageRowView: View {
     let row: MessageRow
+    let model: ConversationModel
 
     var body: some View {
         switch row.content {
@@ -256,16 +359,28 @@ private struct MessageRowView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         case .message(let message, let senderName, let joinsPrevious):
-            MessageBubble(message: message, senderName: senderName)
+            MessageBubble(message: message, senderName: senderName, model: model)
                 .padding(.top, joinsPrevious ? 2 : 8)
         }
     }
 }
 
 /// 气泡：自己的靠右、强调色底白字；别人的靠左、纯色表面。发送中半透明，失败旁边一个红色感叹号。
+/// 照片直接显示在气泡里，视频和文件是一张小卡片；点了下载原文件用快速查看打开。
 private struct MessageBubble: View {
     let message: ChatMessage
     let senderName: String?
+    let model: ConversationModel
+
+    private var isSending: Bool {
+        if case .sending = message.sendState { return true }
+        return false
+    }
+
+    private var uploadProgress: Double? {
+        if case .sending(let progress) = message.sendState { return progress }
+        return nil
+    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
@@ -283,7 +398,7 @@ private struct MessageBubble: View {
                         .padding(.horizontal, 12)
                 }
                 bubble
-                    .opacity(message.sendState == .sending ? 0.6 : 1)
+                    .opacity(isSending && uploadProgress == nil ? 0.6 : 1)
             }
             if !message.isOwn { Spacer(minLength: 56) }
         }
@@ -291,24 +406,138 @@ private struct MessageBubble: View {
     }
 
     @ViewBuilder private var bubble: some View {
+        switch message.kind {
+        case .attachment(let attachment) where attachment.kind == .image:
+            Button {
+                model.open(attachment, messageID: message.id)
+            } label: {
+                ImageAttachmentView(attachment: attachment, model: model, progress: uploadProgress,
+                                    isDownloading: model.downloading.contains(message.id))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("图片 \(attachment.filename)")
+        case .attachment(let attachment):
+            Button {
+                model.open(attachment, messageID: message.id)
+            } label: {
+                FileAttachmentView(attachment: attachment, isOwn: message.isOwn, progress: uploadProgress,
+                                   isDownloading: model.downloading.contains(message.id))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(message.isOwn ? Color.accentColor : Color.beamSurface,
+                                in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        case .text(let body):
+            textBubble(Text(body).textSelection(.enabled))
+        case .undecryptable:
+            textBubble(Label("无法解密这条消息", systemImage: "lock.trianglebadge.exclamationmark").italic())
+        }
+    }
+
+    private func textBubble(_ content: some View) -> some View {
+        content
+            .font(.body)
+            .foregroundStyle(message.isOwn ? Color.white : Color.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(message.isOwn ? Color.accentColor : Color.beamSurface,
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// 气泡里的照片：宽 240，按原图比例；没加载出来先显示占位色块。上传中压一圈进度。
+private struct ImageAttachmentView: View {
+    let attachment: Attachment
+    let model: ConversationModel
+    let progress: Double?
+    let isDownloading: Bool
+
+    @State private var image: CGImage?
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        Group {
-            switch message.kind {
-            case .text(let body):
-                Text(body)
-                    .textSelection(.enabled)
-            case .attachment(let kind, let filename):
-                Label(filename, systemImage: kind.systemImage)
-            case .undecryptable:
-                Label("无法解密这条消息", systemImage: "lock.trianglebadge.exclamationmark")
-                    .italic()
+        Color.beamSurface
+            .frame(width: 240, height: 240 * attachment.aspectRatio)
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .overlay {
+                if let progress {
+                    ZStack {
+                        Color.black.opacity(0.3)
+                        ProgressView(value: progress)
+                            .progressViewStyle(.circular)
+                            .tint(.white)
+                    }
+                } else if isDownloading {
+                    ZStack {
+                        Color.black.opacity(0.2)
+                        ProgressView().tint(.white)
+                    }
+                }
+            }
+            .clipShape(shape)
+            .contentShape(shape)
+            .task(id: attachment.source) {
+                image = await model.thumbnail(for: attachment)
+            }
+    }
+}
+
+/// 视频、文件、语音的小卡片：图标（下载时转圈）、文件名、大小；上传中下面一条进度。
+private struct FileAttachmentView: View {
+    let attachment: Attachment
+    let isOwn: Bool
+    let progress: Double?
+    let isDownloading: Bool
+
+    private var detail: String {
+        var parts: [String] = []
+        if let size = attachment.size { parts.append(FileSize.string(bytes: size)) }
+        if let duration = attachment.duration, duration > 0 {
+            parts.append(Duration.seconds(duration).formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
+                if isDownloading {
+                    ProgressView().tint(isOwn ? .white : .accentColor)
+                } else {
+                    Image(systemName: attachment.kind.systemImage)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(isOwn ? Color.white : Color.accentColor)
+                }
+            }
+            .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(attachment.filename)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                if let progress {
+                    ProgressView(value: progress)
+                        .tint(isOwn ? .white : .accentColor)
+                        .frame(width: 140)
+                } else if !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(isOwn ? Color.white.opacity(0.8) : .secondary)
+                        .monospacedDigit()
+                }
             }
         }
-        .font(.body)
-        .foregroundStyle(message.isOwn ? Color.white : Color.primary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(message.isOwn ? Color.accentColor : Color.beamSurface, in: shape)
+        .foregroundStyle(isOwn ? Color.white : Color.primary)
+        .frame(maxWidth: 260, alignment: .leading)
     }
 }
 
@@ -316,9 +545,9 @@ private extension ChatMessage.AttachmentKind {
     var systemImage: String {
         switch self {
         case .image: "photo"
-        case .video: "video"
+        case .video: "play.fill"
         case .audio: "waveform"
-        case .file: "doc"
+        case .file: "doc.fill"
         }
     }
 }

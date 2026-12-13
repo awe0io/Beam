@@ -1,4 +1,5 @@
 import BeamCore
+import CryptoKit
 import Foundation
 import MatrixRustSDK
 import Synchronization
@@ -48,6 +49,8 @@ public actor MatrixChatService: ChatService {
 
     private func bootstrap() async throws {
         let client = try await buildClient()
+        // 发文件时时间线里的本地回显带上传进度。
+        client.enableSendQueueUploadProgress(enable: true)
         self.client = client
 
         let syncService = try await client.syncService().finish()
@@ -191,7 +194,7 @@ public actor MatrixChatService: ChatService {
         let client = try readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do {
-            return try await MatrixChatRoom.open(room)
+            return try await MatrixChatRoom.open(room, client: client)
         } catch {
             throw ChatServiceError.failed("打不开这个聊天，请稍后再试")
         }
@@ -319,19 +322,21 @@ public actor MatrixChatService: ChatService {
 final class MatrixChatRoom: ChatRoom {
     let id: String
     private let room: Room
+    private let client: Client
     private let timeline: Timeline
     private let state: TimelineState
     private let handle: Mutex<TaskHandle?> = Mutex(nil)
 
-    private init(room: Room, timeline: Timeline) {
+    private init(room: Room, client: Client, timeline: Timeline) {
         id = room.id()
         self.room = room
+        self.client = client
         self.timeline = timeline
         state = TimelineState()
     }
 
-    static func open(_ room: Room) async throws -> MatrixChatRoom {
-        let chat = MatrixChatRoom(room: room, timeline: try await room.timeline())
+    static func open(_ room: Room, client: Client) async throws -> MatrixChatRoom {
+        let chat = MatrixChatRoom(room: room, client: client, timeline: try await room.timeline())
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
         return chat
@@ -348,6 +353,85 @@ final class MatrixChatRoom: ChatRoom {
         } catch {
             throw ChatServiceError.failed("没发出去，请稍后再试")
         }
+    }
+
+    /// 原文件照原样交给 SDK（它加密后上传），不转码、不压缩。
+    func send(file: OutgoingFile) async throws {
+        if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
+            throw ChatServiceError.failed(
+                "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。大文件直连传输下个阶段开放。")
+        }
+        let params = UploadParameters(
+            source: .file(filename: file.url.path(percentEncoded: false)),
+            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: nil
+        )
+        let size = file.size.map { UInt64(max(0, $0)) }
+        let width = file.width.map { UInt64(max(0, $0)) }
+        let height = file.height.map { UInt64(max(0, $0)) }
+        do {
+            let handle: SendAttachmentJoinHandle
+            switch file.kind {
+            case .image:
+                handle = try timeline.sendImage(params: params, thumbnailSource: nil, imageInfo: ImageInfo(
+                    height: height, width: width, mimetype: file.mimeType, size: size,
+                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil))
+            case .video:
+                handle = try timeline.sendVideo(params: params, thumbnailSource: nil, videoInfo: VideoInfo(
+                    duration: file.duration, height: height, width: width, mimetype: file.mimeType, size: size,
+                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, circle: false))
+            case .audio:
+                handle = try timeline.sendAudio(params: params, audioInfo: AudioInfo(
+                    duration: file.duration, size: size, mimetype: file.mimeType))
+            case .file:
+                handle = try timeline.sendFile(params: params, fileInfo: FileInfo(
+                    mimetype: file.mimeType, size: size, thumbnailInfo: nil, thumbnailSource: nil))
+            }
+            try await handle.join()
+        } catch {
+            throw ChatServiceError.failed("“\(file.filename)”没发出去，请稍后再试")
+        }
+    }
+
+    /// 下到 Caches/Downloads/<来源的哈希>/<文件名>，下过的直接用。
+    func download(_ attachment: Attachment) async throws -> URL {
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Downloads", directoryHint: .isDirectory)
+            .appending(path: Self.digest(attachment.source), directoryHint: .isDirectory)
+        let destination = folder.appending(path: Self.safeFilename(attachment.filename))
+        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
+        do {
+            let source = try MediaSource.fromJson(json: attachment.source)
+            let file = try await client.getMediaFile(
+                mediaSource: source, filename: attachment.filename,
+                mimeType: attachment.mimeType ?? "application/octet-stream",
+                useCache: true, tempDir: nil, progressWatcher: nil)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if !(try file.persist(path: destination.path(percentEncoded: false))) {
+                try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+            }
+            return destination
+        } catch {
+            throw ChatServiceError.failed("“\(attachment.filename)”没下载下来，请稍后再试")
+        }
+    }
+
+    func imageData(for attachment: Attachment) async throws -> Data {
+        do {
+            let source = try MediaSource.fromJson(json: attachment.source)
+            return try await client.getMediaContent(mediaSource: source, progressWatcher: nil)
+        } catch {
+            throw ChatServiceError.failed("图片没加载出来")
+        }
+    }
+
+    private static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 文件名里去掉路径分隔符，空的叫“文件”。
+    private static func safeFilename(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "文件" : cleaned
     }
 
     func loadOlder() async throws -> Bool {
@@ -399,7 +483,7 @@ enum MessageMapping {
         guard let event = item.asEvent(), let kind = kind(of: event.content) else { return nil }
         let sendState: ChatMessage.SendState = switch event.localSendState {
         case nil, .some(.sent): .sent
-        case .some(.notSentYet): .sending
+        case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
         case .some(.sendingFailed): .failed
         }
         return ChatMessage(
@@ -420,10 +504,23 @@ enum MessageMapping {
         case .message(let message):
             switch message.msgType {
             case .text(let text): return .text(text.body)
-            case .image(let image): return .attachment(.image, filename: image.filename)
-            case .video(let video): return .attachment(.video, filename: video.filename)
-            case .audio(let audio): return .attachment(.audio, filename: audio.filename)
-            case .file(let file): return .attachment(.file, filename: file.filename)
+            case .image(let image):
+                return .attachment(Attachment(
+                    kind: .image, filename: image.filename, mimeType: image.info?.mimetype, size: int64(image.info?.size),
+                    width: int(image.info?.width), height: int(image.info?.height), source: image.source.toJson()))
+            case .video(let video):
+                return .attachment(Attachment(
+                    kind: .video, filename: video.filename, mimeType: video.info?.mimetype, size: int64(video.info?.size),
+                    width: int(video.info?.width), height: int(video.info?.height), duration: video.info?.duration,
+                    source: video.source.toJson()))
+            case .audio(let audio):
+                return .attachment(Attachment(
+                    kind: .audio, filename: audio.filename, mimeType: audio.info?.mimetype, size: int64(audio.info?.size),
+                    duration: audio.info?.duration, source: audio.source.toJson()))
+            case .file(let file):
+                return .attachment(Attachment(
+                    kind: .file, filename: file.filename, mimeType: file.info?.mimetype, size: int64(file.info?.size),
+                    source: file.source.toJson()))
             default: return .text(message.body)
             }
         case .unableToDecrypt:
@@ -431,6 +528,20 @@ enum MessageMapping {
         default:
             return nil
         }
+    }
+
+    static func fraction(_ progress: MediaUploadProgress) -> Double {
+        let total = progress.progress.total
+        guard total > 0 else { return 0 }
+        return min(1, Double(progress.progress.current) / Double(total))
+    }
+
+    private static func int(_ value: UInt64?) -> Int? {
+        value.map { Int(clamping: $0) }
+    }
+
+    private static func int64(_ value: UInt64?) -> Int64? {
+        value.map { Int64(clamping: $0) }
     }
 
     static func name(of userID: String, profile: ProfileDetails) -> String {

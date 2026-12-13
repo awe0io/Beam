@@ -1,0 +1,97 @@
+import AVFoundation
+import BeamCore
+import CoreTransferable
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// 从相册或“文件”选来的原文件：先拷进 App 自己的临时目录（相册给的文件只在回调里有效，
+/// “文件”给的要安全作用域），再读出类型、大小、宽高、时长，交给 `ChatRoom.send(file:)`。
+/// 不转码、不压缩：HEIC 还是 HEIC，ProRes 还是 ProRes。
+enum OutgoingFiles {
+    /// 每次发送一个新文件夹，文件名保持原样。
+    static func stagingFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "Outgoing", directoryHint: .isDirectory)
+            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// 从“文件”选来的（带安全作用域）拷一份再发。
+    static func stageImported(_ url: URL) throws -> URL {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let destination = try stagingFolder().appending(path: url.lastPathComponent)
+        try FileManager.default.copyItem(at: url, to: destination)
+        return destination
+    }
+
+    /// 读出要发的文件的信息。
+    static func describe(_ url: URL) async -> OutgoingFile {
+        let type = UTType(filenameExtension: url.pathExtension)
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+        var file = OutgoingFile(
+            url: url, kind: kind(of: type), filename: url.lastPathComponent,
+            mimeType: type?.preferredMIMEType, size: size)
+        switch file.kind {
+        case .image:
+            if let size = imageSize(url) {
+                file.width = size.width
+                file.height = size.height
+            }
+        case .video:
+            let asset = AVURLAsset(url: url)
+            if let duration = try? await asset.load(.duration), duration.isNumeric {
+                file.duration = duration.seconds
+            }
+            if let track = try? await asset.loadTracks(withMediaType: .video).first,
+               let loaded = try? await track.load(.naturalSize, .preferredTransform) {
+                let rect = CGRect(origin: .zero, size: loaded.0).applying(loaded.1)
+                file.width = Int(abs(rect.width).rounded())
+                file.height = Int(abs(rect.height).rounded())
+            }
+        case .audio:
+            if let duration = try? await AVURLAsset(url: url).load(.duration), duration.isNumeric {
+                file.duration = duration.seconds
+            }
+        case .file:
+            break
+        }
+        return file
+    }
+
+    static func kind(of type: UTType?) -> ChatMessage.AttachmentKind {
+        guard let type else { return .file }
+        if type.conforms(to: .image) { return .image }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+        if type.conforms(to: .audio) { return .audio }
+        return .file
+    }
+
+    /// 照片的宽高（按拍摄方向转过来的）。
+    private static func imageSize(_ url: URL) -> (width: Int, height: Int)? {
+        guard
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        // EXIF 方向 5–8 是转了 90°。
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        return orientation >= 5 ? (height, width) : (width, height)
+    }
+}
+
+/// 相册里选的一项，按原始格式拿文件（配合 PhotosPicker 的 `preferredItemEncoding: .current`）。
+struct PickedOriginal: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .item) { received in
+            let destination = try OutgoingFiles.stagingFolder().appending(path: received.file.lastPathComponent)
+            try FileManager.default.copyItem(at: received.file, to: destination)
+            return PickedOriginal(url: destination)
+        }
+    }
+}

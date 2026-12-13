@@ -50,8 +50,8 @@ import Testing
     }
 
     @Test func attachmentsAndUndecryptable() {
-        #expect(ChatMessage.preview(of: .attachment(.image, filename: "IMG_0001.HEIC")) == "[图片] IMG_0001.HEIC")
-        #expect(ChatMessage.preview(of: .attachment(.file, filename: "合同.pdf")) == "[文件] 合同.pdf")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "IMG_0001.HEIC", source: "{}"))) == "[图片] IMG_0001.HEIC")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "合同.pdf", source: "{}"))) == "[文件] 合同.pdf")
         #expect(ChatMessage.preview(of: .undecryptable) == "无法解密的消息")
     }
 }
@@ -71,5 +71,15 @@ import Testing
     @Test(arguments: ["", "@", "林", "a b", "@amy:", "amy:exa mple.com"])
     func rejects(input: String) {
         #expect(MatrixUserID.contact(fromInput: input, defaultServer: "beam.awe0.com") == nil)
+    }
+}
+
+@Suite struct AttachmentTests {
+    @Test func aspectRatioIsClamped() {
+        #expect(Attachment(kind: .image, filename: "a", width: 4000, height: 3000, source: "").aspectRatio == 0.75)
+        #expect(Attachment(kind: .image, filename: "a", width: 100, height: 1000, source: "").aspectRatio == 3)
+        #expect(Attachment(kind: .image, filename: "a", width: 1000, height: 100, source: "").aspectRatio == 1.0 / 3)
+        #expect(Attachment(kind: .image, filename: "a", source: "").aspectRatio == 0.75)
+        #expect(Attachment(kind: .image, filename: "a", width: 0, height: 10, source: "").aspectRatio == 0.75)
     }
 }

@@ -35,8 +35,8 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
 public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public enum Kind: Sendable, Equatable, Hashable {
         case text(String)
-        /// 照片、视频、文件、语音。M1 后面接上收发和预览，现在只显示文件名。
-        case attachment(AttachmentKind, filename: String)
+        /// 照片、视频、文件、语音。原文件，不压缩。
+        case attachment(Attachment)
         /// 收到了但解不开（缺密钥）。
         case undecryptable
     }
@@ -46,7 +46,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     }
 
     public enum SendState: Sendable, Equatable, Hashable {
-        case sending
+        /// 还在发；带文件时有上传进度（0…1）。
+        case sending(progress: Double?)
         case sent
         case failed
     }
@@ -82,11 +83,70 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         switch kind {
         case .text(let body):
             body.split(whereSeparator: \.isNewline).first.map(String.init) ?? body
-        case .attachment(let kind, let filename):
-            "\(kind.label) \(filename)"
+        case .attachment(let attachment):
+            "\(attachment.kind.label) \(attachment.filename)"
         case .undecryptable:
             "无法解密的消息"
         }
+    }
+}
+
+/// 消息里的附件（收到的或自己发的）。
+public struct Attachment: Sendable, Equatable, Hashable {
+    public var kind: ChatMessage.AttachmentKind
+    public var filename: String
+    public var mimeType: String?
+    public var size: Int64?
+    public var width: Int?
+    public var height: Int?
+    public var duration: TimeInterval?
+    /// SDK 的媒体来源（JSON，含加密密钥），下载时交回给 SDK。
+    public var source: String
+
+    public init(
+        kind: ChatMessage.AttachmentKind, filename: String, mimeType: String? = nil, size: Int64? = nil,
+        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, source: String
+    ) {
+        self.kind = kind
+        self.filename = filename
+        self.mimeType = mimeType
+        self.size = size
+        self.width = width
+        self.height = height
+        self.duration = duration
+        self.source = source
+    }
+
+    /// 气泡里显示图片的宽高比（高 / 宽），不知道就当 3:4。限制在 1:3 到 3:1 之间。
+    public var aspectRatio: Double {
+        guard let width, let height, width > 0, height > 0 else { return 0.75 }
+        return min(3, max(1.0 / 3, Double(height) / Double(width)))
+    }
+}
+
+/// 要发出去的本机文件（已经拷到 App 自己的临时目录）。
+public struct OutgoingFile: Sendable, Equatable {
+    public var url: URL
+    public var kind: ChatMessage.AttachmentKind
+    public var filename: String
+    public var mimeType: String?
+    public var size: Int64?
+    public var width: Int?
+    public var height: Int?
+    public var duration: TimeInterval?
+
+    public init(
+        url: URL, kind: ChatMessage.AttachmentKind, filename: String, mimeType: String? = nil, size: Int64? = nil,
+        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil
+    ) {
+        self.url = url
+        self.kind = kind
+        self.filename = filename
+        self.mimeType = mimeType
+        self.size = size
+        self.width = width
+        self.height = height
+        self.duration = duration
     }
 }
 
@@ -181,6 +241,12 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 消息从旧到新，每次有变化推一整份。
     func messages() -> AsyncStream<[ChatMessage]>
     func send(text: String) async throws
+    /// 发原文件（不压缩）。超过服务器上限时报错。
+    func send(file: OutgoingFile) async throws
+    /// 下载附件的原文件到本机，返回文件地址（下过的直接用缓存）。
+    func download(_ attachment: Attachment) async throws -> URL
+    /// 下载图片附件的数据，用来在气泡里显示。
+    func imageData(for attachment: Attachment) async throws -> Data
     /// 往前加载更早的消息。返回 true 表示已经到最早了。
     func loadOlder() async throws -> Bool
     /// 标为已读（打开会话、收到新消息时）。
