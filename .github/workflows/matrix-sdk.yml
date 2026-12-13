@@ -1,0 +1,139 @@
+# 自己编一份带 macOS 的 Matrix SDK（MatrixSDKFFI.xcframework）。
+#
+# 官方的 matrix-rust-components-swift 只编了 iOS 真机和 arm64 模拟器，Mac 端用不了。
+# 这里照官方的 release.yml（element-hq/matrix-rust-components-swift）做：
+# 每个目标一台 mac 并行编静态库，再用 `cargo xtask swift build-framework --prebuilt` 拼成 xcframework，
+# 多编 aarch64-apple-darwin 和 x86_64-apple-darwin 两份 Mac 的。
+# 产物发成预发布 `matrix-sdk-<版本>`（不算 App 正式版），Vendor/MatrixRustSDK 的 Package.swift 按网址和校验和引用。
+#
+# 只手动跑：升级 SDK 时 `gh workflow run matrix-sdk.yml -f rust-ref=<提交> -f version=<版本>`，
+# 版本号跟官方同一提交的版本一致（26.12.11 = e80ca8e8…），Swift 源码直接用官方那个版本的（同一提交生成的一样）。
+name: Matrix SDK
+
+on:
+  workflow_dispatch:
+    inputs:
+      rust-ref:
+        description: "matrix-rust-sdk 的完整提交号（和官方 matrix-rust-components-swift 同版本的那个）"
+        required: true
+        default: e80ca8e8f2e1d3de4908219f6a0e34d33fa3d084
+      version:
+        description: "版本号，和官方包一致，比如 26.12.11"
+        required: true
+        default: "26.12.11"
+
+permissions: {}
+
+concurrency:
+  group: matrix-sdk
+  cancel-in-progress: false
+
+env:
+  # 官方发版用的 profile：release 优化并去掉调试符号。
+  PROFILE: small-release-stripped
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: macos-26
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # 和下面 release 任务里的 TARGETS 保持一致。
+        target: [aarch64-apple-ios, aarch64-apple-ios-sim, aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: matrix-org/matrix-rust-sdk
+          ref: ${{ inputs.rust-ref }}
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+        # unset SDKROOT：官方发版脚本的做法，不然编 macOS 以外的目标会被 Swift 的 SDKROOT 带偏。
+        run: |
+          unset SDKROOT
+          cargo xtask swift build-framework --profile "$PROFILE" --target "$TARGET"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lib-${{ matrix.target }}
+          path: target/${{ matrix.target }}/${{ env.PROFILE }}/libmatrix_sdk_ffi.a
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Assemble and release
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TARGETS: aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin x86_64-apple-darwin
+      VERSION: ${{ inputs.version }}
+      RUST_REF: ${{ inputs.rust-ref }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: matrix-org/matrix-rust-sdk
+          ref: ${{ inputs.rust-ref }}
+          path: matrix-rust-sdk
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: lib-*
+          path: libs
+      - name: Assemble the XCFramework
+        working-directory: matrix-rust-sdk
+        run: |
+          args=()
+          for target in $TARGETS; do
+            mkdir -p "target/$target/$PROFILE"
+            mv "../libs/lib-$target/libmatrix_sdk_ffi.a" "target/$target/$PROFILE/"
+            args+=(--target "$target")
+          done
+          unset SDKROOT
+          cargo xtask swift build-framework --profile "$PROFILE" --prebuilt "${args[@]}"
+      - name: Zip
+        id: zip
+        working-directory: matrix-rust-sdk/bindings/apple/generated
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent MatrixSDKFFI.xcframework "$RUNNER_TEMP/MatrixSDKFFI.xcframework.zip"
+          # 生成的 Swift 源码也附上，方便核对和 Vendor/MatrixRustSDK 里的是否一致。
+          (cd swift && zip -qr "$RUNNER_TEMP/MatrixRustSDK-swift.zip" .)
+          checksum=$(swift package compute-checksum "$RUNNER_TEMP/MatrixSDKFFI.xcframework.zip")
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          echo "### MatrixSDKFFI $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "checksum: \`$checksum\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Release
+        env:
+          CHECKSUM: ${{ steps.zip.outputs.checksum }}
+        run: |
+          tag="matrix-sdk-$VERSION"
+          notes="matrix-rust-sdk $RUST_REF 编出的 MatrixSDKFFI.xcframework（iOS 真机、arm64 模拟器、macOS arm64 + x86_64）。
+
+          checksum: $CHECKSUM"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
+              "$RUNNER_TEMP/MatrixSDKFFI.xcframework.zip" "$RUNNER_TEMP/MatrixRustSDK-swift.zip"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes "$notes"
+          else
+            # 预发布：不算 App 的正式版，发版任务查最新正式版时会排除。
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "Matrix SDK $VERSION" --notes "$notes" \
+              "$RUNNER_TEMP/MatrixSDKFFI.xcframework.zip" "$RUNNER_TEMP/MatrixRustSDK-swift.zip"
+          fi
