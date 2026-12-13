@@ -86,8 +86,6 @@ private struct MyDevicesConversationView: View {
         .navigationTitle("我的设备")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        // 二级页面不显示底栏，系统跟着返回手势淡入淡出（硬规则 8）。
-        .toolbarVisibility(.hidden, for: .tabBar)
         #endif
     }
 }
