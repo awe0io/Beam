@@ -281,7 +281,7 @@ public actor MatrixChatService: ChatService {
     }
 
     /// 本机已加入、只有自己一个人、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
-    private func existingMyDevicesRoom() async -> String? {
+    private func existingMyDevicesRoom() -> String? {
         for room in roomEntries where room.membership() == .joined && room.rawName() == "我的设备" {
             if room.activeMembersCount() <= 1 { return room.id() }
         }
