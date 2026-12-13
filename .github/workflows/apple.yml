@@ -186,7 +186,7 @@ jobs:
           app="build/DerivedData/Build/Products/Release-iphoneos/Beam.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$APP_VERSION"
           # Matrix SDK 是静态链接进主程序的（matrix-org 的包）。发布包去了符号，就查 Rust 代码里带的源码路径。
-          strings "$app/Beam" | grep -q "matrix-sdk" || { echo "::error::Matrix SDK 没链进 App"; exit 1; }
+          strings "$app/Beam" | grep "matrix-sdk" >/dev/null || { echo "::error::Matrix SDK 没链进 App"; exit 1; }
           mkdir -p build/ipa/Payload
           cp -R "$app" build/ipa/Payload/
           name="Beam-$APP_VERSION"
