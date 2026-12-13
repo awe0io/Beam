@@ -1215,10 +1215,13 @@ final class MembershipGate: Sendable {
         guard let started = state.withLock({ state -> (Watched, Int)? in
             guard var watched = state.watched[id] else { return nil }
             watched.generation += 1
+            // 人变了：上次核对的结果不再算数，核对完之前不让发（发送前查和队列都停住）。
+            watched.verified = false
             state.watched[id] = watched
             return (watched, watched.generation)
         }) else { return }
         let (watched, generation) = started
+        watched.room.enableSendQueue(enable: false)
         Task {
             let text = await Self.check(watched)
             let broadcast = state.withLock { state -> Broadcast<String?>? in

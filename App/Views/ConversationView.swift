@@ -67,7 +67,11 @@ struct ConversationView: View {
                 // 只有点空白处关掉时才当作取消。
                 isPresented: Binding(
                     get: { model.locationQuestion != nil },
-                    set: { presented in if !presented { Task { @MainActor in model.answerLocation(removing: nil) } } }
+                    // 只取消当时弹着的那一个：排着的下一个可能已经接着弹出来了。
+                    set: { presented in
+                        guard !presented, let id = model.locationQuestion?.id else { return }
+                        Task { @MainActor in model.answerLocation(removing: nil, only: id) }
+                    }
                 ),
                 titleVisibility: .visible
             ) {
@@ -231,6 +235,8 @@ final class ConversationModel {
     var error: String?
     /// 要发给别人的照片、视频里带拍摄位置：等用户选去不去掉（#20）。
     var locationQuestion: LocationQuestion?
+    /// 上一批还在问的时候又选了一批也带位置：排着，答完上一个再问（不覆盖、不丢）。
+    @ObservationIgnored private var queuedQuestions: [LocationQuestion] = []
     /// “我的设备”只有自己：照片原样发，不问位置。
     @ObservationIgnored private var isMyDevices = false
 
@@ -356,7 +362,7 @@ final class ConversationModel {
                     if await LocationPrivacy.hasLocation(item.file) { withLocation += 1 }
                 }
                 if withLocation > 0 {
-                    locationQuestion = LocationQuestion(files: prepared, count: withLocation)
+                    ask(LocationQuestion(files: prepared, count: withLocation))
                     return
                 }
             }
@@ -365,14 +371,30 @@ final class ConversationModel {
     }
 
     /// 回答位置的问题：nil 是取消（都不发）。
-    func answerLocation(removing: Bool?) {
-        guard let question = locationQuestion else { return }
+    /// - Parameter only: 只在现在问的还是这一个时才算数。
+    func answerLocation(removing: Bool?, only id: UUID? = nil) {
+        guard let question = locationQuestion, id == nil || question.id == id else { return }
         locationQuestion = nil
+        if !queuedQuestions.isEmpty {
+            // 等这个对话框收起来，再弹下一个。
+            Task { @MainActor in
+                guard self.locationQuestion == nil, !self.queuedQuestions.isEmpty else { return }
+                self.locationQuestion = self.queuedQuestions.removeFirst()
+            }
+        }
         guard let removing else {
             question.files.forEach { OutgoingFiles.discard($0.file) }
             return
         }
         Task { await send(question.files, removingLocation: removing) }
+    }
+
+    private func ask(_ question: LocationQuestion) {
+        if locationQuestion == nil {
+            locationQuestion = question
+        } else {
+            queuedQuestions.append(question)
+        }
     }
 
     private func send(_ prepared: [PreparedFile], removingLocation: Bool) async {
