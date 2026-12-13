@@ -16,7 +16,7 @@ settings:
 packages:
   BeamKit:
     path: BeamKit
-  # 只有 iOS：官方预编译的 Matrix SDK 没有 macOS 版本。
+  # 连 Matrix 的那一层，iOS 和 Mac 都用（matrix-org 的官方预编译包带 macOS 切片）。
   BeamMatrix:
     path: BeamMatrix
 targets:
@@ -29,7 +29,6 @@ targets:
     dependencies:
       - package: BeamKit
         product: BeamCore
-      # 官方预编译的 Matrix SDK 只有 iOS 版本，只有 iOS 目标链接它。
       - package: BeamMatrix
         product: BeamMatrix
     settings:
@@ -74,6 +73,8 @@ targets:
     dependencies:
       - package: BeamKit
         product: BeamCore
+      - package: BeamMatrix
+        product: BeamMatrix
     entitlements:
       path: Generated/BeamMac.entitlements
       properties:

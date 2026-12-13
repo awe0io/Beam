@@ -20,7 +20,7 @@
 
 | 部分 | 用什么 |
 |---|---|
-| 聊天、E2EE | Matrix；iOS/Mac 用官方预编译的 `matrix-rust-components-swift`，不自己重包 matrix-sdk |
+| 聊天、E2EE | Matrix；iOS/Mac 用官方预编译的 `matrix-org/matrix-rust-components-swift`（带 macOS 切片；别用 element-hq 那份，只有 iOS），不自己重包 matrix-sdk |
 | 服务器 | tuwunel（内置 OIDC、Simplified Sliding Sync、扫码登录），邀请码注册，默认不开联邦 |
 | 传文件 | 自研 Rust 传输引擎（iroh + 分块 AEAD），UniFFI 导出给 Swift，Windows 直接链接；离线中转用 tusd |
 | 信令 | 只走 Matrix to-device 加密消息，不写进聊天时间线 |
@@ -31,7 +31,7 @@
 
 - `project.yml`：XcodeGen 工程描述，`.xcodeproj` 不进仓库（`xcodegen generate` 生成）。三个目标：
   - `Beam`：iOS 26 应用，bundle id `io.awe0.beam`，链接 `BeamCore`（BeamKit）和 `BeamMatrix`。
-  - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，只链接 `BeamCore`（官方 Matrix SDK 没有 macOS 版本，见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
+  - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，也链接 `BeamCore` 和 `BeamMatrix`（见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
   - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView`），登录后进 `MainView`（iOS 底栏三栏，随滚动收放；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
@@ -42,11 +42,11 @@
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
 - `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
   - `BeamCore`：纯 Swift，两个平台都用。
-    - 账号：`MatrixAccountClient`（URLSession 直接调 Matrix 接口：`.well-known` 发现、登录、注册（注册令牌 UIAA）、查用户名、whoami、退出，errcode 翻成人话）；`CredentialStore` / `KeychainCredentialStore`（服务器、用户 ID、设备 ID、访问令牌存钥匙串，不存密码）；`MatrixSession` 协议和实现 `RESTMatrixSession`。M1 在 iOS 上拿它存的 `MatrixCredentials` 去 matrix-rust-sdk 的 `restoreSession`。`PlaceholderMatrixSession` 只给 UI 测试的演示账号用。
-    - 聊天：`Chat.swift` 里的 `ChatService` / `ChatRoom` 协议、`RoomSummary`、`ChatMessage`、SDK 增量的通用版 `ListDiff`（`Array.apply` 可测）、Mac 和 UI 测试用的 `UnavailableChatService`。
+    - 账号：`MatrixAccountClient`（URLSession 直接调 Matrix 接口：`.well-known` 发现、登录、注册（注册令牌 UIAA）、查用户名、whoami、退出，errcode 翻成人话）；`CredentialStore` / `KeychainCredentialStore`（服务器、用户 ID、设备 ID、访问令牌存钥匙串，不存密码）；`MatrixSession` 协议和实现 `RESTMatrixSession`。聊天层拿它存的 `MatrixCredentials` 去 matrix-rust-sdk 的 `restoreSession`。`PlaceholderMatrixSession` 只给 UI 测试的演示账号用。
+    - 聊天：`Chat.swift` 里的 `ChatService` / `ChatRoom` 协议、`RoomSummary`、`ChatMessage`、SDK 增量的通用版 `ListDiff`（`Array.apply` 可测）、UI 测试用的 `UnavailableChatService`。
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
-- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，只给 iOS 用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在它的 `Package.swift` 的 `matrixSDK`），官方库没有 macOS 版本。不要并回 BeamKit：SwiftPM 的平台条件依赖不管编译，`swift test` 会在 macOS 上去编它而失败。
+- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-org/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（M3 起）。
 - `desktop/`：Windows 端 Tauri（M4 起）。

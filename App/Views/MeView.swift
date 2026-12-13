@@ -1,10 +1,9 @@
 import BeamCore
 import PhotosUI
 import SwiftUI
+import BeamMatrix
 #if os(iOS)
 import UIKit
-// 官方预编译的 Matrix SDK 只有 iOS 版本，只有 iOS 目标链接 BeamMatrix。
-import BeamMatrix
 #endif
 
 /// 自动下载别人发来的文件的时机。
@@ -530,10 +529,8 @@ private struct AdvancedView: View {
                 }
                 LabeledContent("版本", value: appVersion)
                     .monospacedDigit()
-                #if os(iOS)
                 LabeledContent("Matrix SDK", value: String(MatrixSDKInfo.gitSHA.prefix(7)))
                     .monospaced()
-                #endif
             }
 
             Section("开源致谢") {
