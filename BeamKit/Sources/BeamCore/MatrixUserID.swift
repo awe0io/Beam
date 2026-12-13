@@ -35,6 +35,16 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         }
     }
 
+    /// “添加好友”里填的人：只填用户名就当作和自己同一台服务器（`lin` → `@lin:beam.awe0.com`），
+    /// 填完整 ID（`@lin:example.com`，`@` 可省）就照填的。去掉空白、转小写；不合规返回 nil。
+    public static func contact(fromInput input: String, defaultServer: String) -> MatrixUserID? {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasPrefix("@") { text.removeFirst() }
+        if text.contains(":") { return MatrixUserID("@" + text) }
+        guard isValidLocalpart(text), !defaultServer.isEmpty else { return nil }
+        return MatrixUserID(localpart: text, server: defaultServer)
+    }
+
     /// 登录页“用户名”一步的输入：去掉空白、转小写；填了完整 ID（`@alice:example.com`）
     /// 或带 `@` 的也认，只取用户名部分。不合规返回 nil。
     public static func localpart(fromInput input: String) -> String? {

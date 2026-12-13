@@ -52,7 +52,17 @@ struct RootView: View {
         .animation(Motion.standard(reduceMotion), value: hasSeenWelcome)
         .task { await app.validateSession() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await app.validateSession() } }
+            switch phase {
+            case .active:
+                Task {
+                    await app.validateSession()
+                    await app.startChat()
+                }
+            case .background:
+                Task { await app.pauseChat() }
+            default:
+                break
+            }
         }
     }
 }

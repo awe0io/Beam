@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// 空状态：系统的 ContentUnavailableView，放在可用空间的上三分之一处，不放正中（硬规则 11）。
 struct EmptyState: View {
@@ -80,13 +85,12 @@ struct PlaceholderSheet: View {
 
 /// 骨架阶段还没做的功能，各自一句人话说明。
 enum PlaceholderFeature: String, Identifiable {
-    case addFriend, newGroup, scanToSignIn
+    case newGroup, scanToSignIn
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .addFriend: "添加好友"
         case .newGroup: "新建群聊"
         case .scanToSignIn: "扫码登录电脑"
         }
@@ -94,7 +98,6 @@ enum PlaceholderFeature: String, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .addFriend: "person.badge.plus"
         case .newGroup: "person.3"
         case .scanToSignIn: "qrcode.viewfinder"
         }
@@ -102,7 +105,6 @@ enum PlaceholderFeature: String, Identifiable {
 
     var message: String {
         switch self {
-        case .addFriend: "按用户名找到对方，发起加密私聊。下个版本开放。"
         case .newGroup: "拉几位好友建一个加密群聊。下个版本开放。"
         case .scanToSignIn: "用手机扫电脑上的二维码，两边核对同一个两位数确认码就登录好了。之后的版本开放。"
         }
@@ -126,5 +128,40 @@ struct OnboardingButtonLabel: View {
         .font(.body.weight(.semibold))
         .frame(width: 220)
         .padding(.vertical, 5)
+    }
+}
+
+/// 圆形头像：有图片用图片，没有就用名字首字（浅强调色底、强调色字）。
+struct Avatar: View {
+    let name: String
+    var image: Data? = nil
+    var size: CGFloat = 44
+
+    var body: some View {
+        Group {
+            if let picture = Self.picture(from: image) {
+                picture
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Text(name.first.map { String($0).uppercased() } ?? "?")
+                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.accentColor.opacity(0.15))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
+
+    private static func picture(from data: Data?) -> Image? {
+        guard let data else { return nil }
+        #if os(iOS)
+        return UIImage(data: data).map { Image(uiImage: $0) }
+        #else
+        return NSImage(data: data).map { Image(nsImage: $0) }
+        #endif
     }
 }

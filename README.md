@@ -10,3 +10,5 @@
 方案见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。正在开发中。
 
 许可：GPL-3.0
+
+用到的第三方代码见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。“我”页头像吸进灵动岛的效果来自 Innei 的 [Yohaku](https://github.com/Innei/Yohaku)（照 Telegram 做的），页面结构来自 Konstantin Stolyarenko 的 [Dynamic-Island-SwiftUI-Demo](https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo)（MIT）。

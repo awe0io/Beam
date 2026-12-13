@@ -1,0 +1,804 @@
+import BeamCore
+import CryptoKit
+import Foundation
+import MatrixRustSDK
+import Synchronization
+
+/// iOS 上的聊天：拿账号层（`RESTMatrixSession`）的凭据交给 matrix-rust-sdk 恢复登录，
+/// 用 SyncService（Simplified Sliding Sync）同步，RoomListService 出聊天列表，Timeline 出会话。
+///
+/// 每个账号 + 设备一份 SQLite 库（SDK 的库不能多个账号共用），退出登录时删掉。
+public actor MatrixChatService: ChatService {
+    /// 记“我的设备”会话 ID 的账号数据（只有自己能看到，同一账号的每台设备共用）。
+    static let myDevicesEventType = "io.awe0.beam.my_devices"
+
+    private let credentials: MatrixCredentials
+    private let paths: StorePaths
+    private let roomsBroadcast = Broadcast<[RoomSummary]>()
+    private let profileBroadcast = Broadcast<OwnProfile>()
+    private var profile = OwnProfile()
+    private var avatarURL: String?
+    /// 每次处理资料更新加一，用来丢掉被后来的更新赶超的结果。
+    private var profileGeneration = 0
+
+    private var client: Client?
+    private var syncService: SyncService?
+    private var roomListEntries: RoomListEntriesWithDynamicAdaptersResult?
+    private var handles: [TaskHandle] = []
+    private var roomUpdatesTask: Task<Void, Never>?
+    private var starting: Task<Void, Error>?
+    private var roomEntries: [Room] = []
+    private var myDevicesRoomID: String?
+    /// 现在该不该同步（退到后台、退出登录后是 false），出错后的自动重来看它。
+    private var wantsSync = false
+    private var retryTask: Task<Void, Never>?
+    /// 退出登录后这个服务就作废了，不再启动任何东西。
+    private var tornDown = false
+
+    public init(credentials: MatrixCredentials) {
+        self.credentials = credentials
+        paths = StorePaths(credentials: credentials)
+    }
+
+    // MARK: 同步
+
+    public func start() async throws {
+        guard !tornDown else { throw ChatServiceError.unavailable }
+        wantsSync = true
+        if let syncService {
+            await syncService.start()
+            return
+        }
+        if let starting { return try await starting.value }
+        let task = Task { try await self.bootstrap() }
+        starting = task
+        defer { starting = nil }
+        try await task.value
+    }
+
+    /// 每次 await 回来先看服务还在不在（等的时候可能已经退出登录），不在就别再挂任何东西。
+    private func checkAlive() throws {
+        if tornDown || Task.isCancelled { throw CancellationError() }
+    }
+
+    private func bootstrap() async throws {
+        let client = try await buildClient()
+        try checkAlive()
+        // 发文件时时间线里的本地回显带上传进度。
+        client.enableSendQueueUploadProgress(enable: true)
+        self.client = client
+
+        let syncService = try await client.syncService().finish()
+        try checkAlive()
+        let roomList = try await syncService.roomListService().allRooms()
+        try checkAlive()
+
+        let (updates, continuation) = AsyncStream<[RoomListEntriesUpdate]>.makeStream()
+        let entries = roomList.entriesWithDynamicAdapters(pageSize: 500, listener: RoomListListener(continuation: continuation))
+        _ = entries.controller().setFilter(kind: .all(filters: [.nonLeft, .nonSpace]))
+        roomListEntries = entries
+        handles.append(entries.entriesStream())
+        roomUpdatesTask = Task { [weak self] in
+            for await batch in updates {
+                await self?.applyRoomUpdates(batch)
+            }
+        }
+
+        // 同步出错（断网、服务器重启）过一会儿自己重来。
+        handles.append(syncService.state(listener: SyncStateListener { [weak self] state in
+            guard state == .error else { return }
+            Task { await self?.scheduleRetry() }
+        }))
+        self.syncService = syncService
+        if wantsSync { await syncService.start() }
+        try checkAlive()
+
+        myDevicesRoomID = await loadMyDevicesRoomID(client)
+        await publishRooms()
+
+        if let handle = try? client.subscribeToOwnProfile(listener: ProfileUpdates { [weak self] profile in
+            Task { await self?.apply(profile) }
+        }) {
+            handles.append(handle)
+        }
+        await refreshProfile()
+    }
+
+    private func buildClient() async throws -> Client {
+        try paths.create()
+        func builder(_ version: SlidingSyncVersionBuilder) -> ClientBuilder {
+            ClientBuilder()
+                .sessionPaths(dataPath: paths.data.path(percentEncoded: false), cachePath: paths.cache.path(percentEncoded: false))
+                .homeserverUrl(url: credentials.homeserver.absoluteString)
+                .slidingSyncVersionBuilder(versionBuilder: version)
+        }
+        // 第一次要联网问服务器支持哪种 Sliding Sync，记下来；之后断网打开也能用本机的库。
+        let client: Client
+        if let saved = paths.savedSlidingSyncVersion {
+            client = try await builder(saved).build()
+        } else {
+            client = try await builder(.discover).build()
+            paths.saveSlidingSyncVersion(client.slidingSyncVersion())
+        }
+        try await client.restoreSession(session: Session(
+            accessToken: credentials.accessToken,
+            refreshToken: nil,
+            userId: credentials.userID,
+            deviceId: credentials.deviceID,
+            homeserverUrl: credentials.homeserver.absoluteString,
+            oauthData: nil,
+            slidingSyncVersion: client.slidingSyncVersion()
+        ))
+        return client
+    }
+
+    private func scheduleRetry() {
+        guard wantsSync, retryTask == nil else { return }
+        retryTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            retryTask = nil
+            guard !Task.isCancelled, wantsSync, !tornDown else { return }
+            await syncService?.start()
+        }
+    }
+
+    public func stop() async {
+        wantsSync = false
+        retryTask?.cancel()
+        retryTask = nil
+        await syncService?.stop()
+    }
+
+    public func wipe() async {
+        tornDown = true
+        wantsSync = false
+        retryTask?.cancel()
+        retryTask = nil
+        // 还在启动的那次先停下、等它收手，免得删完库它又把同步开起来。
+        if let pending = starting {
+            pending.cancel()
+            _ = try? await pending.value
+        }
+        await syncService?.stop()
+        for handle in handles { handle.cancel() }
+        handles = []
+        roomUpdatesTask?.cancel()
+        roomUpdatesTask = nil
+        roomListEntries = nil
+        syncService = nil
+        client = nil
+        roomEntries = []
+        roomsBroadcast.send([])
+        paths.remove()
+    }
+
+    // MARK: 聊天列表
+
+    public nonisolated func rooms() -> AsyncStream<[RoomSummary]> {
+        roomsBroadcast.subscribe()
+    }
+
+    private func applyRoomUpdates(_ batch: [RoomListEntriesUpdate]) async {
+        roomEntries.apply(batch.map { ListDiff<Room>($0) })
+        await publishRooms()
+    }
+
+    private func publishRooms() async {
+        var summaries: [RoomSummary] = []
+        for room in roomEntries where room.id() != myDevicesRoomID {
+            if let summary = await Self.summary(of: room) { summaries.append(summary) }
+        }
+        roomsBroadcast.send(summaries)
+    }
+
+    private static func summary(of room: Room) async -> RoomSummary? {
+        guard let info = try? await room.roomInfo() else { return nil }
+        let membership: RoomSummary.Membership
+        switch info.membership {
+        case .joined: membership = .joined
+        case .invited: membership = .invited
+        default: return nil
+        }
+        var preview: String?
+        var lastActivity: Date?
+        switch await room.latestEvent() {
+        case .remote(let timestamp, _, _, _, let content), .local(let timestamp, _, _, let content, _):
+            preview = MessageMapping.kind(of: content).map(ChatMessage.preview(of:))
+            lastActivity = MessageMapping.date(timestamp)
+        case .remoteInvite:
+            preview = "邀请你聊天"
+        case .none:
+            break
+        }
+        return RoomSummary(
+            id: info.id,
+            name: info.displayName ?? room.displayName() ?? "未命名的聊天",
+            preview: preview,
+            lastActivity: lastActivity,
+            unreadCount: Int(info.numUnreadMessages),
+            isDirect: info.isDirect,
+            membership: membership
+        )
+    }
+
+    // MARK: 会话
+
+    public func open(roomID: String) async throws -> any ChatRoom {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do {
+            return try await MatrixChatRoom.open(room, client: client)
+        } catch let error as ChatServiceError {
+            throw error
+        } catch {
+            throw ChatServiceError.failed("打不开这个聊天，请稍后再试")
+        }
+    }
+
+    public func directChat(with user: MatrixUserID) async throws -> String {
+        let client = try await readyClient()
+        let userID = user.description
+        if userID == credentials.userID { throw ChatServiceError.cannotChatWithSelf }
+        if let room = try? client.getDmRoom(userId: userID) { return room.id() }
+        do {
+            _ = try await client.getProfile(userId: userID)
+        } catch {
+            throw ChatServiceError.userNotFound
+        }
+        do {
+            return try await client.createRoom(request: CreateRoomParameters(
+                name: nil, isEncrypted: true, isDirect: true,
+                visibility: .private, preset: .trustedPrivateChat, invite: [userID]
+            ))
+        } catch {
+            throw ChatServiceError.failed("没能建立聊天，请稍后再试")
+        }
+    }
+
+    /// 每次都以账号数据为准（同步会把别的设备写的带过来），不只认本机缓存：
+    /// 两台设备同时第一次打开、各建了一个时，账号数据最后留下的那个就是大家共用的。
+    /// 账号数据还没同步过来但本机已经在一个“我的设备”会话里（别的设备建的）时直接用它。
+    public func myDevicesRoom() async throws -> String {
+        let client = try await readyClient()
+        if let id = await loadMyDevicesRoomID(client) ?? existingMyDevicesRoom() {
+            if id != myDevicesRoomID {
+                myDevicesRoomID = id
+                await publishRooms()
+            }
+            return id
+        }
+        do {
+            let id = try await client.createRoom(request: CreateRoomParameters(
+                name: "我的设备", isEncrypted: true, isDirect: false,
+                visibility: .private, preset: .privateChat
+            ))
+            let content = try JSONEncoder().encode(["room_id": id])
+            try await client.setAccountData(eventType: Self.myDevicesEventType, content: String(decoding: content, as: UTF8.self))
+            myDevicesRoomID = id
+            await publishRooms()
+            return id
+        } catch {
+            throw ChatServiceError.failed("没能建立“我的设备”，请稍后再试")
+        }
+    }
+
+    /// 本机已加入、只有自己一个人、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
+    private func existingMyDevicesRoom() -> String? {
+        for room in roomEntries where room.membership() == .joined && room.rawName() == "我的设备" {
+            if room.activeMembersCount() <= 1 { return room.id() }
+        }
+        return nil
+    }
+
+    /// 账号数据里记的“我的设备”会话，本机还在里面才算。
+    private func loadMyDevicesRoomID(_ client: Client) async -> String? {
+        guard
+            let json = try? await client.accountData(eventType: Self.myDevicesEventType),
+            let object = try? JSONDecoder().decode([String: String].self, from: Data(json.utf8)),
+            let id = object["room_id"],
+            let room = try? client.getRoom(roomId: id),
+            room.membership() == .joined
+        else { return nil }
+        return id
+    }
+
+    public func acceptInvite(roomID: String) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do { try await room.join() } catch { throw ChatServiceError.failed("没能加入，请稍后再试") }
+    }
+
+    public func declineInvite(roomID: String) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do { try await room.leave() } catch { throw ChatServiceError.failed("没能拒绝，请稍后再试") }
+    }
+
+    // MARK: 自己的资料
+
+    public nonisolated func ownProfile() -> AsyncStream<OwnProfile> {
+        profileBroadcast.subscribe()
+    }
+
+    public func setDisplayName(_ name: String) async throws {
+        let client = try await readyClient()
+        do { try await client.setDisplayName(name: name) } catch { throw ChatServiceError.failed("没改成，请稍后再试") }
+        await refreshProfile()
+    }
+
+    public func setAvatar(_ data: Data, mimeType: String) async throws {
+        let client = try await readyClient()
+        do { try await client.uploadAvatar(mimeType: mimeType, data: data) } catch { throw ChatServiceError.failed("头像没传上去，请稍后再试") }
+        await refreshProfile()
+    }
+
+    private func refreshProfile() async {
+        guard let client, let profile = try? await client.getProfile(userId: credentials.userID) else { return }
+        await apply(profile)
+    }
+
+    /// 头像地址变了才重新下载；下载失败不记地址，下次资料更新或刷新时再试。
+    private func apply(_ update: UserProfile) async {
+        // 下载头像要等；等的时候来了更新的资料，就丢掉这次的结果，免得旧头像盖掉新的。
+        profileGeneration += 1
+        let generation = profileGeneration
+        var next = profile
+        var nextURL = avatarURL
+        next.displayName = update.displayName
+        if update.avatarUrl != avatarURL {
+            if let url = update.avatarUrl {
+                if let client, let source = try? MediaSource.fromUrl(url: url) {
+                    // 服务器不出缩略图就下原图。
+                    let data: Data? = if let thumbnail = try? await client.getMediaThumbnail(
+                        mediaSource: source, width: 512, height: 512, animated: false) {
+                        thumbnail
+                    } else {
+                        try? await client.getMediaContent(mediaSource: source, progressWatcher: nil)
+                    }
+                    if let data {
+                        next.avatar = data
+                        nextURL = url
+                    }
+                }
+            } else {
+                next.avatar = nil
+                nextURL = nil
+            }
+        }
+        guard generation == profileGeneration else { return }
+        avatarURL = nextURL
+        guard next != profile else { return }
+        profile = next
+        profileBroadcast.send(next)
+    }
+
+    /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
+    private func readyClient() async throws -> Client {
+        if client == nil {
+            do { try await start() } catch { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
+        }
+        guard let client else { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
+        return client
+    }
+}
+
+// MARK: - 会话
+
+final class MatrixChatRoom: ChatRoom {
+    let id: String
+    private let room: Room
+    private let client: Client
+    private let timeline: Timeline
+    private let state: TimelineState
+    private let handle: Mutex<TaskHandle?> = Mutex(nil)
+
+    private init(room: Room, client: Client, timeline: Timeline) {
+        id = room.id()
+        self.room = room
+        self.client = client
+        self.timeline = timeline
+        state = TimelineState()
+    }
+
+    /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
+    static func open(_ room: Room, client: Client) async throws -> MatrixChatRoom {
+        var state = (try? await room.latestEncryptionState()) ?? .unknown
+        if state == .unknown {
+            state = await room.isEncrypted() ? .encrypted : .notEncrypted
+        }
+        if state != .encrypted {
+            do {
+                try await room.enableEncryption()
+            } catch {
+                throw ChatServiceError.failed("这个聊天没有开启加密，你也没有权限开启。Beam 只在加密的聊天里收发消息。")
+            }
+        }
+        let chat = MatrixChatRoom(room: room, client: client, timeline: try await room.timeline())
+        let handle = await chat.timeline.addListener(listener: chat.state)
+        chat.handle.withLock { $0 = handle }
+        return chat
+    }
+
+    func messages() -> AsyncStream<[ChatMessage]> {
+        state.broadcast.subscribe()
+    }
+
+    func send(text: String) async throws {
+        do {
+            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
+            _ = try await timeline.send(msg: content)
+        } catch {
+            throw ChatServiceError.failed("没发出去，请稍后再试")
+        }
+    }
+
+    /// 原文件照原样交给 SDK（它加密后上传），不转码、不压缩。
+    func uploadLimit() async -> Int64? {
+        (try? await client.getMaxMediaUploadSize()).map { Int64(clamping: $0) }
+    }
+
+    func send(file: OutgoingFile) async throws {
+        if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
+            throw ChatServiceError.failed(
+                "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。大文件直连传输下个阶段开放。")
+        }
+        let params = UploadParameters(
+            source: .file(filename: file.url.path(percentEncoded: false)),
+            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: nil
+        )
+        let size = file.size.map { UInt64(max(0, $0)) }
+        let width = file.width.map { UInt64(max(0, $0)) }
+        let height = file.height.map { UInt64(max(0, $0)) }
+        do {
+            let handle: SendAttachmentJoinHandle
+            switch file.kind {
+            case .image:
+                handle = try timeline.sendImage(params: params, thumbnailSource: nil, imageInfo: ImageInfo(
+                    height: height, width: width, mimetype: file.mimeType, size: size,
+                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil))
+            case .video:
+                handle = try timeline.sendVideo(params: params, thumbnailSource: nil, videoInfo: VideoInfo(
+                    duration: file.duration, height: height, width: width, mimetype: file.mimeType, size: size,
+                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, circle: false))
+            case .audio:
+                handle = try timeline.sendAudio(params: params, audioInfo: AudioInfo(
+                    duration: file.duration, size: size, mimetype: file.mimeType))
+            case .file:
+                handle = try timeline.sendFile(params: params, fileInfo: FileInfo(
+                    mimetype: file.mimeType, size: size, thumbnailInfo: nil, thumbnailSource: nil))
+            }
+            try await handle.join()
+        } catch {
+            throw ChatServiceError.failed("“\(file.filename)”没发出去，请稍后再试")
+        }
+    }
+
+    /// 下到 Caches/Downloads/<来源的哈希>/<文件名>，下过的直接用。
+    func download(_ attachment: Attachment) async throws -> URL {
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Downloads", directoryHint: .isDirectory)
+            .appending(path: Self.digest(attachment.source), directoryHint: .isDirectory)
+        let destination = folder.appending(path: Self.safeFilename(attachment.filename))
+        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
+        do {
+            let source = try MediaSource.fromJson(json: attachment.source)
+            let file = try await client.getMediaFile(
+                mediaSource: source, filename: attachment.filename,
+                mimeType: attachment.mimeType ?? "application/octet-stream",
+                useCache: true, tempDir: nil, progressWatcher: nil)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if !(try file.persist(path: destination.path(percentEncoded: false))) {
+                try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+            }
+            return destination
+        } catch {
+            throw ChatServiceError.failed("“\(attachment.filename)”没下载下来，请稍后再试")
+        }
+    }
+
+    func imageData(for attachment: Attachment) async throws -> Data {
+        do {
+            let source = try MediaSource.fromJson(json: attachment.source)
+            return try await client.getMediaContent(mediaSource: source, progressWatcher: nil)
+        } catch {
+            throw ChatServiceError.failed("图片没加载出来")
+        }
+    }
+
+    private static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 文件名里去掉路径分隔符，空的叫“文件”。
+    private static func safeFilename(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "文件" : cleaned
+    }
+
+    func loadOlder() async throws -> Bool {
+        do {
+            return try await timeline.paginateBackwards(numEvents: 40)
+        } catch {
+            throw ChatServiceError.failed("没能加载更早的消息")
+        }
+    }
+
+    func markAsRead() async {
+        try? await timeline.markAsRead(receiptType: .read)
+    }
+
+    func close() {
+        handle.withLock { handle in
+            handle?.cancel()
+            handle = nil
+        }
+    }
+
+    deinit {
+        close()
+    }
+}
+
+/// 时间线的增量回调：在 SDK 的线程上按顺序来，记下整份条目，换算成消息推出去。
+private final class TimelineState: TimelineListener {
+    let broadcast = Broadcast<[ChatMessage]>()
+    private let items: Mutex<[TimelineItem]> = Mutex([])
+
+    func onUpdate(diff: [TimelineDiff]) {
+        let messages = items.withLock { items in
+            items.apply(diff.map { ListDiff<TimelineItem>($0) })
+            return items.compactMap(MessageMapping.message(from:))
+        }
+        broadcast.send(messages)
+    }
+}
+
+// MARK: - SDK 类型换算
+
+enum MessageMapping {
+    static func date(_ timestamp: Timestamp) -> Date {
+        Date(timeIntervalSince1970: Double(timestamp) / 1000)
+    }
+
+    static func message(from item: TimelineItem) -> ChatMessage? {
+        guard let event = item.asEvent(), let kind = kind(of: event.content) else { return nil }
+        let sendState: ChatMessage.SendState = switch event.localSendState {
+        case nil, .some(.sent): .sent
+        case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
+        case .some(.sendingFailed): .failed
+        }
+        return ChatMessage(
+            id: item.uniqueId().id,
+            senderID: event.sender,
+            senderName: name(of: event.sender, profile: event.senderProfile),
+            isOwn: event.isOwn,
+            kind: kind,
+            date: date(event.timestamp),
+            sendState: sendState
+        )
+    }
+
+    /// 只认消息类的事件；进群退群、改名这些状态事件现在不显示。
+    static func kind(of content: TimelineItemContent) -> ChatMessage.Kind? {
+        guard case .msgLike(let like) = content else { return nil }
+        switch like.kind {
+        case .message(let message):
+            switch message.msgType {
+            case .text(let text): return .text(text.body)
+            case .image(let image):
+                return .attachment(Attachment(
+                    kind: .image, filename: image.filename, mimeType: image.info?.mimetype, size: int64(image.info?.size),
+                    width: int(image.info?.width), height: int(image.info?.height), source: image.source.toJson()))
+            case .video(let video):
+                return .attachment(Attachment(
+                    kind: .video, filename: video.filename, mimeType: video.info?.mimetype, size: int64(video.info?.size),
+                    width: int(video.info?.width), height: int(video.info?.height), duration: video.info?.duration,
+                    source: video.source.toJson()))
+            case .audio(let audio):
+                return .attachment(Attachment(
+                    kind: .audio, filename: audio.filename, mimeType: audio.info?.mimetype, size: int64(audio.info?.size),
+                    duration: audio.info?.duration, source: audio.source.toJson()))
+            case .file(let file):
+                return .attachment(Attachment(
+                    kind: .file, filename: file.filename, mimeType: file.info?.mimetype, size: int64(file.info?.size),
+                    source: file.source.toJson()))
+            default: return .text(message.body)
+            }
+        case .unableToDecrypt:
+            return .undecryptable
+        default:
+            return nil
+        }
+    }
+
+    static func fraction(_ progress: MediaUploadProgress) -> Double {
+        let total = progress.progress.total
+        guard total > 0 else { return 0 }
+        return min(1, Double(progress.progress.current) / Double(total))
+    }
+
+    private static func int(_ value: UInt64?) -> Int? {
+        value.map { Int(clamping: $0) }
+    }
+
+    private static func int64(_ value: UInt64?) -> Int64? {
+        value.map { Int64(clamping: $0) }
+    }
+
+    static func name(of userID: String, profile: ProfileDetails) -> String {
+        if case .ready(let displayName, _, _, _, _) = profile, let displayName, !displayName.isEmpty {
+            return displayName
+        }
+        return MatrixUserID(userID)?.localpart ?? userID
+    }
+}
+
+extension ListDiff where Element == Room {
+    init(_ update: RoomListEntriesUpdate) {
+        switch update {
+        case .append(let values): self = .append(values)
+        case .clear: self = .clear
+        case .pushFront(let value): self = .pushFront(value)
+        case .pushBack(let value): self = .pushBack(value)
+        case .popFront: self = .popFront
+        case .popBack: self = .popBack
+        case .insert(let index, let value): self = .insert(Int(index), value)
+        case .set(let index, let value): self = .set(Int(index), value)
+        case .remove(let index): self = .remove(Int(index))
+        case .truncate(let length): self = .truncate(Int(length))
+        case .reset(let values): self = .reset(values)
+        }
+    }
+}
+
+extension ListDiff where Element == TimelineItem {
+    init(_ diff: TimelineDiff) {
+        switch diff {
+        case .append(let values): self = .append(values)
+        case .clear: self = .clear
+        case .pushFront(let value): self = .pushFront(value)
+        case .pushBack(let value): self = .pushBack(value)
+        case .popFront: self = .popFront
+        case .popBack: self = .popBack
+        case .insert(let index, let value): self = .insert(Int(index), value)
+        case .set(let index, let value): self = .set(Int(index), value)
+        case .remove(let index): self = .remove(Int(index))
+        case .truncate(let length): self = .truncate(Int(length))
+        case .reset(let values): self = .reset(values)
+        }
+    }
+}
+
+// MARK: - 回调
+
+private final class RoomListListener: RoomListEntriesListener {
+    private let continuation: AsyncStream<[RoomListEntriesUpdate]>.Continuation
+
+    init(continuation: AsyncStream<[RoomListEntriesUpdate]>.Continuation) {
+        self.continuation = continuation
+    }
+
+    func onUpdate(roomEntriesUpdate: [RoomListEntriesUpdate]) {
+        continuation.yield(roomEntriesUpdate)
+    }
+}
+
+private final class ProfileUpdates: ProfileListener {
+    private let handler: @Sendable (UserProfile) -> Void
+
+    init(_ handler: @escaping @Sendable (UserProfile) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(profile: UserProfile) {
+        handler(profile)
+    }
+}
+
+private final class SyncStateListener: SyncServiceStateObserver {
+    private let handler: @Sendable (SyncServiceState) -> Void
+
+    init(_ handler: @escaping @Sendable (SyncServiceState) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(state: SyncServiceState) {
+        handler(state)
+    }
+}
+
+/// 一个值推给多个订阅者；新订阅的先拿到最新那份。
+final class Broadcast<Value: Sendable>: Sendable {
+    private struct State {
+        var latest: Value?
+        var subscribers: [UUID: AsyncStream<Value>.Continuation] = [:]
+    }
+
+    private let state = Mutex(State())
+
+    /// 登记和补发最新值在同一把锁里，`send` 也在锁里推，保证订阅者拿到的顺序和发出的顺序一致
+    /// （`yield` 不会阻塞，放在锁里没问题）。
+    func subscribe() -> AsyncStream<Value> {
+        let (stream, continuation) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        continuation.onTermination = { [weak self] _ in
+            _ = self?.state.withLock { $0.subscribers.removeValue(forKey: id) }
+        }
+        state.withLock { state in
+            state.subscribers[id] = continuation
+            if let latest = state.latest { continuation.yield(latest) }
+        }
+        return stream
+    }
+
+    func send(_ value: Value) {
+        state.withLock { state in
+            state.latest = value
+            for continuation in state.subscribers.values { continuation.yield(value) }
+        }
+    }
+}
+
+// MARK: - 本机存储
+
+/// 这个账号 + 设备在本机的 SDK 数据库目录：数据放 Application Support（不进 iCloud 备份），
+/// 缓存放 Caches。再记一下服务器用哪种 Sliding Sync。
+struct StorePaths: Sendable {
+    let data: URL
+    let cache: URL
+    private let versionKey: String
+
+    init(credentials: MatrixCredentials) {
+        let folder = Self.folderName(userID: credentials.userID, deviceID: credentials.deviceID)
+        let fileManager = FileManager.default
+        data = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "Matrix", directoryHint: .isDirectory)
+            .appending(path: folder, directoryHint: .isDirectory)
+        cache = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Matrix", directoryHint: .isDirectory)
+            .appending(path: folder, directoryHint: .isDirectory)
+        versionKey = "slidingSyncVersion.\(folder)"
+    }
+
+    /// 文件名里只留字母数字，`@lin:beam.awe0.com` + `ABCDEF` → `lin_beam_awe0_com-ABCDEF`。
+    static func folderName(userID: String, deviceID: String) -> String {
+        func clean(_ text: String) -> String {
+            String(text.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" })
+                .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        }
+        return "\(clean(userID))-\(clean(deviceID))"
+    }
+
+    func create() throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: data, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: cache, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var dataURL = data
+        try? dataURL.setResourceValues(values)
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: data)
+        try? FileManager.default.removeItem(at: cache)
+        UserDefaults.standard.removeObject(forKey: versionKey)
+    }
+
+    var savedSlidingSyncVersion: SlidingSyncVersionBuilder? {
+        switch UserDefaults.standard.string(forKey: versionKey) {
+        case "stable": .stable
+        case "unstable": .unstable
+        default: nil
+        }
+    }
+
+    func saveSlidingSyncVersion(_ version: SlidingSyncVersion) {
+        let name: String? = switch version {
+        case .stable: "stable"
+        case .unstable: "unstable"
+        case .none: nil
+        }
+        if let name { UserDefaults.standard.set(name, forKey: versionKey) }
+    }
+}

@@ -35,16 +35,18 @@
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
   - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView`），登录后进 `MainView`（iOS 底栏三栏，随滚动收放；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
-  - `Models/`：`AppModel`（当前账号，界面只通过它碰 `MatrixSession`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页）、`SignInModel`（服务器 → 登录 / 注册 → 用户名 → 密码 →（注册）邀请码，一次一项）。
-  - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、共用组件（空状态、状态卡片、占位 Sheet）。
+  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库）、`SignInModel`（服务器 → 登录 / 注册 → 用户名 → 密码 →（注册）邀请码，一次一项）。
+  - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`：消息气泡、日期分隔、悬浮玻璃输入栏；“+”发相册原图原视频（`preferredItemEncoding: .current`）和“文件”里的文件，照片直接显示在气泡里，点附件下载原文件用快速查看打开）、共用组件（空状态、状态卡片、占位 Sheet）。聊天页的“添加好友”填用户名开加密私聊；别人的邀请在列表里点一下接受或拒绝。
+  - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
 - `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
   - `BeamCore`：纯 Swift，两个平台都用。
     - 账号：`MatrixAccountClient`（URLSession 直接调 Matrix 接口：`.well-known` 发现、登录、注册（注册令牌 UIAA）、查用户名、whoami、退出，errcode 翻成人话）；`CredentialStore` / `KeychainCredentialStore`（服务器、用户 ID、设备 ID、访问令牌存钥匙串，不存密码）；`MatrixSession` 协议和实现 `RESTMatrixSession`。M1 在 iOS 上拿它存的 `MatrixCredentials` 去 matrix-rust-sdk 的 `restoreSession`。`PlaceholderMatrixSession` 只给 UI 测试的演示账号用。
-    - `MatrixUserID`、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
+    - 聊天：`Chat.swift` 里的 `ChatService` / `ChatRoom` 协议、`RoomSummary`、`ChatMessage`、SDK 增量的通用版 `ListDiff`（`Array.apply` 可测）、Mac 和 UI 测试用的 `UnavailableChatService`。
+    - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
-- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，只给 iOS 用：依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在它的 `Package.swift` 的 `matrixSDK`），官方库没有 macOS 版本。不要并回 BeamKit：SwiftPM 的平台条件依赖不管编译，`swift test` 会在 macOS 上去编它而失败。
+- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，只给 iOS 用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-rust-components-swift`（模块 `MatrixRustSDK`，版本钉在它的 `Package.swift` 的 `matrixSDK`），官方库没有 macOS 版本。不要并回 BeamKit：SwiftPM 的平台条件依赖不管编译，`swift test` 会在 macOS 上去编它而失败。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（M3 起）。
 - `desktop/`：Windows 端 Tauri（M4 起）。
@@ -67,6 +69,10 @@
   - `pr-size.yml` 按改动行数打 `size/XS`…`size/XL`（用 REST 打标签）。
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。
 - mac 任务跑在 `macos-26` 镜像。
+
+## SwiftUI 踩过的坑
+
+- `.buttonStyle(.plain)` 的按钮只认标签里实际画出来的像素，`.frame` 撑出来的透明部分点不到。图标按钮（尤其套了 `.glassEffect(.interactive())` 的圆按钮）一定给标签加 `.contentShape(...)`，否则玻璃按下会亮、动作却时灵时不灵（2026-12-13 用户录屏查出来的，聊天输入栏的“+”）。
 
 ## 正式服
 
