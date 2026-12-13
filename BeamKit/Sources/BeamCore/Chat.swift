@@ -241,6 +241,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 消息从旧到新，每次有变化推一整份。
     func messages() -> AsyncStream<[ChatMessage]>
     func send(text: String) async throws
+    /// 服务器允许的单个文件上限（字节），问不到是 nil。
+    func uploadLimit() async -> Int64?
     /// 发原文件（不压缩）。超过服务器上限时报错。
     func send(file: OutgoingFile) async throws
     /// 下载附件的原文件到本机，返回文件地址（下过的直接用缓存）。

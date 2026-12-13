@@ -175,6 +175,8 @@ final class ConversationModel {
     private(set) var reachedStart = false
     /// 正在下载原文件的消息。
     private(set) var downloading: Set<String> = []
+    /// 用户点过、允许下载的图片（不受“自动下载”设置限制）。
+    private(set) var allowedImages: Set<String> = []
     var draft = ""
     var error: String?
     /// 下好的原文件，用系统的快速查看打开（能存相册、分享、用别的 App 打开）。
@@ -247,13 +249,20 @@ final class ConversationModel {
         }
     }
 
-    /// “文件”里选的。
+    /// “文件”里选的。先看大小，超过服务器上限的不拷；拷文件放到后台做，大文件不卡界面。
     func send(files urls: [URL]) {
         guard let room else { return }
         Task {
+            let limit = await room.uploadLimit()
             for url in urls {
                 do {
-                    let staged = try OutgoingFiles.stageImported(url)
+                    if let limit, let size = OutgoingFiles.size(ofImported: url), size > limit {
+                        error = "“\(url.lastPathComponent)”有 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: limit)) 的上限。大文件直连传输下个阶段开放。"
+                        continue
+                    }
+                    let staged = try await Task.detached(priority: .userInitiated) {
+                        try OutgoingFiles.stageImported(url)
+                    }.value
                     try await room.send(file: await OutgoingFiles.describe(staged))
                 } catch {
                     self.error = error.localizedDescription
@@ -262,9 +271,22 @@ final class ConversationModel {
         }
     }
 
+    /// 气泡里的图片要不要现在下载：自己正在发的、点过的、已经下过的直接显示；
+    /// 其他的看“我 → 自动下载文件”（从不 / 仅无线局域网 / 总是）。
+    func shouldLoadImage(_ attachment: Attachment, isSending: Bool) -> Bool {
+        if isSending || allowedImages.contains(attachment.source) || thumbnails[attachment.source] != nil { return true }
+        let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
+        switch AutoDownload(rawValue: raw) ?? .wifi {
+        case .always: return true
+        case .never: return false
+        case .wifi: return !NetworkStatus.shared.isExpensive
+        }
+    }
+
     /// 下载原文件，下好用快速查看打开。
     func open(_ attachment: Attachment, messageID: String) {
         guard let room, !downloading.contains(messageID) else { return }
+        if attachment.kind == .image { allowedImages.insert(attachment.source) }
         downloading.insert(messageID)
         Task {
             defer { downloading.remove(messageID) }
@@ -412,7 +434,8 @@ private struct MessageBubble: View {
                 model.open(attachment, messageID: message.id)
             } label: {
                 ImageAttachmentView(attachment: attachment, model: model, progress: uploadProgress,
-                                    isDownloading: model.downloading.contains(message.id))
+                                    isDownloading: model.downloading.contains(message.id),
+                                    shouldLoad: model.shouldLoadImage(attachment, isSending: isSending))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("图片 \(attachment.filename)")
@@ -452,6 +475,8 @@ private struct ImageAttachmentView: View {
     let model: ConversationModel
     let progress: Double?
     let isDownloading: Bool
+    /// 按“自动下载”设置现在能不能下；不能就显示下载图标和大小，点了再下。
+    let shouldLoad: Bool
 
     @State private var image: CGImage?
 
@@ -479,11 +504,23 @@ private struct ImageAttachmentView: View {
                         Color.black.opacity(0.2)
                         ProgressView().tint(.white)
                     }
+                } else if image == nil, !shouldLoad {
+                    VStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 28, weight: .regular))
+                        if let size = attachment.size {
+                            Text(FileSize.string(bytes: size))
+                                .font(.caption)
+                                .monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(.secondary)
                 }
             }
             .clipShape(shape)
             .contentShape(shape)
-            .task(id: attachment.source) {
+            .task(id: shouldLoad) {
+                guard shouldLoad, image == nil else { return }
                 image = await model.thumbnail(for: attachment)
             }
     }

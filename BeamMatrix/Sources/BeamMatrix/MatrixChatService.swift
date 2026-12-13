@@ -27,6 +27,11 @@ public actor MatrixChatService: ChatService {
     private var starting: Task<Void, Error>?
     private var roomEntries: [Room] = []
     private var myDevicesRoomID: String?
+    /// 现在该不该同步（退到后台、退出登录后是 false），出错后的自动重来看它。
+    private var wantsSync = false
+    private var retryTask: Task<Void, Never>?
+    /// 退出登录后这个服务就作废了，不再启动任何东西。
+    private var tornDown = false
 
     public init(credentials: MatrixCredentials) {
         self.credentials = credentials
@@ -36,6 +41,8 @@ public actor MatrixChatService: ChatService {
     // MARK: 同步
 
     public func start() async throws {
+        guard !tornDown else { throw ChatServiceError.unavailable }
+        wantsSync = true
         if let syncService {
             await syncService.start()
             return
@@ -47,14 +54,22 @@ public actor MatrixChatService: ChatService {
         try await task.value
     }
 
+    /// 每次 await 回来先看服务还在不在（等的时候可能已经退出登录），不在就别再挂任何东西。
+    private func checkAlive() throws {
+        if tornDown || Task.isCancelled { throw CancellationError() }
+    }
+
     private func bootstrap() async throws {
         let client = try await buildClient()
+        try checkAlive()
         // 发文件时时间线里的本地回显带上传进度。
         client.enableSendQueueUploadProgress(enable: true)
         self.client = client
 
         let syncService = try await client.syncService().finish()
+        try checkAlive()
         let roomList = try await syncService.roomListService().allRooms()
+        try checkAlive()
 
         let (updates, continuation) = AsyncStream<[RoomListEntriesUpdate]>.makeStream()
         let entries = roomList.entriesWithDynamicAdapters(pageSize: 500, listener: RoomListListener(continuation: continuation))
@@ -70,13 +85,11 @@ public actor MatrixChatService: ChatService {
         // 同步出错（断网、服务器重启）过一会儿自己重来。
         handles.append(syncService.state(listener: SyncStateListener { [weak self] state in
             guard state == .error else { return }
-            Task {
-                try? await Task.sleep(for: .seconds(3))
-                await self?.restartSync()
-            }
+            Task { await self?.scheduleRetry() }
         }))
         self.syncService = syncService
-        await syncService.start()
+        if wantsSync { await syncService.start() }
+        try checkAlive()
 
         myDevicesRoomID = await loadMyDevicesRoomID(client)
         await publishRooms()
@@ -117,15 +130,33 @@ public actor MatrixChatService: ChatService {
         return client
     }
 
-    private func restartSync() async {
-        await syncService?.start()
+    private func scheduleRetry() {
+        guard wantsSync, retryTask == nil else { return }
+        retryTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            retryTask = nil
+            guard !Task.isCancelled, wantsSync, !tornDown else { return }
+            await syncService?.start()
+        }
     }
 
     public func stop() async {
+        wantsSync = false
+        retryTask?.cancel()
+        retryTask = nil
         await syncService?.stop()
     }
 
     public func wipe() async {
+        tornDown = true
+        wantsSync = false
+        retryTask?.cancel()
+        retryTask = nil
+        // 还在启动的那次先停下、等它收手，免得删完库它又把同步开起来。
+        if let pending = starting {
+            pending.cancel()
+            _ = try? await pending.value
+        }
         await syncService?.stop()
         for handle in handles { handle.cancel() }
         handles = []
@@ -191,17 +222,19 @@ public actor MatrixChatService: ChatService {
     // MARK: 会话
 
     public func open(roomID: String) async throws -> any ChatRoom {
-        let client = try readyClient()
+        let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do {
             return try await MatrixChatRoom.open(room, client: client)
+        } catch let error as ChatServiceError {
+            throw error
         } catch {
             throw ChatServiceError.failed("打不开这个聊天，请稍后再试")
         }
     }
 
     public func directChat(with user: MatrixUserID) async throws -> String {
-        let client = try readyClient()
+        let client = try await readyClient()
         let userID = user.description
         if userID == credentials.userID { throw ChatServiceError.cannotChatWithSelf }
         if let room = try? client.getDmRoom(userId: userID) { return room.id() }
@@ -220,12 +253,16 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    /// 每次都以账号数据为准（同步会把别的设备写的带过来），不只认本机缓存：
+    /// 两台设备同时第一次打开、各建了一个时，账号数据最后留下的那个就是大家共用的。
+    /// 账号数据还没同步过来但本机已经在一个“我的设备”会话里（别的设备建的）时直接用它。
     public func myDevicesRoom() async throws -> String {
-        let client = try readyClient()
-        if let id = myDevicesRoomID { return id }
-        if let id = await loadMyDevicesRoomID(client) {
-            myDevicesRoomID = id
-            await publishRooms()
+        let client = try await readyClient()
+        if let id = await loadMyDevicesRoomID(client) ?? existingMyDevicesRoom() {
+            if id != myDevicesRoomID {
+                myDevicesRoomID = id
+                await publishRooms()
+            }
             return id
         }
         do {
@@ -243,6 +280,14 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    /// 本机已加入、只有自己一个人、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
+    private func existingMyDevicesRoom() async -> String? {
+        for room in roomEntries where room.membership() == .joined && room.rawName() == "我的设备" {
+            if room.activeMembersCount() <= 1 { return room.id() }
+        }
+        return nil
+    }
+
     /// 账号数据里记的“我的设备”会话，本机还在里面才算。
     private func loadMyDevicesRoomID(_ client: Client) async -> String? {
         guard
@@ -256,13 +301,13 @@ public actor MatrixChatService: ChatService {
     }
 
     public func acceptInvite(roomID: String) async throws {
-        let client = try readyClient()
+        let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do { try await room.join() } catch { throw ChatServiceError.failed("没能加入，请稍后再试") }
     }
 
     public func declineInvite(roomID: String) async throws {
-        let client = try readyClient()
+        let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do { try await room.leave() } catch { throw ChatServiceError.failed("没能拒绝，请稍后再试") }
     }
@@ -274,13 +319,13 @@ public actor MatrixChatService: ChatService {
     }
 
     public func setDisplayName(_ name: String) async throws {
-        let client = try readyClient()
+        let client = try await readyClient()
         do { try await client.setDisplayName(name: name) } catch { throw ChatServiceError.failed("没改成，请稍后再试") }
         await refreshProfile()
     }
 
     public func setAvatar(_ data: Data, mimeType: String) async throws {
-        let client = try readyClient()
+        let client = try await readyClient()
         do { try await client.uploadAvatar(mimeType: mimeType, data: data) } catch { throw ChatServiceError.failed("头像没传上去，请稍后再试") }
         await refreshProfile()
     }
@@ -290,20 +335,28 @@ public actor MatrixChatService: ChatService {
         await apply(profile)
     }
 
-    /// 头像地址变了才重新下载。
+    /// 头像地址变了才重新下载；下载失败不记地址，下次资料更新或刷新时再试。
     private func apply(_ update: UserProfile) async {
         var next = profile
         next.displayName = update.displayName
         if update.avatarUrl != avatarURL {
-            avatarURL = update.avatarUrl
-            next.avatar = nil
-            if let url = update.avatarUrl, let client, let source = try? MediaSource.fromUrl(url: url) {
-                // 服务器不出缩略图就下原图。
-                if let thumbnail = try? await client.getMediaThumbnail(mediaSource: source, width: 512, height: 512, animated: false) {
-                    next.avatar = thumbnail
-                } else {
-                    next.avatar = try? await client.getMediaContent(mediaSource: source, progressWatcher: nil)
+            if let url = update.avatarUrl {
+                if let client, let source = try? MediaSource.fromUrl(url: url) {
+                    // 服务器不出缩略图就下原图。
+                    let data: Data? = if let thumbnail = try? await client.getMediaThumbnail(
+                        mediaSource: source, width: 512, height: 512, animated: false) {
+                        thumbnail
+                    } else {
+                        try? await client.getMediaContent(mediaSource: source, progressWatcher: nil)
+                    }
+                    if let data {
+                        next.avatar = data
+                        avatarURL = url
+                    }
                 }
+            } else {
+                next.avatar = nil
+                avatarURL = nil
             }
         }
         guard next != profile else { return }
@@ -311,8 +364,12 @@ public actor MatrixChatService: ChatService {
         profileBroadcast.send(next)
     }
 
-    private func readyClient() throws -> Client {
-        guard let client else { throw ChatServiceError.failed("还在连接服务器，请稍等") }
+    /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
+    private func readyClient() async throws -> Client {
+        if client == nil {
+            do { try await start() } catch { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
+        }
+        guard let client else { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
         return client
     }
 }
@@ -335,7 +392,19 @@ final class MatrixChatRoom: ChatRoom {
         state = TimelineState()
     }
 
+    /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
     static func open(_ room: Room, client: Client) async throws -> MatrixChatRoom {
+        var state = (try? await room.latestEncryptionState()) ?? .unknown
+        if state == .unknown {
+            state = await room.isEncrypted() ? .encrypted : .notEncrypted
+        }
+        if state != .encrypted {
+            do {
+                try await room.enableEncryption()
+            } catch {
+                throw ChatServiceError.failed("这个聊天没有开启加密，你也没有权限开启。Beam 只在加密的聊天里收发消息。")
+            }
+        }
         let chat = MatrixChatRoom(room: room, client: client, timeline: try await room.timeline())
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
@@ -356,6 +425,10 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     /// 原文件照原样交给 SDK（它加密后上传），不转码、不压缩。
+    func uploadLimit() async -> Int64? {
+        (try? await client.getMaxMediaUploadSize()).map { Int64(clamping: $0) }
+    }
+
     func send(file: OutgoingFile) async throws {
         if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
             throw ChatServiceError.failed(
@@ -635,26 +708,26 @@ final class Broadcast<Value: Sendable>: Sendable {
 
     private let state = Mutex(State())
 
+    /// 登记和补发最新值在同一把锁里，`send` 也在锁里推，保证订阅者拿到的顺序和发出的顺序一致
+    /// （`yield` 不会阻塞，放在锁里没问题）。
     func subscribe() -> AsyncStream<Value> {
         let (stream, continuation) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
-        let latest = state.withLock { state in
-            state.subscribers[id] = continuation
-            return state.latest
-        }
-        if let latest { continuation.yield(latest) }
         continuation.onTermination = { [weak self] _ in
             _ = self?.state.withLock { $0.subscribers.removeValue(forKey: id) }
+        }
+        state.withLock { state in
+            state.subscribers[id] = continuation
+            if let latest = state.latest { continuation.yield(latest) }
         }
         return stream
     }
 
     func send(_ value: Value) {
-        let subscribers = state.withLock { state in
+        state.withLock { state in
             state.latest = value
-            return Array(state.subscribers.values)
+            for continuation in state.subscribers.values { continuation.yield(value) }
         }
-        for continuation in subscribers { continuation.yield(value) }
     }
 }
 

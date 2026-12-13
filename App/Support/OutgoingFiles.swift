@@ -27,6 +27,13 @@ enum OutgoingFiles {
         return destination
     }
 
+    /// “文件”里选来的文件有多大（拷之前先看，超过上限就不拷了）。
+    static func size(ofImported url: URL) -> Int64? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+    }
+
     /// 读出要发的文件的信息。
     static func describe(_ url: URL) async -> OutgoingFile {
         let type = UTType(filenameExtension: url.pathExtension)
