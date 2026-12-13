@@ -320,7 +320,8 @@ public actor MatrixChatService: ChatService {
             preview: preview,
             lastActivity: lastActivity,
             unreadCount: Int(info.numUnreadMessages),
-            isDirect: info.isDirect,
+            // 标成私聊但实际不止两个人（别的客户端拉了人进来）：按群聊显示，名字照常显示。
+            isDirect: info.isDirect && info.activeMembersCount <= 2,
             membership: membership
         )
     }
@@ -331,7 +332,15 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do {
-            return try await MatrixChatRoom.open(room, client: client, cache: paths.cache)
+            // “我的设备”只能有自己，私聊最多两个人：超了在会话里警告、不让发。
+            let limit: UInt64? = if roomID == myDevicesRoomID {
+                1
+            } else if (try? await room.roomInfo())?.isDirect == true {
+                2
+            } else {
+                nil
+            }
+            return try await MatrixChatRoom.open(room, client: client, cache: paths.cache, memberLimit: limit)
         } catch let error as ChatServiceError {
             throw error
         } catch {
@@ -343,7 +352,13 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         let userID = user.description
         if userID == credentials.userID { throw ChatServiceError.cannotChatWithSelf }
-        if let room = try? client.getDmRoom(userId: userID) { return room.id() }
+        // 已有的私聊里挑一个加密、还只有两个人的；被拉进第三个人的不再当私聊用，新建一个。
+        if let rooms = try? client.getDmRooms(userId: userID) {
+            for room in rooms where room.membership() == .joined || room.membership() == .invited {
+                guard room.activeMembersCount() <= 2, await room.isEncrypted() else { continue }
+                return room.id()
+            }
+        }
         do {
             _ = try await client.getProfile(userId: userID)
         } catch {
@@ -364,7 +379,9 @@ public actor MatrixChatService: ChatService {
     /// 账号数据还没同步过来但本机已经在一个“我的设备”会话里（别的设备建的）时直接用它。
     public func myDevicesRoom() async throws -> String {
         let client = try await readyClient()
-        if let id = await loadMyDevicesRoomID(client) ?? existingMyDevicesRoom() {
+        var found = await loadMyDevicesRoomID(client)
+        if found == nil { found = await existingMyDevicesRoom(client) }
+        if let id = found {
             if id != myDevicesRoomID {
                 myDevicesRoomID = id
                 await publishRooms()
@@ -386,12 +403,29 @@ public actor MatrixChatService: ChatService {
         }
     }
 
-    /// 本机已加入、只有自己一个人、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
-    private func existingMyDevicesRoom() -> String? {
-        for room in roomEntries where room.membership() == .joined && room.rawName() == "我的设备" {
-            if room.activeMembersCount() <= 1 { return room.id() }
+    /// 本机已加入、加密、只有自己一个人、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
+    /// 查全部房间，不只聊天列表已经加载的那一页。
+    private func existingMyDevicesRoom(_ client: Client) async -> String? {
+        for room in client.rooms() where room.membership() == .joined && room.rawName() == "我的设备" {
+            guard room.activeMembersCount() == 1, await room.isEncrypted() else { continue }
+            return room.id()
         }
         return nil
+    }
+
+    /// 这个房间里是不是只有自己。人数还没同步到（0）时问服务器；问不到先信它，会话里还会一直盯着人数。
+    private static func onlyMe(in room: Room, userID: String) async -> Bool {
+        let count = room.activeMembersCount()
+        if count == 1 { return true }
+        if count > 1 { return false }
+        guard let members = try? await room.members() else { return true }
+        var others = false
+        while let chunk = members.nextChunk(chunkSize: 100) {
+            if chunk.contains(where: { $0.userId != userID && ($0.membership == .join || $0.membership == .invite) }) {
+                others = true
+            }
+        }
+        return !others
     }
 
     /// 账号数据里记的“我的设备”会话，本机还在里面才算。
@@ -403,6 +437,8 @@ public actor MatrixChatService: ChatService {
             let room = try? client.getRoom(roomId: id),
             room.membership() == .joined
         else { return nil }
+        // 别的客户端往里拉了人：不再当“我的设备”（会新建一个），旧的当普通群显示。
+        guard await Self.onlyMe(in: room, userID: credentials.userID) else { return nil }
         return id
     }
 
@@ -584,20 +620,47 @@ final class MatrixChatRoom: ChatRoom {
     private let timeline: Timeline
     private let state: TimelineState
     private let handle: Mutex<TaskHandle?> = Mutex(nil)
+    private let infoHandle: Mutex<TaskHandle?> = Mutex(nil)
     /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
     private let cache: URL
+    /// 最多几个人（“我的设备” 1，私聊 2，群 nil）。
+    private let memberLimit: UInt64?
+    private let warnings = Broadcast<String?>()
+    private let warning: Mutex<String?> = Mutex(nil)
 
-    private init(room: Room, client: Client, timeline: Timeline, cache: URL) {
+    private init(room: Room, client: Client, timeline: Timeline, cache: URL, memberLimit: UInt64?) {
         id = room.id()
         self.room = room
         self.client = client
         self.timeline = timeline
         self.cache = cache
+        self.memberLimit = memberLimit
         state = TimelineState()
     }
 
+    func membershipWarning() -> AsyncStream<String?> {
+        let stream = warnings.subscribe()
+        warnings.send(warning.withLock { $0 })
+        return stream
+    }
+
+    /// 人数变了就重新判断（0 是还没同步到，不算）。
+    fileprivate func check(activeMembers count: UInt64) {
+        guard let memberLimit else { return }
+        let text: String? = count > memberLimit
+            ? (memberLimit == 1
+               ? "“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。"
+               : "这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。")
+            : nil
+        let changed = warning.withLock { current -> Bool in
+            defer { current = text }
+            return current != text
+        }
+        if changed { warnings.send(text) }
+    }
+
     /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
-    static func open(_ room: Room, client: Client, cache: URL) async throws -> MatrixChatRoom {
+    static func open(_ room: Room, client: Client, cache: URL, memberLimit: UInt64? = nil) async throws -> MatrixChatRoom {
         var state = (try? await room.latestEncryptionState()) ?? .unknown
         if state == .unknown {
             state = await room.isEncrypted() ? .encrypted : .notEncrypted
@@ -609,9 +672,18 @@ final class MatrixChatRoom: ChatRoom {
                 throw ChatServiceError.failed("这个聊天没有开启加密，你也没有权限开启。Beam 只在加密的聊天里收发消息。")
             }
         }
-        let chat = MatrixChatRoom(room: room, client: client, timeline: try await room.timeline(), cache: cache)
+        let chat = MatrixChatRoom(
+            room: room, client: client, timeline: try await room.timeline(), cache: cache, memberLimit: memberLimit)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
+        if memberLimit != nil {
+            let count = room.activeMembersCount()
+            if count > 0 { chat.check(activeMembers: count) }
+            let infoHandle = room.subscribeToRoomInfoUpdates(listener: RoomInfoUpdates { [weak chat] info in
+                if info.activeMembersCount > 0 { chat?.check(activeMembers: info.activeMembersCount) }
+            })
+            chat.infoHandle.withLock { $0 = infoHandle }
+        }
         return chat
     }
 
@@ -775,6 +847,10 @@ final class MatrixChatRoom: ChatRoom {
 
     func close() {
         handle.withLock { handle in
+            handle?.cancel()
+            handle = nil
+        }
+        infoHandle.withLock { handle in
             handle?.cancel()
             handle = nil
         }
@@ -988,6 +1064,18 @@ private final class FirstResult<Value: Sendable>: @unchecked Sendable {
             return continuation
         }
         pending?.resume(returning: value)
+    }
+}
+
+private final class RoomInfoUpdates: RoomInfoListener {
+    private let onUpdate: @Sendable (RoomInfo) -> Void
+
+    init(_ onUpdate: @escaping @Sendable (RoomInfo) -> Void) {
+        self.onUpdate = onUpdate
+    }
+
+    func call(roomInfo: RoomInfo) {
+        onUpdate(roomInfo)
     }
 }
 

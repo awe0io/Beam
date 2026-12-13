@@ -287,6 +287,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     var id: String { get }
     /// 消息从旧到新，每次有变化推一整份。
     func messages() -> AsyncStream<[ChatMessage]>
+    /// “我的设备”或私聊里出现了不该有的人时的一句警告（nil 是正常）。有警告时不让发。
+    func membershipWarning() -> AsyncStream<String?>
     func send(text: String) async throws
     /// 服务器允许的单个文件上限（字节），问不到是 nil。
     func uploadLimit() async -> Int64?

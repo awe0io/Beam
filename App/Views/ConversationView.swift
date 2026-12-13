@@ -67,6 +67,14 @@ struct ConversationView: View {
             EmptyState(title: "打不开这个聊天", systemImage: "exclamationmark.bubble", message: message)
         case .ready:
             messages
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
+                    if let warning = model.membershipWarning {
+                        StatusCard(tone: .danger, title: "先别发", detail: warning)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                    }
+                }
                 .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
         }
     }
@@ -203,8 +211,11 @@ final class ConversationModel {
         return cache
     }()
 
+    /// “我的设备”或私聊里有了不该有的人时的说明；有它就不让发。
+    private(set) var membershipWarning: String?
+
     var canSend: Bool {
-        room != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        room != nil && membershipWarning == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
@@ -227,15 +238,25 @@ final class ConversationModel {
             }
         }
         guard let room else { return }
-        for await messages in room.messages() {
-            self.messages = messages
-            await markReadIfNeeded(room)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor [weak self] in
+                for await warning in room.membershipWarning() {
+                    self?.membershipWarning = warning
+                }
+            }
+            group.addTask { @MainActor [weak self] in
+                for await messages in room.messages() {
+                    guard let self else { return }
+                    self.messages = messages
+                    await self.markReadIfNeeded(room)
+                }
+            }
         }
     }
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let room, !text.isEmpty else { return }
+        guard let room, !text.isEmpty, membershipWarning == nil else { return }
         draft = ""
         Task {
             do {
@@ -250,6 +271,7 @@ final class ConversationModel {
     /// 相册里选的，按顺序一个个发原文件。
     func send(photos items: [PhotosPickerItem]) {
         guard let room else { return }
+        if let membershipWarning { error = membershipWarning; return }
         Task {
             for item in items {
                 do {
@@ -282,6 +304,7 @@ final class ConversationModel {
     /// “文件”里选的。先看大小，超过服务器上限的不拷；拷文件放到后台做，大文件不卡界面。
     func send(files urls: [URL]) {
         guard let room else { return }
+        if let membershipWarning { error = membershipWarning; return }
         Task {
             let limit = await room.uploadLimit()
             for url in urls {
