@@ -52,16 +52,6 @@ public struct SessionInfo: Sendable, Equatable {
     }
 }
 
-/// 聊天记录（密钥）有没有备份到服务器。“我”页顶部状态卡片显示它。
-public enum KeyBackupState: Sendable, Equatable {
-    /// 已备份。
-    case enabled
-    /// 没开备份，换设备会看不到以前的消息。
-    case disabled
-    /// 还不知道（没连上服务器，或还没接入）。
-    case unknown
-}
-
 /// 启动后在后台核对一次令牌的结果。
 public enum SessionValidation: Sendable, Equatable {
     /// 服务器认这个令牌。
@@ -96,7 +86,6 @@ public protocol MatrixSession: Sendable {
     func validate() async -> SessionValidation
     /// 让服务器作废令牌，再清本机凭据。服务器连不上也照样清本机。
     func signOut() async
-    func keyBackupState() async -> KeyBackupState
     /// 现在登录的凭据（含令牌），交给 Matrix SDK 恢复登录、开始同步。没登录或演示账号是 nil。
     func credentials() async -> MatrixCredentials?
 }
@@ -168,10 +157,6 @@ public actor RESTMatrixSession: MatrixSession {
         try? await client.logout(credentials)
     }
 
-    public func keyBackupState() async -> KeyBackupState {
-        .unknown
-    }
-
     private func adopt(_ credentials: MatrixCredentials) -> SessionInfo {
         current = credentials
         // 存不进钥匙串也让这次登录成功，只是下次打开要重新登录。
@@ -217,10 +202,6 @@ public actor PlaceholderMatrixSession: MatrixSession {
 
     public func signOut() async {
         current = nil
-    }
-
-    public func keyBackupState() async -> KeyBackupState {
-        .unknown
     }
 
     public func credentials() async -> MatrixCredentials? {

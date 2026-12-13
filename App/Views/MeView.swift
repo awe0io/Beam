@@ -36,6 +36,8 @@ struct MeView: View {
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
     @State private var avatarError: String?
+    @State private var isCheckingSignOut = false
+    @State private var signOutWarning: SignOutRisk?
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
     #if os(iOS)
@@ -84,6 +86,18 @@ struct MeView: View {
             avatarImage = renderer.uiImage
         }
         #endif
+        .confirmationDialog(
+            "退出登录？",
+            isPresented: Binding(get: { signOutWarning != nil }, set: { if !$0 { signOutWarning = nil } }),
+            titleVisibility: .visible,
+            presenting: signOutWarning
+        ) { _ in
+            Button("仍然退出", role: .destructive) { Task { await app.signOut() } }
+        } message: { risk in
+            Text(risk == .losesHistory
+                 ? "这是你最后一台登录着的设备，又没开聊天恢复密码。退出后以前的消息就再也看不到了。"
+                 : "现在连不上服务器，不确定还有没有别的设备登录着。没开聊天恢复密码的话，退出后可能看不到以前的消息。")
+        }
         .sheet(isPresented: $isEditingName) {
             EditNameSheet(original: displayName)
         }
@@ -104,11 +118,8 @@ struct MeView: View {
                     message: "登录了这个账号的手机和电脑会列在这里，可以确认是本人设备，或让丢失的设备退出。"
                 )
             case .recoveryKey:
-                MePlaceholderPage(
-                    title: "聊天恢复密码",
-                    systemImage: "key",
-                    message: "换手机或重装后，用它找回以前的聊天记录。登录后会引导你保存。"
-                )
+                RecoveryKeyView()
+                    .hidesTabBarWithTransition()
             case .advanced:
                 AdvancedView()
             }
@@ -296,17 +307,18 @@ struct MeView: View {
 
             MeGroup {
                 // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时就地转圈。
+                // 先看退出会不会丢聊天记录（最后一台设备又没开恢复密码），会丢就红字确认。
                 Button(role: .destructive) {
-                    Task { await app.signOut() }
+                    checkSignOut()
                 } label: {
                     MeRow {
                         Text("退出登录").foregroundStyle(.red)
                     } trailing: {
-                        if app.isSigningOut { ProgressView() }
+                        if app.isSigningOut || isCheckingSignOut { ProgressView() }
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(app.isSigningOut)
+                .disabled(app.isSigningOut || isCheckingSignOut)
             }
         }
         .padding(.horizontal, 16)
@@ -338,11 +350,26 @@ struct MeView: View {
     }
     #endif
 
+    private func checkSignOut() {
+        guard !isCheckingSignOut else { return }
+        isCheckingSignOut = true
+        Task {
+            let risk = await app.signOutRisk()
+            isCheckingSignOut = false
+            if risk == .none {
+                await app.signOut()
+            } else {
+                signOutWarning = risk
+            }
+        }
+    }
+
     private var backupCard: some View {
-        let (tone, title, detail): (StatusTone, String, String) = switch app.keyBackup {
+        let (tone, title, detail): (StatusTone, String, String) = switch app.recovery {
         case .enabled: (.success, "聊天记录已备份", "换手机或重装后，用聊天恢复密码就能找回。")
-        case .disabled: (.danger, "聊天记录未备份", "换手机或重装后会看不到以前的消息，去设置聊天恢复密码。")
-        case .unknown: (.neutral, "聊天记录备份还没接入", "接入后换手机或重装也能找回以前的消息。")
+        case .disabled: (.danger, "聊天记录未备份", "换手机或重装后会看不到以前的消息，去开启聊天恢复密码。")
+        case .needsRecoveryKey: (.progress, "这台设备还没找回以前的消息", "去“聊天恢复密码”输入那时保存的恢复密码。")
+        case .unknown: (.neutral, "正在核对聊天记录备份", "连上服务器后显示是否已备份。")
         }
         return StatusCard(tone: tone, title: title, detail: detail)
             .padding(.horizontal, 16)

@@ -11,7 +11,8 @@ import UIKit
 @Observable
 final class AppModel {
     private(set) var session: SessionInfo?
-    private(set) var keyBackup: KeyBackupState = .unknown
+    /// 聊天恢复密码（密钥备份）的状态：“我”页状态卡片、聊天页顶部提醒都看它。
+    private(set) var recovery: RecoveryStatus = .unknown
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
     private(set) var isSigningOut = false
@@ -28,6 +29,7 @@ final class AppModel {
     @ObservationIgnored private var isValidating = false
     @ObservationIgnored private var roomsTask: Task<Void, Never>?
     @ObservationIgnored private var profileTask: Task<Void, Never>?
+    @ObservationIgnored private var recoveryTask: Task<Void, Never>?
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
     init(matrix: any MatrixSession) {
@@ -70,7 +72,6 @@ final class AppModel {
     private func adopt(_ info: SessionInfo) {
         signInNotice = nil
         session = info
-        Task { keyBackup = await matrix.keyBackupState() }
         Task { await startChat() }
     }
 
@@ -95,6 +96,11 @@ final class AppModel {
             profileTask = Task { [weak self] in
                 for await profile in service.ownProfile() {
                     self?.profile = profile
+                }
+            }
+            recoveryTask = Task { [weak self] in
+                for await status in service.recoveryStatus() {
+                    self?.recovery = status
                 }
             }
         }
@@ -122,6 +128,9 @@ final class AppModel {
         roomsTask = nil
         profileTask?.cancel()
         profileTask = nil
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recovery = .unknown
         profile = OwnProfile()
         let chat = self.chat
         self.chat = nil
@@ -139,19 +148,23 @@ final class AppModel {
         guard result == .invalid, session == checking else { return }
         await tearDownChat()
         session = nil
-        keyBackup = .unknown
         signInNotice = "登录已失效，请重新登录"
     }
 
-    /// 先让服务器作废令牌，再清钥匙串；服务器连不上也照样退出。
+    /// 退出前看会不会丢聊天记录（最后一台设备又没开恢复密码），界面据此决定要不要红字提醒。
+    func signOutRisk() async -> SignOutRisk {
+        await chat?.signOutRisk() ?? .none
+    }
+
+    /// 先等还没传完的钥匙传上去（最多 15 秒），再让服务器作废令牌、清钥匙串；服务器连不上也照样退出。
     func signOut() async {
         guard session != nil, !isSigningOut else { return }
         isSigningOut = true
+        await chat?.finishBackupUpload(timeout: .seconds(15))
         await chat?.stop()
         await matrix.signOut()
         await tearDownChat()
         isSigningOut = false
-        keyBackup = .unknown
         signInNotice = nil
         session = nil
     }

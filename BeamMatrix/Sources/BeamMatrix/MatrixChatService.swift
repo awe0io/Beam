@@ -16,6 +16,7 @@ public actor MatrixChatService: ChatService {
     private let paths: StorePaths
     private let roomsBroadcast = Broadcast<[RoomSummary]>()
     private let profileBroadcast = Broadcast<OwnProfile>()
+    private let recoveryBroadcast = Broadcast<RecoveryStatus>()
     private var profile = OwnProfile()
     private var avatarURL: String?
     /// 每次处理资料更新加一，用来丢掉被后来的更新赶超的结果。
@@ -102,6 +103,19 @@ public actor MatrixChatService: ChatService {
             handles.append(handle)
         }
         await refreshProfile()
+
+        // 聊天恢复密码的状态：先报一次现在的，之后跟着 SDK 推。刚恢复登录时加密层还在后台初始化（这时是 unknown），
+        // 等初始化完再报一次，免得一直停在“还不知道”。
+        let encryption = client.encryption()
+        let recovery = recoveryBroadcast
+        recovery.send(Self.status(encryption.recoveryState()))
+        handles.append(encryption.recoveryStateListener(listener: RecoveryListener { state in
+            recovery.send(Self.status(state))
+        }))
+        Task {
+            await encryption.waitForE2eeInitializationTasks()
+            recovery.send(Self.status(encryption.recoveryState()))
+        }
     }
 
     private func buildClient() async throws -> Client {
@@ -111,6 +125,9 @@ public actor MatrixChatService: ChatService {
                 .sessionPaths(dataPath: paths.data.path(percentEncoded: false), cachePath: paths.cache.path(percentEncoded: false))
                 .homeserverUrl(url: credentials.homeserver.absoluteString)
                 .slidingSyncVersionBuilder(versionBuilder: version)
+                // 聊天恢复密码要求交叉签名已经建好（SDK 默认不建）：不开的话开启恢复后状态停在 incomplete，
+                // 新设备也恢复不了（Gemini 查 matrix-rust-sdk recovery 源码发现的）。
+                .autoEnableCrossSigning(autoEnableCrossSigning: true)
         }
         // 第一次要联网问服务器支持哪种 Sliding Sync，记下来；之后断网打开也能用本机的库。
         let client: Client
@@ -169,6 +186,7 @@ public actor MatrixChatService: ChatService {
         client = nil
         roomEntries = []
         roomsBroadcast.send([])
+        recoveryBroadcast.send(.unknown)
         paths.remove()
     }
 
@@ -370,6 +388,84 @@ public actor MatrixChatService: ChatService {
         guard next != profile else { return }
         profile = next
         profileBroadcast.send(next)
+    }
+
+    // MARK: 聊天恢复密码
+
+    public nonisolated func recoveryStatus() -> AsyncStream<RecoveryStatus> {
+        recoveryBroadcast.subscribe()
+    }
+
+    static func status(_ state: RecoveryState) -> RecoveryStatus {
+        switch state {
+        case .unknown: .unknown
+        case .enabled: .enabled
+        case .disabled: .disabled
+        case .incomplete: .needsRecoveryKey
+        }
+    }
+
+    public func enableRecovery() async throws -> String {
+        let encryption = try await readyClient().encryption()
+        await encryption.waitForE2eeInitializationTasks()
+        do {
+            // 不等钥匙全传完就把恢复密码给用户（传的进度 SDK 有上游 bug，total 总等于已传数），后台继续传。
+            return try await encryption.enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: RecoveryProgress())
+        } catch {
+            if String(describing: error).contains("BackupExistsOnServer") {
+                throw ChatServiceError.failed("这个账号在别的设备上已经开过，输入那时保存的聊天恢复密码就行")
+            }
+            throw ChatServiceError.failed("没开成，请稍后再试")
+        }
+    }
+
+    public func resetRecoveryKey() async throws -> String {
+        let encryption = try await readyClient().encryption()
+        do {
+            return try await encryption.resetRecoveryKey()
+        } catch {
+            throw ChatServiceError.failed("没换成，请稍后再试")
+        }
+    }
+
+    public func recover(with key: String) async throws {
+        let encryption = try await readyClient().encryption()
+        await encryption.waitForE2eeInitializationTasks()
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            // 比 recover 多一步：服务器上的备份和恢复密码对不上（旧备份）时顺手修好，而不是一直报错。
+            try await encryption.recoverAndFixBackup(recoveryKey: trimmed)
+        } catch {
+            // Client(...) 是网络或服务器的问题；其余（解不开密钥库、导入失败）都是密码不对。
+            if String(describing: error).contains("Client(") {
+                throw ChatServiceError.failed("暂时连不上服务器，请稍后再试")
+            }
+            throw ChatServiceError.wrongRecoveryKey
+        }
+    }
+
+    public func signOutRisk() async -> SignOutRisk {
+        guard let client else { return .unknown }
+        let encryption = client.encryption()
+        if encryption.recoveryState() == .enabled { return .none }
+        // 没开恢复密码时，只要还有别的设备登录着，钥匙就还在；最后一台才会丢。
+        do {
+            return try await encryption.isLastDevice() ? .losesHistory : .none
+        } catch {
+            return .unknown
+        }
+    }
+
+    public func finishBackupUpload(timeout: Duration) async {
+        guard let client else { return }
+        let encryption = client.encryption()
+        guard encryption.recoveryState() == .enabled else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await encryption.waitForBackupUploadSteadyState(progressListener: nil) }
+            group.addTask { try? await Task.sleep(for: timeout) }
+            await group.next()
+            group.cancelAll()
+        }
     }
 
     /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
@@ -693,6 +789,23 @@ private final class ProfileUpdates: ProfileListener {
     func onUpdate(profile: UserProfile) {
         handler(profile)
     }
+}
+
+private final class RecoveryListener: RecoveryStateListener {
+    private let handler: @Sendable (RecoveryState) -> Void
+
+    init(_ handler: @escaping @Sendable (RecoveryState) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(status: RecoveryState) {
+        handler(status)
+    }
+}
+
+/// 开启恢复密码时的进度。上游 total 有 bug，界面只转圈，这里不用。
+private final class RecoveryProgress: EnableRecoveryProgressListener {
+    func onUpdate(status: EnableRecoveryProgress) {}
 }
 
 private final class SyncStateListener: SyncServiceStateObserver {
