@@ -315,6 +315,20 @@ final class ConversationModel {
         }
     }
 
+    func retry(_ messageID: String) {
+        guard let room else { return }
+        Task {
+            do { try await room.retrySend(messageID: messageID) } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func discard(_ messageID: String) {
+        guard let room else { return }
+        Task {
+            do { try await room.discardUnsent(messageID: messageID) } catch { self.error = error.localizedDescription }
+        }
+    }
+
     /// 下载原文件，下好用快速查看打开。
     func open(_ attachment: Attachment, messageID: String) {
         guard let room, !downloading.contains(messageID) else { return }
@@ -443,13 +457,31 @@ private struct MessageBubble: View {
         return nil
     }
 
+    @State private var isShowingFailure = false
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             if message.isOwn { Spacer(minLength: 56) }
-            if message.isOwn, message.sendState == .failed {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.red)
-                    .accessibilityLabel("发送失败")
+            if message.isOwn, case .failed(let reason, let canRetry) = message.sendState {
+                // 点红色感叹号：看原因，重发或删掉（不处理的话 SDK 会一直卡着这个会话后面的消息）。
+                Button {
+                    isShowingFailure = true
+                } label: {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(.red)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("发送失败，点按处理")
+                .confirmationDialog("没发出去", isPresented: $isShowingFailure, titleVisibility: .visible) {
+                    if canRetry {
+                        Button("重发") { model.retry(message.id) }
+                    }
+                    Button("删除", role: .destructive) { model.discard(message.id) }
+                } message: {
+                    Text(reason)
+                }
             }
             VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 3) {
                 if let senderName {
