@@ -52,14 +52,15 @@ while :; do
     fi
 
     stranded=()
-    while read -r job name; do
-        [ -n "$job" ] || continue
-        if gh api "repos/$repo/check-runs/$job/annotations" --jq '.[].message' |
+    # 注释挂在 check run 上：用任务自带的 check_run_url，不拿任务 id 去拼。
+    while read -r check name; do
+        [ -n "$check" ] || continue
+        if gh api "${check#https://api.github.com/}/annotations" --jq '.[].message' |
             grep -q "not acquired by Runner"; then
             stranded+=("$name")
         fi
     done < <(gh api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs" \
-        --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | "\(.id) \(.name)"')
+        --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | "\(.check_run_url) \(.name)"')
 
     if [ ${#stranded[@]} -eq 0 ]; then
         echo "run $run attempt $attempt: $conclusion, and not for want of a machine"
