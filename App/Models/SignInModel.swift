@@ -77,7 +77,7 @@ final class SignInModel {
     var question: String {
         switch step {
         case .server: "你的服务器"
-        case .mode: "登录还是注册"
+        case .mode: Self.modeQuestion
         case .username: mode == .register ? "起个用户名" : "你的用户名"
         case .password: mode == .register ? "设个密码" : "输入密码"
         case .invite: "填邀请码"
@@ -87,12 +87,20 @@ final class SignInModel {
     var hint: String {
         switch step {
         case .server: "用 Beam 的服务器就直接继续；自己搭的填你的域名"
-        case .mode: "注册要邀请码，找邀请你的人要"
+        case .mode: Self.modeHint
         case .username: mode == .register ? "小写字母、数字和 . _ = - / +，注册后不能改" : "不用带 @ 和服务器，例如 lin"
         case .password: mode == .register ? "至少 8 位，只发给你的服务器" : "密码只发给你的服务器"
         case .invite: "邀请你的人会给你一串邀请码"
         }
     }
+
+    #if os(macOS)
+    private static let modeQuestion = "怎么登录"
+    private static let modeHint = "手机上已经登录了 Beam 就扫码；注册要邀请码，找邀请你的人要"
+    #else
+    private static let modeQuestion = "登录还是注册"
+    private static let modeHint = "注册要邀请码，找邀请你的人要"
+    #endif
 
     var submitTitle: String {
         switch step {

@@ -38,6 +38,7 @@ struct MeView: View {
     @State private var avatarError: String?
     @State private var isCheckingSignOut = false
     @State private var signOutWarning: SignOutRisk?
+    @State private var isScanningToSignIn = false
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
     #if os(iOS)
@@ -99,6 +100,12 @@ struct MeView: View {
         .sheet(isPresented: $isEditingName) {
             EditNameSheet(original: displayName)
         }
+        #if os(iOS)
+        .sheet(isPresented: $isScanningToSignIn) {
+            ScanToSignInView()
+        }
+        .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
+        #endif
         #if os(iOS)
         .photosPicker(isPresented: $isPickingAvatar, selection: $pickedAvatar, matching: .images)
         .onChange(of: pickedAvatar) { _, item in
@@ -299,6 +306,17 @@ struct MeView: View {
                 }
                 .buttonStyle(.plain)
                 MeDivider()
+                #if os(iOS)
+                // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
+                if app.supportsQRLogin {
+                    Button { isScanningToSignIn = true } label: {
+                        MeRow { SettingsRowLabel("扫码登录电脑", systemImage: "qrcode.viewfinder", color: .indigo) } trailing: { MeChevron() }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("me-scan-to-sign-in")
+                    MeDivider()
+                }
+                #endif
                 NavigationLink(value: MeRoute.recoveryKey) {
                     MeRow { SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue) } trailing: { MeChevron() }
                 }

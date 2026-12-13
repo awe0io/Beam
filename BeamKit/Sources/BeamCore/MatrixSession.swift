@@ -97,6 +97,11 @@ public protocol MatrixSession: Sendable {
     func credentials() async -> MatrixCredentials?
     /// 凭据的唯一读写口，交给聊天服务：SDK 刷新令牌后经它写回（见 `CredentialVault`）。演示账号是 nil。
     nonisolated var vault: CredentialVault? { get }
+    /// 扫码登录（电脑）成功后采用 SDK 拿到的凭据。数据库密钥和目录在登录前就定好了，原样存。
+    /// 存不进钥匙串、或另一个窗口抢先登录了，就作废这次的令牌并抛错。
+    func adoptQRLogin(_ credentials: MatrixCredentials) async throws -> SessionInfo
+    /// 现在登录的服务器支不支持扫码登录电脑（手机上显不显示入口）。
+    func supportsQRLogin() async -> Bool
 }
 
 /// 直接调 Matrix 客户端-服务器接口的实现：发现、登录、注册、whoami、退出；凭据存在 `CredentialStore`
@@ -241,6 +246,27 @@ public actor RESTMatrixSession: MatrixSession {
         return SessionInfo(credentials)
     }
 
+    public func adoptQRLogin(_ credentials: MatrixCredentials) async throws -> SessionInfo {
+        guard credentials.storeKey != nil, credentials.storeFolder != nil else { throw MatrixSessionError.invalidRequest }
+        guard current == nil else {
+            await client.revoke(credentials)
+            throw MatrixAccountError.alreadySignedIn
+        }
+        do {
+            try credentialVault.replace(with: credentials)
+        } catch {
+            await client.revoke(credentials)
+            throw MatrixAccountError.keychainFailed
+        }
+        UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
+        return SessionInfo(credentials)
+    }
+
+    public func supportsQRLogin() async -> Bool {
+        guard let homeserver = current?.homeserver else { return false }
+        return await client.supportsQRLogin(homeserver: homeserver)
+    }
+
     /// 钥匙串删不掉时记下来，下次启动先补删（见 init）。
     private func forget() {
         do {
@@ -295,6 +321,16 @@ public actor PlaceholderMatrixSession: MatrixSession {
 
     public func credentials() async -> MatrixCredentials? {
         nil
+    }
+
+    public func adoptQRLogin(_ credentials: MatrixCredentials) async throws -> SessionInfo {
+        let info = SessionInfo(credentials)
+        current = info
+        return info
+    }
+
+    public func supportsQRLogin() async -> Bool {
+        false
     }
 
     public func currentSession() -> SessionInfo? {

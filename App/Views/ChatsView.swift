@@ -17,6 +17,7 @@ struct ChatsView: View {
     @State private var invite: RoomSummary?
     @State private var inviteError: String?
     @State private var isShowingRecovery = false
+    @State private var isScanningToSignIn = false
 
     var body: some View {
         List {
@@ -76,8 +77,12 @@ struct ChatsView: View {
                 Menu {
                     Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
                     Button("新建群聊", systemImage: PlaceholderFeature.newGroup.systemImage) { placeholder = .newGroup }
-                    Divider()
-                    Button("扫码登录电脑", systemImage: PlaceholderFeature.scanToSignIn.systemImage) { placeholder = .scanToSignIn }
+                    #if os(iOS)
+                    if app.supportsQRLogin {
+                        Divider()
+                        Button("扫码登录电脑", systemImage: "qrcode.viewfinder") { isScanningToSignIn = true }
+                    }
+                    #endif
                 } label: {
                     Label("新建", systemImage: "plus")
                 }
@@ -93,6 +98,12 @@ struct ChatsView: View {
         .sheet(item: $placeholder) { feature in
             PlaceholderSheet(feature: feature)
         }
+        #if os(iOS)
+        .sheet(isPresented: $isScanningToSignIn) {
+            ScanToSignInView()
+        }
+        .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
+        #endif
         // 注册后自动开好了恢复密码：弹出来让用户存。
         .onChange(of: app.presentsRecoverySetup, initial: true) { _, presents in
             guard presents else { return }

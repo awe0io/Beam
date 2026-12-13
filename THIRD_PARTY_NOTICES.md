@@ -38,3 +38,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.```
+
+## Element X iOS（Element Creations / New Vector）
+
+扫码登录电脑时手机读二维码的做法（`App/Support/QRScanner.swift` 的相机取景、`BeamKit/Sources/BeamCore/QRLogin.swift`
+的 `QRPayload` 从 `CIQRCodeDescriptor.errorCorrectedPayload` 拆出二进制内容）参照
+[Element X iOS](https://github.com/element-hq/element-x-ios) 的 `QRCodeScannerView.swift` 和
+`AVMetadataMachineReadableCodeObject.swift`（后者又基于 PetrusM 的 gist），按 Beam 的需要重写。
+Element X iOS 以 AGPL-3.0-only 发布，版权归 Element Creations Ltd. 和 New Vector Ltd.。
