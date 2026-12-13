@@ -192,12 +192,9 @@ public actor RESTMatrixSession: MatrixSession {
         }
         var renewed = fresh
         renewed.storeKey = old.storeKey
-        do {
-            try store.save(renewed)
-        } catch {
-            try? await client.logout(fresh)
-            throw MatrixAccountError.keychainFailed
-        }
+        // 存不进钥匙串也不能作废新令牌：设备 ID 是原来那台，作废就等于把设备连同钥匙一起删了。
+        // 这次先在内存里用新令牌，下次打开读到的还是旧令牌，最多再输一次密码。
+        try? store.save(renewed)
         current = renewed
         return SessionInfo(renewed)
     }
