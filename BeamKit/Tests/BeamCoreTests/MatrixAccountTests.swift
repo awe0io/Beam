@@ -360,9 +360,31 @@ private func isolatedDefaults() -> UserDefaults {
     @Test func signOutClearsEvenWhenOffline() async throws {
         let store = InMemoryCredentialStore(credentials)
         let session = makeSession(store: store) { _ in .offline }
-        await session.signOut()
+        #expect(await session.signOut() == false)
         #expect(try store.load() == nil)
         #expect(await session.credentials() == nil)
+    }
+
+    /// 软退出（令牌过期但设备还在）时退出：本机照样清，但要报告设备没删掉。
+    @Test func softLoggedOutSignOutReportsDeviceKept() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_matrix/client/v3/logout"
+                ? .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"expired","soft_logout":true}"#) : notFound
+        }
+        #expect(await session.signOut() == false)
+        #expect(try store.load() == nil)
+    }
+
+    /// 先让服务器删设备再清本机：logout 请求带的是还没清掉的令牌，成功了报告成功。
+    @Test func signOutRevokesBeforeForgetting() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_matrix/client/v3/logout" ? .json(200, "{}") : notFound
+        }
+        #expect(await session.signOut() == true)
+        #expect(try store.load() == nil)
+        #expect(StubServer.shared.log.contains { $0.path == "/_matrix/client/v3/logout" })
     }
 
     @Test func validateDropsRevokedToken() async throws {
@@ -484,7 +506,7 @@ private func isolatedDefaults() -> UserDefaults {
                 notFound
             }
         }
-        await session.signOut()
+        #expect(await session.signOut() == true)
         #expect(try store.load() == nil)
         let revokes = StubServer.shared.log.filter { $0.path == "/_tuwunel/oidc/revoke" }
         #expect(revokes.count == 2)
@@ -774,5 +796,157 @@ private final class FailingStore: CredentialStore {
         await #expect(throws: MatrixSessionError.invalidRequest) {
             try await session.signIn(SignInRequest(homeserver: base, localpart: "lin", password: ""))
         }
+    }
+}
+
+// MARK: - 已登录的设备（和上面共用一个桩，所以放进同一个串行的 suite）
+
+extension MatrixAccountClientTests {
+    private static let devicesBody = #"""
+    {"devices":[
+      {"device_id":"DEV1","display_name":"Beam iPhone","last_seen_ip":"1.2.3.4","last_seen_ts":1765700000000},
+      {"device_id":"MAC9","display_name":null,"last_seen_ts":null},
+      {"device_id":"OLD2","display_name":"Element"}
+    ]}
+    """#
+
+    @Test func listsDevices() async throws {
+        let client = makeClient { request in
+            request.path == "/_matrix/client/v3/devices" ? .json(200, Self.devicesBody) : notFound
+        }
+        let devices = try await client.devices(credentials)
+        #expect(devices.map(\.id) == ["DEV1", "MAC9", "OLD2"])
+        #expect(devices[0].name == "Beam iPhone")
+        #expect(devices[0].lastSeen == Date(timeIntervalSince1970: 1_765_700_000))
+        #expect(devices[1].displayName == "MAC9")
+        #expect(devices[2].lastSeen == nil)
+        #expect(StubServer.shared.log.first?.authorization == "Bearer token-1")
+    }
+
+    @Test func deleteDeviceAsksForPasswordThenSendsIt() async throws {
+        let challenge = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
+        let handler: StubServer.Handler = { request in
+            guard request.method == "DELETE", request.path == "/_matrix/client/v3/devices/MAC9" else { return notFound }
+            guard let auth = request.json["auth"] as? [String: Any] else { return .json(401, challenge) }
+            guard auth["password"] as? String == "pw" else {
+                return .json(401, #"{"errcode":"M_FORBIDDEN","error":"Invalid password","flows":[{"stages":["m.login.password"]}],"session":"uia-1"}"#)
+            }
+            return .json(200, "{}")
+        }
+        let client = makeClient(handler)
+        await #expect(throws: DeviceRemovalError.needsPassword) {
+            try await client.deleteDevice("MAC9", credentials: credentials, password: nil)
+        }
+        await #expect(throws: MatrixAccountError.wrongCredentials) {
+            try await client.deleteDevice("MAC9", credentials: credentials, password: "nope")
+        }
+        try await client.deleteDevice("MAC9", credentials: credentials, password: "pw")
+        let sent = try #require(StubServer.shared.log.last?.json["auth"] as? [String: Any])
+        #expect(sent["type"] as? String == "m.login.password")
+        #expect(sent["session"] as? String == "uia-1")
+        #expect((sent["identifier"] as? [String: Any])?["user"] as? String == "@lin:beam.example.com")
+    }
+
+    @Test func deleteDeviceWithoutPasswordFlowNeedsBrowser() async throws {
+        let client = makeClient { _ in .json(401, #"{"flows":[{"stages":["org.matrix.cross_signing_reset"]}],"session":"s"}"#) }
+        await #expect(throws: DeviceRemovalError.needsBrowser) {
+            try await client.deleteDevice("MAC9", credentials: credentials, password: nil)
+        }
+    }
+
+    @Test func deleteDeviceTreatsMissingDeviceAsDone() async throws {
+        let client = makeClient { _ in notFound }
+        try await client.deleteDevice("GONE", credentials: credentials, password: nil)
+    }
+
+    /// 登录交给 OAuth 的服务器（Synapse + MAS）删设备回 404 M_UNRECOGNIZED，其实什么都没删。
+    @Test func deleteDeviceUnsupportedHereNeedsBrowser() async throws {
+        let client = makeClient { _ in .json(404, #"{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}"#) }
+        await #expect(throws: DeviceRemovalError.needsBrowser) {
+            try await client.deleteDevice("MAC9", credentials: credentials, password: nil)
+        }
+    }
+
+    @Test func deleteDeviceReportsRevokedToken() async throws {
+        let client = makeClient { _ in .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"Unknown access token."}"#) }
+        await #expect(throws: MatrixAccountError.invalidToken) {
+            try await client.deleteDevice("MAC9", credentials: credentials, password: nil)
+        }
+    }
+
+    @Test func sessionRefusesToRemoveItself() async throws {
+        let session = makeSession(store: InMemoryCredentialStore(credentials)) { _ in .json(200, "{}") }
+        await #expect(throws: MatrixSessionError.invalidRequest) {
+            try await session.removeDevice("DEV1", password: nil)
+        }
+        #expect(StubServer.shared.log.isEmpty)
+    }
+
+    /// 扫码登录的访问令牌过期：等 SDK 把新令牌写进 vault，用新的再试一次。
+    @Test func oauthSessionRetriesWithRefreshedToken() async throws {
+        let oauth = MatrixCredentials(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", homeserver: base, accessToken: "old",
+            refreshToken: "r1", oauthData: #"{"client_id":"c"}"#)
+        let session = makeSession(store: InMemoryCredentialStore(oauth)) { request in
+            request.authorization == "Bearer new"
+                ? .json(200, Self.devicesBody)
+                : .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"expired"}"#)
+        }
+        let vault = try #require(session.vault)
+        Task {
+            try await Task.sleep(for: .milliseconds(300))
+            vault.refreshTokens(userID: oauth.userID, deviceID: oauth.deviceID, accessToken: "new", refreshToken: "r2", oauthData: nil)
+        }
+        let devices = try await session.devices()
+        #expect(devices.count == 3)
+        #expect(StubServer.shared.log.map(\.authorization) == ["Bearer old", "Bearer new"])
+    }
+
+    /// 服务器回 soft_logout: true 的 M_UNKNOWN_TOKEN 时，扫码登录的会话同样等新令牌再试。
+    @Test func oauthSessionRetriesAfterSoftLogout() async throws {
+        let oauth = MatrixCredentials(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", homeserver: base, accessToken: "old",
+            refreshToken: "r1", oauthData: #"{"client_id":"c"}"#)
+        let session = makeSession(store: InMemoryCredentialStore(oauth)) { request in
+            request.authorization == "Bearer new"
+                ? .json(200, "{}")
+                : .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"expired","soft_logout":true}"#)
+        }
+        let vault = try #require(session.vault)
+        Task {
+            try await Task.sleep(for: .milliseconds(300))
+            vault.refreshTokens(userID: oauth.userID, deviceID: oauth.deviceID, accessToken: "new", refreshToken: "r2", oauthData: nil)
+        }
+        try await session.removeDevice("MAC9", password: nil)
+        #expect(StubServer.shared.log.map(\.authorization) == ["Bearer old", "Bearer new"])
+    }
+}
+
+@Suite struct AccountDeviceTests {
+    @Test func currentDeviceFirstThenMostRecent() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let devices = [
+            AccountDevice(id: "A", name: "旧手机", lastSeen: now.addingTimeInterval(-86_400 * 30)),
+            AccountDevice(id: "B", name: nil, lastSeen: nil),
+            AccountDevice(id: "ME", name: "Beam iPhone", lastSeen: now.addingTimeInterval(-86_400 * 60)),
+            AccountDevice(id: "C", name: "Beam Mac", lastSeen: now),
+        ]
+        #expect(AccountDevice.sorted(devices, current: "ME").map(\.id) == ["ME", "C", "A", "B"])
+    }
+
+    @Test func lastSeenWording() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        // 2026-12-14 15:00 东京
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 15)))
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-20), now: now, calendar: calendar) == "刚刚")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-5 * 60), now: now, calendar: calendar) == "5 分钟前")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-3 * 3600), now: now, calendar: calendar) == "3 小时前")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-20 * 3600), now: now, calendar: calendar) == "昨天")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-6 * 86_400), now: now, calendar: calendar) == "12月8日 周二")
+    }
+
+    @Test func blankNameFallsBackToID() {
+        #expect(AccountDevice(id: "XYZ", name: "  ").displayName == "XYZ")
     }
 }

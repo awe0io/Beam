@@ -283,22 +283,78 @@ public struct MatrixAccountClient: Sendable {
     }
 
     /// `POST /_matrix/client/v3/logout`：让服务器作废这个令牌（这台设备从“已登录的设备”里消失）。
-    /// 令牌本来就失效了也算成功。
-    public func logout(_ credentials: MatrixCredentials) async throws {
+    /// 令牌本来就失效了不抛错。返回设备是不是已经没了：软退出（令牌过期、设备还在）是 false，
+    /// 要提醒用户去别的设备把它删掉。
+    @discardableResult
+    public func logout(_ credentials: MatrixCredentials) async throws -> Bool {
         let (data, response) = try await send(
             "POST", credentials.homeserver.appending(path: "_matrix/client/v3/logout"), body: EmptyBody(), token: credentials.accessToken)
         guard response.statusCode == 200 else {
             let error = Self.error(from: data, status: response.statusCode, during: .authenticated)
-            if error == .invalidToken || error == .softLoggedOut { return }
+            if error == .invalidToken { return true }
+            if error == .softLoggedOut { return false }
             throw error
+        }
+        return true
+    }
+
+    /// `GET /_matrix/client/v3/devices`：这个账号登录着的所有设备（含本机）。
+    public func devices(_ credentials: MatrixCredentials) async throws -> [AccountDevice] {
+        let (data, response) = try await send(
+            "GET", credentials.homeserver.appending(path: "_matrix/client/v3/devices"), token: credentials.accessToken)
+        guard response.statusCode == 200 else { throw Self.error(from: data, status: response.statusCode, during: .authenticated) }
+        guard let body = try? JSONDecoder().decode(DevicesResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
+        return body.devices.map {
+            AccountDevice(id: $0.deviceID, name: $0.displayName, lastSeen: $0.lastSeenTS.map { Date(timeIntervalSince1970: Double($0) / 1000) })
         }
     }
 
+    /// `DELETE /_matrix/client/v3/devices/{deviceId}`：让那台设备退出（令牌作废、设备删掉）。
+    /// 服务器要先确认是本人（交互式认证，规范 v1.x 10.12.2）：
+    /// - 不带 `password` 时服务器回 401 和可选的方式：有密码这一种就抛 `.needsPassword`，没有抛 `.needsBrowser`；
+    /// - 带 `password` 时用 `m.login.password` 重发一次，密码不对抛 `.wrongCredentials`。
+    /// 设备已经不在了（404 + M_NOT_FOUND）也算成功；别的 404（比如服务器把登录交给 OAuth 后 Synapse 回
+    /// M_UNRECOGNIZED，什么都没删）当作这里删不了，抛 `.needsBrowser` 去账号管理网页。
+    public func deleteDevice(_ deviceID: String, credentials: MatrixCredentials, password: String?) async throws {
+        let url = credentials.homeserver.appending(path: "_matrix/client/v3/devices").appending(component: deviceID)
+        var auth: PasswordAuthBody?
+        // 第一轮拿 session 和可选方式，第二轮带密码；不会多于两轮。
+        for _ in 0..<2 {
+            let (data, response) = try await send("DELETE", url, body: DeleteDeviceBody(auth: auth), token: credentials.accessToken)
+            switch response.statusCode {
+            case 200:
+                return
+            case 404:
+                let errcode = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.errcode
+                if errcode == "M_NOT_FOUND" { return }
+                throw DeviceRemovalError.needsBrowser
+            case 401:
+                guard let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),
+                      let flows = challenge.flows
+                else { throw Self.error(from: data, status: 401, during: .authenticated) }
+                if auth != nil {
+                    // 带了密码还被打回来：M_FORBIDDEN 是密码不对，别的照常归类。
+                    if challenge.errcode == "M_FORBIDDEN" { throw MatrixAccountError.wrongCredentials }
+                    throw Self.error(from: data, status: 401, during: .authenticated)
+                }
+                guard flows.contains(where: { $0.stages == [Self.passwordStage] }) else { throw DeviceRemovalError.needsBrowser }
+                guard let password, !password.isEmpty else { throw DeviceRemovalError.needsPassword }
+                auth = PasswordAuthBody(identifier: .init(user: credentials.userID), password: password, session: challenge.session)
+            default:
+                throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+            }
+        }
+        throw MatrixAccountError.invalidResponse
+    }
+
+    static let passwordStage = "m.login.password"
+
     /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
-    /// 出错不抛（退出时本机照样清），服务器上残留的设备用户可以在“已登录的设备”里再删。
-    public func revoke(_ credentials: MatrixCredentials) async {
+    /// 出错不抛（退出时本机照样清），返回服务器有没有都收下；没有的话，残留的设备用户可以在“已登录的设备”里再删。
+    @discardableResult
+    public func revoke(_ credentials: MatrixCredentials) async -> Bool {
         guard let endpoint = await revocationEndpoint(homeserver: credentials.homeserver),
-              let clientID = Self.oauthClientID(credentials.oauthData) else { return }
+              let clientID = Self.oauthClientID(credentials.oauthData) else { return false }
         var tokens: [(String, String)] = []
         if let refresh = credentials.refreshToken { tokens.append((refresh, "refresh_token")) }
         tokens.append((credentials.accessToken, "access_token"))
@@ -307,8 +363,11 @@ public struct MatrixAccountClient: Sendable {
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpBody = Self.formBody(["token": token, "token_type_hint": hint, "client_id": clientID])
-            _ = try? await session.data(for: request)
+            // 第一个就没成（多半是连不上）：后面的也不用等了。
+            guard let (_, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
         }
+        return true
     }
 
     private func revocationEndpoint(homeserver: URL) async -> URL? {
@@ -467,6 +526,35 @@ extension MatrixAccountClient {
     }
 
     private struct EmptyBody: Encodable {}
+
+    private struct DevicesResponse: Decodable {
+        struct Device: Decodable {
+            var deviceID: String
+            var displayName: String?
+            var lastSeenTS: Int64?
+            enum CodingKeys: String, CodingKey {
+                case deviceID = "device_id"
+                case displayName = "display_name"
+                case lastSeenTS = "last_seen_ts"
+            }
+        }
+        var devices: [Device]
+    }
+
+    private struct PasswordAuthBody: Encodable {
+        struct Identifier: Encodable {
+            var type = "m.id.user"
+            var user: String
+        }
+        var type = MatrixAccountClient.passwordStage
+        var identifier: Identifier
+        var password: String
+        var session: String?
+    }
+
+    private struct DeleteDeviceBody: Encodable {
+        var auth: PasswordAuthBody?
+    }
 
     private struct LoginResponse: Decodable {
         var userID: String

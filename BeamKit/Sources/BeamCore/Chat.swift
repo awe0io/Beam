@@ -16,10 +16,13 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var unreadCount: Int
     public var isDirect: Bool
     public var membership: Membership
+    /// 服务器的管理房间（tuwunel 的 `#admins:服务器`）：只有管理员在里面，服务器的通知（新用户注册等，英文）
+    /// 发到这里，也在这里输管理命令。不是聊天，不放聊天列表，放“我 → 高级 → 服务器管理”。
+    public var isServerConsole: Bool
 
     public init(
         id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
-        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined
+        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -28,6 +31,13 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
         self.unreadCount = unreadCount
         self.isDirect = isDirect
         self.membership = membership
+        self.isServerConsole = isServerConsole
+    }
+
+    /// tuwunel 管理房间的别名：`#admins:` + 服务器名。
+    public static func isServerConsoleAlias(_ alias: String?, userID: String) -> Bool {
+        guard let alias, let server = userID.split(separator: ":", maxSplits: 1).last, userID.contains(":") else { return false }
+        return alias == "#admins:\(server)"
     }
 }
 
@@ -208,6 +218,16 @@ extension Array {
     }
 }
 
+/// 重置加密身份前，服务器要怎么确认是本人。
+public enum IdentityResetAuth: Sendable, Equatable {
+    /// 不用确认。
+    case none
+    /// 输登录密码。
+    case password
+    /// 在浏览器里批准（扫码登录的设备没有密码）。
+    case browser(URL)
+}
+
 public enum ChatServiceError: Error, Sendable, Equatable {
     /// 这台设备上还不能聊天（Mac 版还没有 Matrix SDK）。
     case unavailable
@@ -347,6 +367,9 @@ public protocol ChatService: AnyObject, Sendable {
     /// 聊天列表一页一页地给（很多会话时），滑到底时要下一页。
     func loadMoreRooms() async
     func open(roomID: String) async throws -> any ChatRoom
+    /// 打开服务器的管理房间：不开启加密（tuwunel 禁止管理房间加密，管理命令也只认明文）。
+    /// 只认别名是 `#admins:自己的服务器` 的房间，别的房间照样走 `open`（必须加密）。
+    func openServerConsole(roomID: String) async throws -> any ChatRoom
     /// 和某人的私聊：已有就用那个，没有就建一个加密的并邀请对方。返回会话 ID。
     func directChat(with user: MatrixUserID) async throws -> String
     /// “我的设备”会话（只有自己的加密会话），第一次用时建。返回会话 ID。
@@ -369,6 +392,12 @@ public protocol ChatService: AnyObject, Sendable {
     func resetRecoveryKey() async throws -> String
     /// 在这台设备上输入恢复密码，解开以前的消息。
     func recover(with key: String) async throws
+    /// 忘了恢复密码：开始重置加密身份（以前的加密消息在这台设备上再也解不开）。返回要怎么确认是本人。
+    func startIdentityReset() async throws -> IdentityResetAuth
+    /// 确认是本人后重置（`password` 只在要登录密码时给），重置好开一个新的恢复密码并返回（只显示这一次）。
+    func finishIdentityReset(password: String?) async throws -> String
+    /// 不重置了。
+    func cancelIdentityReset() async
     /// 退出前看看会不会丢聊天记录。
     func signOutRisk() async -> SignOutRisk
     /// 退出前等还没传完的钥匙传上去（最多等 `timeout`）。传完了（或没开恢复密码、没什么要传）返回 true。
@@ -382,8 +411,8 @@ public protocol ChatService: AnyObject, Sendable {
     func deviceVerification() -> AsyncStream<DeviceVerification>
     /// 验证过程中的事（收到请求、表情、完成、取消）。
     func verificationEvents() -> AsyncStream<VerificationEvent>
-    /// 这个账号还有别的设备能用来验证这台。
-    func canVerifyWithOtherDevice() async -> Bool
+    /// 这个账号还有别的设备能用来验证这台。nil：没查成（断网之类），不等于没有。
+    func canVerifyWithOtherDevice() async -> Bool?
     /// 请自己的其他设备来验证这台。
     func requestVerification() async throws
     /// 接受另一台设备发来的请求，开始比对。
@@ -394,6 +423,9 @@ public protocol ChatService: AnyObject, Sendable {
     func confirmVerification(matches: Bool) async throws
     /// 中途放弃，免得对方干等到超时。
     func cancelVerification() async
+
+    /// 服务器的账号管理网页上“移除这台设备”的地址：服务器不收密码确认时，到网页上去移除。没有是 nil。
+    func deviceRemovalURL(_ deviceID: String) async -> URL?
 }
 
 /// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
@@ -414,6 +446,7 @@ public final class UnavailableChatService: ChatService {
     }
 
     public func open(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
+    public func openServerConsole(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
     public func directChat(with user: MatrixUserID) async throws -> String { throw ChatServiceError.unavailable }
     public func myDevicesRoom() async throws -> String { throw ChatServiceError.unavailable }
     public func acceptInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
@@ -443,6 +476,9 @@ public final class UnavailableChatService: ChatService {
     public func enableRecovery() async throws -> String { throw ChatServiceError.unavailable }
     public func resetRecoveryKey() async throws -> String { throw ChatServiceError.unavailable }
     public func recover(with key: String) async throws { throw ChatServiceError.unavailable }
+    public func startIdentityReset() async throws -> IdentityResetAuth { throw ChatServiceError.unavailable }
+    public func finishIdentityReset(password: String?) async throws -> String { throw ChatServiceError.unavailable }
+    public func cancelIdentityReset() async {}
     public func signOutRisk() async -> SignOutRisk { .none }
     public func finishBackupUpload(timeout: Duration) async -> Bool { true }
     public func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant { throw ChatServiceError.unavailable }
@@ -455,10 +491,11 @@ public final class UnavailableChatService: ChatService {
     public func verificationEvents() -> AsyncStream<VerificationEvent> {
         AsyncStream { $0.finish() }
     }
-    public func canVerifyWithOtherDevice() async -> Bool { false }
+    public func canVerifyWithOtherDevice() async -> Bool? { false }
     public func requestVerification() async throws { throw ChatServiceError.unavailable }
     public func acceptVerification(_ request: VerificationRequest) async throws { throw ChatServiceError.unavailable }
     public func declineVerification(_ request: VerificationRequest) async {}
     public func confirmVerification(matches: Bool) async throws { throw ChatServiceError.unavailable }
     public func cancelVerification() async {}
+    public func deviceRemovalURL(_ deviceID: String) async -> URL? { nil }
 }

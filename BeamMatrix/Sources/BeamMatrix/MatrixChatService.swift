@@ -393,6 +393,8 @@ public actor MatrixChatService: ChatService {
         verificationDelegate?.detach()
         verificationDelegate = nil
         verificationBroadcast.send(.unknown)
+        // 退出时连正在提交的一起作废（提交那边醒来会 checkAlive 失败，不再开恢复密码）。
+        await dropIdentityReset()
     }
 
     // MARK: 聊天列表
@@ -416,12 +418,12 @@ public actor MatrixChatService: ChatService {
     private func publishRooms() async {
         var summaries: [RoomSummary] = []
         for room in roomEntries where room.id() != myDevicesRoomID {
-            if let summary = await Self.summary(of: room) { summaries.append(summary) }
+            if let summary = await Self.summary(of: room, userID: credentials.userID) { summaries.append(summary) }
         }
         roomsBroadcast.send(summaries)
     }
 
-    private static func summary(of room: Room) async -> RoomSummary? {
+    private static func summary(of room: Room, userID: String) async -> RoomSummary? {
         guard let info = try? await room.roomInfo() else { return nil }
         let membership: RoomSummary.Membership
         switch info.membership {
@@ -448,7 +450,8 @@ public actor MatrixChatService: ChatService {
             unreadCount: Int(info.numUnreadMessages),
             // 标成私聊但实际不止两个人（别的客户端拉了人进来）：按群聊显示，名字照常显示。
             isDirect: info.isDirect && info.activeMembersCount <= 2,
-            membership: membership
+            membership: membership,
+            isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID)
         )
     }
 
@@ -523,6 +526,24 @@ public actor MatrixChatService: ChatService {
             throw error
         } catch {
             throw ChatServiceError.failed("打不开这个聊天，请稍后再试")
+        }
+    }
+
+    public func openServerConsole(roomID: String) async throws -> any ChatRoom {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID),
+              let info = try? await room.roomInfo(),
+              RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: credentials.userID)
+        else { throw ChatServiceError.roomNotFound }
+        do {
+            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
+            // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
+            room.enableSendQueue(enable: true)
+            return chat
+        } catch let error as ChatServiceError {
+            throw error
+        } catch {
+            throw ChatServiceError.failed("打不开服务器管理，请稍后再试")
         }
     }
 
@@ -761,6 +782,99 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    // MARK: 忘了恢复密码：重置加密身份
+
+    /// 进行中的重置：一次只有一个。`id` 区分前后两次，等服务器的时候被取消或换成新的一次，旧的就作废。
+    private struct PendingIdentityReset {
+        let id = UUID()
+        /// nil：服务器不要求确认，`resetIdentity()` 已经重置好了，只差开新的恢复密码。
+        let handle: IdentityResetHandle?
+    }
+
+    private var identityReset: PendingIdentityReset?
+    /// 正在开始或提交（把密码或批准交给服务器）：这时不能再开始一次，也不能半路取消。
+    private var identityResetBusy = false
+
+    public func startIdentityReset() async throws -> IdentityResetAuth {
+        guard !identityResetBusy else { throw ChatServiceError.failed("正在重置，请稍等") }
+        identityResetBusy = true
+        defer { identityResetBusy = false }
+        let encryption = try await readyClient().encryption()
+        await encryption.waitForE2eeInitializationTasks()
+        await dropIdentityReset()
+        let handle: IdentityResetHandle?
+        do {
+            handle = try await encryption.resetIdentity()
+        } catch {
+            throw ChatServiceError.failed("暂时没法重置，请稍后再试")
+        }
+        try checkAlive()
+        let pending = PendingIdentityReset(handle: handle)
+        identityReset = pending
+        guard let handle else { return .none }
+        switch handle.authType() {
+        case .uiaa:
+            return .password
+        case .oAuth(let info):
+            guard let url = URL(string: info.approvalUrl) else {
+                await dropIdentityReset()
+                throw ChatServiceError.failed("暂时没法重置，请稍后再试")
+            }
+            return .browser(url)
+        }
+    }
+
+    public func finishIdentityReset(password: String?) async throws -> String {
+        // 没开始过、或者已经取消了：不能直接开新的恢复密码（旧身份还在，开出来的密码对不上）。
+        guard !identityResetBusy else { throw ChatServiceError.failed("正在重置，请稍等") }
+        guard let pending = identityReset else { throw ChatServiceError.failed("重置已经取消了，请重新开始") }
+        identityResetBusy = true
+        defer { identityResetBusy = false }
+        if let handle = pending.handle {
+            let auth: AuthData
+            switch handle.authType() {
+            case .uiaa(let info):
+                guard let password, !password.isEmpty else { throw ChatServiceError.failed("输入登录密码") }
+                auth = .password(passwordDetails: AuthDataPasswordDetails(
+                    identifier: String(describing: credentials.userID), password: password, session: info.session))
+            case .oAuth(let info):
+                auth = .oAuth(session: info.session)
+            }
+            do {
+                // SDK 依次：删掉旧的密钥备份和恢复密码 → 换新的交叉签名身份（这台设备成了已验证）→ 原来开着备份就重新开。
+                try await handle.reset(auth: auth)
+            } catch {
+                let text = String(describing: error)
+                if text.contains("M_FORBIDDEN") || text.localizedCaseInsensitiveContains("forbidden") {
+                    throw ChatServiceError.failed("登录密码不对")
+                }
+                throw ChatServiceError.failed("没重置成，请稍后再试")
+            }
+        }
+        // 等服务器的时候退出了、或者这一次被取消（SDK 取消后 reset 也照样返回成功）：不再往下开。
+        try checkAlive()
+        guard identityReset?.id == pending.id else { throw ChatServiceError.failed("重置已经取消了，请重新开始") }
+        // 身份已经换好，只差开新的恢复密码（旧的已经作废）。开失败了（比如断网）留着这一步：
+        // 再提交一次直接重试开恢复密码，不用再走一遍重置。
+        let resetDone = PendingIdentityReset(handle: nil)
+        identityReset = resetDone
+        let key = try await enableRecovery()
+        if identityReset?.id == resetDone.id { identityReset = nil }
+        return key
+    }
+
+    /// 正在提交时不取消：服务器那边可能已经换了身份，半路停下反而不知道停在哪。
+    public func cancelIdentityReset() async {
+        guard !identityResetBusy else { return }
+        await dropIdentityReset()
+    }
+
+    private func dropIdentityReset() async {
+        guard let pending = identityReset else { return }
+        identityReset = nil
+        await pending.handle?.cancel()
+    }
+
     public func signOutRisk() async -> SignOutRisk {
         guard let client else { return .unknown }
         let encryption = client.encryption()
@@ -817,9 +931,15 @@ public actor MatrixChatService: ChatService {
         verificationRelay.subscribe()
     }
 
-    public func canVerifyWithOtherDevice() async -> Bool {
-        guard let client else { return false }
-        return (try? await client.encryption().hasDevicesToVerifyAgainst()) ?? false
+    public func deviceRemovalURL(_ deviceID: String) async -> URL? {
+        guard let client, let text = try? await client.accountUrl(action: .deviceDelete(deviceId: deviceID)) else { return nil }
+        // try? 把“没有地址”（nil）和“出错”压成同一个 nil。
+        return URL(string: text)
+    }
+
+    public func canVerifyWithOtherDevice() async -> Bool? {
+        guard let client else { return nil }
+        return try? await client.encryption().hasDevicesToVerifyAgainst()
     }
 
     public func requestVerification() async throws {
@@ -967,14 +1087,15 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
+    /// 唯一的例外是服务器管理房间（`requiresEncryption: false`）：tuwunel 禁止它加密。
     static func open(
-        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles
+        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles, requiresEncryption: Bool = true
     ) async throws -> MatrixChatRoom {
         var state = (try? await room.latestEncryptionState()) ?? .unknown
         if state == .unknown {
             state = await room.isEncrypted() ? .encrypted : .notEncrypted
         }
-        if state != .encrypted {
+        if requiresEncryption, state != .encrypted {
             do {
                 try await room.enableEncryption()
             } catch {
@@ -1805,7 +1926,7 @@ private final class SendQueueErrors: SendQueueRoomErrorListener {
 /// SDK 刷新了扫码登录（OAuth）会话的令牌：经 vault 先改内存再写钥匙串（见 CredentialVault）。
 final class VaultSessionDelegate: ClientSessionDelegate {
     private let vault: CredentialVault
-    /// 只在 retrieveSessionFromKeychain 里用（多进程刷新锁才会调，M5 加推送扩展时）。
+    /// 只在 retrieveSessionFromKeychain 里用（多进程刷新锁才会调，M4 加推送扩展时）。
     let slidingSyncVersion = Mutex<SlidingSyncVersion>(.stable)
 
     init(_ vault: CredentialVault) {

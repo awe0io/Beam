@@ -20,12 +20,18 @@ struct ConversationView: View {
         switch route {
         case .myDevices: "我的设备"
         case .room(_, let name, _): name
+        case .serverConsole: "服务器管理"
         }
     }
 
     private var locationTitle: String {
         let count = model.locationQuestion?.count ?? 0
         return count > 1 ? "有 \(count) 项带着拍摄位置" : "这一项带着拍摄位置"
+    }
+
+    private var isServerConsole: Bool {
+        if case .serverConsole = route { return true }
+        return false
     }
 
     /// 群聊里别人的消息上面写名字；私聊和“我的设备”不写。
@@ -86,6 +92,11 @@ struct ConversationView: View {
             } message: {
                 Text(model.error ?? "")
             }
+            .alert("只发了静态照片", isPresented: Binding(get: { model.notice != nil && model.error == nil }, set: { if !$0 { model.notice = nil } })) {
+                Button("好") {}
+            } message: {
+                Text(model.notice ?? "")
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -101,9 +112,9 @@ struct ConversationView: View {
                     VStack(spacing: 0) {
                         // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
                         if let warning = model.membershipWarning {
-                            StatusCard(tone: .danger, title: "先别发", detail: warning)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
+                            FloatingStatus(tone: .danger, title: "先别发", detail: warning)
+                        } else if case .serverConsole = route {
+                            FloatingStatus(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容。只用来看服务器通知、输入管理命令，别在这里聊天。")
                         }
                         // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
                         if model.membershipWarning == nil, !model.identityChanges.isEmpty {
@@ -165,6 +176,13 @@ struct ConversationView: View {
                 description: Text("发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。")
             )
             .padding(.top, 40)
+        } else if isServerConsole {
+            ContentUnavailableView(
+                "还没有通知",
+                systemImage: "server.rack",
+                description: Text("新用户注册这类服务器通知会发到这里。")
+            )
+            .padding(.top, 40)
         } else {
             ContentUnavailableView(
                 "还没有消息",
@@ -179,29 +197,32 @@ struct ConversationView: View {
     private var inputBar: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                Button {
-                    inputFocused = false
-                    isAttaching = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        // .plain 按钮只认标签里画出来的像素：不加这行只有中间的“+”字形能点，
-                        // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
-                        .contentShape(Circle())
+                // 服务器管理不加密：只收发文字，不给发照片和文件。
+                if !isServerConsole {
+                    Button {
+                        inputFocused = false
+                        isAttaching = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            // .plain 按钮只认标签里画出来的像素：不加这行只有中间的“+”字形能点，
+                            // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Circle())
+                    .accessibilityLabel("发送照片或文件")
+                    .accessibilityIdentifier("conversation-attach")
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .accessibilityLabel("发送照片或文件")
-                .accessibilityIdentifier("conversation-attach")
                 TextField("消息", text: $model.draft, axis: .vertical)
                     .lineLimit(1...6)
                     .focused($inputFocused)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 11)
                     .frame(minHeight: 44)
-                    .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .glassEffect(.regular.interactive(), in: .beamCard)
                     .accessibilityIdentifier("conversation-input")
                 Button(action: model.send) {
                     Image(systemName: "arrow.up")
@@ -244,6 +265,8 @@ final class ConversationModel {
     private(set) var allowedImages: Set<String> = []
     var draft = ""
     var error: String?
+    /// 发出去了、但打了折扣（实况照片只发了静态图）：不是“没成功”，标题另说。
+    var notice: String?
     /// 要发给别人的照片、视频里带拍摄位置：等用户选去不去掉（#20）。
     var locationQuestion: LocationQuestion?
     /// 上一批还在问的时候又选了一批也带位置：排着，答完上一个再问（不覆盖、不丢）。
@@ -315,9 +338,13 @@ final class ConversationModel {
             do {
                 let roomID: String = switch route {
                 case .myDevices: try await chat.myDevicesRoom()
-                case .room(let id, _, _): id
+                case .room(let id, _, _), .serverConsole(let id): id
                 }
-                room = try await chat.open(roomID: roomID)
+                if case .serverConsole = route {
+                    room = try await chat.openServerConsole(roomID: roomID)
+                } else {
+                    room = try await chat.open(roomID: roomID)
+                }
                 phase = .ready
             } catch {
                 phase = .failed(error.localizedDescription)
@@ -480,9 +507,9 @@ final class ConversationModel {
                 defer { if file != item.file { OutgoingFiles.discard(file) } }
                 try await room.send(file: file)
                 if item.lostVideo {
-                    error = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
+                    notice = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
                 } else if droppedVideo {
-                    error = "“\(file.filename)”是实况照片，视频里也带着位置，去掉位置后只发了静态照片。"
+                    notice = "“\(file.filename)”是实况照片，视频里也带着位置，去掉位置后只发了静态照片。"
                 }
             } catch {
                 self.error = error.localizedDescription
@@ -764,7 +791,7 @@ private struct MessageBubble: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(message.isOwn ? Color.accentColor : Color.beamSurface,
-                                in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                in: .beamMedium)
             }
             .buttonStyle(.plain)
         case .text(let body):
@@ -781,7 +808,7 @@ private struct MessageBubble: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(message.isOwn ? Color.accentColor : Color.beamSurface,
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        in: .beamMedium)
     }
 }
 
@@ -797,7 +824,7 @@ private struct ImageAttachmentView: View {
     @State private var image: CGImage?
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle.beamMedium
         // 竖长的图（比如截图）最高到宽的 4/3，多出来的裁掉，点开看原图；不让一张图占满一屏。
         Color.beamSurface
             .frame(width: 240, height: 240 * min(attachment.aspectRatio, 4.0 / 3))
@@ -963,6 +990,23 @@ private struct AttachmentSheet: View {
     }
 }
 
+/// 会话顶上浮在消息上面的状态：玻璃托底（硬规则 3：悬浮在滚动内容上的才用玻璃），不然字和气泡叠在一起。
+private struct FloatingStatus: View {
+    let tone: StatusTone
+    let title: String
+    let detail: String
+
+    var body: some View {
+        StatusCard(tone: tone, title: title, detail: detail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(.regular, in: .beamCard)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+    }
+}
+
 /// 会话顶上：有人的加密身份变了（docs/M2.md §2.3）。浮在消息上面，玻璃托底；
 /// 左边红字标题 + 一句说明（没成功时换成红字原因），右边一个小按钮确认。几个人一起变了就一起确认。
 private struct IdentityChangeBanner: View {
@@ -1010,7 +1054,7 @@ private struct IdentityChangeBanner: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+        .glassEffect(.regular, in: .beamCard)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }

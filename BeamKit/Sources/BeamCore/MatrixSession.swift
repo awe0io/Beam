@@ -99,8 +99,10 @@ public protocol MatrixSession: Sendable {
     func validate() async -> SessionValidation
     /// 软退出后重新输入密码：用同一个设备 ID 登录，换新令牌，数据库密钥沿用。
     func reauthenticate(password: String) async throws -> SessionInfo
-    /// 让服务器作废令牌，再清本机凭据。服务器连不上也照样清本机。
-    func signOut() async
+    /// 先让服务器作废令牌（删掉这台设备），再清本机凭据；服务器连不上也照样清本机。
+    /// 返回服务器那边成没成：没成的话这台设备还挂在账号上，要提醒用户去别的设备移除。
+    @discardableResult
+    func signOut() async -> Bool
     /// 现在登录的凭据（含令牌），交给 Matrix SDK 恢复登录、开始同步。没登录或演示账号是 nil。
     func credentials() async -> MatrixCredentials?
     /// 凭据的唯一读写口，交给聊天服务：SDK 刷新令牌后经它写回（见 `CredentialVault`）。演示账号是 nil。
@@ -110,6 +112,10 @@ public protocol MatrixSession: Sendable {
     func adoptQRLogin(_ credentials: MatrixCredentials) async throws -> SessionInfo
     /// 现在登录的服务器支不支持扫码登录电脑（手机上显不显示入口）。
     func supportsQRLogin() async -> Bool
+    /// 这个账号登录着的所有设备（含本机）。
+    func devices() async throws -> [AccountDevice]
+    /// 让另一台设备退出。服务器要确认是本人时抛 `DeviceRemovalError`：要密码就带上 `password` 再调一次。
+    func removeDevice(_ deviceID: String, password: String?) async throws
 }
 
 /// 启动时恢复登录出的问题。
@@ -133,6 +139,8 @@ public actor RESTMatrixSession: MatrixSession {
     private let deviceName: String
     private let credentialVault: CredentialVault
     private var reauthenticating: Task<SessionInfo, Error>?
+    /// 正在退出（等服务器作废令牌）：这期间重新登录拿到的令牌不采用。
+    private var signingOut = false
 
     public nonisolated var vault: CredentialVault? { credentialVault }
     /// 现在的凭据，总是从 vault 读（SDK 可能在后台刷新了令牌）。
@@ -265,8 +273,8 @@ public actor RESTMatrixSession: MatrixSession {
             try? await client.logout(fresh)
             throw MatrixAccountError.deviceReplaced
         }
-        // 等的时候已经退出了：作废新令牌，不复活账号。
-        guard current == old else {
+        // 等的时候已经退出了（或正在退出）：作废新令牌，不复活账号。
+        guard current == old, !signingOut else {
             try? await client.logout(fresh)
             throw MatrixAccountError.invalidToken
         }
@@ -280,14 +288,21 @@ public actor RESTMatrixSession: MatrixSession {
 
     /// 扫码登录（OAuth）的会话用 OAuth 的吊销接口（RFC 7009）：访问令牌过期了 `/logout` 会回 401，
     /// 服务器上的设备删不掉；吊销接口收到过期的令牌也照样吊销。
-    public func signOut() async {
-        guard let credentials = current else { return }
-        forget()
+    @discardableResult
+    public func signOut() async -> Bool {
+        guard let credentials = current else { return true }
+        // 先吊销再清：清完就没有令牌了，吊销失败也没法再试。中途被杀掉，下次打开还是登录着，可以再退一次。
+        // 等服务器期间另一个窗口正在重新输密码：`signingOut` 让它作废拿到的新令牌，不在退出时存进来。
+        signingOut = true
+        defer { signingOut = false }
+        let removed: Bool
         if credentials.usesOAuth {
-            await client.revoke(credentials)
+            removed = await client.revoke(credentials)
         } else {
-            try? await client.logout(credentials)
+            removed = (try? await client.logout(credentials)) ?? false
         }
+        forget()
+        return removed
     }
 
     /// 采用新登录的凭据：配上新的数据库密钥，先存进钥匙串再生效。
@@ -330,6 +345,40 @@ public actor RESTMatrixSession: MatrixSession {
         guard let homeserver = current?.homeserver else { return false }
         return await client.supportsQRLogin(homeserver: homeserver)
     }
+
+    public func devices() async throws -> [AccountDevice] {
+        try await authorized { try await self.client.devices($0) }
+    }
+
+    public func removeDevice(_ deviceID: String, password: String?) async throws {
+        // 本机不从这里退出（那要清本机数据，走 signOut）。
+        guard deviceID != current?.deviceID else { throw MatrixSessionError.invalidRequest }
+        try await authorized { try await self.client.deleteDevice(deviceID, credentials: $0, password: password) }
+    }
+
+    /// 用最新的令牌调一个带令牌的接口。扫码登录（OAuth）的访问令牌会过期，过期了由 SDK 用 refresh token
+    /// 换新的（SDK 自己的请求被拒时才换，同步一直在跑，最多等一轮长轮询）：这里等 vault 里的令牌换掉再试一次，
+    /// 不自己去刷新（refresh token 只能用一次，两边一起刷会把设备弄丢，见 `CredentialVault`）。
+    private func authorized<T: Sendable>(_ call: @Sendable (MatrixCredentials) async throws -> T) async throws -> T {
+        guard let credentials = current else { throw MatrixAccountError.invalidToken }
+        do {
+            return try await call(credentials)
+        } catch let error as MatrixAccountError where credentials.usesOAuth && (error == .invalidToken || error == .softLoggedOut) {
+            // 软退出（soft_logout: true）对扫码登录的会话也一样：令牌过期了，等 SDK 换新的。
+            let deadline = ContinuousClock.now + Self.tokenRefreshWait
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(500))
+                guard let fresh = current, fresh.userID == credentials.userID, fresh.deviceID == credentials.deviceID else {
+                    throw MatrixAccountError.invalidToken
+                }
+                if fresh.accessToken != credentials.accessToken { return try await call(fresh) }
+            }
+            throw MatrixAccountError.invalidToken
+        }
+    }
+
+    /// 等 SDK 换新令牌最多多久：比同步的长轮询（30 秒）稍长。
+    static let tokenRefreshWait = Duration.seconds(35)
 
     /// 钥匙串删不掉时记下来，下次启动先补删（见 init）。
     private func forget() {
@@ -380,8 +429,10 @@ public actor PlaceholderMatrixSession: MatrixSession {
         return current
     }
 
-    public func signOut() async {
+    @discardableResult
+    public func signOut() async -> Bool {
         current = nil
+        return true
     }
 
     public func retryRestore() async throws -> SessionInfo? { nil }
@@ -401,6 +452,14 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func supportsQRLogin() async -> Bool {
         false
     }
+
+    /// 演示账号：只有本机一台。
+    public func devices() async throws -> [AccountDevice] {
+        guard let current else { throw MatrixAccountError.invalidToken }
+        return [AccountDevice(id: current.deviceID ?? "DEMO", name: "Beam iPhone", lastSeen: .now)]
+    }
+
+    public func removeDevice(_ deviceID: String, password: String?) async throws {}
 
     public func currentSession() -> SessionInfo? {
         current
