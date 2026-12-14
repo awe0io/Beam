@@ -24,19 +24,16 @@ struct ChatsView: View {
 
     var body: some View {
         List {
+            // 提醒和“我的设备”放在同一组，一样的行（图标 + 标题 + 一行说明），不单独占一张大卡片。
             Section {
                 NavigationLink(value: ChatRoute.myDevices) {
                     MyDevicesRow()
                 }
-            }
-            // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
-            if app.deviceVerification == .unverified {
-                Section {
+                // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
+                if app.deviceVerification == .unverified {
                     VerifyDeviceReminder { isVerifyingDevice = true }
-                }
-            } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
-                // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
-                Section {
+                } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
+                    // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
                     RecoveryReminder(status: app.recovery) { isShowingRecovery = true }
                 }
             }
@@ -181,23 +178,7 @@ struct ChatsView: View {
 
 private struct MyDevicesRow: View {
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Color.accentColor, in: Circle())
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("我的设备")
-                    .font(.body.weight(.semibold))
-                Text("在自己的手机和电脑之间互传，原文件不压缩")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.vertical, 2)
+        IconRow(systemImage: "laptopcomputer.and.iphone", title: "我的设备", subtitle: "在自己的手机和电脑之间互传，原文件不压缩")
     }
 }
 

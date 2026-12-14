@@ -98,11 +98,6 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private var needsKey: some View {
         Section {
-            StatusValueRow(title: "状态", value: "待输入", tone: .progress)
-        } footer: {
-            Text("这个账号开过聊天恢复密码。输入那时保存的一串字符（不是登录密码），这台设备就能看到以前的消息。")
-        }
-        Section {
             TextField("恢复密码", text: $input, axis: .vertical)
                 .font(.body.monospaced())
                 .autocorrectionDisabled()
@@ -113,14 +108,21 @@ struct RecoveryKeyView: View {
                 .onSubmit(recover)
                 .onChange(of: input) { error = nil }
                 .accessibilityIdentifier("recovery-key-input")
+        } footer: {
+            footer("开启聊天恢复密码时保存的那一串字符，不是登录密码。")
         }
+        // 唯一的提交：居中的玻璃胶囊（硬规则 2、19），不是看着像占位字的灰色行。
         Section {
             Button(action: recover) {
-                rowLabel("找回以前的消息")
+                OnboardingButtonLabel(title: "找回以前的消息", isWorking: isWorking)
             }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
             .disabled(isWorking || app.chat == nil || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } footer: {
-            footer(nil)
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            .accessibilityIdentifier("recovery-key-submit")
         }
     }
 
@@ -242,28 +244,13 @@ struct RecoveryReminder: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(status == .needsRecoveryKey ? "输入恢复密码，找回以前的消息" : "聊天记录还没备份")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(status == .needsRecoveryKey ? Color.accentColor : Color.red)
-                    Text(status == .needsRecoveryKey
-                         ? "这个账号开过聊天恢复密码，这台设备还没输入。"
-                         : "开启聊天恢复密码，换手机或重装也能找回以前的消息。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+        DisclosureButtonRow(action: action) {
+            if status == .needsRecoveryKey {
+                IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "找回以前的消息")
+            } else {
+                IconRow(systemImage: "key.fill", tint: .red, title: "开启聊天恢复密码", subtitle: "聊天记录还没备份，换手机会丢")
             }
-            .padding(.vertical, 4)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("recovery-reminder")
     }
 }
