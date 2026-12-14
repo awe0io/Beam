@@ -1059,7 +1059,7 @@ final class MatrixChatRoom: ChatRoom {
             // 报来时没记上 key（本地读失败）：退一步用本地现在存的那个，下面的 round 核对照样挡住又变了的情况。
             var shownKey = violation.masterKey
             if shownKey == nil {
-                shownKey = (try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false))??.masterKey()
+                shownKey = (try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false))?.masterKey()
             }
             guard let identity, let shownKey else {
                 throw ChatServiceError.failed("暂时没法确认，请稍后再试")
