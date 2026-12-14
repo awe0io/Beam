@@ -26,7 +26,7 @@ struct EmptyState: View {
 }
 
 /// 要提醒的异常（出错、要用户处理）：普通白底的一行，彩色圆点 + 红 / 蓝标题，下面一句说明。
-/// 不加状态色底（用户 2026-12-14 否掉带底色的卡片）；正常状态不用它，用 `StatusValueRow`。
+/// 不加状态色底（用户 2026-12-14 否掉空大的彩色卡片）；平常的状态用 `StatusValueRow`。
 struct StatusCard: View {
     let tone: StatusTone
     let title: String
@@ -52,8 +52,8 @@ struct StatusCard: View {
     }
 }
 
-/// 分组里显示状态的一行：左边名称，行尾状态。正常灰字，异常才用红、蓝；说明放分组脚注。
-/// 不做带底色的状态卡片（用户 2026-12-14 第二次否掉绿色卡片）。
+/// 分组里显示状态的一行：左边名称，行尾状态文字用状态色（红、蓝、绿，未知灰）；说明放分组脚注。
+/// 不做带底色的大卡片（用户 2026-12-14：绿字可以，空大的彩色卡片不要）。
 struct StatusValueRow: View {
     let title: String
     let value: String
@@ -62,7 +62,7 @@ struct StatusValueRow: View {
     var body: some View {
         LabeledContent(title) {
             Text(value)
-                .foregroundStyle(tone == .danger || tone == .progress ? tone.color : Color.secondary)
+                .foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
         }
     }
 }

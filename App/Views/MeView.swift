@@ -435,11 +435,11 @@ struct MeView: View {
     }
 
     /// “聊天恢复密码”行尾的状态，和系统设置的“值 ›”一样（用户 2026-12-14 嫌顶部的大状态卡片丑）。
-    /// 开着是正常状态，灰字不抢眼；没开、要输入才用红、蓝提醒。
+    /// 行尾状态用红、蓝、绿：开着绿字，没开红字，要输入蓝字（不做带底色的卡片）。
     @ViewBuilder private var recoveryStatus: some View {
         switch app.recovery {
         // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
-        case .enabled: Text("已开启").foregroundStyle(.secondary)
+        case .enabled: Text("已开启").foregroundStyle(StatusTone.success.color)
         case .disabled: Text("未开启").foregroundStyle(.red)
         case .needsRecoveryKey: Text("待输入").foregroundStyle(Color.accentColor)
         case .unknown: EmptyView()
