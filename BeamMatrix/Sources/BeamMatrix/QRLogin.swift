@@ -49,13 +49,14 @@ public final class MatrixQRLogin: Sendable {
     /// 生成二维码、等手机扫码授权、拿到密钥。出错抛 `QRLoginError`。
     ///
     /// 登录前还不知道用户 ID 和设备 ID，数据库目录先用随机名字、数据库密钥先生成好，成功后随凭据一起存；
-    /// 失败就把这个目录删掉。
+    /// 失败就把这个目录删掉，已经登录上的先退出（服务器删掉这台设备）。
     public func run() async throws -> QRLoginResult {
         let folder = UUID().uuidString
         let paths = StorePaths(folder: folder)
         let storeKey = MatrixCredentials.makeStoreKey()
         progress.continuation.yield(.preparing)
         defer { progress.continuation.finish() }
+        var built: Client?
         do {
             try paths.create()
             let sessionDelegate = vault.map(VaultSessionDelegate.init)
@@ -70,6 +71,7 @@ public final class MatrixQRLogin: Sendable {
                 // 和恢复登录时一样（见 MatrixChatService.buildClient）：恢复密码要求交叉签名已经建好。
                 .autoEnableCrossSigning(autoEnableCrossSigning: true)
                 .build()
+            built = client
             try checkCancelled()
 
             let task = try client.newLoginWithQrCodeHandler(oauthConfiguration: Self.oauth).generate(progressListener: progress)
@@ -99,6 +101,11 @@ public final class MatrixQRLogin: Sendable {
             let service = MatrixChatService(credentials: credentials, vault: vault, client: client)
             return QRLoginResult(credentials: credentials, service: service)
         } catch {
+            // 授权已经拿到令牌、后面（比如接收密钥）才失败：服务器上已经多了这台设备，先让服务器删掉再清本机，
+            // 不然账号的设备列表里留一台再也用不上的“Beam Mac”。
+            if let built, (try? built.session()) != nil {
+                try? await built.logout()
+            }
             paths.remove()
             throw Self.loginError(error)
         }

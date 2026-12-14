@@ -346,10 +346,11 @@ public struct MatrixAccountClient: Sendable {
     static let passwordStage = "m.login.password"
 
     /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
-    /// 出错不抛（退出时本机照样清），服务器上残留的设备用户可以在“已登录的设备”里再删。
-    public func revoke(_ credentials: MatrixCredentials) async {
+    /// 出错不抛（退出时本机照样清），返回服务器有没有都收下；没有的话，残留的设备用户可以在“已登录的设备”里再删。
+    @discardableResult
+    public func revoke(_ credentials: MatrixCredentials) async -> Bool {
         guard let endpoint = await revocationEndpoint(homeserver: credentials.homeserver),
-              let clientID = Self.oauthClientID(credentials.oauthData) else { return }
+              let clientID = Self.oauthClientID(credentials.oauthData) else { return false }
         var tokens: [(String, String)] = []
         if let refresh = credentials.refreshToken { tokens.append((refresh, "refresh_token")) }
         tokens.append((credentials.accessToken, "access_token"))
@@ -358,8 +359,11 @@ public struct MatrixAccountClient: Sendable {
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpBody = Self.formBody(["token": token, "token_type_hint": hint, "client_id": clientID])
-            _ = try? await session.data(for: request)
+            // 第一个就没成（多半是连不上）：后面的也不用等了。
+            guard let (_, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
         }
+        return true
     }
 
     private func revocationEndpoint(homeserver: URL) async -> URL? {
