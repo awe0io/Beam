@@ -668,15 +668,16 @@ final class AppModel {
         return await chat.signOutRisk()
     }
 
-    /// 先等还没传完的钥匙传上去（最多 15 秒），再让服务器作废令牌、清钥匙串；服务器连不上也照样退出。
+    /// 先等还没传完的钥匙传上去（最多 15 秒），再让服务器作废令牌、清钥匙串；服务器连不上也照样退出，
+    /// 登录页提醒去别的设备把这台删掉。
     func signOut() async {
         guard session != nil, !isSigningOut else { return }
         isSigningOut = true
         await chat?.stop()
-        await matrix.signOut()
+        let removed = await matrix.signOut()
         await tearDownChat()
         isSigningOut = false
-        signInNotice = nil
+        signInNotice = removed ? nil : "已退出。没能通知服务器移除这台设备，可以在其他设备的“已登录的设备”里删掉它"
         session = nil
     }
 

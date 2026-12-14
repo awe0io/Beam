@@ -360,9 +360,31 @@ private func isolatedDefaults() -> UserDefaults {
     @Test func signOutClearsEvenWhenOffline() async throws {
         let store = InMemoryCredentialStore(credentials)
         let session = makeSession(store: store) { _ in .offline }
-        await session.signOut()
+        #expect(await session.signOut() == false)
         #expect(try store.load() == nil)
         #expect(await session.credentials() == nil)
+    }
+
+    /// 软退出（令牌过期但设备还在）时退出：本机照样清，但要报告设备没删掉。
+    @Test func softLoggedOutSignOutReportsDeviceKept() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_matrix/client/v3/logout"
+                ? .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"expired","soft_logout":true}"#) : notFound
+        }
+        #expect(await session.signOut() == false)
+        #expect(try store.load() == nil)
+    }
+
+    /// 先让服务器删设备再清本机：logout 请求带的是还没清掉的令牌，成功了报告成功。
+    @Test func signOutRevokesBeforeForgetting() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_matrix/client/v3/logout" ? .json(200, "{}") : notFound
+        }
+        #expect(await session.signOut() == true)
+        #expect(try store.load() == nil)
+        #expect(StubServer.shared.log.contains { $0.path == "/_matrix/client/v3/logout" })
     }
 
     @Test func validateDropsRevokedToken() async throws {
@@ -484,7 +506,7 @@ private func isolatedDefaults() -> UserDefaults {
                 notFound
             }
         }
-        await session.signOut()
+        #expect(await session.signOut() == true)
         #expect(try store.load() == nil)
         let revokes = StubServer.shared.log.filter { $0.path == "/_tuwunel/oidc/revoke" }
         #expect(revokes.count == 2)
