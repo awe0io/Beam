@@ -15,6 +15,8 @@ final class ScanToSignInModel {
     enum Phase: Equatable {
         case confirmingOwner
         case ownerNotConfirmed
+        /// 手机没设锁屏密码：没法确认是机主，不让授权（不然捡到手机的人能把账号导到自己电脑上）。
+        case passcodeNotSet
         case cameraDenied
         case scanning
         case connecting
@@ -43,7 +45,12 @@ final class ScanToSignInModel {
     /// 进页面：先确认是机主本人（手机解锁时被别人拿到，也不能顺手把整个账号导到别人电脑上），再要相机权限。
     func start() async {
         phase = .confirmingOwner
-        guard await confirmOwner() else {
+        switch await confirmOwner() {
+        case .confirmed: break
+        case .noPasscode:
+            phase = .passcodeNotSet
+            return
+        case .failed:
             phase = .ownerNotConfirmed
             return
         }
@@ -54,15 +61,18 @@ final class ScanToSignInModel {
         phase = .scanning
     }
 
-    private func confirmOwner() async -> Bool {
+    private enum OwnerCheck { case confirmed, noPasscode, failed }
+
+    private func confirmOwner() async -> OwnerCheck {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            // 手机没设锁屏密码：没有可验证的，也就没有可保护的，不拦。其他原因（被锁住了等）拦下。
-            return (error as? LAError)?.code == .passcodeNotSet
+            // 没设锁屏密码也拦下：没法确认是机主（docs/M2.md 要求先确认机主；原来放行，Codex 审查发现）。
+            return (error as? LAError)?.code == .passcodeNotSet ? .noPasscode : .failed
         }
-        return (try? await context.evaluatePolicy(
+        let passed = (try? await context.evaluatePolicy(
             .deviceOwnerAuthentication, localizedReason: "确认是你本人，再让电脑登录你的账号")) ?? false
+        return passed ? .confirmed : .failed
     }
 
     private func cameraAllowed() async -> Bool {
@@ -226,6 +236,16 @@ struct ScanToSignInView: View {
                 Label("先确认是你本人", systemImage: "faceid")
             } description: {
                 Text("电脑登录后能看到你全部的聊天记录，所以要先验证面容或锁屏密码。")
+            } actions: {
+                Button("再试一次") { Task { await model.start() } }
+                    .buttonStyle(.glass)
+            }
+            .padding(.top, 40)
+        case .passcodeNotSet:
+            ContentUnavailableView {
+                Label("先给手机设置锁屏密码", systemImage: "lock.iphone")
+            } description: {
+                Text("电脑登录后能看到你全部的聊天记录，要先用面容或锁屏密码确认是你本人。在“设置 → 面容 ID 与密码”里设置后再来。")
             } actions: {
                 Button("再试一次") { Task { await model.start() } }
                     .buttonStyle(.glass)
