@@ -206,7 +206,7 @@ struct QRSignInView: View {
                     .scaledToFit()
                     .frame(width: 220, height: 220)
                     .padding(14)
-                    .background(.white, in: .rect(cornerRadius: 16, style: .continuous))
+                    .background(.white, in: .beamMedium)
                     .accessibilityLabel("登录二维码")
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -255,9 +255,9 @@ struct QRSignInView: View {
             }
             .padding(.horizontal, 20)
             .frame(width: 180, height: 60)
-            .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
+            .background(Color.beamSurface, in: .beamCard)
             .overlay {
-                RoundedRectangle(cornerRadius: 26)
+                RoundedRectangle.beamCard
                     .strokeBorder(Color.red.opacity(model.codeError == nil ? 0 : 1), lineWidth: 1)
             }
             .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
@@ -289,7 +289,7 @@ struct QRSignInView: View {
                 .textSelection(.enabled)
                 .padding(.horizontal, 20)
                 .frame(minHeight: 53)
-                .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
+                .background(Color.beamSurface, in: .beamCard)
                 .accessibilityLabel("设备码 \(userCode.map(String.init).joined(separator: " "))")
         }
         .padding(.top, 60)

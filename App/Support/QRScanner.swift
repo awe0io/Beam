@@ -218,7 +218,7 @@ private final class QRViewfinder: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let square = scanArea(in: bounds)
-        let radius: CGFloat = 28
+        let radius = Radius.card
         let path = UIBezierPath(rect: bounds)
         path.append(UIBezierPath(roundedRect: square, cornerRadius: radius))
         dim.frame = bounds

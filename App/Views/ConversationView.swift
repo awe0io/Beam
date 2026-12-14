@@ -210,7 +210,7 @@ struct ConversationView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 11)
                     .frame(minHeight: 44)
-                    .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .glassEffect(.regular.interactive(), in: .beamCard)
                     .accessibilityIdentifier("conversation-input")
                 Button(action: model.send) {
                     Image(systemName: "arrow.up")
@@ -734,7 +734,7 @@ private struct MessageBubble: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(message.isOwn ? Color.accentColor : Color.beamSurface,
-                                in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                in: .beamMedium)
             }
             .buttonStyle(.plain)
         case .text(let body):
@@ -751,7 +751,7 @@ private struct MessageBubble: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(message.isOwn ? Color.accentColor : Color.beamSurface,
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        in: .beamMedium)
     }
 }
 
@@ -767,7 +767,7 @@ private struct ImageAttachmentView: View {
     @State private var image: CGImage?
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle.beamMedium
         // 竖长的图（比如截图）最高到宽的 4/3，多出来的裁掉，点开看原图；不让一张图占满一屏。
         Color.beamSurface
             .frame(width: 240, height: 240 * min(attachment.aspectRatio, 4.0 / 3))

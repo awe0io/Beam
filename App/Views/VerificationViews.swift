@@ -249,13 +249,13 @@ struct VerificationFlowView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
                 .padding(.horizontal, 8)
-                .background(Color.beamSurface, in: .rect(cornerRadius: 26, style: .continuous))
+                .background(Color.beamSurface, in: .beamCard)
             case .decimals(let values):
                 Text(values.map { String(format: "%04d", Int($0)) }.joined(separator: "  "))
                     .font(.system(size: 28, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 20)
                     .frame(minHeight: 64)
-                    .background(Color.beamSurface, in: .rect(cornerRadius: 26, style: .continuous))
+                    .background(Color.beamSurface, in: .beamCard)
             }
             VStack(spacing: 12) {
                 Button {
