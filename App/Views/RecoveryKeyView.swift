@@ -1,8 +1,9 @@
 import BeamCore
+import CoreTransferable
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
-import UniformTypeIdentifiers
 #else
 import AppKit
 #endif
@@ -63,6 +64,7 @@ struct RecoveryKeyView: View {
             }
         }
         .sensoryFeedback(.success, trigger: copied) { _, new in new }
+        .onDisappear { RecoveryKeyExport.cleanUp() }
     }
 
     /// 自己在做，或者注册后的自动设置正在开（这时点按钮会撞上）。
@@ -125,34 +127,35 @@ struct RecoveryKeyView: View {
             .padding(.vertical, 8)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("恢复密码 \(key)")
-            HStack(spacing: 10) {
-                Button {
-                    copy(key)
-                } label: {
-                    Label(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                ShareLink(item: key) {
-                    Label("存储或打印", systemImage: "square.and.arrow.up")
-                }
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
         } header: {
             Text("你的聊天恢复密码")
         } footer: {
             Text("只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它；弄丢了只能换一个新的。")
         }
+        // 三个按钮一样高、合起来一样宽：上面两个次要的（玻璃），下面一个主要的（蓝色玻璃）。
         Section {
-            Button {
-                app.recoveryKeySaved()
-            } label: {
-                OnboardingButtonLabel(title: "我已经存好了")
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    Button {
+                        copy(key)
+                    } label: {
+                        ButtonLabel(title: copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc", width: 104)
+                    }
+                    ShareLink(item: export(key), preview: SharePreview("Beam 聊天恢复密码")) {
+                        ButtonLabel(title: "存成文件", systemImage: "square.and.arrow.up", width: 104)
+                    }
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                Button {
+                    RecoveryKeyExport.cleanUp()
+                    app.recoveryKeySaved()
+                } label: {
+                    OnboardingButtonLabel(title: "我已经存好了")
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
             .frame(maxWidth: .infinity)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
@@ -160,6 +163,15 @@ struct RecoveryKeyView: View {
     }
 
     // MARK: 小零件
+
+    private func export(_ key: String) -> RecoveryKeyExport {
+        let now = Date()
+        let userID = app.session?.userID
+        return RecoveryKeyExport(
+            fileName: RecoveryKeyFile.fileName(localpart: userID?.localpart ?? "", date: now),
+            contents: RecoveryKeyFile.contents(key: key, userID: userID?.description ?? "", date: now)
+        )
+    }
 
     /// 整行可点的按钮行，做事时行尾转圈（硬规则 2、19：不要横跨整屏的大按钮）。
     private func actionRow(_ title: String, _ action: @escaping (any ChatService) async throws -> String) -> some View {
@@ -240,5 +252,35 @@ struct RecoveryReminder: View {
             }
         }
         .accessibilityIdentifier("recovery-reminder")
+    }
+}
+
+/// 恢复密码存成文件：有名字的 .txt（带账号和时间，见 `RecoveryKeyFile`），不是系统默认的“text.txt”。
+/// 临时文件写在 tmp 里，存好或离开页面就删掉。
+struct RecoveryKeyExport: Transferable {
+    let fileName: String
+    let contents: String
+
+    private static var folder: URL {
+        FileManager.default.temporaryDirectory.appending(path: "RecoveryKeyExport", directoryHint: .isDirectory)
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .utf8PlainText) { export in
+            let fileManager = FileManager.default
+            try? fileManager.removeItem(at: folder)
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: export.fileName)
+            #if os(iOS)
+            try Data(export.contents.utf8).write(to: url, options: [.atomic, .completeFileProtection])
+            #else
+            try Data(export.contents.utf8).write(to: url, options: .atomic)
+            #endif
+            return SentTransferredFile(url)
+        }
+    }
+
+    static func cleanUp() {
+        try? FileManager.default.removeItem(at: folder)
     }
 }

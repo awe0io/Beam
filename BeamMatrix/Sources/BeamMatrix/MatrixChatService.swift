@@ -1562,7 +1562,7 @@ private final class SendQueueErrors: SendQueueRoomErrorListener {
 /// SDK 刷新了扫码登录（OAuth）会话的令牌：经 vault 先改内存再写钥匙串（见 CredentialVault）。
 final class VaultSessionDelegate: ClientSessionDelegate {
     private let vault: CredentialVault
-    /// 只在 retrieveSessionFromKeychain 里用（多进程刷新锁才会调，M5 加推送扩展时）。
+    /// 只在 retrieveSessionFromKeychain 里用（多进程刷新锁才会调，M4 加推送扩展时）。
     let slidingSyncVersion = Mutex<SlidingSyncVersion>(.stable)
 
     init(_ vault: CredentialVault) {

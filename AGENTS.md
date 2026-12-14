@@ -10,7 +10,7 @@
 - **局域网优先，外网走中转**：双方在线时同一网络直连，不同网络打洞，再不行走中转；对方离线时先把密文存到服务器。
 - 中文优先。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
 - 最低 iOS 26 / macOS 26，液态玻璃直接用，不做低版本退回。
-- **要上架 App Store，全球除中国大陆**（用户 2026-12-14 定的，不用办备案）。用户准备开付费开发者账号（个人，按实际居住地区注册）：签名在 GitHub Actions 的 Mac 上用 App Store Connect API 钥匙自动做，先走 TestFlight 内部测试（不审核）。上架审核要满足：聊天里能举报、拉黑；注销账号（已有）；隐私政策网址；给审核员的演示账号；出口合规（端到端加密）；欧盟要声明是否为交易者。
+- **要上架 App Store，全球除中国大陆**（用户 2026-12-14 定的，不用办备案）。用户准备开付费开发者账号（个人，按实际居住地区注册）：签名在 GitHub Actions 的 Mac 上用 App Store Connect API 钥匙自动做，先走 TestFlight 内部测试（不审核）。上架审核要满足：聊天里能举报、拉黑；App 内注销账号（还没做，M5）；去掉占位页；隐私政策网址；给审核员的演示账号；出口合规（端到端加密）；欧盟要声明是否为交易者。
 
 ## 先看
 
@@ -49,8 +49,8 @@
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-org/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
-- `engine/`：Rust 传输引擎（M3 起）。
-- `desktop/`：Windows 端 Tauri（M4 起）。
+- `engine/`：Rust 传输引擎（M6 起）。
+- `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
 - `scripts/`：开发和 CI 脚本。
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
