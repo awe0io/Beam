@@ -393,8 +393,8 @@ public protocol ChatService: AnyObject, Sendable {
     func deviceVerification() -> AsyncStream<DeviceVerification>
     /// 验证过程中的事（收到请求、表情、完成、取消）。
     func verificationEvents() -> AsyncStream<VerificationEvent>
-    /// 这个账号还有别的设备能用来验证这台。
-    func canVerifyWithOtherDevice() async -> Bool
+    /// 这个账号还有别的设备能用来验证这台。nil：没查成（断网之类），不等于没有。
+    func canVerifyWithOtherDevice() async -> Bool?
     /// 请自己的其他设备来验证这台。
     func requestVerification() async throws
     /// 接受另一台设备发来的请求，开始比对。
@@ -473,7 +473,7 @@ public final class UnavailableChatService: ChatService {
     public func verificationEvents() -> AsyncStream<VerificationEvent> {
         AsyncStream { $0.finish() }
     }
-    public func canVerifyWithOtherDevice() async -> Bool { false }
+    public func canVerifyWithOtherDevice() async -> Bool? { false }
     public func requestVerification() async throws { throw ChatServiceError.unavailable }
     public func acceptVerification(_ request: VerificationRequest) async throws { throw ChatServiceError.unavailable }
     public func declineVerification(_ request: VerificationRequest) async {}

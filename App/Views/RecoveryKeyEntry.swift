@@ -10,12 +10,7 @@ import SwiftUI
 struct RecoveryKeyEntry: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
     @Binding var succeeded: Bool
-    @State private var isConfirmingReset = false
-    @State private var isEnteringResetPassword = false
-    @State private var resetApprovalURL: URL?
-    @State private var isResetting = false
     @State private var input = ""
     @State private var error: String?
     @State private var isWorking = false
@@ -32,6 +27,13 @@ struct RecoveryKeyEntry: View {
                     .padding(.horizontal, 20)
                 field
                 status
+                if !succeeded {
+                    // 不放在键盘上方：那里只留提交，免得两颗大按钮把输入框挤没了。
+                    IdentityResetButton()
+                        .disabled(isWorking)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 20)
+                }
             }
             .padding(16)
             .frame(maxWidth: 520)
@@ -40,38 +42,7 @@ struct RecoveryKeyEntry: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color.beamBackground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 10) {
-                submit
-                if !succeeded {
-                    // 和上面的提交一样大，次要的用普通玻璃。
-                    Button { isConfirmingReset = true } label: {
-                        ButtonLabel(title: "忘了恢复密码？")
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                        .disabled(isWorking || isResetting || app.chat == nil)
-                        .accessibilityIdentifier("recovery-key-forgot")
-                }
-            }
-            .padding(.vertical, 12)
-        }
-        .confirmationDialog("忘了恢复密码？", isPresented: $isConfirmingReset, titleVisibility: .visible) {
-            Button("重置，生成新的恢复密码", role: .destructive, action: startReset)
-        } message: {
-            Text("以前的加密消息在这台设备上就再也看不到了（还登录着的其他设备上能看的不受影响），联系人会看到你的安全身份变了。以后的新消息照常。")
-        }
-        .sheet(isPresented: $isEnteringResetPassword) {
-            IdentityResetPasswordSheet { password in
-                try await app.finishIdentityReset(password: password)
-            } onCancel: {
-                Task { await app.cancelIdentityReset() }
-            }
-        }
-        .alert("在浏览器里批准", isPresented: approvalBinding) {
-            Button("已经批准了") { finishReset(password: nil) }
-            Button("取消", role: .cancel) { Task { await app.cancelIdentityReset() } }
-        } message: {
-            Text("服务器要你在浏览器里确认是本人。批准后回到这里继续。")
+            submit.padding(.vertical, 12)
         }
         .animation(Motion.snappy(reduceMotion), value: error)
         .animation(Motion.standard(reduceMotion), value: succeeded)
@@ -156,45 +127,10 @@ struct RecoveryKeyEntry: View {
 
     private var invalid: [Character] { RecoveryKeyFormat.invalidCharacters(input) }
 
-    private var approvalBinding: Binding<Bool> {
-        Binding(get: { resetApprovalURL != nil }, set: { if !$0 { resetApprovalURL = nil } })
-    }
-
-    private func startReset() {
-        guard !isResetting else { return }
-        isResetting = true
-        error = nil
-        Task {
-            defer { isResetting = false }
-            do {
-                switch try await app.startIdentityReset() {
-                case .none:
-                    try await app.finishIdentityReset(password: nil)
-                case .password:
-                    isEnteringResetPassword = true
-                case .browser(let url):
-                    openURL(url)
-                    resetApprovalURL = url
-                }
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
-    private func finishReset(password: String?) {
-        Task {
-            do {
-                try await app.finishIdentityReset(password: password)
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
     /// 不强求 48 位才让点：万一 SDK 换了格式也不会把人卡死，对不对交给服务器上的备份判断。
     private var canSubmit: Bool {
-        !isWorking && !succeeded && app.chat != nil && RecoveryKeyFormat.count(input) > 0 && invalid.isEmpty
+        !isWorking && !succeeded && app.chat != nil && !app.isResettingIdentity && !app.isChangingRecovery
+            && RecoveryKeyFormat.count(input) > 0 && invalid.isEmpty
     }
 
     private func inputChanged(_ new: String) {
@@ -225,6 +161,109 @@ struct RecoveryKeyEntry: View {
             } catch {
                 self.error = error.localizedDescription
                 rejections += 1
+            }
+        }
+    }
+}
+
+/// “忘了恢复密码？”：确认 → 输登录密码或去浏览器批准（服务器要确认是本人）→ 重置加密身份，
+/// 新的恢复密码照“开启”一样亮出来给用户存（`AppModel.unsavedRecoveryKey`）。
+/// 输恢复密码的页面、没路可走的“验证这台设备”都用它。
+struct IdentityResetButton: View {
+    var title = "忘了恢复密码？"
+    /// 页面上唯一的出路时用蓝色主按钮，否则普通玻璃。
+    var prominent = false
+    var message = "以前的加密消息在这台设备上就再也看不到了（还登录着的其他设备上能看的不受影响），联系人会看到你的安全身份变了。以后的新消息照常。"
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
+    @State private var isConfirming = false
+    @State private var isEnteringPassword = false
+    @State private var approvalURL: URL?
+    @State private var isWorking = false
+    @State private var error: String?
+
+    var body: some View {
+        styled(Button { isConfirming = true } label: {
+            ButtonLabel(title: title, isWorking: isWorking)
+        })
+        .buttonBorderShape(.capsule)
+        .disabled(isWorking || app.chat == nil || app.isChangingRecovery)
+        .accessibilityIdentifier("recovery-key-forgot")
+        .confirmationDialog(title, isPresented: $isConfirming, titleVisibility: .visible) {
+            Button("重置，生成新的恢复密码", role: .destructive, action: start)
+        } message: {
+            Text(message)
+        }
+        .sheet(isPresented: $isEnteringPassword) {
+            IdentityResetPasswordSheet { password in
+                try await app.finishIdentityReset(password: password)
+            } onCancel: {
+                Task { await app.cancelIdentityReset() }
+            }
+        }
+        .alert("在浏览器里批准", isPresented: approvalBinding) {
+            Button("已经批准了", action: finishAfterApproval)
+            Button("取消", role: .cancel) { Task { await app.cancelIdentityReset() } }
+        } message: {
+            Text("服务器要你在浏览器里确认是本人。批准后回到这里继续。")
+        }
+        .alert("没重置成", isPresented: errorBinding) {
+            Button("好") {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    @ViewBuilder private func styled(_ button: some View) -> some View {
+        if prominent {
+            button.buttonStyle(.glassProminent)
+        } else {
+            button.buttonStyle(.glass)
+        }
+    }
+
+    private var approvalBinding: Binding<Bool> {
+        Binding(get: { approvalURL != nil }, set: { if !$0 { approvalURL = nil } })
+    }
+
+    private var errorBinding: Binding<Bool> {
+        Binding(get: { error != nil }, set: { if !$0 { error = nil } })
+    }
+
+    private func start() {
+        guard !isWorking else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                switch try await app.startIdentityReset() {
+                case .none:
+                    try await app.finishIdentityReset(password: nil)
+                case .password:
+                    isEnteringPassword = true
+                case .browser(let url):
+                    openURL(url)
+                    approvalURL = url
+                }
+            } catch {
+                await app.cancelIdentityReset()
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// 浏览器里批准了回来：转着圈提交；没成就整个取消，重新开始。
+    private func finishAfterApproval() {
+        guard !isWorking else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await app.finishIdentityReset(password: nil)
+            } catch {
+                await app.cancelIdentityReset()
+                self.error = error.localizedDescription
             }
         }
     }
@@ -286,14 +325,17 @@ private struct IdentityResetPasswordSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        .disabled(isWorking)
                 }
             }
             #endif
         }
         .onAppear { focused = true }
+        // 提交中不让关：服务器那边可能已经在换身份了，半路关掉不知道停在哪。
+        .interactiveDismissDisabled(isWorking)
         .onDisappear { if !finished { onCancel() } }
         #if os(iOS)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         #else
         .frame(minWidth: 400, minHeight: 260)
         #endif
