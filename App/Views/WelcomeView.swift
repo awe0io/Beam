@@ -25,7 +25,7 @@ struct WelcomeView: View {
     private let features = [
         Feature(systemImage: "lock.shield", title: "端到端加密", detail: "消息和文件只有你和对方能看到，服务器也看不到。"),
         Feature(systemImage: "photo.on.rectangle.angled", title: "原画质互传", detail: "照片、视频、文件原样传送，一个像素都不压缩。"),
-        Feature(systemImage: "bolt.horizontal", title: "同一网络直连", detail: "手机和电脑在同一个 Wi-Fi 下直接传，最快。"),
+        Feature(systemImage: "laptopcomputer.and.iphone", title: "手机电脑互通", detail: "聊天列表顶上就是“我的设备”，自己的手机和电脑之间随手互传。"),
     ]
 
     var body: some View {
@@ -96,11 +96,14 @@ struct WelcomeView: View {
 
     private var footer: some View {
         VStack(spacing: 16) {
-            Text("你的账号在你自己的服务器上，Beam 不收集任何数据。")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 6) {
+                Text("服务器只存加密后的内容，看不到你发了什么。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                LegalLinksText()
+            }
             // 引导流程里唯一的提交按钮：居中的玻璃胶囊，不整宽（硬规则 19）。
             Button {
                 continued += 1

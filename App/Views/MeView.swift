@@ -637,6 +637,28 @@ enum MeRoute: Hashable {
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。
+/// “开源致谢”列的项目，和仓库里的 THIRD_PARTY_NOTICES.md 对应（有的许可要求注明作者并附链接）。
+private struct Acknowledgement: Identifiable {
+    let what: String
+    let who: String
+    let license: String
+    let url: URL
+    var id: String { what }
+
+    static let all = [
+        Acknowledgement(what: "聊天和加密", who: "matrix-rust-sdk", license: "Apache-2.0",
+                        url: URL(string: "https://github.com/matrix-org/matrix-rust-sdk")!),
+        Acknowledgement(what: "验证表情的中文名", who: "Matrix 规范", license: "Apache-2.0",
+                        url: URL(string: "https://github.com/matrix-org/matrix-spec")!),
+        Acknowledgement(what: "头像吸进灵动岛", who: "Innei / Yohaku", license: "参照 Telegram iOS",
+                        url: URL(string: "https://github.com/Innei/Yohaku")!),
+        Acknowledgement(what: "“我”页头部结构", who: "Konstantin Stolyarenko", license: "MIT",
+                        url: URL(string: "https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo")!),
+        Acknowledgement(what: "扫码读取的做法", who: "Element X iOS", license: "参考做法",
+                        url: URL(string: "https://github.com/element-hq/element-x-ios")!),
+    ]
+}
+
 private struct AdvancedView: View {
     @Environment(AppModel.self) private var app
 
@@ -676,14 +698,26 @@ private struct AdvancedView: View {
                 }
             }
 
-            Section("开源致谢") {
-                // 原项目许可要求注明作者并附仓库链接。
-                Link(destination: URL(string: "https://github.com/Innei/Yohaku")!) {
-                    LabeledContent("头像吸进灵动岛", value: "Innei / Yohaku")
+            Section {
+                Link(destination: LegalLinks.privacy) { Text("隐私政策") }
+                Link(destination: LegalLinks.terms) { Text("用户协议") }
+            }
+
+            Section {
+                ForEach(Acknowledgement.all) { item in
+                    Link(destination: item.url) {
+                        LabeledContent(item.what) {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(item.who)
+                                Text(item.license).font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
                 }
-                Link(destination: URL(string: "https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo")!) {
-                    LabeledContent("“我”页头部结构", value: "Konstantin Stolyarenko")
-                }
+            } header: {
+                Text("开源致谢")
+            } footer: {
+                Text("Beam 以 GPL-3.0 开源。完整声明见仓库里的 THIRD_PARTY_NOTICES.md。")
             }
         }
         .formStyle(.grouped)
