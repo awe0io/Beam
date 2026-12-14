@@ -86,7 +86,7 @@ struct ReauthenticateSheet: View {
                 // 密码不对是最常见的；服务器换了设备的话只能退出重登。
                 error = failure.message
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }

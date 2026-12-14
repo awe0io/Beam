@@ -140,7 +140,7 @@ struct ConversationView: View {
                         // 按钮要有边界（规范第 2 条）：胶囊底色，不做光秃秃的文字。
                         Button("没加载出更早的消息，点一下重试") { model.loadOlder() }
                             .font(.footnote)
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.glass)
                             .buttonBorderShape(.capsule)
                             .padding(.vertical, 12)
                     } else {
@@ -347,7 +347,7 @@ final class ConversationModel {
                 }
                 phase = .ready
             } catch {
-                phase = .failed(error.localizedDescription)
+                phase = .failed(error.userMessage)
                 return
             }
         }
@@ -405,7 +405,7 @@ final class ConversationModel {
                 try await room.send(text: text)
             } catch {
                 if draft.isEmpty { draft = text }
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }
@@ -434,7 +434,7 @@ final class ConversationModel {
                     }
                     prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
                 } catch {
-                    self.error = error.localizedDescription
+                    self.error = error.userMessage
                 }
             }
             await sendAskingAboutLocation(prepared)
@@ -512,7 +512,7 @@ final class ConversationModel {
                     notice = "“\(file.filename)”是实况照片，视频里也带着位置，去掉位置后只发了静态照片。"
                 }
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }
@@ -536,7 +536,7 @@ final class ConversationModel {
                     }.value
                     prepared.append(PreparedFile(file: await OutgoingFiles.describe(staged), lostVideo: false))
                 } catch {
-                    self.error = error.localizedDescription
+                    self.error = error.userMessage
                 }
             }
             // 存在“文件”里的照片、视频一样可能带着位置（原来这条路不问，Codex 审查发现）。
@@ -560,14 +560,14 @@ final class ConversationModel {
         guard let room else { return }
         if let membershipWarning { error = membershipWarning; return }
         Task {
-            do { try await room.retrySend(messageID: messageID) } catch { self.error = error.localizedDescription }
+            do { try await room.retrySend(messageID: messageID) } catch { self.error = error.userMessage }
         }
     }
 
     func discard(_ messageID: String) {
         guard let room else { return }
         Task {
-            do { try await room.discardUnsent(messageID: messageID) } catch { self.error = error.localizedDescription }
+            do { try await room.discardUnsent(messageID: messageID) } catch { self.error = error.userMessage }
         }
     }
 
@@ -587,7 +587,7 @@ final class ConversationModel {
                 }
                 previewURL = try await room.download(attachment)
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }

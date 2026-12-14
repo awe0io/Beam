@@ -30,6 +30,7 @@ enum AutoDownload: String, CaseIterable, Identifiable {
 /// 往上滚时名字缩小停在顶上、账号淡出；滚到一半松手自动展开或收起。见 THIRD_PARTY_NOTICES.md。
 struct MeView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
     @State private var isEditingName = false
     @State private var isPickingAvatar = false
@@ -198,7 +199,7 @@ struct MeView: View {
                 // 停在半截就自动展开或收起，不会卡在头像半大不小的样子。
                 guard phase == .idle, offset > 0, offset < Metrics.snapRange else { return }
                 let collapse = offset > Metrics.snapRange / 2
-                withAnimation {
+                withAnimation(reduceMotion ? nil : .default) {
                     proxy.scrollTo(collapse ? Self.headerID : Self.avatarID, anchor: .top)
                 }
             }
@@ -260,8 +261,8 @@ struct MeView: View {
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                 }
-                // 按钮要有边界（规范第 2 条）：蓝色胶囊（进行中的事用蓝色）。连上网后也会自动重试。
-                .buttonStyle(.bordered)
+                // 按钮要有边界（规范第 2 条）：玻璃胶囊、蓝字（进行中的事用蓝色）。连上网后也会自动重试。
+                .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .tint(.accentColor)
                 .opacity(headerOpacity)
@@ -291,6 +292,7 @@ struct MeView: View {
         Button("编辑") { isEditingName = true }
             #if os(iOS)
             .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
             #endif
             .disabled(app.chat == nil)
     }
@@ -424,7 +426,7 @@ struct MeView: View {
                 }
                 try await chat.setAvatar(jpeg, mimeType: "image/jpeg")
             } catch {
-                avatarError = error.localizedDescription
+                avatarError = error.userMessage
             }
         }
     }
@@ -595,7 +597,7 @@ private struct EditNameSheet: View {
         }
         .onDisappear(perform: save)
         #if os(iOS)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         #else
         .frame(minWidth: 380, minHeight: 200)
         #endif

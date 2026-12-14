@@ -794,7 +794,9 @@ final class IslandAvatarView: UIView {
         let displacement = max(0, rawDisplacement)
         // 往下拉（顶部回弹）时头像稍微放大，照 Telegram（DESIGN 规则 15）：拉 400pt 放大 20%，最多 20%。
         // （原来写成 min(0.2, 距离 / 400)，拉 80pt 就放大到头，是设计值的 5 倍快，Codex 审查发现。）
-        let pullScale = 1 + Self.pullMaximumGrowth * min(1, max(0, -rawDisplacement) / Self.pullGrowthDistance)
+        // 减弱动态效果时不放大。
+        let pullScale = UIAccessibility.isReduceMotionEnabled
+            ? 1 : 1 + Self.pullMaximumGrowth * min(1, max(0, -rawDisplacement) / Self.pullGrowthDistance)
         let avatarFrame = convert(bounds, to: hostView)
         let avatarFrameInWindow = convert(bounds, to: window)
         let collapseFraction: CGFloat
@@ -905,8 +907,10 @@ final class IslandAvatarView: UIView {
         )
     }
 
+    /// 做不做“吸进灵动岛”的变形。打开了减弱动态效果也不做：和没有灵动岛的机型一样缩小淡出。
     private func supportsDynamicIsland(in window: UIWindow) -> Bool {
         window.bounds.width < window.bounds.height && window.safeAreaInsets.top >= 51
+            && !UIAccessibility.isReduceMotionEnabled
     }
 
     private func updateDynamicIslandMask(

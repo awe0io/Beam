@@ -205,6 +205,8 @@ struct ScanToSignInView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 核对码跟着系统字号放大（有上限）。
+    @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 64
     @State private var model = ScanToSignInModel()
     @State private var torchOn = false
 
@@ -255,6 +257,7 @@ struct ScanToSignInView: View {
             } actions: {
                 Button("再试一次") { Task { await model.start() } }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
         case .passcodeNotSet:
@@ -265,6 +268,7 @@ struct ScanToSignInView: View {
             } actions: {
                 Button("再试一次") { Task { await model.start() } }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
         case .cameraDenied:
@@ -277,6 +281,7 @@ struct ScanToSignInView: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
                 .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
         case .scanning, .connecting:
@@ -298,6 +303,7 @@ struct ScanToSignInView: View {
             } actions: {
                 Button("重新扫码") { model.scanAgain() }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
         }
@@ -334,8 +340,7 @@ struct ScanToSignInView: View {
                     .shadow(color: .black.opacity(0.35), radius: 6)
                     .accessibilityAddTraits(.isHeader)
                 HStack {
-                    // 铺满的相机页没有导航栏，放一个关闭（界面规范第 14 条的例外）。
-                    cameraButton(symbol: "xmark", label: "关闭") { dismiss() }
+                    // 是 Sheet，往下拉就关：不再放 ×（界面规范第 14 条）。
                     Spacer()
                     if QRScannerController.hasTorch {
                         cameraButton(
@@ -409,9 +414,9 @@ struct ScanToSignInView: View {
     private func checkCode(_ code: String) -> some View {
         VStack(spacing: 12) {
             Text("在电脑上输入这两位数")
-                .font(.system(size: 22, weight: .bold))
+                .font(.title2.bold())
             Text(code)
-                .font(.system(size: 64, weight: .bold, design: .rounded))
+                .font(.system(size: min(codeSize, 96), weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .tracking(12)
                 .foregroundStyle(Color.accentColor)
@@ -428,7 +433,7 @@ struct ScanToSignInView: View {
     private var approval: some View {
         VStack(spacing: 12) {
             Text("在浏览器里点“允许”")
-                .font(.system(size: 22, weight: .bold))
+                .font(.title2.bold())
             Text("先核对页面上的账号是你的、设备码和电脑上显示的一样，再点允许。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -444,6 +449,7 @@ struct ScanToSignInView: View {
                 .padding(.top, 8)
                 Button("再打开审批页") { model.reopenBrowser() }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
             }
         }
         .multilineTextAlignment(.center)
@@ -456,7 +462,7 @@ struct ScanToSignInView: View {
             ProgressView()
                 .controlSize(.large)
             Text(title)
-                .font(.system(size: 22, weight: .bold))
+                .font(.title2.bold())
             Text(detail)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -473,7 +479,7 @@ struct ScanToSignInView: View {
                 .foregroundStyle(StatusTone.success.color)
                 .accessibilityHidden(true)
             Text("电脑已登录")
-                .font(.system(size: 22, weight: .bold))
+                .font(.title2.bold())
             Text("电脑上能看到全部聊天记录了。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

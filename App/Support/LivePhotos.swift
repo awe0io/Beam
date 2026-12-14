@@ -177,7 +177,7 @@ struct LivePhotoViewer: View {
                 try await LivePhotos.save(photo: files.photo, video: files.video)
                 saved = true
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }

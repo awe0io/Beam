@@ -191,6 +191,7 @@ struct QRSignInView: View {
             } actions: {
                 Button("重新开始") { model.start(homeserver: homeserver, app: app) }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
         }
@@ -235,23 +236,25 @@ struct QRSignInView: View {
         VStack(spacing: 12) {
             title("输入手机上的两位数")
             detail("手机扫到后会显示一个两位数，对上了说明连的是你自己的手机。")
-            HStack(spacing: 8) {
-                TextField("00", text: $model.checkCode)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.center)
-                    .focused($isCodeFocused)
-                    .onSubmit(submit)
-                    .disabled(model.isSendingCode)
-                    .accessibilityLabel("核对码")
-                    .accessibilityIdentifier("qr-check-code")
-                if model.codeIsComplete {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .transition(.scale.combined(with: .opacity))
+            // 绿勾叠在右边，不占位：数字始终居中，不会被挤偏。
+            TextField("00", text: $model.checkCode)
+                .textFieldStyle(.plain)
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .monospacedDigit()
+                .multilineTextAlignment(.center)
+                .focused($isCodeFocused)
+                .onSubmit(submit)
+                .disabled(model.isSendingCode)
+                .accessibilityLabel("核对码")
+                .accessibilityIdentifier("qr-check-code")
+                .overlay(alignment: .trailing) {
+                    if model.codeIsComplete {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+                            .offset(x: 4)
+                    }
                 }
-            }
             .padding(.horizontal, 20)
             .frame(width: 180, height: 60)
             .background(Color.beamSurface, in: .beamCard)
@@ -284,7 +287,7 @@ struct QRSignInView: View {
             title("在手机上点“允许”")
             detail("手机会打开一个审批页，核对上面的设备码和这里一样：")
             Text(userCode)
-                .font(.system(size: 28, weight: .bold, design: .monospaced))
+                .font(.system(.title, design: .monospaced, weight: .bold))
                 .textSelection(.enabled)
                 .padding(.horizontal, 20)
                 .frame(minHeight: 53)
@@ -296,7 +299,7 @@ struct QRSignInView: View {
 
     private func title(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 22, weight: .bold))
+            .font(.title2.bold())
             .multilineTextAlignment(.center)
     }
 

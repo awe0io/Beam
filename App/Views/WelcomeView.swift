@@ -70,7 +70,7 @@ struct WelcomeView: View {
             Text("Beam")
                 .foregroundStyle(Color.accentColor)
         }
-        .font(.system(size: 34, weight: .bold))
+        .font(.largeTitle.bold())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -78,15 +78,15 @@ struct WelcomeView: View {
     private func row(_ feature: Feature) -> some View {
         HStack(alignment: .top, spacing: 16) {
             Image(systemName: feature.systemImage)
-                .font(.system(size: 28))
+                .font(.title)
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 40)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(feature.title)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.headline)
                 Text(feature.detail)
-                    .font(.system(size: 15))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -97,7 +97,7 @@ struct WelcomeView: View {
     private var footer: some View {
         VStack(spacing: 16) {
             Text("你的账号在你自己的服务器上，Beam 不收集任何数据。")
-                .font(.system(size: 13))
+                .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

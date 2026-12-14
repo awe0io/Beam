@@ -187,6 +187,9 @@ private enum VerifyRoute: Hashable {
 
 /// 比对的每一步：等对方接受 → 准备 → 比对表情 → 等对方确认 → 完成；失败时说一句为什么。
 struct VerificationFlowView: View {
+    /// 比对表情跟着系统字号放大（有上限，见用处）。
+    @ScaledMetric(relativeTo: .largeTitle) private var emojiSize: CGFloat = 40
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 点“完成”或关掉之后：收起所在的 Sheet。
@@ -240,7 +243,7 @@ struct VerificationFlowView: View {
             ProgressView()
                 .controlSize(.large)
             Text(title)
-                .font(.system(size: 22, weight: .bold))
+                .font(.title2.bold())
             Text(detail)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -250,11 +253,17 @@ struct VerificationFlowView: View {
         .padding(.top, 60)
     }
 
+    /// 表情分行：平常上 4 下 3，无障碍大字号每行 2 个。
+    private func emojiRows(_ count: Int) -> [[Int]] {
+        let perRow = dynamicTypeSize.isAccessibilitySize ? 2 : 4
+        return stride(from: 0, to: count, by: perRow).map { Array($0..<min($0 + perRow, count)) }
+    }
+
     private func comparing(_ codes: VerificationCodes) -> some View {
         VStack(spacing: 20) {
             VStack(spacing: 6) {
                 Text("两边的\(codes.noun)一样吗？")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.title2.bold())
                 Text("看另一台设备上显示的，顺序也要一样。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -262,20 +271,22 @@ struct VerificationFlowView: View {
             .multilineTextAlignment(.center)
             switch codes {
             case .emojis(let emojis):
-                // 7 个排成上 4 下 3，两行都居中（4 列网格会让第二行挤在左边）。
+                // 7 个排成上 4 下 3，两行都居中（4 列网格会让第二行挤在左边）；无障碍大字号时每行 2 个。
                 VStack(spacing: 16) {
-                    ForEach([Array(emojis.indices.prefix(4)), Array(emojis.indices.dropFirst(4))], id: \.self) { row in
+                    ForEach(emojiRows(emojis.count), id: \.self) { row in
                         HStack(spacing: 8) {
                             ForEach(row, id: \.self) { index in
                                 VStack(spacing: 4) {
                                     Text(emojis[index].symbol)
-                                        .font(.system(size: 40))
+                                        .font(.system(size: min(emojiSize, 64)))
                                     Text(emojis[index].name)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
                                 }
-                                .frame(width: 72)
+                                // 小屏（375pt）上 4 个 72 宽会贴边：最宽 72，放不下就一起收窄。
+                                .frame(minWidth: 0, maxWidth: dynamicTypeSize.isAccessibilitySize ? 140 : 72)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(emojis[index].name)
                             }
@@ -288,7 +299,7 @@ struct VerificationFlowView: View {
                 .background(Color.beamSurface, in: .beamCard)
             case .decimals(let values):
                 Text(values.map { String(format: "%04d", Int($0)) }.joined(separator: "  "))
-                    .font(.system(size: 28, weight: .bold, design: .monospaced))
+                    .font(.system(.title, design: .monospaced, weight: .bold))
                     .padding(.horizontal, 20)
                     .frame(minHeight: 64)
                     .background(Color.beamSurface, in: .beamCard)
@@ -322,7 +333,7 @@ struct VerificationFlowView: View {
                 .foregroundStyle(StatusTone.success.color)
                 .accessibilityHidden(true)
             Text("验证好了")
-                .font(.system(size: 22, weight: .bold))
+                .font(.title2.bold())
             Text("两台设备互相信任了，以前的消息会陆续出现。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
