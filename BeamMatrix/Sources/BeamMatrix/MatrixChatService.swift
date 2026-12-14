@@ -1052,6 +1052,20 @@ final class MatrixChatRoom: ChatRoom {
     private let timeline: Timeline
     private let state: TimelineState
     private let handle: Mutex<TaskHandle?> = Mutex(nil)
+    private let identityHandle: Mutex<TaskHandle?> = Mutex(nil)
+    /// 身份变了、还没确认的人。`round` 每次 SDK 报来变化加一：确认期间对方又变了一次，确认完不会把新的那次删掉。
+    private struct Violation {
+        var state: IdentityState
+        var name: String
+        var round: Int
+        /// 第一次出现的先后，界面按这个排，不因为名字排序跳来跳去。
+        var order: Int
+        /// 这一轮报来时对方身份的 master key。确认时核对它：对方在这期间又换了身份，不能把新的那个顺手认下。
+        var masterKey: String?
+    }
+    private let violations = Mutex<[String: Violation]>([:])
+    private let violationCounter = Mutex(0)
+    private let identityBroadcast = Broadcast<[IdentityChange]>()
     /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
     private let cache: URL
     private let gate: MembershipGate
@@ -1092,7 +1106,153 @@ final class MatrixChatRoom: ChatRoom {
             room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate, files: files)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
+        chat.identityBroadcast.send([])
+        await chat.subscribeToIdentityChanges()
         return chat
+    }
+
+    /// 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。订不上隔一会儿再试几次：
+    /// 订不上顶上就不会有确认入口，卡住的消息就一直发不出去。
+    private func subscribeToIdentityChanges() async {
+        for attempt in 0..<4 {
+            if let handle = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak self] changes in
+                self?.identityStatusChanged(changes)
+            }) {
+                identityHandle.withLock { $0 = handle }
+                return
+            }
+            try? await Task.sleep(for: .seconds(2 << attempt))
+        }
+    }
+
+    func identityChanges() -> AsyncStream<[IdentityChange]> {
+        identityBroadcast.subscribe()
+    }
+
+    /// 状态当场按 SDK 推来的顺序记下；新出现的先查好显示名再推给界面，不先闪一下 Matrix ID。
+    /// 每一轮都记下当时的身份（master key），确认的就是这一个。
+    private func identityStatusChanged(_ changes: [IdentityStatusChange]) {
+        var added: [String] = []
+        var rounds: [(userID: String, round: Int)] = []
+        violations.withLock { violations in
+            for change in changes {
+                switch change.changedTo {
+                case .pinViolation, .verificationViolation:
+                    let round = violationCounter.withLock { counter in
+                        counter += 1
+                        return counter
+                    }
+                    rounds.append((change.userId, round))
+                    if var existing = violations[change.userId] {
+                        existing.state = change.changedTo
+                        existing.round = round
+                        existing.masterKey = nil
+                        violations[change.userId] = existing
+                    } else {
+                        violations[change.userId] = Violation(state: change.changedTo, name: change.userId, round: round, order: round)
+                        added.append(change.userId)
+                    }
+                case .pinned, .verified:
+                    violations.removeValue(forKey: change.userId)
+                }
+            }
+        }
+        if !rounds.isEmpty {
+            Task { await recordMasterKeys(rounds) }
+        }
+        guard !added.isEmpty else {
+            publishViolations()
+            return
+        }
+        Task {
+            for userID in added {
+                let name = (try? await room.memberDisplayName(userId: userID)) ?? nil
+                violations.withLock { violations in
+                    violations[userID]?.name = name.flatMap { $0.isEmpty ? nil : $0 } ?? "对方"
+                }
+            }
+            publishViolations()
+        }
+    }
+
+    /// SDK 报来变化时本地已经存好了新身份，只读本地。查完对方又变了（round 不一样）就不记，等新一轮的。
+    private func recordMasterKeys(_ rounds: [(userID: String, round: Int)]) async {
+        for (userID, round) in rounds {
+            guard let identity = try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false),
+                let key = identity.masterKey()
+            else { continue }
+            violations.withLock { violations in
+                if violations[userID]?.round == round { violations[userID]?.masterKey = key }
+            }
+        }
+    }
+
+    /// 拍快照和推送在同一把锁里：查名字的任务和 SDK 回调同时推时，晚推的不会是旧快照。
+    private func publishViolations() {
+        violations.withLock { violations in
+            identityBroadcast.send(
+                violations.sorted { $0.value.order < $1.value.order }.map { IdentityChange(userID: $0.key, name: $0.value.name) })
+        }
+    }
+
+    /// 好友换了设备（最常见的是 pinViolation：M2 没有“验证好友”，身份是第一次见到时记住的）：记住新的。
+    /// 验证过又变了的（verificationViolation）：撤掉以前的验证。
+    /// 都确认完了：因为身份问题没发出去的消息自动重发，再重新打开发送（人数不对的照样不开）。
+    func acceptIdentityChanges(userIDs: [String]) async throws {
+        for userID in userIDs {
+            guard let violation = violations.withLock({ $0[userID] }) else { continue }
+            let identity: UserIdentity?
+            do {
+                identity = try await client.encryption().userIdentity(userId: userID, fallbackToServer: true)
+            } catch {
+                throw ChatServiceError.failed("连不上服务器，连上网后再试")
+            }
+            // 报来时没记上 key（本地读失败）：退一步用本地现在存的那个，下面的 round 核对照样挡住又变了的情况。
+            var shownKey = violation.masterKey
+            if shownKey == nil {
+                shownKey = (try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false))?.masterKey()
+            }
+            guard let identity, let shownKey else {
+                throw ChatServiceError.failed("暂时没法确认，请稍后再试")
+            }
+            // 用户看到提示后对方又换了身份：拿到的已经是新的，不能认。留着新的那次让用户再确认。
+            let current = violations.withLock { $0[userID]?.round }
+            guard identity.masterKey() == shownKey, current == violation.round else {
+                // 已经在违规状态时对方又换了一次，SDK 不会再报（状态没变就不报）：自己记下新的一轮和新的 key，
+                // 用户看到提示再点一次，确认的就是现在这个身份。
+                let round = violationCounter.withLock { counter in
+                    counter += 1
+                    return counter
+                }
+                let latestKey = identity.masterKey()
+                violations.withLock { violations in
+                    guard violations[userID] != nil else { return }
+                    violations[userID]?.round = round
+                    violations[userID]?.masterKey = latestKey
+                }
+                publishViolations()
+                throw ChatServiceError.failed("对方的身份刚刚又变了，请再确认一次")
+            }
+            do {
+                if violation.state == .verificationViolation {
+                    try await identity.withdrawVerification()
+                } else {
+                    try await identity.pin()
+                }
+            } catch {
+                throw ChatServiceError.failed("没确认成，请稍后再试")
+            }
+            // 确认期间对方又变了一次（round 变了）：留着新的那次，让用户再确认。
+            violations.withLock { violations in
+                if violations[userID]?.round == violation.round { violations.removeValue(forKey: userID) }
+            }
+        }
+        publishViolations()
+        guard violations.withLock({ $0.isEmpty }) else { return }
+        for id in state.identityBlockedSendIDs() {
+            _ = try? await timeline.retrySend(itemId: id, target: .event)
+        }
+        gate.enableIfAllowed(room)
     }
 
     func messages() -> AsyncStream<[ChatMessage]> {
@@ -1280,6 +1440,10 @@ final class MatrixChatRoom: ChatRoom {
             handle?.cancel()
             handle = nil
         }
+        identityHandle.withLock { handle in
+            handle?.cancel()
+            handle = nil
+        }
     }
 
     deinit {
@@ -1298,6 +1462,17 @@ private final class TimelineState: TimelineListener {
             return items.compactMap(MessageMapping.message(from:))
         }
         broadcast.send(messages)
+    }
+
+    /// 因为对方身份变了没发出去的消息（确认后自动重发）。
+    func identityBlockedSendIDs() -> [EventOrTransactionId] {
+        items.withLock { items in
+            items.compactMap { item in
+                guard let event = item.asEvent(),
+                      case .some(.sendingFailed(.identityViolations(_), _)) = event.localSendState else { return nil }
+                return event.eventOrTransactionId
+            }
+        }
     }
 
     /// 重发、删除未发出的消息要用 SDK 的事件 / 事务 ID。
@@ -1375,8 +1550,10 @@ enum MessageMapping {
     /// 发送失败的原因换成给人看的话。
     static func reason(_ error: QueueWedgeError) -> String {
         switch error {
-        case .insecureDevices, .identityViolations, .crossVerificationRequired:
-            "对方的设备或身份有变化，为了安全先没发。确认后可以重发"
+        case .identityViolations:
+            "对方的加密身份变了，为了安全先没发。在顶上确认后可以重发"
+        case .insecureDevices, .crossVerificationRequired:
+            "对方的设备有变化，为了安全先没发。确认后可以重发"
         case .expiredAccessToken: "登录过期了，重新登录后再重发"
         case .missingMediaContent: "要发的文件已经不在了，只能删掉重新选"
         case .invalidMimeType: "这个文件类型发不了"
@@ -1834,6 +2011,19 @@ private final class SyncStateListener: SyncServiceStateObserver {
 }
 
 /// 一个值推给多个订阅者；新订阅的先拿到最新那份。
+/// 会话里有人的加密身份状态变了。
+private final class IdentityStatusUpdates: IdentityStatusChangeListener {
+    private let handler: @Sendable ([IdentityStatusChange]) -> Void
+
+    init(_ handler: @escaping @Sendable ([IdentityStatusChange]) -> Void) {
+        self.handler = handler
+    }
+
+    func call(identityStatusChange: [IdentityStatusChange]) {
+        handler(identityStatusChange)
+    }
+}
+
 final class Broadcast<Value: Sendable>: Sendable {
     private struct State {
         var latest: Value?
