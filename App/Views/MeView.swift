@@ -453,16 +453,13 @@ private struct ScrollMetrics: Equatable {
     var visibleHeight: CGFloat
 }
 
-/// 分组卡片的圆角，和 iOS 26 系统分组列表一致。
-private let meGroupCornerRadius: CGFloat = 26
-
 /// 列表里的一组：和系统分组列表一样的圆角卡片。
 private struct MeGroup<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(Color.beamSurface, in: .rect(cornerRadius: meGroupCornerRadius, style: .continuous))
+            .background(Color.beamSurface, in: .beamCard)
     }
 }
 

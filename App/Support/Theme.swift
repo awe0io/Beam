@@ -39,6 +39,23 @@ extension Color {
     }
 }
 
+/// 圆角只用这几档（DESIGN.md「间距、布局、圆角」），一律连续曲率；按钮、标签、状态用胶囊。
+enum Radius {
+    /// 小控件
+    static let small: CGFloat = 10
+    /// 中等：聊天气泡、气泡里的图片、二维码底
+    static let medium: CGFloat = 16
+    /// 数据块
+    static let block: CGFloat = 24
+    /// 卡片、输入框、扫码框
+    static let card: CGFloat = 26
+}
+
+extension Shape where Self == RoundedRectangle {
+    static var beamCard: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
+    static var beamMedium: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.medium, style: .continuous) }
+}
+
 /// 状态色只用红、蓝、绿，未知用中性色（硬规则 21）。
 enum StatusTone {
     case success, progress, danger, neutral
