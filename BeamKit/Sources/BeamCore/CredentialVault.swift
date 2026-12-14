@@ -9,13 +9,34 @@ import Synchronization
 ///   （tuwunel 默认 `refresh_token_reuse_revoke = true`）。所以 SDK 换了新令牌，先改内存再写钥匙串；
 ///   钥匙串写失败也照样用内存里的新令牌，绝不退回旧的。
 /// - SDK 回调里只有令牌，没有数据库密钥和目录名：合并时保留这两项，不然下次就打不开本机的库。
+/// - 新令牌没存进钥匙串：在钥匙串之外（UserDefaults）记一笔“哪台设备的令牌没存上”，回到前台时重试；
+///   一直没存上、App 被关掉，下次启动看到这笔记录就不拿钥匙串里的旧令牌恢复（见 `RESTMatrixSession.init`）。
 public final class CredentialVault: Sendable {
     private let store: any CredentialStore
     private let state: Mutex<MatrixCredentials?>
+    private let marker: UnsavedTokensMarker
 
-    public init(store: any CredentialStore, current: MatrixCredentials?) {
+    public init(store: any CredentialStore, current: MatrixCredentials?, defaults: UserDefaults = .standard) {
         self.store = store
         state = Mutex(current)
+        marker = UnsavedTokensMarker(defaults: defaults)
+    }
+
+    /// 有没有没存进钥匙串的新令牌。
+    public var hasUnsavedTokens: Bool {
+        state.withLock { current in current.map(marker.matches) ?? false }
+    }
+
+    /// 回到前台等时机：把没存上的新令牌再存一次。
+    /// - Returns: 现在钥匙串里是不是最新的。
+    @discardableResult
+    public func retryPendingSave() -> Bool {
+        state.withLock { current in
+            guard let current, marker.matches(current) else { return true }
+            guard (try? store.save(current)) != nil else { return false }
+            marker.clear()
+            return true
+        }
     }
 
     public var current: MatrixCredentials? {
@@ -53,7 +74,12 @@ public final class CredentialVault: Sendable {
             if let oauthData { updated.oauthData = oauthData }
             current = updated
             // 锁里写：两次刷新挨得很近时，钥匙串里留下的一定是后一次的。
-            try? store.save(updated)
+            // 存不进去：记一笔（钥匙串里那份已经作废），之后重试；重启时看到记录不拿旧的恢复。
+            if (try? store.save(updated)) != nil {
+                marker.clear()
+            } else {
+                marker.set(updated)
+            }
             return true
         }
     }
@@ -62,7 +88,36 @@ public final class CredentialVault: Sendable {
     public func clear() throws {
         try state.withLock { current in
             current = nil
+            marker.clear()
             try store.clear()
         }
+    }
+
+    /// 钥匙串上次读不出来、这次读出来了：接着用。
+    func restore(_ credentials: MatrixCredentials) {
+        state.withLock { $0 = credentials }
+    }
+}
+
+/// “这台设备的新令牌没存进钥匙串”的记录，存在钥匙串之外。只记账号和设备，不记令牌。
+/// UserDefaults 本身线程安全。
+struct UnsavedTokensMarker: @unchecked Sendable {
+    let defaults: UserDefaults
+    static let key = "credentials.unsavedTokens"
+
+    func matches(_ credentials: MatrixCredentials) -> Bool {
+        defaults.string(forKey: Self.key) == Self.value(credentials)
+    }
+
+    func set(_ credentials: MatrixCredentials) {
+        defaults.set(Self.value(credentials), forKey: Self.key)
+    }
+
+    func clear() {
+        defaults.removeObject(forKey: Self.key)
+    }
+
+    private static func value(_ credentials: MatrixCredentials) -> String {
+        "\(credentials.userID)|\(credentials.deviceID)"
     }
 }
