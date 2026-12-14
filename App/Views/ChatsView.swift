@@ -5,6 +5,8 @@ enum ChatRoute: Hashable {
     /// 自己所有设备共用的私人会话，手机和电脑互传在这里。
     case myDevices
     case room(id: String, name: String, isDirect: Bool)
+    /// 服务器的管理房间（“我 → 高级 → 服务器管理”）：tuwunel 不许它加密，只收发文字。
+    case serverConsole(id: String)
 }
 
 /// 聊天列表：顶部固定“我的设备”，下面是按最近活动排的聊天，右上角“+”系统菜单。

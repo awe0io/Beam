@@ -48,6 +48,7 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
     private var camera: AVCaptureDevice?
     private var isConfigured = false
     private var torchRequested = false
+    private var torchRequest = 0
     private var revealed = false
     private var runningObserver: NSObjectProtocol?
 
@@ -134,16 +135,18 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
     }
 
     /// 开关手电筒。锁相机要等会话，所以也放到串行队列上；没开成就告诉界面把按钮改回去。
+    /// 每次要求编个号，只有最后一次的结果能改界面（开、关、开时，第一次的失败不能把第三次改回去）。
     func setTorch(_ on: Bool) {
         guard on != torchRequested else { return }
         torchRequested = on
+        torchRequest += 1
+        let request = torchRequest
         guard let camera, camera.hasTorch else {
             if on { onTorchFailed?() }
             return
         }
         nonisolated(unsafe) let device = camera
         sessionQueue.async { [weak self] in
-            let applied: Bool
             do {
                 try device.lockForConfiguration()
                 defer { device.unlockForConfiguration() }
@@ -152,15 +155,13 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
                 } else {
                     device.torchMode = .off
                 }
-                applied = on
-            } catch {
-                applied = false
-            }
+            } catch {}
+            // 按相机实际的状态说话，不按有没有抛错猜。
+            let isOn = device.torchMode == .on
             Task { @MainActor in
-                // 只管最后一次要求：开、关、开时，第一次没开成不能把最后那次也改回去。
-                guard let self, self.torchRequested == on, applied != on else { return }
-                self.torchRequested = applied
-                self.onTorchFailed?()
+                guard let self, request == self.torchRequest, isOn != on else { return }
+                self.torchRequested = isOn
+                if !isOn { self.onTorchFailed?() }
             }
         }
     }

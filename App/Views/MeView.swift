@@ -55,8 +55,9 @@ struct MeView: View {
         /// 正好对齐时才开始吸。原来头像中心只有 120pt（16 Pro：安全区 62 + 8 + 50），一滚遮罩就把头像上沿切掉一截
         /// （用户反馈“上半部分一帧缩小”）。加 14 后 16 Pro 是 134、14 Pro 是 131，都在遮罩下面。
         static let avatarExtraTop: CGFloat = 14
-        /// 滚动停在这个范围里就自动展开或收起头部。
-        static let snapRange: CGFloat = 80
+        /// 滚动停在这个范围里就自动展开或收起头部：覆盖头像那一整段，过一半收起，不到一半展开。
+        /// （原来只到 80，停在 80～122 之间不吸，没有灵动岛的机型头像还半透明地停着。）
+        static let snapRange: CGFloat = collapseDistance
         /// 头像那一段的高度：往上滚这么多，名字正好吊到顶上（完全收起）。
         static let collapseDistance: CGFloat = avatarExtraTop + avatarSize + avatarTopPadding
     }
@@ -640,7 +641,7 @@ private struct AdvancedView: View {
 
             if let console = app.serverConsole {
                 Section {
-                    NavigationLink(value: ChatRoute.room(id: console.id, name: "服务器管理", isDirect: false)) {
+                    NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
                         LabeledContent("服务器管理") {
                             if console.unreadCount > 0 {
                                 Text("\(console.unreadCount) 条新通知")

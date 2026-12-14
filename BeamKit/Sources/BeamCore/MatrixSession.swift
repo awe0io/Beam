@@ -288,7 +288,8 @@ public actor RESTMatrixSession: MatrixSession {
         guard let credentials = current else { throw MatrixAccountError.invalidToken }
         do {
             return try await call(credentials)
-        } catch MatrixAccountError.invalidToken where credentials.usesOAuth {
+        } catch let error as MatrixAccountError where credentials.usesOAuth && (error == .invalidToken || error == .softLoggedOut) {
+            // 软退出（soft_logout: true）对扫码登录的会话也一样：令牌过期了，等 SDK 换新的。
             let deadline = ContinuousClock.now + Self.tokenRefreshWait
             while ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(500))

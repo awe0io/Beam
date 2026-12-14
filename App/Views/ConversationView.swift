@@ -20,12 +20,18 @@ struct ConversationView: View {
         switch route {
         case .myDevices: "我的设备"
         case .room(_, let name, _): name
+        case .serverConsole: "服务器管理"
         }
     }
 
     private var locationTitle: String {
         let count = model.locationQuestion?.count ?? 0
         return count > 1 ? "有 \(count) 项带着拍摄位置" : "这一项带着拍摄位置"
+    }
+
+    private var isServerConsole: Bool {
+        if case .serverConsole = route { return true }
+        return false
     }
 
     /// 群聊里别人的消息上面写名字；私聊和“我的设备”不写。
@@ -103,6 +109,10 @@ struct ConversationView: View {
                         StatusCard(tone: .danger, title: "先别发", detail: warning)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
+                    } else if case .serverConsole = route {
+                        StatusCard(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容。只用来看服务器通知、输入管理命令，别在这里聊天。")
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
                     }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
@@ -154,6 +164,13 @@ struct ConversationView: View {
                 description: Text("发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。")
             )
             .padding(.top, 40)
+        } else if isServerConsole {
+            ContentUnavailableView(
+                "还没有通知",
+                systemImage: "server.rack",
+                description: Text("新用户注册这类服务器通知会发到这里。")
+            )
+            .padding(.top, 40)
         } else {
             ContentUnavailableView(
                 "还没有消息",
@@ -168,22 +185,25 @@ struct ConversationView: View {
     private var inputBar: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                Button {
-                    inputFocused = false
-                    isAttaching = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        // .plain 按钮只认标签里画出来的像素：不加这行只有中间的“+”字形能点，
-                        // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
-                        .contentShape(Circle())
+                // 服务器管理不加密：只收发文字，不给发照片和文件。
+                if !isServerConsole {
+                    Button {
+                        inputFocused = false
+                        isAttaching = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            // .plain 按钮只认标签里画出来的像素：不加这行只有中间的“+”字形能点，
+                            // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Circle())
+                    .accessibilityLabel("发送照片或文件")
+                    .accessibilityIdentifier("conversation-attach")
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .accessibilityLabel("发送照片或文件")
-                .accessibilityIdentifier("conversation-attach")
                 TextField("消息", text: $model.draft, axis: .vertical)
                     .lineLimit(1...6)
                     .focused($inputFocused)
@@ -297,9 +317,13 @@ final class ConversationModel {
             do {
                 let roomID: String = switch route {
                 case .myDevices: try await chat.myDevicesRoom()
-                case .room(let id, _, _): id
+                case .room(let id, _, _), .serverConsole(let id): id
                 }
-                room = try await chat.open(roomID: roomID)
+                if case .serverConsole = route {
+                    room = try await chat.openServerConsole(roomID: roomID)
+                } else {
+                    room = try await chat.open(roomID: roomID)
+                }
                 phase = .ready
             } catch {
                 phase = .failed(error.localizedDescription)

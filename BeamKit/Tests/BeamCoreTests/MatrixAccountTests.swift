@@ -712,6 +712,25 @@ extension MatrixAccountClientTests {
         #expect(devices.count == 3)
         #expect(StubServer.shared.log.map(\.authorization) == ["Bearer old", "Bearer new"])
     }
+
+    /// 服务器回 soft_logout: true 的 M_UNKNOWN_TOKEN 时，扫码登录的会话同样等新令牌再试。
+    @Test func oauthSessionRetriesAfterSoftLogout() async throws {
+        let oauth = MatrixCredentials(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", homeserver: base, accessToken: "old",
+            refreshToken: "r1", oauthData: #"{"client_id":"c"}"#)
+        let session = makeSession(store: InMemoryCredentialStore(oauth)) { request in
+            request.authorization == "Bearer new"
+                ? .json(200, "{}")
+                : .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"expired","soft_logout":true}"#)
+        }
+        let vault = try #require(session.vault)
+        Task {
+            try await Task.sleep(for: .milliseconds(300))
+            vault.refreshTokens(userID: oauth.userID, deviceID: oauth.deviceID, accessToken: "new", refreshToken: "r2", oauthData: nil)
+        }
+        try await session.removeDevice("MAC9", password: nil)
+        #expect(StubServer.shared.log.map(\.authorization) == ["Bearer old", "Bearer new"])
+    }
 }
 
 @Suite struct AccountDeviceTests {

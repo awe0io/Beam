@@ -15,6 +15,8 @@ struct DevicesView: View {
     @State private var removingID: String?
     @State private var error: String?
     @State private var isVerifying = false
+    /// 每次读列表、删设备都加一：晚回来的旧列表（比如删之前发出的刷新）不再盖掉新的。
+    @State private var loadGeneration = 0
 
     var body: some View {
         Form {
@@ -176,12 +178,16 @@ struct DevicesView: View {
 
     /// - Parameter explicit: 用户自己点的重试、下拉刷新：失败要说。自动刷新失败就保留旧列表不打扰。
     private func load(explicit: Bool) async {
+        loadGeneration += 1
+        let generation = loadGeneration
         do {
             let fresh = try await app.devices()
+            guard generation == loadGeneration else { return }
             withAnimation { devices = fresh }
             loadError = nil
         } catch is CancellationError {
         } catch {
+            guard generation == loadGeneration else { return }
             let message = (error as? MatrixAccountError)?.message ?? "稍后再试"
             if devices == nil {
                 loadError = message
@@ -215,7 +221,10 @@ struct DevicesView: View {
     }
 
     private func removed(_ id: String) {
+        // 删之前发出去的刷新作废，再按服务器现在的样子读一次。
+        loadGeneration += 1
         withAnimation { devices?.removeAll { $0.id == id } }
+        Task { await load(explicit: false) }
     }
 }
 

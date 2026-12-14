@@ -445,6 +445,21 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    public func openServerConsole(roomID: String) async throws -> any ChatRoom {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID),
+              let info = try? await room.roomInfo(),
+              RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: credentials.userID)
+        else { throw ChatServiceError.roomNotFound }
+        do {
+            return try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, requiresEncryption: false)
+        } catch let error as ChatServiceError {
+            throw error
+        } catch {
+            throw ChatServiceError.failed("打不开服务器管理，请稍后再试")
+        }
+    }
+
     public func directChat(with user: MatrixUserID) async throws -> String {
         let client = try await readyClient()
         let userID = user.description
@@ -858,12 +873,15 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
-    static func open(_ room: Room, client: Client, cache: URL, gate: MembershipGate) async throws -> MatrixChatRoom {
+    /// 唯一的例外是服务器管理房间（`requiresEncryption: false`）：tuwunel 禁止它加密。
+    static func open(
+        _ room: Room, client: Client, cache: URL, gate: MembershipGate, requiresEncryption: Bool = true
+    ) async throws -> MatrixChatRoom {
         var state = (try? await room.latestEncryptionState()) ?? .unknown
         if state == .unknown {
             state = await room.isEncrypted() ? .encrypted : .notEncrypted
         }
-        if state != .encrypted {
+        if requiresEncryption, state != .encrypted {
             do {
                 try await room.enableEncryption()
             } catch {
