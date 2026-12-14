@@ -475,7 +475,10 @@ public actor MatrixChatService: ChatService {
               RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: credentials.userID)
         else { throw ChatServiceError.roomNotFound }
         do {
-            return try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, requiresEncryption: false)
+            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, requiresEncryption: false)
+            // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
+            room.enableSendQueue(enable: true)
+            return chat
         } catch let error as ChatServiceError {
             throw error
         } catch {
