@@ -133,7 +133,7 @@ struct DevicesView: View {
             deviceLabel(
                 name,
                 detail: app.deviceVerification == .verified ? "已验证" : "正在检查验证状态…",
-                tone: app.deviceVerification == .verified ? .success : .neutral
+                tone: .neutral
             )
         }
     }
