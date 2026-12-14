@@ -1067,6 +1067,18 @@ final class MatrixChatRoom: ChatRoom {
             // 用户看到提示后对方又换了身份：拿到的已经是新的，不能认。留着新的那次让用户再确认。
             let current = violations.withLock { $0[userID]?.round }
             guard identity.masterKey() == shownKey, current == violation.round else {
+                // 已经在违规状态时对方又换了一次，SDK 不会再报（状态没变就不报）：自己记下新的一轮和新的 key，
+                // 用户看到提示再点一次，确认的就是现在这个身份。
+                let round = violationCounter.withLock { counter in
+                    counter += 1
+                    return counter
+                }
+                let latestKey = identity.masterKey()
+                violations.withLock { violations in
+                    guard violations[userID] != nil else { return }
+                    violations[userID]?.round = round
+                    violations[userID]?.masterKey = latestKey
+                }
                 publishViolations()
                 throw ChatServiceError.failed("对方的身份刚刚又变了，请再确认一次")
             }
