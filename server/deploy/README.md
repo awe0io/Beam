@@ -12,6 +12,9 @@
 | 数据 | `/opt/beam/data`（RocksDB） |
 | 注册令牌 | `/opt/beam/tuwunel/registration_token`（只有 root 能读，不进仓库） |
 | 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/` |
+| 数据库备份 | `/opt/beam/backup`（容器里 `/var/lib/tuwunel-backup`），RocksDB 增量热备份，留最近 7 份；`beam-backup.timer` 每天日本时间 04:00 给容器发 SIGUSR2，tuwunel 收到就执行 `server backup-database`（`admin_signal_execute`）。和数据同一块盘，防库坏、误删，不防整盘坏 |
+| 限流 | 反向代理对登录、注册（含 v1 查邀请码）、改密码按 IP 每分钟 10 次、可一下子 20 次，超了回 429；扫码登录和同步不限。tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
+| 容器日志 | json-file，3 个 10 MB 轮转 |
 | 证书 | Let's Encrypt，webroot 方式，放在 `/opt/1panel/www/sites/beam/certbot`；`beam-cert-renew.timer` 每天两次检查续期，续完重载 OpenResty |
 
 服务器设置：只能用注册令牌注册；不开联邦（`/_matrix/federation` 返回 403）；内置 OIDC 开着（新一代客户端登录和扫码登录电脑要用）；上传上限 100 MiB（大文件以后走 tusd）。**第一个注册的账号自动成为服务器管理员。**
@@ -31,6 +34,14 @@ cd /opt/beam && sudo docker compose up -d --force-recreate
 sudo cp server/deploy/nginx-beam.awe0.com.conf /opt/1panel/www/conf.d/beam.awe0.com.conf
 sudo docker exec 1Panel-openresty-7LEH openresty -t && sudo docker exec 1Panel-openresty-7LEH openresty -s reload
 
+# 手动备份一次、看备份
+sudo systemctl start beam-backup.service
+sudo docker logs --since 1m beam-tuwunel 2>&1 | grep -i backup
+
+# 同步定时任务（证书续期、备份）
+sudo cp server/deploy/beam-*.service server/deploy/beam-*.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer
+
 # 自检
 curl -s https://beam.awe0.com/.well-known/matrix/client
 curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/versions
@@ -43,6 +54,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/ve
 
 ## 还没做
 
-- 数据库定时备份（tuwunel 的 `database.backup` 要通过管理员命令触发）。
+- 备份拷到别的机器（现在和数据同一块盘）。
+- 磁盘快满的告警（还没有通知渠道）。
 - tusd（大文件离线中转，M6）。
 - Sygnal 推送网关（M4）。
+
+## 从备份恢复
+
+停容器，把 `/opt/beam/data` 挪开留着，用 RocksDB 的备份恢复工具（或临时起一个 tuwunel 指向备份目录导出）恢复到 `/opt/beam/data`，再 `docker compose up -d`。恢复步骤还没实际演练过，第一次用前先在本机临时 tuwunel 上试。
