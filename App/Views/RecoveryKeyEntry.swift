@@ -43,10 +43,12 @@ struct RecoveryKeyEntry: View {
             VStack(spacing: 10) {
                 submit
                 if !succeeded {
-                    Button("忘了恢复密码？") { isConfirmingReset = true }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
+                    // 和上面的提交一样大，次要的用普通玻璃。
+                    Button { isConfirmingReset = true } label: {
+                        ButtonLabel(title: "忘了恢复密码？")
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
                         .disabled(isWorking || isResetting || app.chat == nil)
                         .accessibilityIdentifier("recovery-key-forgot")
                 }
