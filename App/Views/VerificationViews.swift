@@ -29,7 +29,6 @@ struct VerifyDeviceReminder: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowBackground(Color.accentColor.opacity(0.12))
         .accessibilityIdentifier("verify-device-reminder")
     }
 }
