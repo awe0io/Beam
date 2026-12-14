@@ -309,6 +309,11 @@ public protocol ChatRoom: AnyObject, Sendable {
     func messages() -> AsyncStream<[ChatMessage]>
     /// “我的设备”或私聊里出现了不该有的人时的一句警告（nil 是正常）。有警告时不让发。
     func membershipWarning() -> AsyncStream<String?>
+    /// 加密身份变了、还没确认的人（好友换了手机或重装）。有的话 SDK 不往这个会话发，
+    /// 界面顶上说明，用户确认后继续（docs/M2.md §2.3）。
+    func identityChanges() -> AsyncStream<[IdentityChange]>
+    /// 确认是本人换了设备：记住新身份，重新打开这个会话的发送。
+    func acceptIdentityChange(userID: String) async throws
     func send(text: String) async throws
     /// 服务器允许的单个文件上限（字节），问不到是 nil。
     func uploadLimit() async -> Int64?
@@ -327,6 +332,19 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 把最新的消息标为已读。没发成（断网）返回 false，界面下次再发。
     func markAsRead() async -> Bool
     func close()
+}
+
+/// 会话里有人的加密身份变了。
+public struct IdentityChange: Sendable, Equatable, Identifiable {
+    public let userID: String
+    /// 显示名，没有就是用户 ID。
+    public let name: String
+    public var id: String { userID }
+
+    public init(userID: String, name: String) {
+        self.userID = userID
+        self.name = name
+    }
 }
 
 /// 登录之后的聊天：同步、聊天列表、会话、私聊、“我的设备”。

@@ -109,11 +109,18 @@ struct ConversationView: View {
         case .ready:
             messages
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
-                    if let warning = model.membershipWarning {
-                        FloatingStatus(tone: .danger, title: "先别发", detail: warning)
-                    } else if case .serverConsole = route {
-                        FloatingStatus(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容。只用来看服务器通知、输入管理命令，别在这里聊天。")
+                    VStack(spacing: 0) {
+                        // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
+                        if let warning = model.membershipWarning {
+                            FloatingStatus(tone: .danger, title: "先别发", detail: warning)
+                        } else if case .serverConsole = route {
+                            FloatingStatus(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容。只用来看服务器通知、输入管理命令，别在这里聊天。")
+                        }
+                        if let change = model.identityChanges.first {
+                            IdentityChangeBanner(change: change, isWorking: model.isAcceptingIdentity) {
+                                model.acceptIdentityChange(change)
+                            }
+                        }
                     }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
@@ -304,6 +311,9 @@ final class ConversationModel {
 
     /// “我的设备”或私聊里有了不该有的人时的说明；有它就不让发。
     private(set) var membershipWarning: String?
+    /// 加密身份变了、还没确认的人（好友换了手机或重装）。
+    private(set) var identityChanges: [IdentityChange] = []
+    private(set) var isAcceptingIdentity = false
 
     var canSend: Bool {
         room != nil && membershipWarning == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -343,9 +353,30 @@ final class ConversationModel {
             }
         }
         defer { warningTask.cancel() }
+        let identities = room.identityChanges()
+        let identityTask = Task { [weak self] in
+            for await changes in identities {
+                self?.identityChanges = changes
+            }
+        }
+        defer { identityTask.cancel() }
         for await messages in room.messages() {
             self.messages = messages
             markReadIfNeeded()
+        }
+    }
+
+    /// 用户确认是本人换了设备：记住新身份，卡住的消息可以重发了。
+    func acceptIdentityChange(_ change: IdentityChange) {
+        guard let room, !isAcceptingIdentity else { return }
+        isAcceptingIdentity = true
+        Task {
+            defer { isAcceptingIdentity = false }
+            do {
+                try await room.acceptIdentityChange(userID: change.userID)
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -957,5 +988,41 @@ private struct FloatingStatus: View {
             .glassEffect(.regular, in: .beamCard)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+    }
+}
+
+/// 会话顶上：有人的加密身份变了（docs/M2.md §2.3）。浮在消息上面，玻璃托底；
+/// 红字说清楚是什么、可能是什么原因、拿不准怎么办，一个按钮确认是本人。
+private struct IdentityChangeBanner: View {
+    let change: IdentityChange
+    let isWorking: Bool
+    let confirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            StatusCard(
+                tone: .danger,
+                title: "\(change.name) 的加密身份变了",
+                detail: "可能是换了手机或重装了 Beam，也可能是有人冒充。拿不准就先打个电话问一句。确认之前，发给他的消息先不发出去。"
+            )
+            Button(action: confirm) {
+                ZStack {
+                    Text("是本人，继续").opacity(isWorking ? 0 : 1)
+                    if isWorking { ProgressView() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 6)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .disabled(isWorking)
+            .accessibilityIdentifier("identity-change-confirm")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .beamCard)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 }
