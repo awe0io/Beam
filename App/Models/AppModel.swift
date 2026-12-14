@@ -189,8 +189,10 @@ final class AppModel {
             chat = service
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
-                    self?.rooms = rooms.filter { !$0.isServerConsole }
-                    self?.serverConsole = rooms.first { $0.isServerConsole && $0.membership == .joined }
+                    // 只把已加入的管理房间挪走；邀请（比如被提升为管理员）留在列表里，接受后再挪到“高级”。
+                    let console = rooms.first { $0.isServerConsole && $0.membership == .joined }
+                    self?.rooms = rooms.filter { $0.id != console?.id }
+                    self?.serverConsole = console
                 }
             }
             profileTask = Task { [weak self] in
