@@ -72,6 +72,9 @@ public final class CredentialVault: Sendable {
             updated.accessToken = accessToken
             updated.refreshToken = refreshToken
             if let oauthData { updated.oauthData = oauthData }
+            // 没变（SDK 启动时把现有会话原样过一遍）：已经存过了，不重写，也不因为重写失败把好好的凭据标成没存上。
+            // 之前有没存上的记录时照样再存一次，存上了就清掉记录。
+            if updated == current, !marker.matches(updated) { return true }
             current = updated
             // 锁里写：两次刷新挨得很近时，钥匙串里留下的一定是后一次的。
             // 存不进去：记一笔（钥匙串里那份已经作废），之后重试；重启时看到记录不拿旧的恢复。

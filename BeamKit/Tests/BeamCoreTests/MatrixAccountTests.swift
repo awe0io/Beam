@@ -107,6 +107,11 @@ private let notFound = StubReply.json(404, #"{"errcode":"M_NOT_FOUND","error":"M
 private let credentials = MatrixCredentials(
     userID: "@lin:beam.example.com", deviceID: "DEV1", homeserver: base, accessToken: "token-1")
 
+/// 每个用到的地方一份独立的 UserDefaults：没存上令牌的记录不跨测试、不留到下次跑。
+private func isolatedDefaults() -> UserDefaults {
+    UserDefaults(suiteName: "beam.tests.\(UUID().uuidString)")!
+}
+
 /// 用同一个桩（URLProtocol 的路由是全局的），所以串行跑。
 @Suite(.serialized) struct MatrixAccountClientTests {
     private func makeClient(_ handler: @escaping StubServer.Handler) -> MatrixAccountClient {
@@ -293,7 +298,7 @@ private let credentials = MatrixCredentials(
     // MARK: RESTMatrixSession（凭据存取）
 
     private func makeSession(store: InMemoryCredentialStore, _ handler: @escaping StubServer.Handler) -> RESTMatrixSession {
-        RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: makeClient(handler))
+        RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: makeClient(handler), defaults: isolatedDefaults())
     }
 
     @Test func signInStoresCredentialsAndSignOutClearsThem() async throws {
@@ -316,7 +321,8 @@ private let credentials = MatrixCredentials(
         #expect(try store.load()?.storeKey?.count == 32)
 
         // 重开 App：从存的凭据恢复，不联网。
-        let reopened = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: makeClient { _ in .offline })
+        let reopened = RESTMatrixSession(
+            store: store, deviceName: "Beam iPhone", client: makeClient { _ in .offline }, defaults: isolatedDefaults())
         #expect(reopened.restoredSession == info)
 
         await session.signOut()
@@ -490,7 +496,7 @@ private let credentials = MatrixCredentials(
 
     @Test func vaultKeepsStoreKeyAndFolderWhenTokensRefresh() throws {
         let store = InMemoryCredentialStore(oauthCredentials)
-        let vault = CredentialVault(store: store, current: oauthCredentials)
+        let vault = CredentialVault(store: store, current: oauthCredentials, defaults: isolatedDefaults())
         #expect(vault.refreshTokens(
             userID: "@lin:beam.example.com", deviceID: "QRDEV", accessToken: "access-2", refreshToken: "refresh-2", oauthData: nil))
         let saved = try #require(try store.load())
@@ -504,7 +510,7 @@ private let credentials = MatrixCredentials(
 
     @Test func vaultIgnoresTokensForAnotherDevice() throws {
         let store = InMemoryCredentialStore(oauthCredentials)
-        let vault = CredentialVault(store: store, current: oauthCredentials)
+        let vault = CredentialVault(store: store, current: oauthCredentials, defaults: isolatedDefaults())
         #expect(!vault.refreshTokens(
             userID: "@lin:beam.example.com", deviceID: "OTHER", accessToken: "x", refreshToken: "y", oauthData: nil))
         try vault.clear()
@@ -515,7 +521,7 @@ private let credentials = MatrixCredentials(
 
     /// 钥匙串写不进去时，内存里照样换成新令牌：旧的 refresh token 已经作废，再用会让服务器删掉设备。
     @Test func vaultUsesNewTokensEvenIfKeychainFails() throws {
-        let vault = CredentialVault(store: FailingStore(oauthCredentials), current: oauthCredentials)
+        let vault = CredentialVault(store: FailingStore(oauthCredentials), current: oauthCredentials, defaults: isolatedDefaults())
         #expect(vault.refreshTokens(
             userID: "@lin:beam.example.com", deviceID: "QRDEV", accessToken: "access-2", refreshToken: "refresh-2", oauthData: nil))
         #expect(vault.current?.refreshToken == "refresh-2")
@@ -530,9 +536,7 @@ private let credentials = MatrixCredentials(
 
 /// 钥匙串读写出问题时的恢复（#34）。每个测试用自己的 UserDefaults，不碰真实设置。
 @Suite struct CredentialRestoreTests {
-    private func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "beam.tests.\(UUID().uuidString)")!
-    }
+    private func makeDefaults() -> UserDefaults { isolatedDefaults() }
 
     /// 这些测试不联网。
     private let offline = MatrixAccountClient()
@@ -588,11 +592,44 @@ private let credentials = MatrixCredentials(
         let session = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
         #expect(session.restoredSession == nil)
         #expect(session.restoreProblem == .keychainUnreadable)
-        #expect(await session.retryRestore() == nil)
+        #expect(try await session.retryRestore() == nil)
 
         store.failsLoad = false
-        #expect(await session.retryRestore() == SessionInfo(credentials))
+        #expect(try await session.retryRestore() == SessionInfo(credentials))
         #expect(await session.credentials() == credentials)
+    }
+
+    /// 第一次读不出来、新令牌也没存上：钥匙串好了以后读出来的是作废的旧凭据，不能用，清掉要求重新登录。
+    @Test func retryRejectsStaleTokens() async throws {
+        let defaults = makeDefaults()
+        let store = SwitchableStore(oauthCredentials)
+        let vault = CredentialVault(store: store, current: oauthCredentials, defaults: defaults)
+        store.failsSave = true
+        vault.refreshTokens(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", accessToken: "access-2", refreshToken: "refresh-2", oauthData: nil)
+        store.failsLoad = true
+        let session = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
+        #expect(session.restoreProblem == .keychainUnreadable)
+
+        store.failsLoad = false
+        await #expect(throws: RestoreProblem.tokensNotSaved) { try await session.retryRestore() }
+        #expect(try store.load() == nil)
+        #expect(await session.credentials() == nil)
+    }
+
+    /// SDK 启动时把没变的令牌原样过一遍：已经存过了，重写失败也不能把它标成没存上。
+    @Test func unchangedTokensAreNotMarkedUnsaved() throws {
+        let defaults = makeDefaults()
+        let store = SwitchableStore(oauthCredentials)
+        let vault = CredentialVault(store: store, current: oauthCredentials, defaults: defaults)
+        store.failsSave = true
+        #expect(vault.refreshTokens(
+            userID: "@lin:beam.example.com", deviceID: "QRDEV", accessToken: "access-1", refreshToken: "refresh-1", oauthData: nil))
+        #expect(!vault.hasUnsavedTokens)
+
+        store.failsSave = false
+        let reopened = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
+        #expect(reopened.restoredSession != nil)
     }
 
     /// 用户明确放弃：清掉钥匙串，接着能正常登录。
