@@ -906,6 +906,10 @@ final class MatrixChatRoom: ChatRoom {
     private let timeline: Timeline
     private let state: TimelineState
     private let handle: Mutex<TaskHandle?> = Mutex(nil)
+    private let identityHandle: Mutex<TaskHandle?> = Mutex(nil)
+    /// 身份变了、还没确认的人：用户 ID → (是哪种变化, 显示名)。
+    private let violations = Mutex<[String: (state: IdentityState, name: String)]>([:])
+    private let identityBroadcast = Broadcast<[IdentityChange]>()
     /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
     private let cache: URL
     private let gate: MembershipGate
@@ -941,7 +945,74 @@ final class MatrixChatRoom: ChatRoom {
             room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
+        chat.identityBroadcast.send([])
+        // 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。
+        if let identity = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak chat] changes in
+            chat?.identityStatusChanged(changes)
+        }) {
+            chat.identityHandle.withLock { $0 = identity }
+        }
         return chat
+    }
+
+    func identityChanges() -> AsyncStream<[IdentityChange]> {
+        identityBroadcast.subscribe()
+    }
+
+    /// 状态当场记下（按 SDK 推来的顺序，不会被晚到的旧结果盖掉），显示名后补。
+    private func identityStatusChanged(_ changes: [IdentityStatusChange]) {
+        var needsName: [String] = []
+        violations.withLock { violations in
+            for change in changes {
+                switch change.changedTo {
+                case .pinViolation, .verificationViolation:
+                    violations[change.userId] = (change.changedTo, violations[change.userId]?.name ?? change.userId)
+                    needsName.append(change.userId)
+                case .pinned, .verified:
+                    violations.removeValue(forKey: change.userId)
+                }
+            }
+        }
+        publishViolations()
+        guard !needsName.isEmpty else { return }
+        Task {
+            for userID in needsName {
+                guard let name = (try? await room.memberDisplayName(userId: userID)) ?? nil, !name.isEmpty else { continue }
+                violations.withLock { violations in
+                    if let current = violations[userID] { violations[userID] = (current.state, name) }
+                }
+            }
+            publishViolations()
+        }
+    }
+
+    private func publishViolations() {
+        let list = violations.withLock { violations in
+            violations.map { IdentityChange(userID: $0.key, name: $0.value.name) }.sorted { $0.userID < $1.userID }
+        }
+        identityBroadcast.send(list)
+    }
+
+    /// 好友换了设备（最常见的是 pinViolation：M2 没有“验证好友”，身份是第一次见到时记住的）：记住新的。
+    /// 验证过又变了的（verificationViolation）：撤掉以前的验证。之后 SDK 不再拦，重新打开发送。
+    func acceptIdentityChange(userID: String) async throws {
+        guard let state = violations.withLock({ $0[userID]?.state }) else { return }
+        guard let identity = try? await client.encryption().userIdentity(userId: userID, fallbackToServer: true) else {
+            throw ChatServiceError.failed("暂时没法确认，请稍后再试")
+        }
+        do {
+            if state == .verificationViolation {
+                try await identity.withdrawVerification()
+            } else {
+                try await identity.pin()
+            }
+        } catch {
+            throw ChatServiceError.failed("没确认成，请稍后再试")
+        }
+        _ = violations.withLock { $0.removeValue(forKey: userID) }
+        publishViolations()
+        // 因为身份问题卡住的会话发送：交给 gate（人数不对的照样不开）。
+        gate.enableIfAllowed(room)
     }
 
     func messages() -> AsyncStream<[ChatMessage]> {
@@ -1124,6 +1195,10 @@ final class MatrixChatRoom: ChatRoom {
             handle?.cancel()
             handle = nil
         }
+        identityHandle.withLock { handle in
+            handle?.cancel()
+            handle = nil
+        }
     }
 
     deinit {
@@ -1219,8 +1294,10 @@ enum MessageMapping {
     /// 发送失败的原因换成给人看的话。
     static func reason(_ error: QueueWedgeError) -> String {
         switch error {
-        case .insecureDevices, .identityViolations, .crossVerificationRequired:
-            "对方的设备或身份有变化，为了安全先没发。确认后可以重发"
+        case .identityViolations:
+            "对方的加密身份变了，为了安全先没发。在顶上确认后可以重发"
+        case .insecureDevices, .crossVerificationRequired:
+            "对方的设备有变化，为了安全先没发。确认后可以重发"
         case .expiredAccessToken: "登录过期了，重新登录后再重发"
         case .missingMediaContent: "要发的文件已经不在了，只能删掉重新选"
         case .invalidMimeType: "这个文件类型发不了"
@@ -1662,6 +1739,19 @@ private final class SyncStateListener: SyncServiceStateObserver {
 }
 
 /// 一个值推给多个订阅者；新订阅的先拿到最新那份。
+/// 会话里有人的加密身份状态变了。
+private final class IdentityStatusUpdates: IdentityStatusChangeListener {
+    private let handler: @Sendable ([IdentityStatusChange]) -> Void
+
+    init(_ handler: @escaping @Sendable ([IdentityStatusChange]) -> Void) {
+        self.handler = handler
+    }
+
+    func call(identityStatusChange: [IdentityStatusChange]) {
+        handler(identityStatusChange)
+    }
+}
+
 final class Broadcast<Value: Sendable>: Sendable {
     private struct State {
         var latest: Value?
