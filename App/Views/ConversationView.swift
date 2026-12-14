@@ -15,6 +15,8 @@ struct ConversationView: View {
     @State private var model = ConversationModel()
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
+    @State private var isShowingDetails = false
+    @Environment(\.dismiss) private var dismissPage
 
     private var title: String {
         switch route {
@@ -55,6 +57,36 @@ struct ConversationView: View {
             #endif
             // 二级页面隐藏底栏，底栏跟着推入、返回的进度淡出淡入（硬规则 8）。
             .hidesTabBarWithTransition()
+            // 普通会话右上角进详情：对方的完整 ID、举报、拉黑、删除聊天。
+            .toolbar {
+                if case .room(let id, _, _) = route {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("聊天详情", systemImage: "info.circle") { isShowingDetails = true }
+                            .accessibilityIdentifier("conversation-details")
+                            .sheet(isPresented: $isShowingDetails) {
+                                RoomDetailsView(roomID: id) { dismissPage() }
+                            }
+                    }
+                }
+            }
+            // 长按消息选“举报”：选一个原因。
+            .confirmationDialog(
+                "举报这条消息",
+                isPresented: Binding(get: { model.reporting != nil }, set: { if !$0 { model.reporting = nil } }),
+                titleVisibility: .visible,
+                presenting: model.reporting
+            ) { message in
+                ForEach(ReportReason.allCases) { reason in
+                    Button(reason.rawValue) { model.report(message, reason: reason) }
+                }
+            } message: { _ in
+                Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
+            }
+            .alert("已举报", isPresented: $model.reported) {
+                Button("好") {}
+            } message: {
+                Text("服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。")
+            }
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task { await model.run(route, chat: app.chat) }
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
@@ -204,7 +236,49 @@ struct ConversationView: View {
     }
 
     /// 悬浮的玻璃输入栏：“+”、输入框和发送按钮在同一个 GlassEffectContainer 里。
+    /// 正在回复某条时，上面多一条“回复 xx：…”，右边叉掉。
     private var inputBar: some View {
+        VStack(spacing: 6) {
+            if let reply = model.replyingTo {
+                HStack(spacing: 10) {
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(width: 3)
+                        .clipShape(Capsule())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("回复 \(reply.isOwn ? "自己" : reply.senderName)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(reply.preview)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        model.replyingTo = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("不回复了")
+                }
+                .frame(height: 44)
+                .padding(.leading, 14)
+                .glassEffect(.regular, in: .beamCard)
+                .padding(.horizontal, 12)
+                .transition(.opacity)
+            }
+            inputRow
+        }
+        .animation(Motion.snappy(reduceMotion), value: model.replyingTo?.id)
+    }
+
+    private var inputRow: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
                 // 服务器管理不加密：只收发文字，不给发照片和文件。
@@ -286,6 +360,10 @@ final class ConversationModel {
     /// 用户点过、允许下载的图片（不受“自动下载”设置限制）。
     private(set) var allowedImages: Set<String> = []
     var draft = ""
+    /// 正在回复的那条（输入栏上面显示）。
+    var replyingTo: ChatMessage?
+    /// 长按选了“举报”的那条，等选原因。
+    var reporting: ChatMessage?
     var error: String?
     /// 发出去了、但打了折扣（实况照片只发了静态图）：不是“没成功”，标题另说。
     var notice: String?
@@ -351,6 +429,9 @@ final class ConversationModel {
     private(set) var identityError: String?
     /// 确认成功一次加一（震一下）。
     private(set) var identityAccepted = 0
+
+    /// 服务器管理房间也能回复；人数不对时不让发，也就不给回复。
+    var canReply: Bool { room != nil && membershipWarning == nil }
 
     var canSend: Bool {
         room != nil && membershipWarning == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -429,15 +510,51 @@ final class ConversationModel {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let room, !text.isEmpty, membershipWarning == nil else { return }
         draft = ""
+        let reply = replyingTo
+        replyingTo = nil
         Task {
             do {
-                try await room.send(text: text)
+                if let reply {
+                    try await room.send(text: text, replyingTo: reply.id)
+                } else {
+                    try await room.send(text: text)
+                }
             } catch {
                 if draft.isEmpty { draft = text }
+                if replyingTo == nil { replyingTo = reply }
                 self.error = error.userMessage
             }
         }
     }
+
+    /// 撤回自己的一条。
+    func redact(_ message: ChatMessage) {
+        guard let room else { return }
+        Task {
+            do { try await room.redact(messageID: message.id) } catch { self.error = error.userMessage }
+        }
+    }
+
+    /// 举报一条。服务器看不到加密的内容，文字消息把内容写进理由里交给管理员。
+    func report(_ message: ChatMessage, reason: ReportReason) {
+        guard let room else { return }
+        var text = "\(reason.rawValue)（举报人附上的消息内容）"
+        switch message.kind {
+        case .text(let body): text += "：\(body)"
+        default: text += "：\(message.preview)"
+        }
+        Task {
+            do {
+                try await room.report(messageID: message.id, reason: text)
+                reported = true
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+
+    /// 刚举报成功：顶上提示一下。
+    var reported = false
 
     /// 相册里选的：先把原文件都拿出来；发给别人、又带拍摄位置时先问一句（#20），再按顺序一个个发。
     func send(photos items: [PhotosPickerItem]) {
@@ -940,6 +1057,7 @@ private struct MessageBubble: View {
                         }
                         Button("继续发送", role: .cancel) {}
                     }
+                    .contextMenu { messageMenu }
             }
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
             .accessibilityElement(children: .combine)
@@ -991,6 +1109,10 @@ private struct MessageBubble: View {
             textBubble(Text(body).textSelection(.enabled))
         case .undecryptable:
             textBubble(Label("无法解密这条消息", systemImage: "lock.trianglebadge.exclamationmark").italic())
+        case .redacted:
+            hintBubble(Label("消息已撤回", systemImage: "arrow.uturn.backward"))
+        case .unsupported(let what):
+            hintBubble(Text("\(what)（Beam 还显示不了）"))
         }
     }
 
@@ -1002,14 +1124,65 @@ private struct MessageBubble: View {
         return attachment.livePhotoVideo != nil ? "实况照片 \(attachment.filename)" : "图片 \(attachment.filename)"
     }
 
+    /// 文字气泡；回复别人的，上面带一小段引用。
     private func textBubble(_ content: some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let reply = message.replyTo {
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(message.isOwn ? Color.white.opacity(0.7) : Color.accentColor)
+                        .frame(width: 2)
+                    VStack(alignment: .leading, spacing: 1) {
+                        if !reply.senderName.isEmpty {
+                            Text(reply.senderName).font(.caption.weight(.semibold))
+                        }
+                        Text(reply.preview).font(.caption).lineLimit(2)
+                    }
+                    .opacity(0.85)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("回复 \(reply.senderName)：\(reply.preview)")
+            }
+            content
+        }
+        .font(.body)
+        .foregroundStyle(message.isOwn ? Color.white : Color.primary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(message.isOwn ? Color.accentColor : Color.beamSurface,
+                    in: .beamMedium)
+    }
+
+    /// 撤回了的、显示不了的：灰字、描边，不像正常消息那样有底色。
+    private func hintBubble(_ content: some View) -> some View {
         content
-            .font(.body)
-            .foregroundStyle(message.isOwn ? Color.white : Color.primary)
+            .font(.subheadline)
+            .italic()
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(message.isOwn ? Color.accentColor : Color.beamSurface,
-                        in: .beamMedium)
+            .overlay { RoundedRectangle.beamMedium.strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5) }
+    }
+
+    /// 长按菜单：拷贝、回复、撤回（自己的）、举报（别人的）。还在发、发失败的、已撤回的只给能做的。
+    @ViewBuilder private var messageMenu: some View {
+        if case .text(let body) = message.kind {
+            Button("拷贝", systemImage: "doc.on.doc") { Clipboard.copy(body) }
+        }
+        let canAct: Bool = switch message.kind {
+        case .redacted, .undecryptable: false
+        default: message.isOnServer
+        }
+        if canAct, model.canReply {
+            Button("回复", systemImage: "arrowshape.turn.up.left") { model.replyingTo = message }
+        }
+        if canAct, message.isOwn {
+            Button("撤回", systemImage: "arrow.uturn.backward", role: .destructive) { model.redact(message) }
+        }
+        if canAct, !message.isOwn {
+            Button("举报", systemImage: "exclamationmark.bubble") { model.reporting = message }
+        }
     }
 }
 

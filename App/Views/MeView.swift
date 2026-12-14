@@ -45,6 +45,8 @@ struct MeView: View {
     /// 下载过的附件占的空间；nil 是还没算出来。
     @State private var attachmentCacheSize: Int64?
     @State private var isConfirmingCacheClear = false
+    @State private var copiedAccount = 0
+    @State private var showsCopied = false
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
     /// 列表能看到的高度（去掉状态栏、底栏）。
@@ -267,12 +269,32 @@ struct MeView: View {
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             if let session = app.session {
-                Text(session.userID.description)
-                    .font(.system(size: subtitleFontSize))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .lineLimit(1)
-                    .opacity(headerOpacity)
+                // 点一下拷贝账号（加好友时发给对方）；长按还能分享。
+                Button {
+                    Clipboard.copy(session.userID.description)
+                    copiedAccount += 1
+                } label: {
+                    Text(copiedAccount > 0 && showsCopied ? "已拷贝账号" : session.userID.description)
+                        .font(.system(size: subtitleFontSize))
+                        .foregroundStyle(copiedAccount > 0 && showsCopied ? StatusTone.success.color : .secondary)
+                        .lineLimit(1)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("拷贝账号", systemImage: "doc.on.doc") { Clipboard.copy(session.userID.description) }
+                    ShareLink(item: session.userID.description) { Label("分享账号", systemImage: "square.and.arrow.up") }
+                }
+                .opacity(headerOpacity)
+                .accessibilityLabel("账号 \(session.userID.description)")
+                .accessibilityHint("拷贝账号")
+                .sensoryFeedback(.success, trigger: copiedAccount)
+                .task(id: copiedAccount) {
+                    guard copiedAccount > 0 else { return }
+                    showsCopied = true
+                    try? await Task.sleep(for: .seconds(1.5))
+                    showsCopied = false
+                }
             }
             // 新昵称没传到服务器：蓝字提醒（进行中的事用蓝色），点了马上重试。
             if app.nameSyncFailed {
@@ -721,6 +743,14 @@ private struct AdvancedView: View {
                     .monospaced()
             }
 
+            Section {
+                NavigationLink {
+                    BlockedUsersView()
+                } label: {
+                    Text("拉黑的人")
+                }
+            }
+
             if let console = app.serverConsole {
                 Section {
                     NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
@@ -765,5 +795,58 @@ private struct AdvancedView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .hidesTabBarWithTransition()
+    }
+}
+
+/// 拉黑了的人，可以取消。
+private struct BlockedUsersView: View {
+    @Environment(AppModel.self) private var app
+    @State private var users: [String]?
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            if let users {
+                if users.isEmpty {
+                    Text("没有拉黑任何人").foregroundStyle(.secondary)
+                } else {
+                    Section {
+                        ForEach(users, id: \.self) { user in
+                            LabeledContent(user) {
+                                Button("取消拉黑") { unblock(user) }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                            }
+                        }
+                    } footer: {
+                        Text("取消拉黑后，对方可以再给你发消息和邀请。以前的消息不会回来。")
+                    }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("拉黑的人")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task { users = await app.chat?.blockedUsers() ?? [] }
+        .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("好") {}
+        } message: { Text(error ?? "") }
+    }
+
+    private func unblock(_ user: String) {
+        guard let chat = app.chat else { return }
+        Task {
+            do {
+                try await chat.unblock(userID: user)
+                users = await chat.blockedUsers()
+            } catch {
+                self.error = error.userMessage
+            }
+        }
     }
 }

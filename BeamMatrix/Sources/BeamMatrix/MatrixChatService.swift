@@ -445,6 +445,7 @@ public actor MatrixChatService: ChatService {
         case .none:
             break
         }
+        let inviterID = membership == .invited ? (try? await room.inviter())?.userId : nil
         return RoomSummary(
             id: info.id,
             name: info.displayName ?? room.displayName() ?? "未命名的聊天",
@@ -454,7 +455,8 @@ public actor MatrixChatService: ChatService {
             // 标成私聊但实际不止两个人（别的客户端拉了人进来）：按群聊显示，名字照常显示。
             isDirect: info.isDirect && info.activeMembersCount <= 2,
             membership: membership,
-            isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID)
+            isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID),
+            inviterID: inviterID
         )
     }
 
@@ -671,6 +673,68 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do { try await room.leave() } catch { throw ChatServiceError.failed("没能拒绝，请稍后再试") }
+    }
+
+    // MARK: 会话详情、拉黑、举报
+
+    public func roomDetails(roomID: String) async throws -> RoomDetails {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID), let info = try? await room.roomInfo() else {
+            throw ChatServiceError.roomNotFound
+        }
+        var members: [RoomDetails.Member] = []
+        if let iterator = try? await room.members() {
+            while let chunk = iterator.nextChunk(chunkSize: 100) {
+                for member in chunk where member.membership == .join || member.membership == .invite {
+                    let name = member.displayName.flatMap { $0.isEmpty ? nil : $0 }
+                        ?? MatrixUserID(member.userId)?.localpart ?? member.userId
+                    members.append(RoomDetails.Member(id: member.userId, name: name))
+                }
+            }
+        }
+        let isDirect = info.isDirect && info.activeMembersCount <= 2
+        return RoomDetails(
+            id: roomID,
+            name: info.displayName ?? room.displayName() ?? "未命名的聊天",
+            isDirect: isDirect,
+            isEncrypted: await room.isEncrypted(),
+            members: members,
+            otherUser: isDirect ? members.first { $0.id != credentials.userID } : nil
+        )
+    }
+
+    public func leave(roomID: String) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do { try await room.leave() } catch { throw ChatServiceError.failed("没能退出，请稍后再试") }
+        // 退出后再“忘掉”，列表里就不再有它；失败了也只是还留着一条已退出的记录。
+        try? await room.forget()
+    }
+
+    public func block(userID: String) async throws {
+        let client = try await readyClient()
+        do { try await client.ignoreUser(userId: userID) } catch { throw ChatServiceError.failed("没能拉黑，请稍后再试") }
+    }
+
+    public func unblock(userID: String) async throws {
+        let client = try await readyClient()
+        do { try await client.unignoreUser(userId: userID) } catch { throw ChatServiceError.failed("没能取消拉黑，请稍后再试") }
+    }
+
+    public func blockedUsers() async -> [String] {
+        guard let client = try? await readyClient() else { return [] }
+        return (try? await client.ignoredUsers()) ?? []
+    }
+
+    public func report(userID: String, reason: String) async throws {
+        let client = try await readyClient()
+        do { try await client.reportUser(userId: userID, reason: reason) } catch { throw ChatServiceError.failed("没能举报，请稍后再试") }
+    }
+
+    public func report(roomID: String, reason: String) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do { try await room.reportRoom(reason: reason) } catch { throw ChatServiceError.failed("没能举报，请稍后再试") }
     }
 
     // MARK: 自己的资料
@@ -1291,6 +1355,37 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
+    func send(text: String, replyingTo messageID: String) async throws {
+        try ensureAllowedToSend()
+        guard case .eventId(let eventID) = state.sendID(for: messageID) else { return try await send(text: text) }
+        do {
+            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
+            _ = try await timeline.sendReply(msg: content, eventId: eventID)
+        } catch {
+            throw ChatServiceError.failed("没发出去，请稍后再试")
+        }
+    }
+
+    func redact(messageID: String) async throws {
+        guard let id = state.sendID(for: messageID) else { return }
+        do {
+            try await timeline.redactEvent(eventOrTransactionId: id, reason: nil)
+        } catch {
+            throw ChatServiceError.failed("没能撤回，请稍后再试")
+        }
+    }
+
+    func report(messageID: String, reason: String) async throws {
+        guard case .eventId(let eventID) = state.sendID(for: messageID) else {
+            throw ChatServiceError.failed("这条消息还没发到服务器，不能举报")
+        }
+        do {
+            try await room.reportContent(eventId: eventID, reason: reason)
+        } catch {
+            throw ChatServiceError.failed("没能举报，请稍后再试")
+        }
+    }
+
     func retrySend(messageID: String) async throws {
         try ensureAllowedToSend()
         guard let id = state.sendID(for: messageID) else { return }
@@ -1532,6 +1627,8 @@ enum MessageMapping {
         case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
         case .some(.sendingFailed(let error, _)): .failed(reason: reason(error), canRetry: canRetry(error))
         }
+        var isOnServer = false
+        if case .eventId = event.eventOrTransactionId { isOnServer = true }
         return ChatMessage(
             id: item.uniqueId().id,
             senderID: event.sender,
@@ -1539,11 +1636,25 @@ enum MessageMapping {
             isOwn: event.isOwn,
             kind: kind,
             date: date(event.timestamp),
-            sendState: sendState
+            sendState: sendState,
+            replyTo: reply(of: event.content),
+            isOnServer: isOnServer
         )
     }
 
+    /// 回复的那条：发的人和一行预览；原消息还没加载出来时先写“原消息”。
+    static func reply(of content: TimelineItemContent) -> ChatMessage.Reply? {
+        guard case .msgLike(let like) = content, let details = like.inReplyTo else { return nil }
+        if case .ready(let replied, let sender, let profile, _, _) = details.event() {
+            return ChatMessage.Reply(
+                senderName: name(of: sender, profile: profile),
+                preview: kind(of: replied).map(ChatMessage.preview(of:)) ?? "消息")
+        }
+        return ChatMessage.Reply(senderName: "", preview: "原消息")
+    }
+
     /// 只认消息类的事件；进群退群、改名这些状态事件现在不显示。
+    /// 撤回的显示“消息已撤回”，贴纸、投票这些显示一行说明，不然会出现“有未读、点进去什么都没有”。
     static func kind(of content: TimelineItemContent) -> ChatMessage.Kind? {
         guard case .msgLike(let like) = content else { return nil }
         switch like.kind {
@@ -1572,7 +1683,15 @@ enum MessageMapping {
             }
         case .unableToDecrypt:
             return .undecryptable
-        default:
+        case .redacted:
+            return .redacted
+        case .sticker(let body, _, _):
+            return .unsupported(body.isEmpty ? "贴纸" : "贴纸 \(body)")
+        case .poll(let question, _, _, _, _, _, _):
+            return .unsupported("投票 \(question)")
+        case .liveLocation:
+            return .unsupported("实时位置")
+        case .other:
             return nil
         }
     }

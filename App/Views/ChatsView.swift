@@ -145,6 +145,14 @@ struct ChatsView: View {
         ) { room in
             Button("接受") { respond(to: room, accept: true) }
             Button("拒绝", role: .destructive) { respond(to: room, accept: false) }
+            if let inviter = room.inviterID {
+                Button("拒绝并拉黑", role: .destructive) { respond(to: room, accept: false, blocking: inviter) }
+            }
+        } message: { room in
+            // 昵称谁都能改：给人看真正的账号，防冒充熟人。
+            if let inviter = room.inviterID {
+                Text("对方的账号是 \(inviter)。不认识就拒绝，昵称可以随便改，看账号。")
+            }
         }
         .alert("没成功", isPresented: Binding(get: { inviteError != nil }, set: { if !$0 { inviteError = nil } })) {
             Button("好") {}
@@ -153,10 +161,11 @@ struct ChatsView: View {
         }
     }
 
-    private func respond(to room: RoomSummary, accept: Bool) {
+    private func respond(to room: RoomSummary, accept: Bool, blocking inviter: String? = nil) {
         guard let chat = app.chat else { return }
         Task {
             do {
+                if let inviter { try await chat.block(userID: inviter) }
                 if accept {
                     try await chat.acceptInvite(roomID: room.id)
                     // 管理房间（被提升为管理员时邀请的）不加密，要走它自己的入口，不能当普通会话打开。

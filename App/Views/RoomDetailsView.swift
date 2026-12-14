@@ -1,0 +1,172 @@
+import BeamCore
+import SwiftUI
+
+/// 会话详情（会话页右上角进来）：对方的完整 ID、成员、加密状态；举报、拉黑、退出会话。
+/// 拉黑或退出后回到聊天列表（`onLeft`）。
+struct RoomDetailsView: View {
+    let roomID: String
+    let onLeft: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var details: RoomDetails?
+    @State private var loadError: String?
+    @State private var error: String?
+    @State private var notice: String?
+    @State private var isWorking = false
+    @State private var isConfirmingLeave = false
+    @State private var isConfirmingBlock = false
+    @State private var isChoosingReportReason = false
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let details {
+                    content(details)
+                } else if let loadError {
+                    Section { Text(loadError).foregroundStyle(.red) }
+                } else {
+                    Section { ProgressView().frame(maxWidth: .infinity) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(details?.name ?? "聊天详情")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .disabled(isWorking)
+        }
+        .task { await load() }
+        .presentationDetents([.medium, .large])
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 420)
+        #endif
+        .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("好") {}
+        } message: { Text(error ?? "") }
+        .alert("已举报", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("好") {}
+        } message: { Text(notice ?? "") }
+    }
+
+    @ViewBuilder private func content(_ details: RoomDetails) -> some View {
+        if let other = details.otherUser {
+            Section {
+                LabeledContent("昵称", value: other.name)
+                Button {
+                    Clipboard.copy(other.id)
+                    copied = true
+                } label: {
+                    LabeledContent("账号") {
+                        Text(copied ? "已拷贝" : other.id)
+                            .foregroundStyle(copied ? StatusTone.success.color : .secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("拷贝账号")
+            } footer: {
+                Text("账号（@ 开头的完整 ID）别人改不了，昵称谁都能改。拿不准是不是本人，看账号。")
+            }
+        } else {
+            Section("成员（\(details.members.count)）") {
+                ForEach(details.members) { member in
+                    LabeledContent(member.name, value: member.id)
+                }
+            }
+        }
+
+        Section {
+            Label(details.isEncrypted ? "端到端加密" : "没有加密",
+                  systemImage: details.isEncrypted ? "lock.fill" : "lock.open.fill")
+                .foregroundStyle(details.isEncrypted ? StatusTone.success.color : StatusTone.danger.color)
+        } footer: {
+            Text(details.isEncrypted ? "消息和文件只有这个聊天里的人能看到，服务器也看不到。" : "服务器能看到这里的内容。")
+        }
+
+        Section {
+            Button("举报", role: .destructive) { isChoosingReportReason = true }
+                .confirmationDialog("举报的原因", isPresented: $isChoosingReportReason, titleVisibility: .visible) {
+                    ForEach(ReportReason.allCases) { reason in
+                        Button(reason.rawValue) { report(details, reason: reason) }
+                    }
+                } message: {
+                    Text("举报会发给服务器管理员。要举报某一条消息，在消息上长按。")
+                }
+            if let other = details.otherUser {
+                Button("拉黑 \(other.name)", role: .destructive) { isConfirmingBlock = true }
+                    .confirmationDialog("拉黑 \(other.name)？", isPresented: $isConfirmingBlock, titleVisibility: .visible) {
+                        Button("拉黑并删除聊天", role: .destructive) { block(other.id) }
+                    } message: {
+                        Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+                    }
+            }
+            Button(details.isDirect ? "删除聊天" : "退出群聊", role: .destructive) { isConfirmingLeave = true }
+                .confirmationDialog(details.isDirect ? "删除这个聊天？" : "退出这个群聊？",
+                                    isPresented: $isConfirmingLeave, titleVisibility: .visible) {
+                    Button(details.isDirect ? "删除" : "退出", role: .destructive) { leave() }
+                } message: {
+                    Text("聊天记录会从你的设备上删掉，对方那边还在。")
+                }
+        }
+    }
+
+    private func load() async {
+        guard let chat = app.chat else { return }
+        do {
+            details = try await chat.roomDetails(roomID: roomID)
+        } catch {
+            loadError = error.userMessage
+        }
+    }
+
+    private func report(_ details: RoomDetails, reason: ReportReason) {
+        guard let chat = app.chat else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                if let other = details.otherUser {
+                    try await chat.report(userID: other.id, reason: reason.rawValue)
+                } else {
+                    try await chat.report(roomID: details.id, reason: reason.rawValue)
+                }
+                notice = "服务器管理员会看到。需要的话也可以拉黑对方。"
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+
+    private func block(_ userID: String) {
+        guard let chat = app.chat else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await chat.block(userID: userID)
+                try? await chat.leave(roomID: roomID)
+                dismiss()
+                onLeft()
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+
+    private func leave() {
+        guard let chat = app.chat else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await chat.leave(roomID: roomID)
+                dismiss()
+                onLeft()
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+}
