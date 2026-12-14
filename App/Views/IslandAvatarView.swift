@@ -793,7 +793,8 @@ final class IslandAvatarView: UIView {
         }
         let displacement = max(0, rawDisplacement)
         // 往下拉（顶部回弹）时头像稍微放大，照 Telegram（DESIGN 规则 15）：拉 400pt 放大 20%，最多 20%。
-        let pullScale = 1 + min(Self.pullMaximumGrowth, max(0, -rawDisplacement) / Self.pullGrowthDistance)
+        // （原来写成 min(0.2, 距离 / 400)，拉 80pt 就放大到头，是设计值的 5 倍快，Codex 审查发现。）
+        let pullScale = 1 + Self.pullMaximumGrowth * min(1, max(0, -rawDisplacement) / Self.pullGrowthDistance)
         let avatarFrame = convert(bounds, to: hostView)
         let avatarFrameInWindow = convert(bounds, to: window)
         let collapseFraction: CGFloat
