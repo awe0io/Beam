@@ -96,6 +96,8 @@ final class AppModel {
     private(set) var verification: VerificationStep?
     /// 这次验证是另一台设备发起、这边接受的（主界面弹 Sheet）；这边发起的在“验证这台设备”的 Sheet 里走。
     private(set) var verificationIsIncoming = false
+    /// 第几次发起验证：发请求期间关了页面、又开了新的一次时，分得清是哪一次。
+    @ObservationIgnored private var verificationRound = 0
     @ObservationIgnored private var verificationStatusTask: Task<Void, Never>?
     @ObservationIgnored private var verificationEventsTask: Task<Void, Never>?
 
@@ -324,8 +326,12 @@ final class AppModel {
         incomingVerification = nil
         verificationIsIncoming = false
         verification = .waitingForOtherDevice
+        verificationRound += 1
+        let round = verificationRound
         do {
             try await chat.requestVerification()
+            // 发请求的时候用户关掉了页面：那时 SDK 手上还没有这次请求，取消不掉，现在补上，免得另一台设备白弹。
+            if verificationRound == round, verification == nil { await chat.cancelVerification() }
         } catch {
             guard self.chat === chat, verification == .waitingForOtherDevice else { return }
             verification = .failed(Self.message(error))
@@ -383,8 +389,10 @@ final class AppModel {
     private func handle(_ event: VerificationEvent) {
         switch event {
         case .request(let request):
-            // 正在验证时不接新的（两边同时发起之类）。
-            guard verification == nil || verification?.isOver == true else { return }
+            // 正在验证时不接新的（两边同时发起之类）；还有一个没回答的请求时也不接，
+            // 不然后来的会盖掉弹窗里的那个（SDK 一次只跟一个，后来的那台等超时就好）。
+            guard verification == nil || verification?.isOver == true,
+                  incomingVerification == nil || incomingVerification?.flowID == request.flowID else { return }
             incomingVerification = request
         case .accepted, .started:
             if verification == .waitingForOtherDevice { verification = .preparing }

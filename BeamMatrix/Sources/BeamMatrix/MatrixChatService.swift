@@ -24,6 +24,9 @@ public actor MatrixChatService: ChatService {
     private let verificationRelay = EventRelay<VerificationEvent>()
     /// SDK 的验证控制器：加密层初始化完就拿着，拿过之后 SDK 才会把收到的验证请求转给我们。
     private var verificationController: SessionVerificationController?
+    private var verificationSetupTask: Task<Void, Never>?
+    /// 这个账号的本机文件还能不能写：退出登录删目录前关掉，晚到的下载不会把目录重新建出来。
+    private let files = AccountFiles()
     private var verificationDelegate: VerificationDelegate?
     /// 启动或同步失败后下一次重试前等多久，失败一次翻一倍，最多 60 秒，连上后归位。
     private var retryDelay: Duration = .seconds(2)
@@ -200,6 +203,10 @@ public actor MatrixChatService: ChatService {
             Task { await self?.syncStateChanged(state) }
         }))
         self.syncService = syncService
+        // 验证控制器在开始同步前就去准备：SDK 只在控制器已经存在时才转发收到的验证请求，
+        // 等列表、头像都弄完再拿，启动期间别的设备发来的请求就漏了。
+        verificationSetupTask?.cancel()
+        verificationSetupTask = Task { [weak self] in await self?.prepareVerificationController() }
         if wantsSync { await syncService.start() }
         try checkAlive()
 
@@ -230,11 +237,10 @@ public actor MatrixChatService: ChatService {
         handles.append(encryption.verificationStateListener(listener: VerificationStateUpdates { state in
             verification.send(DeviceVerification(state))
         }))
-        Task { [weak self] in
+        Task {
             await encryption.waitForE2eeInitializationTasks()
             recovery.send(Self.status(encryption.recoveryState()))
             verification.send(DeviceVerification(encryption.verificationState()))
-            await self?.setUpVerificationController()
         }
     }
 
@@ -352,6 +358,8 @@ public actor MatrixChatService: ChatService {
 
     public func wipe() async {
         await shutDown()
+        // 先关掉写入（等正在落盘的那一个写完），再删目录：之后下载完的都不再写。
+        files.close()
         paths.remove()
     }
 
@@ -378,6 +386,8 @@ public actor MatrixChatService: ChatService {
         roomEntries = []
         roomsBroadcast.send([])
         recoveryBroadcast.send(.unknown)
+        verificationSetupTask?.cancel()
+        verificationSetupTask = nil
         verificationController?.setDelegate(delegate: nil)
         verificationController = nil
         verificationDelegate?.detach()
@@ -503,7 +513,7 @@ public actor MatrixChatService: ChatService {
         do {
             await room.prepareSendQueue()
             let limit = await memberLimit(of: room)
-            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate)
+            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
             try checkAlive()
             if let limit {
                 gate.watch(room, limit: limit, me: credentials.userID, client: client)
@@ -526,7 +536,7 @@ public actor MatrixChatService: ChatService {
               RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: credentials.userID)
         else { throw ChatServiceError.roomNotFound }
         do {
-            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, requiresEncryption: false)
+            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
             // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
             room.enableSendQueue(enable: true)
             return chat
@@ -950,10 +960,13 @@ public actor MatrixChatService: ChatService {
         }
         // 发起的一方一般会自己开始比对（Beam 是自动的，有的客户端要用户点一下）；
         // 3 秒还没开始就由这边开始。对方已经开始了的话 SDK 什么也不做。
+        // 只认这一轮：等的时候取消了、又开了新的一轮，就不去动新的那轮。
         let delegate = verificationDelegate
+        let round = delegate?.currentRound
         Task {
             try? await Task.sleep(for: .seconds(3))
-            if delegate?.hasStartedSas == false { try? await controller.startSasVerification() }
+            guard let delegate, delegate.currentRound == round, !delegate.hasStartedSas else { return }
+            try? await controller.startSasVerification()
         }
     }
 
@@ -980,7 +993,20 @@ public actor MatrixChatService: ChatService {
     }
 
     public func cancelVerification() async {
+        verificationDelegate?.endFlow()
         try? await verificationController?.cancelVerification()
+    }
+
+    /// 启动时：等加密层初始化完拿控制器；拿不到（比如还没连上）隔一会儿再试，不等到用户点“验证”才补拿。
+    private func prepareVerificationController() async {
+        guard let client else { return }
+        await client.encryption().waitForE2eeInitializationTasks()
+        for attempt in 0..<6 {
+            guard !Task.isCancelled, !tornDown, self.client === client else { return }
+            await setUpVerificationController()
+            if verificationController != nil { return }
+            try? await Task.sleep(for: .seconds(2 << attempt))
+        }
     }
 
     /// 拿验证控制器、挂上代理。只拿一次，常驻持有（加密层初始化完之后才能拿）。
@@ -1025,14 +1051,16 @@ final class MatrixChatRoom: ChatRoom {
     /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
     private let cache: URL
     private let gate: MembershipGate
+    private let files: AccountFiles
 
-    private init(room: Room, client: Client, timeline: Timeline, cache: URL, gate: MembershipGate) {
+    private init(room: Room, client: Client, timeline: Timeline, cache: URL, gate: MembershipGate, files: AccountFiles) {
         id = room.id()
         self.room = room
         self.client = client
         self.timeline = timeline
         self.cache = cache
         self.gate = gate
+        self.files = files
         state = TimelineState()
     }
 
@@ -1043,7 +1071,7 @@ final class MatrixChatRoom: ChatRoom {
     /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
     /// 唯一的例外是服务器管理房间（`requiresEncryption: false`）：tuwunel 禁止它加密。
     static func open(
-        _ room: Room, client: Client, cache: URL, gate: MembershipGate, requiresEncryption: Bool = true
+        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles, requiresEncryption: Bool = true
     ) async throws -> MatrixChatRoom {
         var state = (try? await room.latestEncryptionState()) ?? .unknown
         if state == .unknown {
@@ -1057,7 +1085,7 @@ final class MatrixChatRoom: ChatRoom {
             }
         }
         let chat = MatrixChatRoom(
-            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate)
+            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate, files: files)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
         return chat
@@ -1187,16 +1215,21 @@ final class MatrixChatRoom: ChatRoom {
         if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
         do {
             let source = try MediaSource.fromJson(json: attachment.source)
-            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            try files.write { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
             let file = try await client.getMediaFile(
                 mediaSource: source, filename: attachment.filename,
                 mimeType: attachment.mimeType ?? "application/octet-stream",
                 useCache: true, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if !(try file.persist(path: destination.path(percentEncoded: false))) {
-                try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+            // 下载期间退出登录了：账号目录已经删了，不再建回来、不落明文（临时文件随 file 释放删掉）。
+            try files.write {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                if !(try file.persist(path: destination.path(percentEncoded: false))) {
+                    try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+                }
             }
             return destination
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw ChatServiceError.failed("“\(attachment.filename)”没下载下来，请稍后再试")
         }
@@ -1816,6 +1849,22 @@ final class Broadcast<Value: Sendable>: Sendable {
 
 /// 这个账号 + 设备在本机的 SDK 数据库目录：数据放 Application Support（不进 iCloud 备份），
 /// 缓存放 Caches。再记一下服务器用哪种 Sliding Sync。
+/// 账号目录能不能写。写和关在同一把锁里：关的时候正在写的那一个写完才关，关了以后谁也写不进去。
+final class AccountFiles: Sendable {
+    private let open = Mutex(true)
+
+    func write(_ body: () throws -> Void) throws {
+        try open.withLock { isOpen in
+            guard isOpen else { throw CancellationError() }
+            try body()
+        }
+    }
+
+    func close() {
+        open.withLock { $0 = false }
+    }
+}
+
 struct StorePaths: Sendable {
     let data: URL
     let cache: URL
