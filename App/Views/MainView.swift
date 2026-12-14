@@ -1,6 +1,5 @@
 import SwiftUI
 #if os(iOS)
-import Symbols
 import UIKit
 #endif
 
@@ -59,7 +58,7 @@ struct MainView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .background {
-            TabSymbolBounce(selection: tab)
+            TabIconPlayer(selection: tab)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -100,6 +99,12 @@ extension MainView {
                 Image(uiImage: tab == .me ? meIcons.selected : meIcons.normal)
                     .renderingMode(.original)
             }
+        } else if let icon = section.motionIcon, let image = TabIconMotion.image(for: icon) {
+            Label {
+                Text(section.title)
+            } icon: {
+                Image(uiImage: image).renderingMode(.template)
+            }
         } else {
             Label(section.title, systemImage: section.systemImage)
         }
@@ -132,22 +137,38 @@ private struct TabAvatarKey: Hashable {
     let data: Data?
 }
 
-/// 底栏“聊天”“文件”被选中时图标弹一下（SF Symbols 的 bounce，矢量动画）。
-///
-/// SwiftUI 的 `Tab` 图标不吃 `.symbolEffect`（苹果开发者论坛 thread/822936），底栏是 UIKit 画的：
-/// 这里在窗口里找到 UITabBar，把它里面的符号图标按横向位置分成一格一格，给选中那格的 UIImageView
-/// 加 `addSymbolEffect(.bounce)`。只用公开接口；找不到（系统改了底栏结构）就什么都不做。
-private struct TabSymbolBounce: UIViewRepresentable {
-    let selection: AppSection
-
-    func makeUIView(context: Context) -> TabSymbolBounceView { TabSymbolBounceView() }
-
-    func updateUIView(_ view: TabSymbolBounceView, context: Context) {
-        view.select(selection)
+extension AppSection {
+    /// 底栏里自己画的会动的图标（“我”是头像，没有）。
+    var motionIcon: TabIconMotion.Icon? {
+        switch self {
+        case .chats: .chats
+        case .files: .files
+        case .me: nil
+        }
     }
 }
 
-private final class TabSymbolBounceView: UIView {
+/// 换到“聊天”“文件”时播一下它的图标动画（见 `TabIconMotion`）。刚打开时不播；
+/// 点的是已经选中的那格不播（选中没变，像苹果自家的 App）。
+private struct TabIconPlayer: UIViewRepresentable {
+    let selection: AppSection
+
+    func makeUIView(context: Context) -> TabIconPlayerView {
+        TabIconMotion.prewarm()
+        return TabIconPlayerView()
+    }
+
+    func updateUIView(_ view: TabIconPlayerView, context: Context) {
+        view.select(selection)
+    }
+
+    static func dismantleUIView(_ view: TabIconPlayerView, coordinator: ()) {
+        view.motion.stop()
+    }
+}
+
+private final class TabIconPlayerView: UIView {
+    let motion = TabIconMotion()
     private var current: AppSection?
 
     override init(frame: CGRect) {
@@ -161,44 +182,14 @@ private final class TabSymbolBounceView: UIView {
         guard section != current else { return }
         let isFirst = current == nil
         current = section
-        // 刚打开时不弹；“我”是头像（不是符号），也不弹。
-        guard !isFirst, !UIAccessibility.isReduceMotionEnabled,
-              let index = [AppSection.chats, .files].firstIndex(of: section) else { return }
-        // 等底栏换上选中态的图标再弹。
-        DispatchQueue.main.async { [weak self] in self?.bounce(item: index) }
-    }
-
-    private func bounce(item index: Int) {
-        guard let window, let tabBar = Self.tabBar(in: window) else { return }
-        var columns: [(x: CGFloat, views: [UIImageView])] = []
-        for view in Self.symbolImageViews(in: tabBar) {
-            let x = view.convert(view.bounds, to: tabBar).midX
-            if let column = columns.firstIndex(where: { abs($0.x - x) < 12 }) {
-                columns[column].views.append(view)
-            } else {
-                columns.append((x, [view]))
-            }
+        motion.stop()
+        guard !isFirst, let icon = section.motionIcon,
+              let column = AppSection.allCases.firstIndex(of: section) else { return }
+        // 等底栏换上选中态再开始。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.current == section, let window = self.window else { return }
+            self.motion.play(icon, column: column, in: window)
         }
-        columns.sort { $0.x < $1.x }
-        guard index < columns.count else { return }
-        for view in columns[index].views {
-            view.addSymbolEffect(.bounce)
-        }
-    }
-
-    private static func tabBar(in view: UIView) -> UITabBar? {
-        if let tabBar = view as? UITabBar, !tabBar.isHidden { return tabBar }
-        for subview in view.subviews {
-            if let found = tabBar(in: subview) { return found }
-        }
-        return nil
-    }
-
-    private static func symbolImageViews(in view: UIView) -> [UIImageView] {
-        var found: [UIImageView] = []
-        if let imageView = view as? UIImageView, imageView.image?.isSymbolImage == true { found.append(imageView) }
-        for subview in view.subviews { found += symbolImageViews(in: subview) }
-        return found
     }
 }
 #endif
