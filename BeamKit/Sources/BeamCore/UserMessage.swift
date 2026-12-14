@@ -1,5 +1,9 @@
 import Foundation
 
+/// Beam 自己写的、已经是人话的错误：`userMessage` 原样显示它的 `errorDescription`。
+/// App 里新加的错误类型遵守它就行，不会被兜底成“出了点问题”。
+public protocol UserFacingError: LocalizedError {}
+
 extension MatrixAccountError: LocalizedError {
     public var errorDescription: String? { message }
 }
@@ -16,6 +20,7 @@ extension Error {
         case let error as ChatServiceError: return error.errorDescription ?? Self.fallbackMessage
         case let error as MatrixAccountError: return error.message
         case let error as QRLoginError: return error.message
+        case let error as any UserFacingError: return error.errorDescription ?? Self.fallbackMessage
         case is CancellationError: return "已取消"
         case let error as URLError:
             switch error.code {
