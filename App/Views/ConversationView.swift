@@ -762,9 +762,11 @@ private struct MessageBubble: View {
                 bubble
                     .opacity(isSending && uploadProgress == nil ? 0.6 : 1)
             }
+            // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
+            .accessibilityElement(children: .combine)
             if !message.isOwn { Spacer(minLength: 56) }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var bubble: some View {

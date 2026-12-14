@@ -16,6 +16,8 @@ struct QRScannerView: UIViewControllerRepresentable {
     var torchOn: Bool
     /// 手电筒没开成（设备不让）：界面把按钮改回去。
     let onTorchFailed: () -> Void
+    /// 相机没开起来（配置失败、运行中出错）：界面换成错误页，不停在黑屏。
+    let onCameraFailed: () -> Void
     let onScan: (Data) -> Void
 
     func makeUIViewController(context: Context) -> QRScannerController {
@@ -25,6 +27,7 @@ struct QRScannerView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: QRScannerController, context: Context) {
         controller.onScan = onScan
         controller.onTorchFailed = onTorchFailed
+        controller.onCameraFailed = onCameraFailed
         controller.setScanning(isScanning)
         controller.setTorch(torchOn && isScanning)
         controller.setConfirmed(isConfirmed)
@@ -39,6 +42,7 @@ struct QRScannerView: UIViewControllerRepresentable {
 final class QRScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onScan: ((Data) -> Void)?
     var onTorchFailed: (() -> Void)?
+    var onCameraFailed: (() -> Void)?
     private let session = AVCaptureSession()
     /// 开关相机、手电筒都排在这一条串行队列上：快速停了又开时按先后执行，最后的状态跟最后一次要求一致。
     private let sessionQueue = DispatchQueue(label: "io.awe0.beam.qr-scanner")
@@ -51,6 +55,8 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
     private var torchRequest = 0
     private var revealed = false
     private var runningObserver: NSObjectProtocol?
+    private var errorObserver: NSObjectProtocol?
+    private var reportedFailure = false
 
     /// 这台手机的后置相机有没有手电筒。
     static var hasTorch: Bool {
@@ -89,10 +95,23 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
                 self?.reveal()
             }
         }
+        errorObserver = NotificationCenter.default.addObserver(
+            forName: .AVCaptureSessionRuntimeError, object: session, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reportFailure() }
+        }
+    }
+
+    /// 只报一次，放到下一轮主循环：界面状态不在 SwiftUI 更新视图的当中改。
+    private func reportFailure() {
+        guard !reportedFailure else { return }
+        reportedFailure = true
+        DispatchQueue.main.async { [weak self] in self?.onCameraFailed?() }
     }
 
     isolated deinit {
         if let runningObserver { NotificationCenter.default.removeObserver(runningObserver) }
+        if let errorObserver { NotificationCenter.default.removeObserver(errorObserver) }
     }
 
     override func viewDidLayoutSubviews() {
@@ -123,7 +142,11 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
     /// 开关相机。AVCaptureSession 的开关会卡住线程，苹果建议放到主线程外的串行队列上做。
     func setScanning(_ scanning: Bool) {
         loadViewIfNeeded()
-        guard isConfigured else { return }
+        guard isConfigured else {
+            // 相机没配置成（被占用、不可用）：告诉界面，别一直黑着。
+            if scanning { reportFailure() }
+            return
+        }
         nonisolated(unsafe) let session = session
         sessionQueue.async {
             if scanning, !session.isRunning {

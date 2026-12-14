@@ -208,7 +208,7 @@ final class SignInModel {
             return reject(serverText.isEmpty ? "先填服务器地址" : "地址不对，填服务器的域名，例如 beam.awe0.com")
         }
         if case .found(let url) = serverCheck {
-            server = url
+            adopt(url)
             return advance(to: mode == nil ? .mode : .username)
         }
         serverTask?.cancel()
@@ -217,12 +217,21 @@ final class SignInModel {
             let url = try await app.matrix.discoverHomeserver(text)
             guard serverText == text else { return }
             serverCheck = .found(url)
-            server = url
+            adopt(url)
             advance(to: mode == nil ? .mode : .username)
         } onError: { error in
             if self.serverText == text { self.serverCheck = .failed }
             self.fail(error)
         }
+    }
+
+    /// 换了一台服务器：上一台的密码和邀请码不带过去（用户名留着，多半是同一个）。
+    private func adopt(_ url: URL) {
+        if let server, server != url {
+            password = ""
+            inviteCode = ""
+        }
+        server = url
     }
 
     private func submitUsername(_ app: AppModel) async {

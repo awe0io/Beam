@@ -30,6 +30,7 @@ enum AutoDownload: String, CaseIterable, Identifiable {
 /// 往上滚时名字缩小停在顶上、账号淡出；滚到一半松手自动展开或收起。见 THIRD_PARTY_NOTICES.md。
 struct MeView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
     @State private var isEditingName = false
     @State private var isPickingAvatar = false
@@ -87,8 +88,11 @@ struct MeView: View {
         }
         #endif
         #if os(iOS)
-        .task(id: AvatarKey(name: displayName, data: app.profile.avatar)) {
-            let renderer = ImageRenderer(content: Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize))
+        // 深浅模式切换也要重画；ImageRenderer 不继承界面的深浅模式，要自己传进去。
+        .task(id: AvatarKey(name: displayName, data: app.profile.avatar, colorScheme: colorScheme)) {
+            let renderer = ImageRenderer(
+                content: Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize)
+                    .environment(\.colorScheme, colorScheme))
             renderer.scale = 3
             avatarImage = renderer.uiImage
         }
@@ -517,6 +521,7 @@ private struct MeChevron: View {
 private struct AvatarKey: Hashable {
     let name: String
     let data: Data?
+    let colorScheme: ColorScheme
 }
 
 /// 设置列表的一行：系统设置那样的彩色小方块图标 + 名字。
