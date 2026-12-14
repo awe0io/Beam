@@ -34,6 +34,8 @@ public actor MatrixChatService: ChatService {
     /// 每次处理资料更新加一，用来丢掉被后来的更新赶超的结果。
     private var profileGeneration = 0
 
+    /// 已经读到“我的设备”是哪个会话（没有也算读到了）。之前不开任何发送队列。
+    private var myDevicesKnown = false
     private var client: Client?
     private var syncService: SyncService?
     private var roomListEntries: RoomListEntriesWithDynamicAdaptersResult?
@@ -153,7 +155,10 @@ public actor MatrixChatService: ChatService {
             handles.append(handle)
         }
 
-        // 发送队列：订阅错误的同时，SDK 会把上次没发完的消息重新排上（冷启动后接着发）。
+        // 发送队列先整体关住：上次没发完的消息不能在核对会话成员之前就发出去（“我的设备”、私聊里可能
+        // 趁离线多了人）。全局关着时 SDK 也不会重新排上次的消息；连上网后按会话一个个打开（见 openSendQueues）。
+        await client.enableAllSendQueues(enable: false)
+        // 发送队列：订阅错误。
         handles.append(client.subscribeToSendQueueStatus(listener: SendQueueErrors()))
 
         // 离线模式：断网时 SDK 进 offline 并自己探测网络，回来了自动回到 running。
@@ -184,6 +189,9 @@ public actor MatrixChatService: ChatService {
         try checkAlive()
 
         myDevicesRoomID = await loadMyDevicesRoomID(client)
+        // 知道哪个是“我的设备”之后才开发送队列，不然它会被当成普通会话直接打开。
+        myDevicesKnown = true
+        await openSendQueues(client)
         await publishRooms()
 
         if let handle = try? client.subscribeToOwnProfile(listener: ProfileUpdates { [weak self] profile in
@@ -285,11 +293,7 @@ public actor MatrixChatService: ChatService {
         case .running:
             retryDelay = .seconds(2)
             syncBroadcast.send(.online)
-            if let client {
-                await client.enableAllSendQueues(enable: true)
-                // 上面会把所有会话的队列都打开，人数不对的再关回去。
-                gate.reapply(client)
-            }
+            if let client { await openSendQueues(client) }
         case .offline:
             syncBroadcast.send(.offline)
         case .error:
@@ -422,20 +426,39 @@ public actor MatrixChatService: ChatService {
 
     // MARK: 会话
 
+    /// “我的设备”只能有自己（1），私聊最多两个人（2）：超了在会话里警告、不让发。其他会话不限（nil）。
+    private func memberLimit(of room: Room) async -> UInt64? {
+        if room.id() == myDevicesRoomID { return 1 }
+        if (try? await room.roomInfo())?.isDirect == true { return 2 }
+        return nil
+    }
+
+    /// 连上网时打开发送：发送队列从不整体打开（整体打开再把不该发的关回去，中间有空当会发出去）。
+    /// 要核对成员的会话交给 `MembershipGate`，核对过了才开；其他会话直接开（断网失败后 SDK 会把它们停住）。
+    private func openSendQueues(_ client: Client) async {
+        guard myDevicesKnown else { return }
+        for room in client.rooms() where room.membership() == .joined {
+            if let limit = await memberLimit(of: room) {
+                gate.watch(room, limit: limit, me: credentials.userID, client: client)
+            } else {
+                room.enableSendQueue(enable: true)
+            }
+        }
+        gate.reapply(client)
+    }
+
     public func open(roomID: String) async throws -> any ChatRoom {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do {
-            // “我的设备”只能有自己，私聊最多两个人：超了在会话里警告、不让发。
-            let limit: UInt64? = if roomID == myDevicesRoomID {
-                1
-            } else if (try? await room.roomInfo())?.isDirect == true {
-                2
-            } else {
-                nil
-            }
+            let limit = await memberLimit(of: room)
             let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate)
-            if let limit { gate.watch(room, limit: limit, me: credentials.userID, client: client) }
+            if let limit {
+                gate.watch(room, limit: limit, me: credentials.userID, client: client)
+            } else {
+                // 发送队列整体关着（见 bootstrap）：不用核对成员的会话打开时开它自己的。
+                room.enableSendQueue(enable: true)
+            }
             return chat
         } catch let error as ChatServiceError {
             throw error
@@ -1275,8 +1298,9 @@ final class MembershipGate: Sendable {
         let limit: UInt64
         let me: String
         let client: Client
-        /// 上次核对时的人数（活跃、已加入、被邀请），变了才重新核对。
-        var counts: [UInt64] = []
+        /// 上次核对时的人数（活跃、已加入、被邀请）和除自己以外的成员（服务器给的 heroes），变了才重新核对。
+        /// 只看人数的话，私聊里一个人走、另一个人进来，人数不变就不会重新核对。
+        var fingerprint: [String] = []
         /// 第几次核对，晚回来的旧结果不算数。
         var generation = 0
         /// 核对完了（不管结果是什么）。核对完之前不让发，但不在界面上闪一条提醒。
@@ -1331,20 +1355,27 @@ final class MembershipGate: Sendable {
         room.enableSendQueue(enable: false)
         verify(id)
         let handle = room.subscribeToRoomInfoUpdates(listener: RoomInfoUpdates { [weak self] info in
-            self?.infoChanged(id, counts: [info.activeMembersCount, info.joinedMembersCount, info.invitedMembersCount])
+            self?.infoChanged(id, fingerprint: Self.fingerprint(of: info))
         })
         state.withLock { $0.handles[id] = handle }
     }
 
-    /// 重连时 SDK 把所有会话的队列都打开了：不让发的关回去；没核对清楚的趁有网再核对一次。
+    /// 重连时：核对过、没问题的会话打开发送（断网失败后 SDK 会停住它），不让发的保持关着；
+    /// 没核对清楚的趁有网再核对一次。和核对结果在同一把锁里，不会和正在进行的核对打架。
     func reapply(_ client: Client) {
-        let (blocked, unknown) = state.withLock { state -> ([String], [String]) in
-            let blocked = state.watched.filter { state.warnings[$0.key] != nil || !$0.value.verified }.map(\.key)
-            let unknown = state.warnings.filter { $0.value == Self.unknownText }.map(\.key)
-            return (blocked, unknown)
-        }
-        for id in blocked {
-            (try? client.getRoom(roomId: id))?.enableSendQueue(enable: false)
+        let unknown = queueLock.withLock { _ -> [String] in
+            let (allowed, blocked, unknown) = state.withLock { state -> ([Room], [Room], [String]) in
+                var allowed: [Room] = []
+                var blocked: [Room] = []
+                for (id, watched) in state.watched {
+                    if state.warnings[id] == nil, watched.verified { allowed.append(watched.room) } else { blocked.append(watched.room) }
+                }
+                let unknown = state.warnings.filter { $0.value == Self.unknownText }.map(\.key)
+                return (allowed, blocked, unknown)
+            }
+            for room in blocked { room.enableSendQueue(enable: false) }
+            for room in allowed { room.enableSendQueue(enable: true) }
+            return unknown
         }
         for id in unknown { verify(id) }
     }
@@ -1360,15 +1391,20 @@ final class MembershipGate: Sendable {
         for handle in handles { handle.cancel() }
     }
 
-    /// 会话信息一直在变（未读数等），人数变了才重新核对。
-    private func infoChanged(_ id: String, counts: [UInt64]) {
+    /// 会话信息一直在变（未读数等），人数或成员变了才重新核对。
+    private func infoChanged(_ id: String, fingerprint: [String]) {
         let changed = state.withLock { state -> Bool in
-            guard var watched = state.watched[id], watched.counts != counts else { return false }
-            watched.counts = counts
+            guard var watched = state.watched[id], watched.fingerprint != fingerprint else { return false }
+            watched.fingerprint = fingerprint
             state.watched[id] = watched
             return true
         }
         if changed { verify(id) }
+    }
+
+    static func fingerprint(of info: RoomInfo) -> [String] {
+        [String(info.activeMembersCount), String(info.joinedMembersCount), String(info.invitedMembersCount)]
+            + info.heroes.map(\.userId).sorted()
     }
 
     /// - Parameter attempt: 第几次重试“核对不清楚”（成员没拉到）。连着网也可能偶尔失败，隔一会儿自己再试几次。
