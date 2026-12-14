@@ -16,37 +16,67 @@ struct VerifyDeviceReminder: View {
     }
 }
 
-/// “验证这台设备”：选用另一台设备，还是输入恢复密码。选了另一台设备就在这里接着走比对。
+/// “验证这台设备”：按这个账号有什么路直接到那一步，只有两条路都有时才让用户选。
+/// - 只有另一台设备：直接发请求，进比对流程。
+/// - 只有恢复密码：直接到输入页。
+/// - 都没有：说清楚，给“重置并开启恢复密码”（不然顶上的提醒永远消不掉）。
 struct VerifyDeviceSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    /// 最近一次查到的“有没有别的设备能验证”。nil：还没查到。
     @State private var hasOtherDevice: Bool?
-    /// 只能输恢复密码：打开时定下来就不变（找回成功后恢复密码状态会变，不能半路换回选择页）。
-    @State private var keyOnly: Bool?
+    @State private var queryFailed = false
+    @State private var isQuerying = false
+    /// 进过输恢复密码页就一直停在那：找回成功后恢复密码状态会变，不能半路跳回别的页。
+    @State private var keyEntryShown = false
+    @State private var autoStarted = false
 
-    /// - Parameter otherDevice: 聊天页提前查好的“有没有别的设备在线”，打开时不用先转圈。
+    /// - Parameter otherDevice: 聊天页提前查好的结果，打开时不用先转圈；这里还会再查一次，以新的为准。
     init(otherDevice: Bool? = nil) {
         _hasOtherDevice = State(initialValue: otherDevice)
     }
 
-    private var showsKeyEntry: Bool {
-        keyOnly ?? (hasOtherDevice == false && app.recovery == .needsRecoveryKey)
+    private enum Route: Equatable {
+        case flow, keyEntry, newKey, checking, onlyOtherDevice, choices, noWay
+    }
+
+    private var route: Route {
+        if app.verification != nil, !app.verificationIsIncoming { return .flow }
+        if keyEntryShown { return .keyEntry }
+        // 重置好了：新的恢复密码亮着让用户存。
+        if app.unsavedRecoveryKey != nil { return .newKey }
+        let needsKey = app.recovery == .needsRecoveryKey
+        guard let hasOtherDevice else {
+            if queryFailed { return needsKey ? .keyEntry : .noWay }
+            return .checking
+        }
+        // 恢复密码状态还没同步到：先等，免得按“没开”走错一步。
+        if app.recovery == .unknown { return .checking }
+        switch (hasOtherDevice, needsKey) {
+        case (true, true): return .choices
+        case (true, false): return .onlyOtherDevice
+        case (false, true): return .keyEntry
+        case (false, false): return .noWay
+        }
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if app.verification != nil, !app.verificationIsIncoming {
+                switch route {
+                case .flow:
                     VerificationFlowView(onFinish: { dismiss() })
-                } else if showsKeyEntry {
-                    // 只能输恢复密码：不让用户先选一遍，直接到输入。
+                case .keyEntry, .newKey:
                     RecoveryKeyView(title: "验证这台设备")
-                } else if hasOtherDevice == nil {
+                        .onAppear { if route == .keyEntry { keyEntryShown = true } }
+                case .checking, .onlyOtherDevice:
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.beamBackground)
-                } else {
+                case .choices:
                     choices
+                case .noWay:
+                    noWay
                 }
             }
             .navigationTitle("验证这台设备")
@@ -54,7 +84,7 @@ struct VerifyDeviceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .navigationDestination(for: VerifyRoute.self) { _ in
-                RecoveryKeyView()
+                RecoveryKeyView(title: "验证这台设备")
             }
             #if os(macOS)
             .toolbar {
@@ -67,11 +97,12 @@ struct VerifyDeviceSheet: View {
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 460)
         #endif
-        .task {
-            if keyOnly == nil, hasOtherDevice != nil { keyOnly = showsKeyEntry }
-            let found = await app.canVerifyWithOtherDevice()
-            hasOtherDevice = found
-            if keyOnly == nil { keyOnly = showsKeyEntry }
+        .task { await query() }
+        // 只有另一台设备一条路：不让用户再点一下，直接发请求。
+        .onChange(of: route, initial: true) { _, route in
+            guard route == .onlyOtherDevice, !autoStarted else { return }
+            autoStarted = true
+            Task { await app.startVerification() }
         }
         // 下拉关掉（或 Mac 上点取消）时还在验证：告诉另一台设备取消。
         .onDisappear {
@@ -84,67 +115,69 @@ struct VerifyDeviceSheet: View {
             guard status == .verified, app.verification == nil else { return }
             Task {
                 try? await Task.sleep(for: .seconds(0.8))
-                if app.unsavedRecoveryKey == nil, !app.isChangingRecovery { dismiss() }
+                if app.unsavedRecoveryKey == nil, !app.isChangingRecovery, !app.isResettingIdentity { dismiss() }
             }
         }
         .onChange(of: app.unsavedRecoveryKey) { _, key in
             if key == nil, app.deviceVerification == .verified, app.verification == nil { dismiss() }
         }
-        .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
+        .interactiveDismissDisabled(app.unsavedRecoveryKey != nil || app.isResettingIdentity)
     }
 
-    @ViewBuilder private var choices: some View {
-        if hasOtherDevice == false, app.recovery != .needsRecoveryKey {
-            // 没路可走：照系统空状态说清楚，不留一个空分组。
-            ContentUnavailableView(
-                "暂时没法验证",
-                systemImage: "lock.shield",
-                description: Text("这个账号没有别的设备在线，也没开聊天恢复密码。以前的消息看不到，新消息不受影响。")
-            )
-            .frame(maxHeight: .infinity, alignment: .top)
-            .padding(.top, 40)
-            .background(Color.beamBackground)
-        } else {
-            List {
-                Section {
-                    if hasOtherDevice == true {
-                        DisclosureButtonRow {
-                            Task { await app.startVerification() }
-                        } label: {
-                            choiceRow("用另一台设备验证", detail: "在已经登录的手机或电脑上点接受，两边比对表情", systemImage: "laptopcomputer.and.iphone")
-                        }
-                        .accessibilityIdentifier("verify-with-device")
-                    }
-                    if app.recovery == .needsRecoveryKey {
-                        NavigationLink(value: VerifyRoute.recoveryKey) {
-                            choiceRow("输入恢复密码", detail: "开启聊天恢复密码时保存的那一串字符", systemImage: "key.fill")
-                        }
-                    }
-                } footer: {
-                    Text("验证后能看到以前的消息，你的其他设备也会信任它。")
+    private func query() async {
+        guard !isQuerying else { return }
+        isQuerying = true
+        defer { isQuerying = false }
+        let found = await app.canVerifyWithOtherDevice()
+        if let found { hasOtherDevice = found }
+        queryFailed = found == nil
+    }
+
+    private var choices: some View {
+        List {
+            Section {
+                DisclosureButtonRow {
+                    Task { await app.startVerification() }
+                } label: {
+                    IconRow(systemImage: "laptopcomputer.and.iphone", title: "用另一台设备验证", subtitle: "在已经登录的设备上点接受，比对表情")
                 }
+                .accessibilityIdentifier("verify-with-device")
+                NavigationLink(value: VerifyRoute.recoveryKey) {
+                    IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "开启恢复密码时保存的那串字符")
+                }
+            } footer: {
+                Text("验证后能看到以前的消息，你的其他设备也会信任它。")
             }
-            .beamGroupedList()
         }
+        .beamGroupedList()
     }
 
-    private func choiceRow(_ title: String, detail: String, systemImage: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    /// 没有别的设备、也没开恢复密码：唯一的出路是重置加密身份（这台设备成了已验证，顺便开好恢复密码）。
+    private var noWay: some View {
+        ContentUnavailableView {
+            Label(queryFailed ? "没查到能验证的设备" : "没有能用来验证的设备", systemImage: "lock.shield")
+        } description: {
+            Text(queryFailed
+                 ? "可能是网络不好。可以再找一次；确定没有别的设备了，就重置加密身份。"
+                 : "这个账号没有别的设备，也没开聊天恢复密码。重置加密身份后这台设备就验证好了，以后的新消息照常，以前的加密消息看不到了。")
+        } actions: {
+            VStack(spacing: 12) {
+                IdentityResetButton(
+                    title: "重置并开启恢复密码",
+                    prominent: true,
+                    message: "以前的加密消息在这台设备上看不到了，联系人会看到你的安全身份变了。重置后会给你一个新的聊天恢复密码，记得存好。"
+                )
+                Button { Task { await query() } } label: {
+                    ButtonLabel(title: "再找一次", isWorking: isQuerying)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .disabled(isQuerying)
             }
         }
-        .padding(.vertical, 4)
-        .contentShape(.rect)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.top, 40)
+        .background(Color.beamBackground)
     }
 }
 
@@ -189,11 +222,14 @@ struct VerificationFlowView: View {
             } description: {
                 Text(message)
             } actions: {
-                Button("关闭") {
+                Button {
                     app.closeVerification()
                     onFinish()
+                } label: {
+                    ButtonLabel(title: "关闭")
                 }
                 .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
         }
@@ -217,7 +253,7 @@ struct VerificationFlowView: View {
     private func comparing(_ codes: VerificationCodes) -> some View {
         VStack(spacing: 20) {
             VStack(spacing: 6) {
-                Text("两边的表情一样吗？")
+                Text("两边的\(codes.noun)一样吗？")
                     .font(.system(size: 22, weight: .bold))
                 Text("看另一台设备上显示的，顺序也要一样。")
                     .font(.subheadline)
@@ -266,10 +302,13 @@ struct VerificationFlowView: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("verification-match")
-                Button("不一样", role: .destructive) {
+                Button(role: .destructive) {
                     Task { await app.answerVerification(matches: false) }
+                } label: {
+                    ButtonLabel(title: "不一样")
                 }
                 .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("verification-mismatch")
             }
         }
@@ -353,5 +392,15 @@ struct IncomingVerificationPrompt: ViewModifier {
     private var title: String {
         let name = app.incomingVerification?.deviceName ?? "你的另一台设备"
         return "“\(name)”想验证身份"
+    }
+}
+
+extension VerificationCodes {
+    /// 界面上怎么叫：比对表情，还是比对数字（对方客户端不支持表情时）。
+    var noun: String {
+        switch self {
+        case .emojis: "表情"
+        case .decimals: "数字"
+        }
     }
 }

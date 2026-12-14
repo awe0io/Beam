@@ -37,8 +37,13 @@ final class AppModel {
     /// 刚开启或刚换好的恢复密码，用户点“我已经存好了”之前一直留着（页面关掉再打开还能看到）。
     /// 只在内存里，不落盘。
     private(set) var unsavedRecoveryKey: String?
+    /// 这串恢复密码生成的时间（存成文件时写进去）。
+    private(set) var unsavedRecoveryKeyCreated: Date?
     /// 正在开启或换恢复密码（自动设置和用户手动点的共用，同一时间只做一件）。
     private(set) var isChangingRecovery = false
+    /// 忘了恢复密码、正在重置加密身份（从开始到新的恢复密码亮出来，或者取消）。
+    /// 这期间不能输恢复密码、不能再开一次，验证页也不会提前关。
+    private(set) var isResettingIdentity = false
     /// 注册后自动开好了恢复密码：聊天页看到它就弹出来让用户存。
     private(set) var presentsRecoverySetup = false
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
@@ -95,6 +100,7 @@ final class AppModel {
         self.matrix = matrix
         // 上次没发完的副本、旧版本的下载目录：这时还没有在发的东西，整个清掉。
         OutgoingFiles.sweep()
+        RecoveryKeyExport.cleanUp()
         session = matrix.restoredSession
         if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
@@ -295,8 +301,9 @@ final class AppModel {
 
     // MARK: 设备验证
 
-    func canVerifyWithOtherDevice() async -> Bool {
-        await chat?.canVerifyWithOtherDevice() ?? false
+    /// nil：没查成（断网、还没连上），不等于没有。
+    func canVerifyWithOtherDevice() async -> Bool? {
+        await chat?.canVerifyWithOtherDevice()
     }
 
     /// 请自己的另一台设备来验证这台。
@@ -338,11 +345,11 @@ final class AppModel {
 
     /// 比对表情：一样就确认，不一样就停下。
     func answerVerification(matches: Bool) async {
-        guard let chat, case .comparing = verification else { return }
+        guard let chat, case .comparing(let codes) = verification else { return }
         verification = .confirming
         do {
             try await chat.confirmVerification(matches: matches)
-            if !matches { verification = .failed(Self.mismatchText) }
+            if !matches { verification = .failed(Self.mismatchText(codes)) }
         } catch {
             guard self.chat === chat else { return }
             verification = .failed(Self.message(error))
@@ -356,7 +363,9 @@ final class AppModel {
         if !step.isOver, let chat { Task { await chat.cancelVerification() } }
     }
 
-    private static let mismatchText = "两边的表情不一样，已停止验证。可能有人冒充，先别信任那台设备。"
+    private static func mismatchText(_ codes: VerificationCodes) -> String {
+        "两边的\(codes.noun)不一样，已停止验证。可能有人冒充，先别信任那台设备。"
+    }
 
     private func handle(_ event: VerificationEvent) {
         switch event {
@@ -481,6 +490,8 @@ final class AppModel {
         needsPassword = false
         recovery = .unknown
         unsavedRecoveryKey = nil
+        unsavedRecoveryKeyCreated = nil
+        isResettingIdentity = false
         presentsRecoverySetup = false
         if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
         if let session { UserDefaults.standard.removeObject(forKey: Self.pendingNameKey(session)) }
@@ -495,6 +506,7 @@ final class AppModel {
         chatProblem = nil
         await chat?.wipe()
         OutgoingFiles.sweep()
+        RecoveryKeyExport.cleanUp()
     }
 
     /// 启动、回到前台时在后台核对令牌。服务器明确说失效才退回登录页；连不上就保持登录，下次再验。
@@ -586,17 +598,20 @@ final class AppModel {
     func showRecoveryKey(_ key: String, from chat: any ChatService) {
         guard self.chat === chat, !isSigningOut else { return }
         unsavedRecoveryKey = key
+        unsavedRecoveryKeyCreated = Date()
     }
 
     func recoveryKeySaved() {
         unsavedRecoveryKey = nil
+        unsavedRecoveryKeyCreated = nil
         if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
     }
 
     /// 开启或换恢复密码，拿到的恢复密码留在 unsavedRecoveryKey 里等用户存好。
     /// 自动设置和“聊天恢复密码”页的按钮都走这里，不会两边同时开、一边作废另一边刚给的。
     func changeRecovery(_ action: (any ChatService) async throws -> String) async throws {
-        guard let chat, !isChangingRecovery, !isSigningOut else { return }
+        guard let chat, !isSigningOut else { return }
+        guard !isChangingRecovery else { throw ChatServiceError.failed("正在处理，请稍等") }
         isChangingRecovery = true
         defer { isChangingRecovery = false }
         let key = try await action(chat)
@@ -606,16 +621,26 @@ final class AppModel {
     /// 忘了恢复密码：开始重置加密身份，返回要怎么确认是本人。
     func startIdentityReset() async throws -> IdentityResetAuth {
         guard let chat else { throw ChatServiceError.unavailable }
-        return try await chat.startIdentityReset()
+        guard !isChangingRecovery, !isResettingIdentity else { throw ChatServiceError.failed("正在处理，请稍等") }
+        isResettingIdentity = true
+        do {
+            return try await chat.startIdentityReset()
+        } catch {
+            isResettingIdentity = false
+            throw error
+        }
     }
 
     /// 确认后重置，重置好的新恢复密码照“开启”一样亮给用户存。
+    /// 密码不对这类失败：这次重置还开着，可以改了再提交，或者取消。
     func finishIdentityReset(password: String?) async throws {
         try await changeRecovery { try await $0.finishIdentityReset(password: password) }
+        isResettingIdentity = false
     }
 
     func cancelIdentityReset() async {
         await chat?.cancelIdentityReset()
+        isResettingIdentity = false
     }
 
     func recoverySetupPresented() {

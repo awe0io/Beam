@@ -92,6 +92,11 @@ struct ConversationView: View {
             } message: {
                 Text(model.error ?? "")
             }
+            .alert("只发了静态照片", isPresented: Binding(get: { model.notice != nil && model.error == nil }, set: { if !$0 { model.notice = nil } })) {
+                Button("好") {}
+            } message: {
+                Text(model.notice ?? "")
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -106,13 +111,9 @@ struct ConversationView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
                     if let warning = model.membershipWarning {
-                        StatusCard(tone: .danger, title: "先别发", detail: warning)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
+                        FloatingStatus(tone: .danger, title: "先别发", detail: warning)
                     } else if case .serverConsole = route {
-                        StatusCard(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容。只用来看服务器通知、输入管理命令，别在这里聊天。")
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
+                        FloatingStatus(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容。只用来看服务器通知、输入管理命令，别在这里聊天。")
                     }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
@@ -253,6 +254,8 @@ final class ConversationModel {
     private(set) var allowedImages: Set<String> = []
     var draft = ""
     var error: String?
+    /// 发出去了、但打了折扣（实况照片只发了静态图）：不是“没成功”，标题另说。
+    var notice: String?
     /// 要发给别人的照片、视频里带拍摄位置：等用户选去不去掉（#20）。
     var locationQuestion: LocationQuestion?
     /// 上一批还在问的时候又选了一批也带位置：排着，答完上一个再问（不覆盖、不丢）。
@@ -457,9 +460,9 @@ final class ConversationModel {
                 defer { if file != item.file { OutgoingFiles.discard(file) } }
                 try await room.send(file: file)
                 if item.lostVideo {
-                    error = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
+                    notice = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
                 } else if droppedVideo {
-                    error = "“\(file.filename)”是实况照片，视频里也带着位置，去掉位置后只发了静态照片。"
+                    notice = "“\(file.filename)”是实况照片，视频里也带着位置，去掉位置后只发了静态照片。"
                 }
             } catch {
                 self.error = error.localizedDescription
@@ -937,5 +940,22 @@ private struct AttachmentSheet: View {
         #else
         .frame(minWidth: 560, minHeight: 480)
         #endif
+    }
+}
+
+/// 会话顶上浮在消息上面的状态：玻璃托底（硬规则 3：悬浮在滚动内容上的才用玻璃），不然字和气泡叠在一起。
+private struct FloatingStatus: View {
+    let tone: StatusTone
+    let title: String
+    let detail: String
+
+    var body: some View {
+        StatusCard(tone: tone, title: title, detail: detail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(.regular, in: .beamCard)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
     }
 }

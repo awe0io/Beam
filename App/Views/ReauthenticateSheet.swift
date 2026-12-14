@@ -37,16 +37,17 @@ struct ReauthenticateSheet: View {
                         Text(error).foregroundStyle(.red)
                     }
                 }
+                // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17），不是一行灰字。
                 Section {
                     Button(action: submit) {
-                        HStack {
-                            Text("继续")
-                            Spacer()
-                            if isWorking { ProgressView() }
-                        }
-                        .contentShape(.rect)
+                        OnboardingButtonLabel(title: "继续", isWorking: isWorking)
                     }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
                     .disabled(isWorking || password.isEmpty)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
                 Section {
                     Button("退出这个账号", role: .destructive) { isConfirmingSignOut = true }

@@ -142,24 +142,32 @@ struct OnboardingButtonLabel: View {
     }
 }
 
-/// 并排的次要按钮（玻璃胶囊）：和 `OnboardingButtonLabel` 一样高，两个加间距正好和它一样宽。
+/// 玻璃胶囊按钮的文字：和 `OnboardingButtonLabel` 一样高。几颗并排时传 `width: nil`，放进同一个定宽容器里排。
 struct ButtonLabel: View {
     let title: String
     var systemImage: String?
-    var width: CGFloat = 220
+    /// nil：撑满外面给的宽度（几颗按钮在同一个定宽容器里排，合起来才严格一样宽）。
+    var width: CGFloat? = 220
+    var isWorking = false
 
     var body: some View {
-        Group {
-            if let systemImage {
-                Label(title, systemImage: systemImage)
-                    .contentTransition(.symbolEffect(.replace))
-            } else {
-                Text(title)
+        ZStack {
+            Group {
+                if let systemImage {
+                    Label(title, systemImage: systemImage)
+                        .contentTransition(.symbolEffect(.replace))
+                } else {
+                    Text(title)
+                }
             }
+            .opacity(isWorking ? 0 : 1)
+            if isWorking { ProgressView() }
         }
         .font(.body.weight(.semibold))
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
         .frame(width: width)
+        .frame(maxWidth: width == nil ? .infinity : nil)
         .padding(.vertical, 5)
     }
 }

@@ -365,6 +365,8 @@ public actor MatrixChatService: ChatService {
         verificationDelegate?.detach()
         verificationDelegate = nil
         verificationBroadcast.send(.unknown)
+        // 退出时连正在提交的一起作废（提交那边醒来会 checkAlive 失败，不再开恢复密码）。
+        await dropIdentityReset()
     }
 
     // MARK: 聊天列表
@@ -723,29 +725,40 @@ public actor MatrixChatService: ChatService {
 
     // MARK: 忘了恢复密码：重置加密身份
 
-    private var identityReset: IdentityResetHandle?
+    /// 进行中的重置：一次只有一个。`id` 区分前后两次，等服务器的时候被取消或换成新的一次，旧的就作废。
+    private struct PendingIdentityReset {
+        let id = UUID()
+        /// nil：服务器不要求确认，`resetIdentity()` 已经重置好了，只差开新的恢复密码。
+        let handle: IdentityResetHandle?
+    }
+
+    private var identityReset: PendingIdentityReset?
+    /// 正在开始或提交（把密码或批准交给服务器）：这时不能再开始一次，也不能半路取消。
+    private var identityResetBusy = false
 
     public func startIdentityReset() async throws -> IdentityResetAuth {
+        guard !identityResetBusy else { throw ChatServiceError.failed("正在重置，请稍等") }
+        identityResetBusy = true
+        defer { identityResetBusy = false }
         let encryption = try await readyClient().encryption()
         await encryption.waitForE2eeInitializationTasks()
-        await identityReset?.cancel()
-        identityReset = nil
+        await dropIdentityReset()
         let handle: IdentityResetHandle?
         do {
             handle = try await encryption.resetIdentity()
         } catch {
             throw ChatServiceError.failed("暂时没法重置，请稍后再试")
         }
-        // 没有 handle：服务器不要求确认，已经重置好了。
+        try checkAlive()
+        let pending = PendingIdentityReset(handle: handle)
+        identityReset = pending
         guard let handle else { return .none }
-        identityReset = handle
         switch handle.authType() {
         case .uiaa:
             return .password
         case .oAuth(let info):
             guard let url = URL(string: info.approvalUrl) else {
-                await handle.cancel()
-                identityReset = nil
+                await dropIdentityReset()
                 throw ChatServiceError.failed("暂时没法重置，请稍后再试")
             }
             return .browser(url)
@@ -753,7 +766,12 @@ public actor MatrixChatService: ChatService {
     }
 
     public func finishIdentityReset(password: String?) async throws -> String {
-        if let handle = identityReset {
+        // 没开始过、或者已经取消了：不能直接开新的恢复密码（旧身份还在，开出来的密码对不上）。
+        guard !identityResetBusy else { throw ChatServiceError.failed("正在重置，请稍等") }
+        guard let pending = identityReset else { throw ChatServiceError.failed("重置已经取消了，请重新开始") }
+        identityResetBusy = true
+        defer { identityResetBusy = false }
+        if let handle = pending.handle {
             let auth: AuthData
             switch handle.authType() {
             case .uiaa(let info):
@@ -773,15 +791,25 @@ public actor MatrixChatService: ChatService {
                 }
                 throw ChatServiceError.failed("没重置成，请稍后再试")
             }
-            identityReset = nil
         }
+        // 等服务器的时候退出了、或者这一次被取消（SDK 取消后 reset 也照样返回成功）：不再往下开。
+        try checkAlive()
+        guard identityReset?.id == pending.id else { throw ChatServiceError.failed("重置已经取消了，请重新开始") }
+        identityReset = nil
         // 旧的恢复密码已经作废：开一个新的，给用户存。
         return try await enableRecovery()
     }
 
+    /// 正在提交时不取消：服务器那边可能已经换了身份，半路停下反而不知道停在哪。
     public func cancelIdentityReset() async {
-        await identityReset?.cancel()
+        guard !identityResetBusy else { return }
+        await dropIdentityReset()
+    }
+
+    private func dropIdentityReset() async {
+        guard let pending = identityReset else { return }
         identityReset = nil
+        await pending.handle?.cancel()
     }
 
     public func signOutRisk() async -> SignOutRisk {
@@ -846,9 +874,9 @@ public actor MatrixChatService: ChatService {
         return URL(string: text)
     }
 
-    public func canVerifyWithOtherDevice() async -> Bool {
-        guard let client else { return false }
-        return (try? await client.encryption().hasDevicesToVerifyAgainst()) ?? false
+    public func canVerifyWithOtherDevice() async -> Bool? {
+        guard let client else { return nil }
+        return try? await client.encryption().hasDevicesToVerifyAgainst()
     }
 
     public func requestVerification() async throws {
