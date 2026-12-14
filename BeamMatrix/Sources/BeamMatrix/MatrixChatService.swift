@@ -1744,12 +1744,24 @@ final class MembershipGate: Sendable {
     }
 
     /// 重连后收到了新数据：每个盯着的会话重新核对一遍，核对完没问题才开（不拿断线前的结果直接放行）。
+    /// 先在锁里把所有旧结果作废（包括还没回来的旧核对），再标成“新的”：中间不会有人拿断线前的结果开队列。
     func markFresh() {
-        let ids = state.withLock { state -> [String] in
-            state.fresh = true
-            return Array(state.watched.keys)
+        let started = queueLock.withLock { _ -> [(String, Watched, Int)] in
+            let started = state.withLock { state -> [(String, Watched, Int)] in
+                var started: [(String, Watched, Int)] = []
+                for (id, var watched) in state.watched {
+                    watched.generation += 1
+                    watched.verified = false
+                    state.watched[id] = watched
+                    started.append((id, watched, watched.generation))
+                }
+                state.fresh = true
+                return started
+            }
+            for (_, watched, _) in started { watched.room.enableSendQueue(enable: false) }
+            return started
         }
-        for id in ids { verify(id) }
+        for (id, watched, generation) in started { runCheck(id, watched, generation: generation, attempt: 0) }
     }
 
     /// 重发、删掉没发出去的消息之后要打开会话的发送（断网这类失败 SDK 会停住整个会话）：
@@ -1808,7 +1820,11 @@ final class MembershipGate: Sendable {
             return started
         }
         guard let started else { return }
-        let (watched, generation) = started
+        runCheck(id, started.0, generation: started.1, attempt: attempt)
+    }
+
+    /// 核对一轮（`generation` 已经在锁里登记好），回来时还是最新一轮才算数。
+    private func runCheck(_ id: String, _ watched: Watched, generation: Int, attempt: Int) {
         Task { [weak self] in
             guard let self else { return }
             let text = await Self.check(watched)
