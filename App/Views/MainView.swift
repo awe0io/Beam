@@ -42,6 +42,8 @@ struct MainView: View {
         sections
             // 自己的另一台设备发来验证请求：在哪一页都弹出来问。
             .modifier(IncomingVerificationPrompt())
+            // 注册后自动开好的恢复密码：在哪一栏都弹出来让用户存（以前只在聊天页弹）。
+            .modifier(RecoverySetupPrompt())
     }
 
     @ViewBuilder private var sections: some View {
@@ -208,5 +210,29 @@ private struct SectionRoot: View {
         case .files: FilesView()
         case .me: MeView()
         }
+    }
+}
+
+/// 注册后自动开好了恢复密码：弹出来让用户存；上次亮出来后 App 被关了、没点“已存好”，先问存好了没有。
+private struct RecoverySetupPrompt: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @State private var isShowing = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: app.presentsRecoverySetup, initial: true) { _, presents in
+                guard presents else { return }
+                isShowing = true
+                app.recoverySetupPresented()
+            }
+            .sheet(isPresented: $isShowing) {
+                RecoveryKeySheet(isPresented: $isShowing)
+            }
+            .alert("上次的恢复密码存好了吗？", isPresented: Binding(get: { app.asksIfRecoverySaved }, set: { _ in })) {
+                Button("存好了") { Task { await app.answerRecoverySaved(true) } }
+                Button("没存，换一个新的") { Task { await app.answerRecoverySaved(false) } }
+            } message: {
+                Text("注册时给了你一串恢复密码，但还没点“我已经存好了”。存好了就不用管；没存就换一个新的，旧的那串作废。")
+            }
     }
 }

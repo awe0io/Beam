@@ -96,15 +96,15 @@ final class SignInModel {
 
     #if os(macOS)
     private static let modeQuestion = "怎么登录"
-    private static let modeHint = "手机上已经登录了 Beam 就扫码；注册要邀请码，找邀请你的人要"
+    private static let modeHint = "手机上已经登录了 Beam 就扫码；注册要是需要邀请码，找邀请你的人要"
     #else
     private static let modeQuestion = "登录还是注册"
-    private static let modeHint = "注册要邀请码，找邀请你的人要"
+    private static let modeHint = "注册要是需要邀请码，找邀请你的人要"
     #endif
 
     var submitTitle: String {
         switch step {
-        case .password where mode == .signIn: "登录"
+        case .password: mode == .signIn ? "登录" : "注册"
         case .invite: "注册"
         default: "继续"
         }
@@ -256,7 +256,8 @@ final class SignInModel {
         guard !password.isEmpty else { return reject("先填密码") }
         if mode == .register {
             guard password.count >= 8 else { return reject("密码至少 8 位") }
-            return advance(to: .invite)
+            // 先不带邀请码注册：开放注册的服务器（自建的常这样）直接注册好；要邀请码的才进下一步。
+            return await register(app, token: nil)
         }
         guard let server, let localpart else { return edit(.server) }
         await working {
@@ -268,12 +269,20 @@ final class SignInModel {
     private func submitInvite(_ app: AppModel) async {
         let code = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { return reject("先填邀请码") }
+        await register(app, token: code)
+    }
+
+    private func register(_ app: AppModel, token: String?) async {
         guard let server, let localpart else { return edit(.server) }
         await working {
             try await app.register(RegisterRequest(
-                homeserver: server, localpart: localpart, password: password, registrationToken: code))
+                homeserver: server, localpart: localpart, password: password, registrationToken: token))
             confirmations += 1
         } onError: { error in
+            // 要邀请码：进邀请码这一步（不算出错）。
+            if case .registrationTokenRequired? = error as? MatrixAccountError {
+                return self.advance(to: .invite)
+            }
             // 用户名、密码的问题退回那一步说，邀请码不对就留在这一步。
             switch error as? MatrixAccountError {
             case .usernameTaken, .invalidUsername, .usernameReserved: self.step = .username

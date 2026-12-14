@@ -154,6 +154,8 @@ struct MeView: View {
             switch route {
             case .devices:
                 DevicesView()
+            case .password:
+                ChangePasswordView()
             case .recoveryKey:
                 RecoveryKeyView()
                     .hidesTabBarWithTransition()
@@ -353,6 +355,12 @@ struct MeView: View {
                     MeRow { SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
                 }
                 .buttonStyle(.plain)
+                MeDivider()
+                NavigationLink(value: MeRoute.password) {
+                    MeRow { SettingsRowLabel("登录密码", systemImage: "lock.rotation", color: .teal) } trailing: { MeChevron() }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("me-change-password")
                 MeDivider()
                 #if os(iOS)
                 // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
@@ -664,7 +672,7 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case devices, recoveryKey, advanced
+    case devices, password, recoveryKey, advanced
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。

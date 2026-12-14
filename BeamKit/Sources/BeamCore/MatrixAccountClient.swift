@@ -65,8 +65,12 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case weakPassword
     /// 注册令牌（邀请码）不对。
     case invalidRegistrationToken
+    /// 服务器要邀请码，但还没填（注册时先不带邀请码试一次，开放注册的服务器就不用这一步）。
+    case registrationTokenRequired
     /// 服务器不开放注册。
     case registrationClosed
+    /// 改密码时服务器不收密码确认（比如登录交给了 OAuth），App 里改不了。
+    case passwordChangeUnsupported
     /// 服务器要求的注册步骤 Beam 不会做（比如邮箱验证、人机验证）。
     case unsupportedRegistration
     /// 访问令牌失效（M_UNKNOWN_TOKEN），要重新登录，本机数据清掉。
@@ -97,7 +101,9 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .usernameReserved: "这个用户名不能用，换一个"
         case .weakPassword: "密码太简单了，换个长一点的"
         case .invalidRegistrationToken: "邀请码不对，再核对一下"
+        case .registrationTokenRequired: "这个服务器注册要邀请码"
         case .registrationClosed: "这个服务器现在不开放注册"
+        case .passwordChangeUnsupported: "这个服务器不能在 App 里改密码"
         case .unsupportedRegistration: "这个服务器的注册方式 Beam 还不支持"
         case .invalidToken: "登录已失效，请重新登录"
         case .softLoggedOut: "登录已过期，输入密码继续"
@@ -253,7 +259,7 @@ public struct MatrixAccountClient: Sendable {
             switch next {
             case Self.registrationTokenStage:
                 guard let token = registrationToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
-                    throw MatrixAccountError.invalidRegistrationToken
+                    throw MatrixAccountError.registrationTokenRequired
                 }
                 auth = AuthBody(type: next, session: session, token: token)
                 usedToken = true
@@ -353,6 +359,40 @@ public struct MatrixAccountClient: Sendable {
     }
 
     static let passwordStage = "m.login.password"
+
+    /// `POST /_matrix/client/v3/account/password`：改密码。和删设备一样先要确认是本人（交互式认证）：
+    /// 第一轮不带 auth 拿 session，第二轮用 `m.login.password` 带上当前密码。
+    /// 当前密码不对抛 `.wrongCredentials`，新密码太简单抛 `.weakPassword`，服务器不收密码确认抛 `.passwordChangeUnsupported`。
+    /// `signOutOtherDevices` 为 true 时服务器让别的设备都退出（本机令牌不受影响，本机实测 tuwunel 如此）。
+    public func changePassword(
+        current: String, new: String, signOutOtherDevices: Bool, credentials: MatrixCredentials
+    ) async throws {
+        let url = credentials.homeserver.appending(path: "_matrix/client/v3/account/password")
+        var auth: PasswordAuthBody?
+        for _ in 0..<2 {
+            let body = ChangePasswordBody(newPassword: new, logoutDevices: signOutOtherDevices, auth: auth)
+            let (data, response) = try await send("POST", url, body: body, token: credentials.accessToken)
+            switch response.statusCode {
+            case 200:
+                return
+            case 401:
+                guard let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),
+                      let flows = challenge.flows
+                else { throw Self.error(from: data, status: 401, during: .authenticated) }
+                if auth != nil {
+                    if challenge.errcode == "M_FORBIDDEN" { throw MatrixAccountError.wrongCredentials }
+                    throw Self.error(from: data, status: 401, during: .authenticated)
+                }
+                guard flows.contains(where: { $0.stages == [Self.passwordStage] }) else {
+                    throw MatrixAccountError.passwordChangeUnsupported
+                }
+                auth = PasswordAuthBody(identifier: .init(user: credentials.userID), password: current, session: challenge.session)
+            default:
+                throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+            }
+        }
+        throw MatrixAccountError.invalidResponse
+    }
 
     /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
     /// 出错不抛（退出时本机照样清），返回服务器有没有都收下；没有的话，残留的设备用户可以在“已登录的设备”里再删。
@@ -559,6 +599,17 @@ extension MatrixAccountClient {
 
     private struct DeleteDeviceBody: Encodable {
         var auth: PasswordAuthBody?
+    }
+
+    private struct ChangePasswordBody: Encodable {
+        var newPassword: String
+        var logoutDevices: Bool
+        var auth: PasswordAuthBody?
+        enum CodingKeys: String, CodingKey {
+            case newPassword = "new_password"
+            case logoutDevices = "logout_devices"
+            case auth
+        }
     }
 
     private struct LoginResponse: Decodable {

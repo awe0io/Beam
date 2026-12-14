@@ -235,6 +235,16 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(log[1].json["initial_device_display_name"] as? String == "Beam Mac")
     }
 
+    @Test func registerAsksForATokenOnlyWhenNeeded() async {
+        let client = makeClient { _ in
+            .json(401, #"{"flows":[{"stages":["m.login.registration_token"]}],"session":"S1"}"#)
+        }
+        await #expect(throws: MatrixAccountError.registrationTokenRequired) {
+            try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: nil, deviceName: "Beam iPhone")
+        }
+        #expect(StubServer.shared.log.count == 1)
+    }
+
     @Test func registerWithWrongToken() async {
         let client = makeClient { request in
             if request.json["auth"] == nil {
@@ -863,6 +873,39 @@ extension MatrixAccountClientTests {
         #expect(sent["type"] as? String == "m.login.password")
         #expect(sent["session"] as? String == "uia-1")
         #expect((sent["identifier"] as? [String: Any])?["user"] as? String == "@lin:beam.example.com")
+    }
+
+    /// 响应照本机 tuwunel 实测抄的（2026-12-14）。
+    @Test func changePasswordConfirmsWithCurrentPassword() async throws {
+        let challenge = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-2"}"#
+        let handler: StubServer.Handler = { request in
+            guard request.method == "POST", request.path == "/_matrix/client/v3/account/password" else { return notFound }
+            guard let auth = request.json["auth"] as? [String: Any] else { return .json(401, challenge) }
+            guard auth["password"] as? String == "old-pw-1" else {
+                return .json(401, #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-3","errcode":"M_FORBIDDEN","error":"Invalid username or password."}"#)
+            }
+            return .json(200, "{}")
+        }
+        let client = makeClient(handler)
+        await #expect(throws: MatrixAccountError.wrongCredentials) {
+            try await client.changePassword(current: "nope", new: "new-pw-22", signOutOtherDevices: false, credentials: credentials)
+        }
+        try await client.changePassword(current: "old-pw-1", new: "new-pw-22", signOutOtherDevices: true, credentials: credentials)
+        let sent = try #require(StubServer.shared.log.last?.json)
+        #expect(sent["new_password"] as? String == "new-pw-22")
+        #expect(sent["logout_devices"] as? Bool == true)
+        let auth = try #require(sent["auth"] as? [String: Any])
+        #expect(auth["type"] as? String == "m.login.password")
+        #expect(auth["session"] as? String == "uia-2")
+        #expect((auth["identifier"] as? [String: Any])?["user"] as? String == "@lin:beam.example.com")
+        #expect(StubServer.shared.log.allSatisfy { $0.authorization == "Bearer token-1" })
+    }
+
+    @Test func changePasswordWithoutPasswordFlowIsUnsupported() async {
+        let client = makeClient { _ in .json(401, #"{"flows":[{"stages":["m.login.sso"]}],"session":"s"}"#) }
+        await #expect(throws: MatrixAccountError.passwordChangeUnsupported) {
+            try await client.changePassword(current: "a", new: "b", signOutOtherDevices: false, credentials: credentials)
+        }
     }
 
     @Test func deleteDeviceWithoutPasswordFlowNeedsBrowser() async throws {
