@@ -914,6 +914,8 @@ final class MatrixChatRoom: ChatRoom {
         var round: Int
         /// 第一次出现的先后，界面按这个排，不因为名字排序跳来跳去。
         var order: Int
+        /// 这一轮报来时对方身份的 master key。确认时核对它：对方在这期间又换了身份，不能把新的那个顺手认下。
+        var masterKey: String?
     }
     private let violations = Mutex<[String: Violation]>([:])
     private let violationCounter = Mutex(0)
@@ -977,8 +979,10 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     /// 状态当场按 SDK 推来的顺序记下；新出现的先查好显示名再推给界面，不先闪一下 Matrix ID。
+    /// 每一轮都记下当时的身份（master key），确认的就是这一个。
     private func identityStatusChanged(_ changes: [IdentityStatusChange]) {
         var added: [String] = []
+        var rounds: [(userID: String, round: Int)] = []
         violations.withLock { violations in
             for change in changes {
                 switch change.changedTo {
@@ -987,9 +991,11 @@ final class MatrixChatRoom: ChatRoom {
                         counter += 1
                         return counter
                     }
+                    rounds.append((change.userId, round))
                     if var existing = violations[change.userId] {
                         existing.state = change.changedTo
                         existing.round = round
+                        existing.masterKey = nil
                         violations[change.userId] = existing
                     } else {
                         violations[change.userId] = Violation(state: change.changedTo, name: change.userId, round: round, order: round)
@@ -999,6 +1005,9 @@ final class MatrixChatRoom: ChatRoom {
                     violations.removeValue(forKey: change.userId)
                 }
             }
+        }
+        if !rounds.isEmpty {
+            Task { await recordMasterKeys(rounds) }
         }
         guard !added.isEmpty else {
             publishViolations()
@@ -1012,6 +1021,18 @@ final class MatrixChatRoom: ChatRoom {
                 }
             }
             publishViolations()
+        }
+    }
+
+    /// SDK 报来变化时本地已经存好了新身份，只读本地。查完对方又变了（round 不一样）就不记，等新一轮的。
+    private func recordMasterKeys(_ rounds: [(userID: String, round: Int)]) async {
+        for (userID, round) in rounds {
+            guard let identity = try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false),
+                let key = identity.masterKey()
+            else { continue }
+            violations.withLock { violations in
+                if violations[userID]?.round == round { violations[userID]?.masterKey = key }
+            }
         }
     }
 
@@ -1035,7 +1056,20 @@ final class MatrixChatRoom: ChatRoom {
             } catch {
                 throw ChatServiceError.failed("连不上服务器，连上网后再试")
             }
-            guard let identity else { throw ChatServiceError.failed("暂时没法确认，请稍后再试") }
+            // 报来时没记上 key（本地读失败）：退一步用本地现在存的那个，下面的 round 核对照样挡住又变了的情况。
+            var shownKey = violation.masterKey
+            if shownKey == nil {
+                shownKey = (try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false))??.masterKey()
+            }
+            guard let identity, let shownKey else {
+                throw ChatServiceError.failed("暂时没法确认，请稍后再试")
+            }
+            // 用户看到提示后对方又换了身份：拿到的已经是新的，不能认。留着新的那次让用户再确认。
+            let current = violations.withLock { $0[userID]?.round }
+            guard identity.masterKey() == shownKey, current == violation.round else {
+                publishViolations()
+                throw ChatServiceError.failed("对方的身份刚刚又变了，请再确认一次")
+            }
             do {
                 if violation.state == .verificationViolation {
                     try await identity.withdrawVerification()
