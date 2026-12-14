@@ -141,3 +141,12 @@ import Testing
         #expect(LivePhotoContent.video(inEventJSON: "not json") == nil)
     }
 }
+
+@Suite struct ServerConsoleTests {
+    @Test func recognisesTuwunelAdminRoomOnOwnServer() {
+        #expect(RoomSummary.isServerConsoleAlias("#admins:beam.awe0.com", userID: "@awe0:beam.awe0.com"))
+        #expect(!RoomSummary.isServerConsoleAlias("#admins:matrix.org", userID: "@awe0:beam.awe0.com"))
+        #expect(!RoomSummary.isServerConsoleAlias("#friends:beam.awe0.com", userID: "@awe0:beam.awe0.com"))
+        #expect(!RoomSummary.isServerConsoleAlias(nil, userID: "@awe0:beam.awe0.com"))
+    }
+}

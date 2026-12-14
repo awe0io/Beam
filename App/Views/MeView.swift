@@ -114,6 +114,10 @@ struct MeView: View {
             upload(item)
         }
         #endif
+        // “高级 → 服务器管理”打开的管理房间。
+        .navigationDestination(for: ChatRoute.self) { route in
+            ConversationView(route: route)
+        }
         .navigationDestination(for: MeRoute.self) { route in
             switch route {
             case .devices:
@@ -605,6 +609,22 @@ private struct AdvancedView: View {
                     .monospacedDigit()
                 LabeledContent("Matrix SDK", value: String(MatrixSDKInfo.gitSHA.prefix(7)))
                     .monospaced()
+            }
+
+            if let console = app.serverConsole {
+                Section {
+                    NavigationLink(value: ChatRoute.room(id: console.id, name: "服务器管理", isDirect: false)) {
+                        LabeledContent("服务器管理") {
+                            if console.unreadCount > 0 {
+                                Text("\(console.unreadCount) 条新通知")
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("你是这台服务器的管理员。新用户注册这类服务器通知发到这里（英文），也可以在这里输入管理命令。")
+                }
             }
 
             Section("开源致谢") {

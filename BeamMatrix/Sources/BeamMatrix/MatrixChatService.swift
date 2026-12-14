@@ -384,12 +384,12 @@ public actor MatrixChatService: ChatService {
     private func publishRooms() async {
         var summaries: [RoomSummary] = []
         for room in roomEntries where room.id() != myDevicesRoomID {
-            if let summary = await Self.summary(of: room) { summaries.append(summary) }
+            if let summary = await Self.summary(of: room, userID: credentials.userID) { summaries.append(summary) }
         }
         roomsBroadcast.send(summaries)
     }
 
-    private static func summary(of room: Room) async -> RoomSummary? {
+    private static func summary(of room: Room, userID: String) async -> RoomSummary? {
         guard let info = try? await room.roomInfo() else { return nil }
         let membership: RoomSummary.Membership
         switch info.membership {
@@ -416,7 +416,8 @@ public actor MatrixChatService: ChatService {
             unreadCount: Int(info.numUnreadMessages),
             // 标成私聊但实际不止两个人（别的客户端拉了人进来）：按群聊显示，名字照常显示。
             isDirect: info.isDirect && info.activeMembersCount <= 2,
-            membership: membership
+            membership: membership,
+            isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID)
         )
     }
 

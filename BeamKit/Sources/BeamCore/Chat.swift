@@ -16,10 +16,13 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var unreadCount: Int
     public var isDirect: Bool
     public var membership: Membership
+    /// 服务器的管理房间（tuwunel 的 `#admins:服务器`）：只有管理员在里面，服务器的通知（新用户注册等，英文）
+    /// 发到这里，也在这里输管理命令。不是聊天，不放聊天列表，放“我 → 高级 → 服务器管理”。
+    public var isServerConsole: Bool
 
     public init(
         id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
-        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined
+        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -28,6 +31,13 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
         self.unreadCount = unreadCount
         self.isDirect = isDirect
         self.membership = membership
+        self.isServerConsole = isServerConsole
+    }
+
+    /// tuwunel 管理房间的别名：`#admins:` + 服务器名。
+    public static func isServerConsoleAlias(_ alias: String?, userID: String) -> Bool {
+        guard let alias, let server = userID.split(separator: ":", maxSplits: 1).last, userID.contains(":") else { return false }
+        return alias == "#admins:\(server)"
     }
 }
 

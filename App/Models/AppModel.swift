@@ -46,6 +46,8 @@ final class AppModel {
     private(set) var isSigningOut = false
     /// 聊天列表（不含“我的设备”），按最近活动排。
     private(set) var rooms: [RoomSummary] = []
+    /// 服务器的管理房间（只有管理员有），不在聊天列表里，放“我 → 高级”。
+    private(set) var serverConsole: RoomSummary?
     /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
     private(set) var chatProblem: String?
     /// 自己的昵称和头像（“我”页顶部）。
@@ -187,7 +189,8 @@ final class AppModel {
             chat = service
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
-                    self?.rooms = rooms
+                    self?.rooms = rooms.filter { !$0.isServerConsole }
+                    self?.serverConsole = rooms.first { $0.isServerConsole && $0.membership == .joined }
                 }
             }
             profileTask = Task { [weak self] in
@@ -486,6 +489,7 @@ final class AppModel {
         let chat = self.chat
         self.chat = nil
         rooms = []
+        serverConsole = nil
         chatProblem = nil
         await chat?.wipe()
         OutgoingFiles.sweep()
