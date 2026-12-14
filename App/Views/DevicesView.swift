@@ -120,7 +120,7 @@ struct DevicesView: View {
         if app.deviceVerification == .unverified {
             Button { isVerifying = true } label: {
                 HStack {
-                    deviceLabel(name, detail: "没验证，点一下去验证", tone: .danger)
+                    deviceLabel(name, detail: "没验证，点一下去验证", tone: .progress)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold))

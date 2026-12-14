@@ -21,15 +21,26 @@ struct VerifyDeviceSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var hasOtherDevice: Bool?
+    /// 只能输恢复密码：打开时定下来就不变（找回成功后恢复密码状态会变，不能半路换回选择页）。
+    @State private var keyOnly: Bool?
+
+    /// - Parameter otherDevice: 聊天页提前查好的“有没有别的设备在线”，打开时不用先转圈。
+    init(otherDevice: Bool? = nil) {
+        _hasOtherDevice = State(initialValue: otherDevice)
+    }
+
+    private var showsKeyEntry: Bool {
+        keyOnly ?? (hasOtherDevice == false && app.recovery == .needsRecoveryKey)
+    }
 
     var body: some View {
         NavigationStack {
             Group {
                 if app.verification != nil, !app.verificationIsIncoming {
                     VerificationFlowView(onFinish: { dismiss() })
-                } else if hasOtherDevice == false, app.recovery == .needsRecoveryKey {
+                } else if showsKeyEntry {
                     // 只能输恢复密码：不让用户先选一遍，直接到输入。
-                    RecoveryKeyView()
+                    RecoveryKeyView(title: "验证这台设备")
                 } else if hasOtherDevice == nil {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -56,43 +67,60 @@ struct VerifyDeviceSheet: View {
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 460)
         #endif
-        .task { hasOtherDevice = await app.canVerifyWithOtherDevice() }
+        .task {
+            if keyOnly == nil, hasOtherDevice != nil { keyOnly = showsKeyEntry }
+            let found = await app.canVerifyWithOtherDevice()
+            hasOtherDevice = found
+            if keyOnly == nil { keyOnly = showsKeyEntry }
+        }
         // 下拉关掉（或 Mac 上点取消）时还在验证：告诉另一台设备取消。
         .onDisappear {
             if !app.verificationIsIncoming { app.closeVerification() }
         }
         // 验证好了（比如在另一台设备上输了恢复密码，或别的途径）：这页没用了。
+        // 输恢复密码找回的：输入页亮着绿勾，停一会儿再关。
         .onChange(of: app.deviceVerification) { _, status in
-            if status == .verified, app.verification == nil { dismiss() }
+            guard status == .verified, app.verification == nil else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(0.8))
+                dismiss()
+            }
         }
     }
 
-    private var choices: some View {
-        List {
-            Section {
-                if hasOtherDevice == true {
-                    Button {
-                        Task { await app.startVerification() }
-                    } label: {
-                        choiceRow("用另一台设备验证", detail: "在已经登录的手机或电脑上点接受，两边比对 7 个表情", systemImage: "laptopcomputer.and.iphone")
+    @ViewBuilder private var choices: some View {
+        if hasOtherDevice == false, app.recovery != .needsRecoveryKey {
+            // 没路可走：照系统空状态说清楚，不留一个空分组。
+            ContentUnavailableView(
+                "暂时没法验证",
+                systemImage: "lock.shield",
+                description: Text("这个账号没有别的设备在线，也没开聊天恢复密码。以前的消息看不到，新消息不受影响。")
+            )
+            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(.top, 40)
+            .background(Color.beamBackground)
+        } else {
+            List {
+                Section {
+                    if hasOtherDevice == true {
+                        DisclosureButtonRow {
+                            Task { await app.startVerification() }
+                        } label: {
+                            choiceRow("用另一台设备验证", detail: "在已经登录的手机或电脑上点接受，两边比对表情", systemImage: "laptopcomputer.and.iphone")
+                        }
+                        .accessibilityIdentifier("verify-with-device")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("verify-with-device")
-                }
-                if app.recovery == .needsRecoveryKey {
-                    NavigationLink(value: VerifyRoute.recoveryKey) {
-                        choiceRow("输入恢复密码", detail: "开启聊天恢复密码时保存的那一串字符", systemImage: "key.fill")
+                    if app.recovery == .needsRecoveryKey {
+                        NavigationLink(value: VerifyRoute.recoveryKey) {
+                            choiceRow("输入恢复密码", detail: "开启聊天恢复密码时保存的那一串字符", systemImage: "key.fill")
+                        }
                     }
-                }
-            } footer: {
-                if hasOtherDevice == false, app.recovery != .needsRecoveryKey {
-                    Text("这个账号没有别的设备在线，也没开聊天恢复密码，暂时没法验证。以前的消息看不到，新消息不受影响。")
-                } else {
+                } footer: {
                     Text("验证后能看到以前的消息，你的其他设备也会信任它。")
                 }
             }
+            .beamGroupedList()
         }
-        .beamGroupedList()
     }
 
     private func choiceRow(_ title: String, detail: String, systemImage: String) -> some View {
@@ -109,7 +137,6 @@ struct VerifyDeviceSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 8)
         }
         .padding(.vertical, 4)
         .contentShape(.rect)
@@ -194,20 +221,27 @@ struct VerificationFlowView: View {
             .multilineTextAlignment(.center)
             switch codes {
             case .emojis(let emojis):
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 16) {
-                    ForEach(Array(emojis.enumerated()), id: \.offset) { _, emoji in
-                        VStack(spacing: 4) {
-                            Text(emoji.symbol)
-                                .font(.system(size: 40))
-                            Text(emoji.name)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                // 7 个排成上 4 下 3，两行都居中（4 列网格会让第二行挤在左边）。
+                VStack(spacing: 16) {
+                    ForEach([Array(emojis.indices.prefix(4)), Array(emojis.indices.dropFirst(4))], id: \.self) { row in
+                        HStack(spacing: 8) {
+                            ForEach(row, id: \.self) { index in
+                                VStack(spacing: 4) {
+                                    Text(emojis[index].symbol)
+                                        .font(.system(size: 40))
+                                    Text(emojis[index].name)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 72)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(emojis[index].name)
+                            }
                         }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(emoji.name)
                     }
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
                 .padding(.horizontal, 8)
                 .background(Color.beamSurface, in: .rect(cornerRadius: 26, style: .continuous))
