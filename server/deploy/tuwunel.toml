@@ -2,6 +2,11 @@
 [global]
 server_name = "beam.awe0.com"
 database_path = "/var/lib/tuwunel"
+# 数据库热备份：收到 SIGUSR2 就做一份增量备份（beam-backup.timer 每天发一次），留最近 7 份。
+# 和数据在同一块盘上，防的是库坏了、误删，不防整块盘坏。
+database_backup_path = "/var/lib/tuwunel-backup"
+database_backups_to_keep = 7
+admin_signal_execute = ["server backup-database"]
 
 [global.http]
 # 聊天里的小附件走 Matrix 媒体；大文件以后走 tusd，不走这里。

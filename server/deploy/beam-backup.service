@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the beam.awe0.com tuwunel database (hot backup via SIGUSR2)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker kill --signal USR2 beam-tuwunel
