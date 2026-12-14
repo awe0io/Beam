@@ -34,6 +34,8 @@ final class VerificationDelegate: SessionVerificationControllerDelegate {
     private let controller: Mutex<SessionVerificationController?>
     /// 这一轮已经开始比对了（取消时看哪一段的取消原因；接受请求后要不要由这边开始比对）。
     private let sasStarted = Mutex(false)
+    /// 第几轮：接受请求后延迟开始比对的任务只认它那一轮，取消后马上开的下一轮不受它干扰。
+    private let round = Mutex(0)
 
     init(ownUserID: String, relay: EventRelay<VerificationEvent>, controller: SessionVerificationController) {
         self.ownUserID = ownUserID
@@ -43,9 +45,22 @@ final class VerificationDelegate: SessionVerificationControllerDelegate {
 
     var hasStartedSas: Bool { sasStarted.withLock { $0 } }
 
+    var currentRound: Int { round.withLock { $0 } }
+
     /// 新的一轮开始（发起或接受请求前）。
-    func beginFlow() {
+    /// - Returns: 这一轮的编号。
+    @discardableResult
+    func beginFlow() -> Int {
         sasStarted.withLock { $0 = false }
+        return round.withLock { round in
+            round += 1
+            return round
+        }
+    }
+
+    /// 取消或结束：之前那一轮的延迟任务都作废。
+    func endFlow() {
+        round.withLock { $0 += 1 }
     }
 
     func detach() {
