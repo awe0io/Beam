@@ -4,6 +4,9 @@ import Observation
 import PhotosUI
 import QuickLook
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// 一个会话：消息从旧到新，往上滑到顶加载更早的；底部悬浮的玻璃输入栏。
 struct ConversationView: View {
@@ -937,6 +940,10 @@ private extension ChatMessage.AttachmentKind {
 
 /// 附件面板：系统相册网格（不用申请相册权限，按原始格式取），多选后右上角“发送”；
 /// 左上角“文件”从“文件”App 里选。中等高度，往上拉看更多。
+///
+/// 相册网格是系统另一个进程画的，尺寸一变它要停下来重排、再交叉淡入：半屏 ↔ 全屏时面板半路卡住
+/// 约 230ms（2026-12-14 用户录屏逐帧量出来的，展开和收回都卡）。所以 iPhone 竖屏时整个面板内容
+/// 固定成拉满时的大小，顶端对齐，半屏只露上半截，拉动时只是面板边缘在动，网格不改尺寸。
 private struct AttachmentSheet: View {
     let onPhotos: ([PhotosPickerItem]) -> Void
     let onFiles: ([URL]) -> Void
@@ -944,8 +951,47 @@ private struct AttachmentSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selection: [PhotosPickerItem] = []
     @State private var isImportingFiles = false
+    #if os(iOS)
+    /// 拉满时的内容尺寸；还不知道（或横屏、iPad）时为 nil，跟着面板走。
+    /// 第二次打开起一开始就有值，网格从头到尾不改尺寸。
+    @State private var fullSize: CGSize? = Self.currentFullSize()
+    #endif
 
     var body: some View {
+        #if os(iOS)
+        content
+            .frame(width: fullSize?.width, height: fullSize?.height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // 固定尺寸比半屏的面板长，伸到面板下面的部分不能算进底部安全区，不然里面的布局还是会跟着变。
+            .ignoresSafeArea(.container, edges: fullSize == nil ? [] : .bottom)
+            // 面板尺寸变了（转屏）就重新算；拉动时算出来的一样，不会动。
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                let size = Self.currentFullSize()
+                if size != fullSize { fullSize = size }
+            }
+            .presentationDetents([.medium, .custom(FullSheetDetent.self)])
+        #else
+        content
+            .frame(minWidth: 560, minHeight: 480)
+        #endif
+    }
+
+    #if os(iOS)
+    /// 只在 iPhone 竖屏固定：拉满时面板和窗口一样宽、高度是系统给的最大高度。
+    /// 横屏和 iPad 上面板不是这个形状，照旧跟着面板走。
+    private static func currentFullSize() -> CGSize? {
+        guard UIDevice.current.userInterfaceIdiom == .phone, let height = FullSheetDetent.lastHeight,
+              let window = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap(\.windows)
+                .first(where: \.isKeyWindow),
+              window.traitCollection.verticalSizeClass == .regular
+        else { return nil }
+        return CGSize(width: window.bounds.width, height: height)
+    }
+    #endif
+
+    private var content: some View {
         NavigationStack {
             // 照片按原始格式取（HEIC、ProRes 原样），不让系统转成 JPEG / H.264。
             PhotosPicker(
@@ -982,13 +1028,21 @@ private struct AttachmentSheet: View {
                 }
             }
         }
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        #else
-        .frame(minWidth: 560, minHeight: 480)
-        #endif
     }
 }
+
+#if os(iOS)
+/// 和 `.large` 一样高（系统给的最大高度），顺手记下这个高度给附件面板定尺寸。
+/// 面板先按档位定高度再排里面的内容，所以内容第一次排版时这里已经有值了。
+private struct FullSheetDetent: CustomPresentationDetent {
+    nonisolated(unsafe) static var lastHeight: CGFloat?
+
+    static func height(in context: Context) -> CGFloat? {
+        lastHeight = context.maxDetentValue
+        return context.maxDetentValue
+    }
+}
+#endif
 
 /// 会话顶上浮在消息上面的状态：玻璃托底（硬规则 3：悬浮在滚动内容上的才用玻璃），不然字和气泡叠在一起。
 private struct FloatingStatus: View {
