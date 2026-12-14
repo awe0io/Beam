@@ -105,12 +105,16 @@ struct ConversationView: View {
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
                         }
-                        if let change = model.identityChanges.first {
-                            IdentityChangeBanner(change: change, isWorking: model.isAcceptingIdentity) {
-                                model.acceptIdentityChange(change)
-                            }
+                        // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
+                        if model.membershipWarning == nil, !model.identityChanges.isEmpty {
+                            IdentityChangeBanner(
+                                changes: model.identityChanges, isWorking: model.isAcceptingIdentity,
+                                error: model.identityError, confirm: model.acceptIdentityChanges)
+                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
                         }
                     }
+                    .animation(Motion.standard(reduceMotion), value: model.identityChanges)
+                    .sensoryFeedback(.success, trigger: model.identityAccepted)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
         }
@@ -291,6 +295,10 @@ final class ConversationModel {
     /// 加密身份变了、还没确认的人（好友换了手机或重装）。
     private(set) var identityChanges: [IdentityChange] = []
     private(set) var isAcceptingIdentity = false
+    /// 确认没成功的原因，显示在横条里（不弹框）。
+    private(set) var identityError: String?
+    /// 确认成功一次加一（震一下）。
+    private(set) var identityAccepted = 0
 
     var canSend: Bool {
         room != nil && membershipWarning == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -339,18 +347,26 @@ final class ConversationModel {
         }
     }
 
-    /// 用户确认是本人换了设备：记住新身份，卡住的消息可以重发了。
-    func acceptIdentityChange(_ change: IdentityChange) {
-        guard let room, !isAcceptingIdentity else { return }
+    /// 用户确认是本人换了设备（横条上的人一起确认）：记住新身份，卡住的消息自动重发。
+    func acceptIdentityChanges() {
+        guard let room, !isAcceptingIdentity, !identityChanges.isEmpty else { return }
+        let userIDs = identityChanges.map(\.userID)
         isAcceptingIdentity = true
+        identityError = nil
         Task {
             defer { isAcceptingIdentity = false }
             do {
-                try await room.acceptIdentityChange(userID: change.userID)
+                try await room.acceptIdentityChanges(userIDs: userIDs)
+                identityAccepted += 1
             } catch {
-                self.error = error.localizedDescription
+                identityError = (error as? ChatServiceError).map(Self.text) ?? "没确认成，请稍后再试"
             }
         }
+    }
+
+    private static func text(_ error: ChatServiceError) -> String {
+        if case .failed(let message) = error { return message }
+        return "没确认成，请稍后再试"
     }
 
     func send() {
@@ -948,35 +964,52 @@ private struct AttachmentSheet: View {
 }
 
 /// 会话顶上：有人的加密身份变了（docs/M2.md §2.3）。浮在消息上面，玻璃托底；
-/// 红字说清楚是什么、可能是什么原因、拿不准怎么办，一个按钮确认是本人。
+/// 左边红字标题 + 一句说明（没成功时换成红字原因），右边一个小按钮确认。几个人一起变了就一起确认。
 private struct IdentityChangeBanner: View {
-    let change: IdentityChange
+    let changes: [IdentityChange]
     let isWorking: Bool
+    let error: String?
     let confirm: () -> Void
 
+    private var title: String {
+        guard let first = changes.first else { return "" }
+        return changes.count == 1 ? "\(first.name) 的加密身份变了" : "\(first.name) 等 \(changes.count) 人的加密身份变了"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            StatusCard(
-                tone: .danger,
-                title: "\(change.name) 的加密身份变了",
-                detail: "可能是换了手机或重装了 Beam，也可能是有人冒充。拿不准就先打个电话问一句。确认之前，发给他的消息先不发出去。"
-            )
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(StatusTone.danger.color)
+                Group {
+                    if let error {
+                        Text(error).foregroundStyle(StatusTone.danger.color)
+                    } else {
+                        Text("可能是换了手机或重装。拿不准就先问一句再确认。").foregroundStyle(.secondary)
+                    }
+                }
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            // 不用玻璃按钮：外面已经是玻璃了，不叠两层（硬规则 3）。
             Button(action: confirm) {
                 ZStack {
-                    Text("是本人，继续").opacity(isWorking ? 0 : 1)
-                    if isWorking { ProgressView() }
+                    Text(error == nil ? "确认继续" : "重试").opacity(isWorking ? 0 : 1)
+                    if isWorking { ProgressView().controlSize(.small) }
                 }
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 6)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
+            .controlSize(.small)
             .disabled(isWorking)
+            .contentShape(Rectangle().inset(by: -8))
             .accessibilityIdentifier("identity-change-confirm")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

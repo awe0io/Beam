@@ -292,8 +292,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 加密身份变了、还没确认的人（好友换了手机或重装）。有的话 SDK 不往这个会话发，
     /// 界面顶上说明，用户确认后继续（docs/M2.md §2.3）。
     func identityChanges() -> AsyncStream<[IdentityChange]>
-    /// 确认是本人换了设备：记住新身份，重新打开这个会话的发送。
-    func acceptIdentityChange(userID: String) async throws
+    /// 确认是本人换了设备（可以一次确认几个人）：记住新身份；都确认完了自动重发卡住的消息、重新打开发送。
+    func acceptIdentityChanges(userIDs: [String]) async throws
     func send(text: String) async throws
     /// 服务器允许的单个文件上限（字节），问不到是 nil。
     func uploadLimit() async -> Int64?

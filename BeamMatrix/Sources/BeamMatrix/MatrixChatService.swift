@@ -907,8 +907,16 @@ final class MatrixChatRoom: ChatRoom {
     private let state: TimelineState
     private let handle: Mutex<TaskHandle?> = Mutex(nil)
     private let identityHandle: Mutex<TaskHandle?> = Mutex(nil)
-    /// 身份变了、还没确认的人：用户 ID → (是哪种变化, 显示名)。
-    private let violations = Mutex<[String: (state: IdentityState, name: String)]>([:])
+    /// 身份变了、还没确认的人。`round` 每次 SDK 报来变化加一：确认期间对方又变了一次，确认完不会把新的那次删掉。
+    private struct Violation {
+        var state: IdentityState
+        var name: String
+        var round: Int
+        /// 第一次出现的先后，界面按这个排，不因为名字排序跳来跳去。
+        var order: Int
+    }
+    private let violations = Mutex<[String: Violation]>([:])
+    private let violationCounter = Mutex(0)
     private let identityBroadcast = Broadcast<[IdentityChange]>()
     /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
     private let cache: URL
@@ -946,40 +954,61 @@ final class MatrixChatRoom: ChatRoom {
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
         chat.identityBroadcast.send([])
-        // 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。
-        if let identity = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak chat] changes in
-            chat?.identityStatusChanged(changes)
-        }) {
-            chat.identityHandle.withLock { $0 = identity }
-        }
+        await chat.subscribeToIdentityChanges()
         return chat
+    }
+
+    /// 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。订不上隔一会儿再试几次：
+    /// 订不上顶上就不会有确认入口，卡住的消息就一直发不出去。
+    private func subscribeToIdentityChanges() async {
+        for attempt in 0..<4 {
+            if let handle = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak self] changes in
+                self?.identityStatusChanged(changes)
+            }) {
+                identityHandle.withLock { $0 = handle }
+                return
+            }
+            try? await Task.sleep(for: .seconds(2 << attempt))
+        }
     }
 
     func identityChanges() -> AsyncStream<[IdentityChange]> {
         identityBroadcast.subscribe()
     }
 
-    /// 状态当场记下（按 SDK 推来的顺序，不会被晚到的旧结果盖掉），显示名后补。
+    /// 状态当场按 SDK 推来的顺序记下；新出现的先查好显示名再推给界面，不先闪一下 Matrix ID。
     private func identityStatusChanged(_ changes: [IdentityStatusChange]) {
-        var needsName: [String] = []
+        var added: [String] = []
         violations.withLock { violations in
             for change in changes {
                 switch change.changedTo {
                 case .pinViolation, .verificationViolation:
-                    violations[change.userId] = (change.changedTo, violations[change.userId]?.name ?? change.userId)
-                    needsName.append(change.userId)
+                    let round = violationCounter.withLock { counter in
+                        counter += 1
+                        return counter
+                    }
+                    if var existing = violations[change.userId] {
+                        existing.state = change.changedTo
+                        existing.round = round
+                        violations[change.userId] = existing
+                    } else {
+                        violations[change.userId] = Violation(state: change.changedTo, name: change.userId, round: round, order: round)
+                        added.append(change.userId)
+                    }
                 case .pinned, .verified:
                     violations.removeValue(forKey: change.userId)
                 }
             }
         }
-        publishViolations()
-        guard !needsName.isEmpty else { return }
+        guard !added.isEmpty else {
+            publishViolations()
+            return
+        }
         Task {
-            for userID in needsName {
-                guard let name = (try? await room.memberDisplayName(userId: userID)) ?? nil, !name.isEmpty else { continue }
+            for userID in added {
+                let name = (try? await room.memberDisplayName(userId: userID)) ?? nil
                 violations.withLock { violations in
-                    if let current = violations[userID] { violations[userID] = (current.state, name) }
+                    violations[userID]?.name = name.flatMap { $0.isEmpty ? nil : $0 } ?? "对方"
                 }
             }
             publishViolations()
@@ -988,206 +1017,44 @@ final class MatrixChatRoom: ChatRoom {
 
     private func publishViolations() {
         let list = violations.withLock { violations in
-            violations.map { IdentityChange(userID: $0.key, name: $0.value.name) }.sorted { $0.userID < $1.userID }
+            violations.sorted { $0.value.order < $1.value.order }.map { IdentityChange(userID: $0.key, name: $0.value.name) }
         }
         identityBroadcast.send(list)
     }
 
     /// 好友换了设备（最常见的是 pinViolation：M2 没有“验证好友”，身份是第一次见到时记住的）：记住新的。
-    /// 验证过又变了的（verificationViolation）：撤掉以前的验证。之后 SDK 不再拦，重新打开发送。
-    func acceptIdentityChange(userID: String) async throws {
-        guard let state = violations.withLock({ $0[userID]?.state }) else { return }
-        guard let identity = try? await client.encryption().userIdentity(userId: userID, fallbackToServer: true) else {
-            throw ChatServiceError.failed("暂时没法确认，请稍后再试")
-        }
-        do {
-            if state == .verificationViolation {
-                try await identity.withdrawVerification()
-            } else {
-                try await identity.pin()
+    /// 验证过又变了的（verificationViolation）：撤掉以前的验证。
+    /// 都确认完了：因为身份问题没发出去的消息自动重发，再重新打开发送（人数不对的照样不开）。
+    func acceptIdentityChanges(userIDs: [String]) async throws {
+        for userID in userIDs {
+            guard let violation = violations.withLock({ $0[userID] }) else { continue }
+            let identity: UserIdentity?
+            do {
+                identity = try await client.encryption().userIdentity(userId: userID, fallbackToServer: true)
+            } catch {
+                throw ChatServiceError.failed("连不上服务器，连上网后再试")
             }
-        } catch {
-            throw ChatServiceError.failed("没确认成，请稍后再试")
+            guard let identity else { throw ChatServiceError.failed("暂时没法确认，请稍后再试") }
+            do {
+                if violation.state == .verificationViolation {
+                    try await identity.withdrawVerification()
+                } else {
+                    try await identity.pin()
+                }
+            } catch {
+                throw ChatServiceError.failed("没确认成，请稍后再试")
+            }
+            // 确认期间对方又变了一次（round 变了）：留着新的那次，让用户再确认。
+            violations.withLock { violations in
+                if violations[userID]?.round == violation.round { violations.removeValue(forKey: userID) }
+            }
         }
-        _ = violations.withLock { $0.removeValue(forKey: userID) }
         publishViolations()
-        // 因为身份问题卡住的会话发送：交给 gate（人数不对的照样不开）。
+        guard violations.withLock({ $0.isEmpty }) else { return }
+        for id in state.identityBlockedSendIDs() {
+            _ = try? await timeline.retrySend(itemId: id, target: .event)
+        }
         gate.enableIfAllowed(room)
-    }
-
-    func messages() -> AsyncStream<[ChatMessage]> {
-        state.broadcast.subscribe()
-    }
-
-    /// 有了不该有的人就不发（最后一道关：界面上挡过了，这里再挡一次，异步准备文件期间有人进来也挡得住）。
-    private func ensureAllowedToSend() throws {
-        if let warning = gate.warning(for: id) { throw ChatServiceError.failed(warning) }
-    }
-
-    func send(text: String) async throws {
-        try ensureAllowedToSend()
-        do {
-            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
-            _ = try await timeline.send(msg: content)
-        } catch {
-            throw ChatServiceError.failed("没发出去，请稍后再试")
-        }
-    }
-
-    func retrySend(messageID: String) async throws {
-        try ensureAllowedToSend()
-        guard let id = state.sendID(for: messageID) else { return }
-        do {
-            // 不可恢复的失败要 retrySend 解开；断网这类可恢复的，SDK 停的是整个会话的发送，要重新打开。
-            _ = try await timeline.retrySend(itemId: id, target: .event)
-            // 等重发的时候可能有人进来、成员检查停了队列：交给 gate 判断，不无条件打开。
-            gate.enableIfAllowed(room)
-        } catch {
-            throw ChatServiceError.failed("没能重发，请稍后再试")
-        }
-    }
-
-    func discardUnsent(messageID: String) async throws {
-        guard let id = state.sendID(for: messageID) else { return }
-        do {
-            _ = try await timeline.abortSend(itemId: id, target: .event)
-            // 删掉的是断网这类可恢复的失败时，SDK 停掉的会话发送不会自己打开，后面的消息会一直排着。
-            // 人数不对、还没核对完、断线后还没收到新数据的都不打开。
-            gate.enableIfAllowed(room)
-        } catch {
-            throw ChatServiceError.failed("没删掉，请稍后再试")
-        }
-    }
-
-    /// 原文件照原样交给 SDK（它加密后上传），不转码、不压缩。
-    func uploadLimit() async -> Int64? {
-        (try? await client.getMaxMediaUploadSize()).map { Int64(clamping: $0) }
-    }
-
-    func send(file: OutgoingFile) async throws {
-        try ensureAllowedToSend()
-        if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
-            throw ChatServiceError.failed(
-                "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。大文件直连传输下个阶段开放。")
-        }
-        // 实况照片：先把配对的视频加密传上去，照片消息里带上它（见 LivePhotoContent）。
-        var extraContent: String?
-        if file.kind == .image, let video = file.livePhotoVideo {
-            extraContent = try await uploadLivePhotoVideo(video, photoName: file.filename)
-        }
-        // 传实况视频的时候可能有人进来了：交给 SDK 前再看一次。
-        try ensureAllowedToSend()
-        let params = UploadParameters(
-            source: .file(filename: file.url.path(percentEncoded: false)),
-            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: extraContent
-        )
-        let size = file.size.map { UInt64(max(0, $0)) }
-        let width = file.width.map { UInt64(max(0, $0)) }
-        let height = file.height.map { UInt64(max(0, $0)) }
-        do {
-            let handle: SendAttachmentJoinHandle
-            switch file.kind {
-            case .image:
-                handle = try timeline.sendImage(params: params, thumbnailSource: nil, imageInfo: ImageInfo(
-                    height: height, width: width, mimetype: file.mimeType, size: size,
-                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil))
-            case .video:
-                handle = try timeline.sendVideo(params: params, thumbnailSource: nil, videoInfo: VideoInfo(
-                    duration: file.duration, height: height, width: width, mimetype: file.mimeType, size: size,
-                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, circle: false))
-            case .audio:
-                handle = try timeline.sendAudio(params: params, audioInfo: AudioInfo(
-                    duration: file.duration, size: size, mimetype: file.mimeType))
-            case .file:
-                handle = try timeline.sendFile(params: params, fileInfo: FileInfo(
-                    mimetype: file.mimeType, size: size, thumbnailInfo: nil, thumbnailSource: nil))
-            }
-            try await handle.join()
-        } catch {
-            throw ChatServiceError.failed("“\(file.filename)”没发出去，请稍后再试")
-        }
-    }
-
-    /// 实况照片的视频一般几 MB，读进内存加密后整段上传（SDK 的 uploadMedia 不加密，所以自己加）。
-    private func uploadLivePhotoVideo(_ url: URL, photoName: String) async throws -> String {
-        // 视频单独一个上传，也要看服务器的上限。
-        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-           let limit = try? await client.getMaxMediaUploadSize(), UInt64(size) > limit {
-            throw ChatServiceError.failed(
-                "“\(photoName)”的实况视频 \(FileSize.string(bytes: Int64(size)))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。")
-        }
-        do {
-            let media = try await Task.detached(priority: .userInitiated) {
-                try EncryptedMedia.encrypt(try Data(contentsOf: url))
-            }.value
-            let mxc = try await client.uploadMedia(
-                mimeType: "application/octet-stream", data: media.ciphertext, progressWatcher: nil)
-            return try LivePhotoContent.extraContentJSON(video: media, url: mxc, mimeType: "video/quicktime")
-        } catch {
-            throw ChatServiceError.failed("“\(photoName)”的实况视频没传上去，请稍后再试")
-        }
-    }
-
-    /// 下到 <账号缓存目录>/Downloads/<来源的哈希>/<文件名>，下过的直接用；退出登录时随库删掉。
-    /// SDK 解密时的临时文件也放在账号目录下（MediaTemp），不落到系统的 tmp 里。
-    func download(_ attachment: Attachment) async throws -> URL {
-        let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
-        let folder = cache
-            .appending(path: "Downloads", directoryHint: .isDirectory)
-            .appending(path: Self.digest(attachment.source), directoryHint: .isDirectory)
-        let destination = folder.appending(path: Self.safeFilename(attachment.filename))
-        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
-        do {
-            let source = try MediaSource.fromJson(json: attachment.source)
-            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-            let file = try await client.getMediaFile(
-                mediaSource: source, filename: attachment.filename,
-                mimeType: attachment.mimeType ?? "application/octet-stream",
-                useCache: true, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if !(try file.persist(path: destination.path(percentEncoded: false))) {
-                try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
-            }
-            return destination
-        } catch {
-            throw ChatServiceError.failed("“\(attachment.filename)”没下载下来，请稍后再试")
-        }
-    }
-
-    func imageData(for attachment: Attachment) async throws -> Data {
-        do {
-            let source = try MediaSource.fromJson(json: attachment.source)
-            return try await client.getMediaContent(mediaSource: source, progressWatcher: nil)
-        } catch {
-            throw ChatServiceError.failed("图片没加载出来")
-        }
-    }
-
-    private static func digest(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// 文件名里去掉路径分隔符，空的叫“文件”。
-    private static func safeFilename(_ name: String) -> String {
-        let cleaned = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "文件" : cleaned
-    }
-
-    func loadOlder() async throws -> Bool {
-        do {
-            return try await timeline.paginateBackwards(numEvents: 40)
-        } catch {
-            throw ChatServiceError.failed("没能加载更早的消息")
-        }
-    }
-
-    func markAsRead() async -> Bool {
-        do {
-            try await timeline.markAsRead(receiptType: .read)
-            return true
-        } catch {
-            return false
-        }
     }
 
     func close() {
@@ -1217,6 +1084,17 @@ private final class TimelineState: TimelineListener {
             return items.compactMap(MessageMapping.message(from:))
         }
         broadcast.send(messages)
+    }
+
+    /// 因为对方身份变了没发出去的消息（确认后自动重发）。
+    func identityBlockedSendIDs() -> [EventOrTransactionId] {
+        items.withLock { items in
+            items.compactMap { item in
+                guard let event = item.asEvent(),
+                      case .some(.sendingFailed(.identityViolations(_), _)) = event.localSendState else { return nil }
+                return event.eventOrTransactionId
+            }
+        }
     }
 
     /// 重发、删除未发出的消息要用 SDK 的事件 / 事务 ID。
