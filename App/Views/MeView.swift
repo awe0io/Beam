@@ -41,6 +41,8 @@ struct MeView: View {
     @State private var isScanningToSignIn = false
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
+    /// 列表能看到的高度（去掉状态栏、底栏）。
+    @State private var visibleHeight: CGFloat = 0
     #if os(iOS)
     /// 交给 UIKit 画的头像图（照片或首字母），头像或昵称变了才重画。
     @State private var avatarImage: UIImage?
@@ -55,6 +57,8 @@ struct MeView: View {
         static let avatarExtraTop: CGFloat = 14
         /// 滚动停在这个范围里就自动展开或收起头部。
         static let snapRange: CGFloat = 80
+        /// 头像那一段的高度：往上滚这么多，名字正好吊到顶上（完全收起）。
+        static let collapseDistance: CGFloat = avatarExtraTop + avatarSize + avatarTopPadding
     }
 
     private static let avatarID = "avatar"
@@ -161,8 +165,17 @@ struct MeView: View {
                             .id(Self.headerID)
                     }
                 }
+                // 内容不够长时也要能完全收起：至少比可见高度多出头像那一段。不然最多只能往上滚一点，
+                // 停下来正好落在“自动收起”的范围里，收起要滚到的位置又够不着，就卡在头像吸了一半、
+                // 上下都滑不动的样子（用户 2026-12-14 录屏：停在约 45pt，内容只比屏幕长这么多）。
+                .frame(minHeight: visibleHeight + Metrics.collapseDistance, alignment: .top)
             }
             .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: CGFloat.self) {
+                $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom
+            } action: { _, value in
+                visibleHeight = value
+            }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in
                 offset = value
             }
