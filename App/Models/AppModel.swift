@@ -255,6 +255,33 @@ final class AppModel {
         supportsQRLogin = await matrix.supportsQRLogin()
     }
 
+    // MARK: 已登录的设备
+
+    /// 这个账号登录着的所有设备，本机在最前。令牌被服务器作废了就顺手核对一次登录状态（退回登录页或输密码）。
+    func devices() async throws -> [AccountDevice] {
+        do {
+            return AccountDevice.sorted(try await matrix.devices(), current: session?.deviceID)
+        } catch let error as MatrixAccountError where error == .invalidToken || error == .softLoggedOut {
+            Task { await validateSession() }
+            throw error
+        }
+    }
+
+    /// 让另一台设备退出。要密码时抛 `DeviceRemovalError.needsPassword`，带上密码再调一次。
+    func removeDevice(_ deviceID: String, password: String? = nil) async throws {
+        do {
+            try await matrix.removeDevice(deviceID, password: password)
+        } catch let error as MatrixAccountError where error == .invalidToken || error == .softLoggedOut {
+            Task { await validateSession() }
+            throw error
+        }
+    }
+
+    /// 服务器不收密码时，到账号管理网页上移除设备的地址。
+    func deviceRemovalURL(_ deviceID: String) async -> URL? {
+        await chat?.deviceRemovalURL(deviceID)
+    }
+
     /// 手机扫到电脑上的二维码：开始给电脑授权。
     func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant {
         guard let chat, !needsPassword, !isSigningOut else { throw QRLoginError("还没连上服务器，稍后再试") }

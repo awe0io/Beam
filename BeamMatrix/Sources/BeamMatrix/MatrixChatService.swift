@@ -733,6 +733,12 @@ public actor MatrixChatService: ChatService {
         verificationRelay.subscribe()
     }
 
+    public func deviceRemovalURL(_ deviceID: String) async -> URL? {
+        guard let client, let text = try? await client.accountUrl(action: .deviceDelete(deviceId: deviceID)) else { return nil }
+        // try? 把“没有地址”（nil）和“出错”压成同一个 nil。
+        return URL(string: text)
+    }
+
     public func canVerifyWithOtherDevice() async -> Bool {
         guard let client else { return false }
         return (try? await client.encryption().hasDevicesToVerifyAgainst()) ?? false

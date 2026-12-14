@@ -376,6 +376,9 @@ public protocol ChatService: AnyObject, Sendable {
     func confirmVerification(matches: Bool) async throws
     /// 中途放弃，免得对方干等到超时。
     func cancelVerification() async
+
+    /// 服务器的账号管理网页上“移除这台设备”的地址：服务器不收密码确认时，到网页上去移除。没有是 nil。
+    func deviceRemovalURL(_ deviceID: String) async -> URL?
 }
 
 /// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
@@ -443,4 +446,5 @@ public final class UnavailableChatService: ChatService {
     public func declineVerification(_ request: VerificationRequest) async {}
     public func confirmVerification(matches: Bool) async throws { throw ChatServiceError.unavailable }
     public func cancelVerification() async {}
+    public func deviceRemovalURL(_ deviceID: String) async -> URL? { nil }
 }

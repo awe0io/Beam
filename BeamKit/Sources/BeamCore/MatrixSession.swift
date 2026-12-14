@@ -102,6 +102,10 @@ public protocol MatrixSession: Sendable {
     func adoptQRLogin(_ credentials: MatrixCredentials) async throws -> SessionInfo
     /// 现在登录的服务器支不支持扫码登录电脑（手机上显不显示入口）。
     func supportsQRLogin() async -> Bool
+    /// 这个账号登录着的所有设备（含本机）。
+    func devices() async throws -> [AccountDevice]
+    /// 让另一台设备退出。服务器要确认是本人时抛 `DeviceRemovalError`：要密码就带上 `password` 再调一次。
+    func removeDevice(_ deviceID: String, password: String?) async throws
 }
 
 /// 直接调 Matrix 客户端-服务器接口的实现：发现、登录、注册、whoami、退出；凭据存在 `CredentialStore`
@@ -267,6 +271,39 @@ public actor RESTMatrixSession: MatrixSession {
         return await client.supportsQRLogin(homeserver: homeserver)
     }
 
+    public func devices() async throws -> [AccountDevice] {
+        try await authorized { try await self.client.devices($0) }
+    }
+
+    public func removeDevice(_ deviceID: String, password: String?) async throws {
+        // 本机不从这里退出（那要清本机数据，走 signOut）。
+        guard deviceID != current?.deviceID else { throw MatrixSessionError.invalidRequest }
+        try await authorized { try await self.client.deleteDevice(deviceID, credentials: $0, password: password) }
+    }
+
+    /// 用最新的令牌调一个带令牌的接口。扫码登录（OAuth）的访问令牌会过期，过期了由 SDK 用 refresh token
+    /// 换新的（SDK 自己的请求被拒时才换，同步一直在跑，最多等一轮长轮询）：这里等 vault 里的令牌换掉再试一次，
+    /// 不自己去刷新（refresh token 只能用一次，两边一起刷会把设备弄丢，见 `CredentialVault`）。
+    private func authorized<T: Sendable>(_ call: @Sendable (MatrixCredentials) async throws -> T) async throws -> T {
+        guard let credentials = current else { throw MatrixAccountError.invalidToken }
+        do {
+            return try await call(credentials)
+        } catch MatrixAccountError.invalidToken where credentials.usesOAuth {
+            let deadline = ContinuousClock.now + Self.tokenRefreshWait
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(500))
+                guard let fresh = current, fresh.userID == credentials.userID, fresh.deviceID == credentials.deviceID else {
+                    throw MatrixAccountError.invalidToken
+                }
+                if fresh.accessToken != credentials.accessToken { return try await call(fresh) }
+            }
+            throw MatrixAccountError.invalidToken
+        }
+    }
+
+    /// 等 SDK 换新令牌最多多久：比同步的长轮询（30 秒）稍长。
+    static let tokenRefreshWait = Duration.seconds(35)
+
     /// 钥匙串删不掉时记下来，下次启动先补删（见 init）。
     private func forget() {
         do {
@@ -332,6 +369,14 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func supportsQRLogin() async -> Bool {
         false
     }
+
+    /// 演示账号：只有本机一台。
+    public func devices() async throws -> [AccountDevice] {
+        guard let current else { throw MatrixAccountError.invalidToken }
+        return [AccountDevice(id: current.deviceID ?? "DEMO", name: "Beam iPhone", lastSeen: .now)]
+    }
+
+    public func removeDevice(_ deviceID: String, password: String?) async throws {}
 
     public func currentSession() -> SessionInfo? {
         current

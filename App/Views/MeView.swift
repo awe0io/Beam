@@ -117,11 +117,7 @@ struct MeView: View {
         .navigationDestination(for: MeRoute.self) { route in
             switch route {
             case .devices:
-                MePlaceholderPage(
-                    title: "已登录的设备",
-                    systemImage: "laptopcomputer.and.iphone",
-                    message: "登录了这个账号的手机和电脑会列在这里，可以确认是本人设备，或让丢失的设备退出。"
-                )
+                DevicesView()
             case .recoveryKey:
                 RecoveryKeyView()
                     .hidesTabBarWithTransition()
@@ -587,22 +583,6 @@ enum AvatarImage {
 
 enum MeRoute: Hashable {
     case devices, recoveryKey, advanced
-}
-
-private struct MePlaceholderPage: View {
-    let title: String
-    let systemImage: String
-    let message: String
-
-    var body: some View {
-        EmptyState(title: title, systemImage: systemImage, message: message)
-            .background(Color.beamBackground)
-            .navigationTitle(title)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .hidesTabBarWithTransition()
-    }
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。

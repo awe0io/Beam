@@ -1,0 +1,53 @@
+import Foundation
+
+/// “已登录的设备”里的一台：服务器 `GET /devices` 返回的。
+public struct AccountDevice: Sendable, Equatable, Identifiable {
+    /// 设备 ID。
+    public var id: String
+    /// 登录时起的名字（“Beam iPhone”），用户可以在别的客户端改；没有是 nil。
+    public var name: String?
+    /// 最后一次用这台设备连服务器的时间；服务器没记是 nil。
+    public var lastSeen: Date?
+
+    public init(id: String, name: String? = nil, lastSeen: Date? = nil) {
+        self.id = id
+        self.name = name
+        self.lastSeen = lastSeen
+    }
+
+    /// 列表里显示的名字：没起名的用设备 ID。
+    public var displayName: String {
+        guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return id }
+        return name
+    }
+
+    /// 本机放最前，其余按最后活跃从近到远，没有时间的放最后，再按名字排（列表不乱跳）。
+    public static func sorted(_ devices: [AccountDevice], current: String?) -> [AccountDevice] {
+        devices.sorted { a, b in
+            if (a.id == current) != (b.id == current) { return a.id == current }
+            switch (a.lastSeen, b.lastSeen) {
+            case let (x?, y?) where x != y: return x > y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return a.displayName.localizedStandardCompare(b.displayName) == .orderedAscending
+            }
+        }
+    }
+
+    /// “刚刚”“5 分钟前”“3 小时前”“昨天”“12月9日 周三”。
+    public static func lastSeenText(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
+        if calendar.isDate(date, inSameDayAs: now) { return "\(Int(seconds / 3600)) 小时前" }
+        return RelativeDay.title(for: date, now: now, calendar: calendar)
+    }
+}
+
+/// 让别的设备退出时，服务器要再确认一次是本人（交互式认证）。
+public enum DeviceRemovalError: Error, Sendable, Equatable {
+    /// 输入登录密码确认。
+    case needsPassword
+    /// 服务器不收密码（比如只开了 OAuth），要到账号管理网页上确认。
+    case needsBrowser
+}
