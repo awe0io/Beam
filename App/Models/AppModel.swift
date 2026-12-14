@@ -53,6 +53,9 @@ final class AppModel {
     /// “再试一次”还是读不出来的次数（界面据此震一下、说一句）。
     private(set) var restoreRetryFailed = 0
     private(set) var isSigningOut = false
+    /// 旧版本登录的账号：本机的聊天数据库没加密（那时还没有数据库密钥，SDK 没法给已有的库补加密）。
+    /// “我”页提示重新登录一次，新登录会生成密钥、建加密的库（#17）。
+    private(set) var storeUnencrypted = false
     /// 聊天列表（不含“我的设备”），按最近活动排。
     private(set) var rooms: [RoomSummary] = []
     /// 服务器的管理房间（只有管理员有），不在聊天列表里，放“我 → 高级”。
@@ -206,6 +209,7 @@ final class AppModel {
                 service = Self.makeChatService(credentials, vault: matrix.vault)
             }
             prebuiltChat = nil
+            storeUnencrypted = credentials.storeKey == nil
             chat = service
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
@@ -508,6 +512,7 @@ final class AppModel {
     /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。
     private func tearDownChat() async {
         cancelSubscriptions()
+        storeUnencrypted = false
         needsPassword = false
         recovery = .unknown
         unsavedRecoveryKey = nil

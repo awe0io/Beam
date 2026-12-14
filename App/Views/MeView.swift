@@ -38,6 +38,7 @@ struct MeView: View {
     @State private var avatarError: String?
     @State private var isCheckingSignOut = false
     @State private var signOutWarning: SignOutRisk?
+    @State private var isExplainingStoreEncryption = false
     @State private var isScanningToSignIn = false
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
@@ -101,6 +102,11 @@ struct MeView: View {
             Button("仍然退出", role: .destructive) { Task { await app.signOut() } }
         } message: { risk in
             Text(Self.signOutMessage(risk))
+        }
+        .confirmationDialog("重新登录来加密本机数据？", isPresented: $isExplainingStoreEncryption, titleVisibility: .visible) {
+            Button("退出并重新登录") { checkSignOut() }
+        } message: {
+            Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用聊天恢复密码找回。")
         }
         .sheet(isPresented: $isEditingName) {
             EditNameSheet(original: displayName)
@@ -344,6 +350,19 @@ struct MeView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                // 只有旧版本登录的账号有这一行（#17）：提醒是普通的一行，行尾蓝字，细节点了再说（硬规则 17、21）。
+                if app.storeUnencrypted {
+                    MeDivider()
+                    Button { isExplainingStoreEncryption = true } label: {
+                        MeRow { SettingsRowLabel("本机数据加密", systemImage: "lock.fill", color: .gray) } trailing: {
+                            Text("未加密").foregroundStyle(Color.accentColor)
+                            MeChevron()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(app.isSigningOut || isCheckingSignOut)
+                    .accessibilityIdentifier("me-store-encryption")
+                }
             }
 
             MeGroup {
