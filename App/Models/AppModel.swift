@@ -363,8 +363,9 @@ final class AppModel {
         if !step.isOver, let chat { Task { await chat.cancelVerification() } }
     }
 
-    private static func mismatchText(_ codes: VerificationCodes) -> String {
-        "两边的\(codes.noun)不一样，已停止验证。可能有人冒充，先别信任那台设备。"
+    /// 不知道比的是什么（对方说不一样）时只说“显示的”。
+    private static func mismatchText(_ codes: VerificationCodes? = nil) -> String {
+        "两边\(codes.map { "的\($0.noun)" } ?? "显示的")不一样，已停止验证。可能有人冒充，先别信任那台设备。"
     }
 
     private func handle(_ event: VerificationEvent) {
@@ -393,7 +394,7 @@ final class AppModel {
             case .timedOut:
                 verification = .failed("超时了，另一台设备没有回应。再试一次")
             case .mismatch:
-                verification = .failed(Self.mismatchText)
+                verification = .failed(Self.mismatchText())
             case .other:
                 verification = .failed("另一台设备取消了验证")
             }
