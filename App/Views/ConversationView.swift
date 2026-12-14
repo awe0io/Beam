@@ -548,6 +548,8 @@ final class ConversationModel {
     /// 其他的看“我 → 自动下载文件”（从不 / 仅无线局域网 / 总是）。
     func shouldLoadImage(_ attachment: Attachment, isSending: Bool) -> Bool {
         if isSending || allowedImages.contains(attachment.source) || thumbnails.object(forKey: attachment.source as NSString) != nil { return true }
+        // 有预览小图的只下几十 KB，总是显示；“自动下载”管的是原图。
+        if attachment.thumbnailSource != nil { return true }
         let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
         switch AutoDownload(rawValue: raw) ?? .wifi {
         case .always: return true
@@ -592,7 +594,7 @@ final class ConversationModel {
         }
     }
 
-    /// 气泡里显示的图片：下载后缩到最长边 900 像素，按方向转好，记在内存里。
+    /// 气泡里显示的图片：有预览小图下小图，没有（旧消息）下原图；缩到最长边 900 像素，按方向转好，记在内存里。
     func thumbnail(for attachment: Attachment) async -> CGImage? {
         if let cached = thumbnails.object(forKey: attachment.source as NSString) { return cached }
         guard let room, let data = try? await room.imageData(for: attachment) else { return nil }
@@ -771,7 +773,8 @@ private struct MessageBubble: View {
 
     @ViewBuilder private var bubble: some View {
         switch message.kind {
-        case .attachment(let attachment) where attachment.kind == .image:
+        // 视频有预览小图时也像照片一样显示画面，中间一个播放标记；没有小图的（旧消息）还是文件卡片。
+        case .attachment(let attachment) where attachment.kind == .image || (attachment.kind == .video && attachment.thumbnailSource != nil):
             Button {
                 model.open(attachment, messageID: message.id)
             } label: {
@@ -783,7 +786,7 @@ private struct MessageBubble: View {
             .overlay(alignment: .topLeading) {
                 if attachment.livePhotoVideo != nil { LivePhotoBadge() }
             }
-            .accessibilityLabel(attachment.livePhotoVideo != nil ? "实况照片 \(attachment.filename)" : "图片 \(attachment.filename)")
+            .accessibilityLabel(mediaLabel(attachment))
         case .attachment(let attachment):
             Button {
                 model.open(attachment, messageID: message.id)
@@ -803,6 +806,14 @@ private struct MessageBubble: View {
         }
     }
 
+    private func mediaLabel(_ attachment: Attachment) -> String {
+        if attachment.kind == .video {
+            let duration = attachment.duration.map { "，" + Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)) } ?? ""
+            return "视频 \(attachment.filename)\(duration)"
+        }
+        return attachment.livePhotoVideo != nil ? "实况照片 \(attachment.filename)" : "图片 \(attachment.filename)"
+    }
+
     private func textBubble(_ content: some View) -> some View {
         content
             .font(.body)
@@ -814,7 +825,7 @@ private struct MessageBubble: View {
     }
 }
 
-/// 气泡里的照片：宽 240，按原图比例；没加载出来先显示占位色块。上传中压一圈进度。
+/// 气泡里的照片（和有预览小图的视频）：宽 240，按原图比例；没加载出来先显示占位色块。上传中压一圈进度。
 private struct ImageAttachmentView: View {
     let attachment: Attachment
     let model: ConversationModel
@@ -849,6 +860,26 @@ private struct ImageAttachmentView: View {
                     ZStack {
                         Color.black.opacity(0.2)
                         ProgressView().tint(.white)
+                    }
+                } else if attachment.kind == .video {
+                    // 视频：中间一个播放标记，右下角时长。
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .background(.black.opacity(0.4), in: Circle())
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if let duration = attachment.duration, duration > 0 {
+                            Text(Duration.seconds(duration).formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.black.opacity(0.4), in: Capsule())
+                                .padding(8)
+                        }
                     }
                 } else if image == nil, !shouldLoad {
                     VStack(spacing: 6) {
