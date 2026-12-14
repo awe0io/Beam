@@ -264,7 +264,6 @@ struct RecoveryReminder: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowBackground((status == .needsRecoveryKey ? Color.accentColor : Color.red).opacity(0.12))
         .accessibilityIdentifier("recovery-reminder")
     }
 }

@@ -72,7 +72,7 @@ struct SignInView: View {
         app.dismissSignInNotice()
     }
 
-    /// 被服务器退出时的一句提醒（蓝色：提醒，不是出错）。和下面的输入框同宽、左对齐（硬规则 15）。
+    /// 被服务器退出时的一句提醒（蓝字：提醒，不是出错）。白底，和下面的输入框同宽、左对齐，不铺状态色底（硬规则 15）。
     private func noticeCard(_ text: String) -> some View {
         HStack(spacing: 8) {
             Circle()
@@ -85,7 +85,7 @@ struct SignInView: View {
         }
         .padding(.horizontal, 20)
         .frame(minHeight: 44)
-        .background(StatusTone.progress.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 26))
+        .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
         .accessibilityElement(children: .combine)
     }
 
