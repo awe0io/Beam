@@ -67,7 +67,9 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private var disabled: some View {
         Section {
-            StatusCard(tone: .danger, title: "还没开启", detail: "现在换手机、重装或退出登录后，以前的消息就看不到了。")
+            StatusValueRow(title: "状态", value: "还没开启", tone: .danger)
+        } footer: {
+            Text("现在换手机、重装或退出登录后，以前的消息就看不到了。")
         }
         Section {
             actionRow("开启聊天恢复密码") { try await $0.enableRecovery() }
@@ -78,7 +80,9 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private var enabled: some View {
         Section {
-            StatusCard(tone: .success, title: "已开启", detail: "换手机或重装后，输入聊天恢复密码就能找回以前的消息。")
+            StatusValueRow(title: "状态", value: "已开启", tone: .success)
+        } footer: {
+            Text("换手机或重装后，输入聊天恢复密码就能找回以前的消息。")
         }
         Section {
             Button {
@@ -94,11 +98,9 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private var needsKey: some View {
         Section {
-            StatusCard(
-                tone: .progress,
-                title: "输入恢复密码，找回以前的消息",
-                detail: "这个账号开过聊天恢复密码。输入那时保存的一串字符（不是登录密码），这台设备就能看到以前的消息。"
-            )
+            StatusValueRow(title: "状态", value: "待输入", tone: .progress)
+        } footer: {
+            Text("这个账号开过聊天恢复密码。输入那时保存的一串字符（不是登录密码），这台设备就能看到以前的消息。")
         }
         Section {
             TextField("恢复密码", text: $input, axis: .vertical)
@@ -124,9 +126,6 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private func reveal(_ key: String) -> some View {
         Section {
-            StatusCard(tone: .success, title: "已开启", detail: "下面是你的聊天恢复密码，只显示这一次。")
-        }
-        Section {
             Text(key)
                 .font(.body.monospaced())
                 .textSelection(.enabled)
@@ -143,7 +142,7 @@ struct RecoveryKeyView: View {
         } header: {
             Text("你的聊天恢复密码")
         } footer: {
-            Text("存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它；弄丢了只能换一个新的。")
+            Text("只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它；弄丢了只能换一个新的。")
         }
         Section {
             Button {
