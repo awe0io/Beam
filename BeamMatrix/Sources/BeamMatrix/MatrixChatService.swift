@@ -438,6 +438,7 @@ public actor MatrixChatService: ChatService {
     private func openSendQueues(_ client: Client) async {
         guard myDevicesKnown else { return }
         for room in client.rooms() where room.membership() == .joined {
+            await room.prepareSendQueue()
             if let limit = await memberLimit(of: room) {
                 gate.watch(room, limit: limit, me: credentials.userID, client: client)
             } else {
@@ -451,6 +452,7 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do {
+            await room.prepareSendQueue()
             let limit = await memberLimit(of: room)
             let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate)
             if let limit {
@@ -1677,4 +1679,19 @@ struct StorePaths: Sendable {
         }
         if let name { UserDefaults.standard.set(name, forKey: versionKey) }
     }
+}
+
+extension Room {
+    /// 同步的 `enableSendQueue` 第一次碰到某个会话时，SDK 会建它的发送队列并 `tokio::spawn` 后台任务；
+    /// 从 Swift 直接调用不在 tokio 运行时里，会 panic 闪退（关掉全局发送后 SDK 不会替我们先建）。
+    /// FFI 的 async 方法都在运行时里跑：先订阅一下发送队列把它建出来，马上取消订阅。
+    /// 之后对这个会话调 `enableSendQueue` / `isSendQueueEnabled` 才安全。
+    func prepareSendQueue() async {
+        guard let handle = try? await subscribeToSendQueueUpdates(listener: IgnoredSendQueueUpdates()) else { return }
+        handle.cancel()
+    }
+}
+
+private final class IgnoredSendQueueUpdates: SendQueueListener {
+    func onUpdate(update: RoomSendQueueUpdate) {}
 }
