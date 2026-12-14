@@ -48,6 +48,10 @@ final class AppModel {
     private(set) var presentsRecoverySetup = false
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
+    /// 启动时钥匙串读不出来（不等于没登录）：盖一页让用户重试或明确放弃，不直接进登录页。
+    private(set) var restoreProblem: RestoreProblem?
+    /// “再试一次”还是读不出来的次数（界面据此震一下、说一句）。
+    private(set) var restoreRetryFailed = 0
     private(set) var isSigningOut = false
     /// 旧版本登录的账号：本机的聊天数据库没加密（那时还没有数据库密钥，SDK 没法给已有的库补加密）。
     /// “我”页提示重新登录一次，新登录会生成密钥、建加密的库（#17）。
@@ -95,6 +99,8 @@ final class AppModel {
     private(set) var verification: VerificationStep?
     /// 这次验证是另一台设备发起、这边接受的（主界面弹 Sheet）；这边发起的在“验证这台设备”的 Sheet 里走。
     private(set) var verificationIsIncoming = false
+    /// 第几次发起验证：发请求期间关了页面、又开了新的一次时，分得清是哪一次。
+    @ObservationIgnored private var verificationRound = 0
     @ObservationIgnored private var verificationStatusTask: Task<Void, Never>?
     @ObservationIgnored private var verificationEventsTask: Task<Void, Never>?
 
@@ -105,6 +111,14 @@ final class AppModel {
         OutgoingFiles.sweep()
         RecoveryKeyExport.cleanUp()
         session = matrix.restoredSession
+        switch matrix.restoreProblem {
+        case .keychainUnreadable:
+            restoreProblem = .keychainUnreadable
+        case .tokensNotSaved:
+            signInNotice = "上次换的登录凭据没存好，为了账号安全请重新登录"
+        case nil:
+            break
+        }
         if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
         // 断网又连上时，把没传成的昵称再传一次（同步自己会重连，但不经过这里）。
@@ -316,8 +330,12 @@ final class AppModel {
         incomingVerification = nil
         verificationIsIncoming = false
         verification = .waitingForOtherDevice
+        verificationRound += 1
+        let round = verificationRound
         do {
             try await chat.requestVerification()
+            // 发请求的时候用户关掉了页面：那时 SDK 手上还没有这次请求，取消不掉，现在补上，免得另一台设备白弹。
+            if verificationRound == round, verification == nil { await chat.cancelVerification() }
         } catch {
             guard self.chat === chat, verification == .waitingForOtherDevice else { return }
             verification = .failed(Self.message(error))
@@ -375,8 +393,10 @@ final class AppModel {
     private func handle(_ event: VerificationEvent) {
         switch event {
         case .request(let request):
-            // 正在验证时不接新的（两边同时发起之类）。
-            guard verification == nil || verification?.isOver == true else { return }
+            // 正在验证时不接新的（两边同时发起之类）；还有一个没回答的请求时也不接，
+            // 不然后来的会盖掉弹窗里的那个（SDK 一次只跟一个，后来的那台等超时就好）。
+            guard verification == nil || verification?.isOver == true,
+                  incomingVerification == nil || incomingVerification?.flowID == request.flowID else { return }
             incomingVerification = request
         case .accepted, .started:
             if verification == .waitingForOtherDevice { verification = .preparing }
@@ -590,8 +610,44 @@ final class AppModel {
         let wasIdle = activeScenes.isEmpty
         activeScenes.insert(id)
         guard wasIdle else { return }
+        // 上次刷新的令牌没存进钥匙串：趁回到前台再存一次。
+        matrix.vault?.retryPendingSave()
         await validateSession()
+        // 核对期间又退到后台了：不开同步（sceneWentAway 已经停过了）。
+        guard !activeScenes.isEmpty else { return }
         await startChat()
+    }
+
+    /// 钥匙串上次读不出来：再读一次。
+    func retryRestore() async {
+        guard restoreProblem == .keychainUnreadable, session == nil else { return }
+        let restored: SessionInfo?
+        do {
+            restored = try await matrix.retryRestore()
+        } catch RestoreProblem.keychainUnreadable {
+            restoreRetryFailed += 1
+            return
+        } catch {
+            // 读出来的是作废的旧凭据：已经清掉了，去登录页重新登录。
+            restoreProblem = nil
+            signInNotice = "上次换的登录凭据没存好，为了账号安全请重新登录"
+            return
+        }
+        // 钥匙串好了但里面本来就没有：去正常登录。
+        guard let restored else {
+            restoreProblem = nil
+            return
+        }
+        restoreProblem = nil
+        pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(restored))
+        session = restored
+        await startChat()
+    }
+
+    /// 用户明确放弃读不出来的那份：清掉，去登录。
+    func discardUnreadableCredentials() async {
+        await matrix.discardUnreadableCredentials()
+        restoreProblem = nil
     }
 
     /// 最后一个前台窗口退到后台（或关掉）：停同步。
