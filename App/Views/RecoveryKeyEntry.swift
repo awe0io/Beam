@@ -182,6 +182,8 @@ struct IdentityResetButton: View {
     @State private var approvalURL: URL?
     @State private var isWorking = false
     @State private var error: String?
+    /// 出错时重置已经开始了（可能已经做完、只差开恢复密码）：给“重试”，不从头再重置一遍。
+    @State private var retryable = false
 
     var body: some View {
         styled(Button { isConfirming = true } label: {
@@ -209,7 +211,12 @@ struct IdentityResetButton: View {
             Text("服务器要你在浏览器里确认是本人。批准后回到这里继续。")
         }
         .alert("没重置成", isPresented: errorBinding) {
-            Button("好") {}
+            if retryable {
+                Button("重试", action: finishAfterApproval)
+                Button("取消", role: .cancel) { Task { await app.cancelIdentityReset() } }
+            } else {
+                Button("好") {}
+            }
         } message: {
             Text(error ?? "")
         }
@@ -236,35 +243,45 @@ struct IdentityResetButton: View {
         isWorking = true
         Task {
             defer { isWorking = false }
+            let auth: IdentityResetAuth
             do {
-                switch try await app.startIdentityReset() {
-                case .none:
-                    try await app.finishIdentityReset(password: nil)
-                case .password:
-                    isEnteringPassword = true
-                case .browser(let url):
-                    openURL(url)
-                    approvalURL = url
-                }
+                auth = try await app.startIdentityReset()
             } catch {
                 await app.cancelIdentityReset()
+                retryable = false
                 self.error = error.localizedDescription
+                return
+            }
+            switch auth {
+            case .none:
+                await submit()
+            case .password:
+                isEnteringPassword = true
+            case .browser(let url):
+                openURL(url)
+                approvalURL = url
             }
         }
     }
 
-    /// 浏览器里批准了回来：转着圈提交；没成就整个取消，重新开始。
+    /// 浏览器里批准了回来、或者出错后点“重试”：转着圈提交。
     private func finishAfterApproval() {
         guard !isWorking else { return }
         isWorking = true
         Task {
             defer { isWorking = false }
-            do {
-                try await app.finishIdentityReset(password: nil)
-            } catch {
-                await app.cancelIdentityReset()
-                self.error = error.localizedDescription
-            }
+            await submit()
+        }
+    }
+
+    /// 没成不取消：服务器那边可能已经换好身份、只差开恢复密码（断网之类），重试直接接着开，
+    /// 不用再做一次重置。用户点“取消”才放弃。
+    private func submit() async {
+        do {
+            try await app.finishIdentityReset(password: nil)
+        } catch {
+            retryable = true
+            self.error = error.localizedDescription
         }
     }
 }
