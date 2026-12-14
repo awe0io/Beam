@@ -135,6 +135,8 @@ public actor RESTMatrixSession: MatrixSession {
     private let deviceName: String
     private let credentialVault: CredentialVault
     private var reauthenticating: Task<SessionInfo, Error>?
+    /// 正在退出（等服务器作废令牌）：这期间重新登录拿到的令牌不采用。
+    private var signingOut = false
 
     public nonisolated var vault: CredentialVault? { credentialVault }
     /// 现在的凭据，总是从 vault 读（SDK 可能在后台刷新了令牌）。
@@ -267,8 +269,8 @@ public actor RESTMatrixSession: MatrixSession {
             try? await client.logout(fresh)
             throw MatrixAccountError.deviceReplaced
         }
-        // 等的时候已经退出了：作废新令牌，不复活账号。
-        guard current == old else {
+        // 等的时候已经退出了（或正在退出）：作废新令牌，不复活账号。
+        guard current == old, !signingOut else {
             try? await client.logout(fresh)
             throw MatrixAccountError.invalidToken
         }
@@ -286,11 +288,14 @@ public actor RESTMatrixSession: MatrixSession {
     public func signOut() async -> Bool {
         guard let credentials = current else { return true }
         // 先吊销再清：清完就没有令牌了，吊销失败也没法再试。中途被杀掉，下次打开还是登录着，可以再退一次。
+        // 等服务器期间另一个窗口正在重新输密码：`signingOut` 让它作废拿到的新令牌，不在退出时存进来。
+        signingOut = true
+        defer { signingOut = false }
         let removed: Bool
         if credentials.usesOAuth {
             removed = await client.revoke(credentials)
         } else {
-            removed = (try? await client.logout(credentials)) != nil
+            removed = (try? await client.logout(credentials)) ?? false
         }
         forget()
         return removed

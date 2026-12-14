@@ -283,15 +283,19 @@ public struct MatrixAccountClient: Sendable {
     }
 
     /// `POST /_matrix/client/v3/logout`：让服务器作废这个令牌（这台设备从“已登录的设备”里消失）。
-    /// 令牌本来就失效了也算成功。
-    public func logout(_ credentials: MatrixCredentials) async throws {
+    /// 令牌本来就失效了不抛错。返回设备是不是已经没了：软退出（令牌过期、设备还在）是 false，
+    /// 要提醒用户去别的设备把它删掉。
+    @discardableResult
+    public func logout(_ credentials: MatrixCredentials) async throws -> Bool {
         let (data, response) = try await send(
             "POST", credentials.homeserver.appending(path: "_matrix/client/v3/logout"), body: EmptyBody(), token: credentials.accessToken)
         guard response.statusCode == 200 else {
             let error = Self.error(from: data, status: response.statusCode, during: .authenticated)
-            if error == .invalidToken || error == .softLoggedOut { return }
+            if error == .invalidToken { return true }
+            if error == .softLoggedOut { return false }
             throw error
         }
+        return true
     }
 
     /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
