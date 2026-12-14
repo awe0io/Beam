@@ -99,8 +99,10 @@ public protocol MatrixSession: Sendable {
     func validate() async -> SessionValidation
     /// 软退出后重新输入密码：用同一个设备 ID 登录，换新令牌，数据库密钥沿用。
     func reauthenticate(password: String) async throws -> SessionInfo
-    /// 让服务器作废令牌，再清本机凭据。服务器连不上也照样清本机。
-    func signOut() async
+    /// 先让服务器作废令牌（删掉这台设备），再清本机凭据；服务器连不上也照样清本机。
+    /// 返回服务器那边成没成：没成的话这台设备还挂在账号上，要提醒用户去别的设备移除。
+    @discardableResult
+    func signOut() async -> Bool
     /// 现在登录的凭据（含令牌），交给 Matrix SDK 恢复登录、开始同步。没登录或演示账号是 nil。
     func credentials() async -> MatrixCredentials?
     /// 凭据的唯一读写口，交给聊天服务：SDK 刷新令牌后经它写回（见 `CredentialVault`）。演示账号是 nil。
@@ -280,14 +282,18 @@ public actor RESTMatrixSession: MatrixSession {
 
     /// 扫码登录（OAuth）的会话用 OAuth 的吊销接口（RFC 7009）：访问令牌过期了 `/logout` 会回 401，
     /// 服务器上的设备删不掉；吊销接口收到过期的令牌也照样吊销。
-    public func signOut() async {
-        guard let credentials = current else { return }
-        forget()
+    @discardableResult
+    public func signOut() async -> Bool {
+        guard let credentials = current else { return true }
+        // 先吊销再清：清完就没有令牌了，吊销失败也没法再试。中途被杀掉，下次打开还是登录着，可以再退一次。
+        let removed: Bool
         if credentials.usesOAuth {
-            await client.revoke(credentials)
+            removed = await client.revoke(credentials)
         } else {
-            try? await client.logout(credentials)
+            removed = (try? await client.logout(credentials)) != nil
         }
+        forget()
+        return removed
     }
 
     /// 采用新登录的凭据：配上新的数据库密钥，先存进钥匙串再生效。
@@ -380,8 +386,10 @@ public actor PlaceholderMatrixSession: MatrixSession {
         return current
     }
 
-    public func signOut() async {
+    @discardableResult
+    public func signOut() async -> Bool {
         current = nil
+        return true
     }
 
     public func retryRestore() async throws -> SessionInfo? { nil }
