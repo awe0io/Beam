@@ -218,6 +218,16 @@ extension Array {
     }
 }
 
+/// 重置加密身份前，服务器要怎么确认是本人。
+public enum IdentityResetAuth: Sendable, Equatable {
+    /// 不用确认。
+    case none
+    /// 输登录密码。
+    case password
+    /// 在浏览器里批准（扫码登录的设备没有密码）。
+    case browser(URL)
+}
+
 public enum ChatServiceError: Error, Sendable, Equatable {
     /// 这台设备上还不能聊天（Mac 版还没有 Matrix SDK）。
     case unavailable
@@ -364,6 +374,12 @@ public protocol ChatService: AnyObject, Sendable {
     func resetRecoveryKey() async throws -> String
     /// 在这台设备上输入恢复密码，解开以前的消息。
     func recover(with key: String) async throws
+    /// 忘了恢复密码：开始重置加密身份（以前的加密消息在这台设备上再也解不开）。返回要怎么确认是本人。
+    func startIdentityReset() async throws -> IdentityResetAuth
+    /// 确认是本人后重置（`password` 只在要登录密码时给），重置好开一个新的恢复密码并返回（只显示这一次）。
+    func finishIdentityReset(password: String?) async throws -> String
+    /// 不重置了。
+    func cancelIdentityReset() async
     /// 退出前看看会不会丢聊天记录。
     func signOutRisk() async -> SignOutRisk
     /// 退出前等还没传完的钥匙传上去（最多等 `timeout`）。传完了（或没开恢复密码、没什么要传）返回 true。
@@ -442,6 +458,9 @@ public final class UnavailableChatService: ChatService {
     public func enableRecovery() async throws -> String { throw ChatServiceError.unavailable }
     public func resetRecoveryKey() async throws -> String { throw ChatServiceError.unavailable }
     public func recover(with key: String) async throws { throw ChatServiceError.unavailable }
+    public func startIdentityReset() async throws -> IdentityResetAuth { throw ChatServiceError.unavailable }
+    public func finishIdentityReset(password: String?) async throws -> String { throw ChatServiceError.unavailable }
+    public func cancelIdentityReset() async {}
     public func signOutRisk() async -> SignOutRisk { .none }
     public func finishBackupUpload(timeout: Duration) async -> Bool { true }
     public func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant { throw ChatServiceError.unavailable }
