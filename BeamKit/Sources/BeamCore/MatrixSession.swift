@@ -81,6 +81,14 @@ public enum MatrixSessionError: Error, Sendable, Equatable {
 public protocol MatrixSession: Sendable {
     /// 本机存着的账号（上次登录留下的令牌），不联网。启动时有它就直接进主界面。
     var restoredSession: SessionInfo? { get }
+    /// 启动时没能恢复登录的原因。nil：没问题（有账号就恢复了，没有就是真没登录过）。
+    var restoreProblem: RestoreProblem? { get }
+    /// 钥匙串上次读不出来：再读一次，读到了就接着用；读得出来但里面没有是 nil（去正常登录）。
+    /// 还是读不出来抛 `RestoreProblem.keychainUnreadable`；
+    /// 读出来的是没存上新令牌之前的旧凭据时清掉、抛 `RestoreProblem.tokensNotSaved`，要重新登录。
+    func retryRestore() async throws -> SessionInfo?
+    /// 不要读不出来的那份了，清掉，接着走正常登录（本机那个账号的聊天数据就打不开了）。
+    func discardUnreadableCredentials() async
     /// 用户填的服务器 → 客户端地址（`.well-known` 发现 + 确认是 Matrix 服务器）。
     func discoverHomeserver(_ input: String) async throws -> URL
     /// 注册前查用户名有没有被占。
@@ -108,11 +116,23 @@ public protocol MatrixSession: Sendable {
     func removeDevice(_ deviceID: String, password: String?) async throws
 }
 
+/// 启动时恢复登录出的问题。
+public enum RestoreProblem: Error, Sendable, Equatable {
+    /// 钥匙串暂时读不出来（不等于没有）：不能当没登录，不然重新登录会盖掉里面的数据库密钥。
+    case keychainUnreadable
+    /// 扫码登录的设备上次换了新令牌、没存进钥匙串：钥匙串里那份已经作废，拿它去刷新服务器会删掉整台设备，
+    /// 所以不恢复，要重新登录。
+    case tokensNotSaved
+}
+
 /// 直接调 Matrix 客户端-服务器接口的实现：发现、登录、注册、whoami、退出；凭据存在 `CredentialStore`
 /// （App 里是钥匙串）。iOS 和 macOS 都能用。
 public actor RESTMatrixSession: MatrixSession {
     public nonisolated let restoredSession: SessionInfo?
+    public nonisolated let restoreProblem: RestoreProblem?
 
+    private let store: any CredentialStore
+    private let defaults: UserDefaults
     private let client: MatrixAccountClient
     private let deviceName: String
     private let credentialVault: CredentialVault
@@ -123,19 +143,63 @@ public actor RESTMatrixSession: MatrixSession {
     private var current: MatrixCredentials? { credentialVault.current }
 
     /// - Parameter deviceName: 新登录的设备在“已登录的设备”里显示的名字，比如“Beam iPhone”。
-    public init(store: any CredentialStore, deviceName: String, client: MatrixAccountClient = MatrixAccountClient()) {
+    public init(
+        store: any CredentialStore, deviceName: String, client: MatrixAccountClient = MatrixAccountClient(),
+        defaults: UserDefaults = .standard
+    ) {
+        self.store = store
+        self.defaults = defaults
         self.client = client
         self.deviceName = deviceName
-        // 上次退出时钥匙串没删掉：先补删，删不掉就当没登录，绝不拿旧令牌接着用。
         var saved: MatrixCredentials?
-        if UserDefaults.standard.bool(forKey: Self.pendingClearKey) {
-            if (try? store.clear()) != nil { UserDefaults.standard.removeObject(forKey: Self.pendingClearKey) }
+        var problem: RestoreProblem?
+        let marker = UnsavedTokensMarker(defaults: defaults)
+        if defaults.bool(forKey: Self.pendingClearKey) {
+            // 上次退出时钥匙串没删掉：先补删，删不掉就当没登录，绝不拿旧令牌接着用。
+            if (try? store.clear()) != nil { defaults.removeObject(forKey: Self.pendingClearKey) }
         } else {
-            // 钥匙串读不出来（比如格式变了）当作没登录，重新登录会覆盖它。
-            saved = try? store.load()
+            do {
+                saved = try store.load()
+            } catch {
+                // 读不出来不等于没有：不能当没登录（重新登录会盖掉里面的数据库密钥），让用户重试或明确放弃。
+                problem = .keychainUnreadable
+            }
+            if let stale = saved, stale.usesOAuth, marker.matches(stale) {
+                // 新令牌没存上就被关掉了：钥匙串里的 refresh token 已经用过，再用服务器会删掉设备。
+                saved = nil
+                problem = .tokensNotSaved
+                if (try? store.clear()) == nil { defaults.set(true, forKey: Self.pendingClearKey) }
+                marker.clear()
+            }
         }
-        credentialVault = CredentialVault(store: store, current: saved)
+        credentialVault = CredentialVault(store: store, current: saved, defaults: defaults)
         restoredSession = saved.map(SessionInfo.init)
+        restoreProblem = problem
+    }
+
+    public func retryRestore() async throws -> SessionInfo? {
+        guard current == nil else { return nil }
+        let loaded: MatrixCredentials?
+        do {
+            loaded = try store.load()
+        } catch {
+            throw RestoreProblem.keychainUnreadable
+        }
+        guard let saved = loaded else { return nil }
+        // 和启动时一样：没存上新令牌之前的旧凭据不能用（refresh token 已经用过）。
+        let marker = UnsavedTokensMarker(defaults: defaults)
+        if saved.usesOAuth, marker.matches(saved) {
+            if (try? store.clear()) == nil { defaults.set(true, forKey: Self.pendingClearKey) }
+            marker.clear()
+            throw RestoreProblem.tokensNotSaved
+        }
+        credentialVault.restore(saved)
+        return SessionInfo(saved)
+    }
+
+    public func discardUnreadableCredentials() async {
+        guard current == nil else { return }
+        if (try? store.clear()) == nil { defaults.set(true, forKey: Self.pendingClearKey) }
     }
 
     /// 现在的凭据，交给 matrix-rust-sdk 的 `restoreSession`。
@@ -246,7 +310,7 @@ public actor RESTMatrixSession: MatrixSession {
             try? await client.logout(fresh)
             throw MatrixAccountError.keychainFailed
         }
-        UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
+        defaults.removeObject(forKey: Self.pendingClearKey)
         return SessionInfo(credentials)
     }
 
@@ -262,7 +326,7 @@ public actor RESTMatrixSession: MatrixSession {
             await client.revoke(credentials)
             throw MatrixAccountError.keychainFailed
         }
-        UserDefaults.standard.removeObject(forKey: Self.pendingClearKey)
+        defaults.removeObject(forKey: Self.pendingClearKey)
         return SessionInfo(credentials)
     }
 
@@ -310,7 +374,7 @@ public actor RESTMatrixSession: MatrixSession {
         do {
             try credentialVault.clear()
         } catch {
-            UserDefaults.standard.set(true, forKey: Self.pendingClearKey)
+            defaults.set(true, forKey: Self.pendingClearKey)
         }
     }
 
@@ -321,6 +385,7 @@ public actor RESTMatrixSession: MatrixSession {
 /// 只给 UI 测试（截图时直接以演示账号进主界面）用。
 public actor PlaceholderMatrixSession: MatrixSession {
     public nonisolated let restoredSession: SessionInfo?
+    public nonisolated var restoreProblem: RestoreProblem? { nil }
     public nonisolated var vault: CredentialVault? { nil }
     private var current: SessionInfo?
 
@@ -356,6 +421,10 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func signOut() async {
         current = nil
     }
+
+    public func retryRestore() async throws -> SessionInfo? { nil }
+
+    public func discardUnreadableCredentials() async {}
 
     public func credentials() async -> MatrixCredentials? {
         nil

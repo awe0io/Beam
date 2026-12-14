@@ -24,6 +24,9 @@ public actor MatrixChatService: ChatService {
     private let verificationRelay = EventRelay<VerificationEvent>()
     /// SDK 的验证控制器：加密层初始化完就拿着，拿过之后 SDK 才会把收到的验证请求转给我们。
     private var verificationController: SessionVerificationController?
+    private var verificationSetupTask: Task<Void, Never>?
+    /// 这个账号的本机文件还能不能写：退出登录删目录前关掉，晚到的下载不会把目录重新建出来。
+    private let files = AccountFiles()
     private var verificationDelegate: VerificationDelegate?
     /// 启动或同步失败后下一次重试前等多久，失败一次翻一倍，最多 60 秒，连上后归位。
     private var retryDelay: Duration = .seconds(2)
@@ -34,6 +37,8 @@ public actor MatrixChatService: ChatService {
     /// 每次处理资料更新加一，用来丢掉被后来的更新赶超的结果。
     private var profileGeneration = 0
 
+    /// 已经读到“我的设备”是哪个会话（没有也算读到了）。之前不开任何发送队列。
+    private var myDevicesKnown = false
     private var client: Client?
     private var syncService: SyncService?
     private var roomListEntries: RoomListEntriesWithDynamicAdaptersResult?
@@ -44,7 +49,15 @@ public actor MatrixChatService: ChatService {
     private var roomUpdatesTask: Task<Void, Never>?
     private var starting: Task<Void, Error>?
     private var roomEntries: [Room] = []
-    private var myDevicesRoomID: String?
+    private var myDevicesRoomID: String? {
+        didSet { if let myDevicesRoomID { rememberMyDevices(myDevicesRoomID) } }
+    }
+    /// 当过“我的设备”的会话（现在的和以前的），存在本机：账号数据读不到、或者里面混进了别人换了新的以后，
+    /// 旧的照样按“只能有自己”核对，离线时排在里面的文件不会因为它变成“普通群”就发出去。
+    private var myDevicesHistory: Set<String> = []
+    /// 断线、退到后台以后收到过服务器的新数据了没有。没有时本机的成员列表可能是旧的（离线期间有人被拉进来），
+    /// 要核对成员的会话一律不放行（见 `MembershipGate.markFresh`）。
+    private var syncedSinceReconnect = false
     /// 人数不对的会话：服务一直盯着（会话关了也盯），停掉它们的发送队列。
     private let gate = MembershipGate()
     /// 现在该不该同步（退到后台、退出登录后是 false），出错后的自动重来看它。
@@ -146,6 +159,7 @@ public actor MatrixChatService: ChatService {
         // 发文件时时间线里的本地回显带上传进度。
         client.enableSendQueueUploadProgress(enable: true)
         self.client = client
+        myDevicesHistory = paths.loadMyDevicesHistory()
         // 令牌被服务器作废（软退出或彻底失效）时 SDK 会叫这个。
         if let handle = try? client.setDelegate(delegate: AuthDelegate { [weak self] isSoft in
             Task { await self?.handleAuthError(isSoft: isSoft) }
@@ -153,14 +167,23 @@ public actor MatrixChatService: ChatService {
             handles.append(handle)
         }
 
-        // 发送队列：订阅错误的同时，SDK 会把上次没发完的消息重新排上（冷启动后接着发）。
+        // 发送队列先整体关住：上次没发完的消息不能在核对会话成员之前就发出去（“我的设备”、私聊里可能
+        // 趁离线多了人）。全局关着时 SDK 也不会重新排上次的消息；连上网后按会话一个个打开（见 refreshSendQueues）。
+        await client.enableAllSendQueues(enable: false)
+        // 发送队列：订阅错误。
         handles.append(client.subscribeToSendQueueStatus(listener: SendQueueErrors()))
 
         // 离线模式：断网时 SDK 进 offline 并自己探测网络，回来了自动回到 running。
         let syncService = try await client.syncService().withOfflineMode().finish()
         try checkAlive()
-        let roomList = try await syncService.roomListService().allRooms()
+        let roomListService = syncService.roomListService()
+        let roomList = try await roomListService.allRooms()
         try checkAlive()
+        // 聊天列表的同步状态只在收到服务器的数据之后才变（matrix-sdk-ui room_list_service/state.rs）：
+        // 断线重连后第一次变成 recovering / running，说明本机的会话状态已经是新的了，这时才核对成员、放行发送。
+        handles.append(roomListService.state(listener: RoomListStateListener { [weak self] state in
+            Task { await self?.roomListStateChanged(state) }
+        }))
 
         let (updates, continuation) = AsyncStream<[RoomListEntriesUpdate]>.makeStream()
         roomPages = 1
@@ -180,10 +203,17 @@ public actor MatrixChatService: ChatService {
             Task { await self?.syncStateChanged(state) }
         }))
         self.syncService = syncService
+        // 验证控制器在开始同步前就去准备：SDK 只在控制器已经存在时才转发收到的验证请求，
+        // 等列表、头像都弄完再拿，启动期间别的设备发来的请求就漏了。
+        verificationSetupTask?.cancel()
+        verificationSetupTask = Task { [weak self] in await self?.prepareVerificationController() }
         if wantsSync { await syncService.start() }
         try checkAlive()
 
         myDevicesRoomID = await loadMyDevicesRoomID(client)
+        // 知道哪个是“我的设备”之后才开发送队列，不然它会被当成普通会话直接打开。
+        myDevicesKnown = true
+        await refreshSendQueues()
         await publishRooms()
 
         if let handle = try? client.subscribeToOwnProfile(listener: ProfileUpdates { [weak self] profile in
@@ -207,11 +237,10 @@ public actor MatrixChatService: ChatService {
         handles.append(encryption.verificationStateListener(listener: VerificationStateUpdates { state in
             verification.send(DeviceVerification(state))
         }))
-        Task { [weak self] in
+        Task {
             await encryption.waitForE2eeInitializationTasks()
             recovery.send(Self.status(encryption.recoveryState()))
             verification.send(DeviceVerification(encryption.verificationState()))
-            await self?.setUpVerificationController()
         }
     }
 
@@ -285,17 +314,16 @@ public actor MatrixChatService: ChatService {
         case .running:
             retryDelay = .seconds(2)
             syncBroadcast.send(.online)
-            if let client {
-                await client.enableAllSendQueues(enable: true)
-                // 上面会把所有会话的队列都打开，人数不对的再关回去。
-                gate.reapply(client)
-            }
+            // 不在这里开发送队列：running 只说明同步开始跑了，还没收到新数据（见 roomListStateChanged）。
         case .offline:
             syncBroadcast.send(.offline)
+            markStale()
         case .error:
             syncBroadcast.send(.offline)
+            markStale()
             scheduleRetry()
         case .terminated:
+            markStale()
             // 我们自己停的（退到后台）不算；想同步却停了就重来。
             if wantsSync { scheduleRetry() }
         case .idle:
@@ -330,6 +358,8 @@ public actor MatrixChatService: ChatService {
 
     public func wipe() async {
         await shutDown()
+        // 先关掉写入（等正在落盘的那一个写完），再删目录：之后下载完的都不再写。
+        files.close()
         paths.remove()
     }
 
@@ -356,6 +386,8 @@ public actor MatrixChatService: ChatService {
         roomEntries = []
         roomsBroadcast.send([])
         recoveryBroadcast.send(.unknown)
+        verificationSetupTask?.cancel()
+        verificationSetupTask = nil
         verificationController?.setDelegate(delegate: nil)
         verificationController = nil
         verificationDelegate?.detach()
@@ -425,20 +457,70 @@ public actor MatrixChatService: ChatService {
 
     // MARK: 会话
 
+    /// “我的设备”（现在的和以前的）只能有自己（1），私聊最多两个人（2）：超了在会话里警告、不让发。其他会话不限（nil）。
+    /// 用 `isDirect()` 不用 `roomInfo()`：已加入的会话它只读本机的 m.direct 记录，不会出错；
+    /// `roomInfo()` 出错时以前被当成普通群直接放行。
+    private func memberLimit(of room: Room) async -> UInt64? {
+        let id = room.id()
+        if id == myDevicesRoomID || myDevicesHistory.contains(id) { return 1 }
+        if await room.isDirect() { return 2 }
+        return nil
+    }
+
+    private func rememberMyDevices(_ id: String) {
+        guard myDevicesHistory.insert(id).inserted else { return }
+        paths.saveMyDevicesHistory(myDevicesHistory)
+    }
+
+    /// 断线、出错、退到后台：本机的成员列表可能要过时了。要核对的会话先停住，等收到新数据再核对。
+    private func markStale() {
+        syncedSinceReconnect = false
+        gate.markStale()
+    }
+
+    private func roomListStateChanged(_ state: RoomListServiceState) async {
+        guard !tornDown else { return }
+        switch state {
+        case .settingUp, .recovering, .running:
+            guard !syncedSinceReconnect else { return }
+            syncedSinceReconnect = true
+            await refreshSendQueues()
+        case .initial, .error, .terminated:
+            markStale()
+        }
+    }
+
+    /// 收到新数据后打开发送：发送队列从不整体打开（整体打开再把不该发的关回去，中间有空当会发出去）。
+    /// 要核对成员的会话交给 `MembershipGate`：重连后一律重新核对，不拿断线前的结果直接放行。
+    /// 其他会话直接开（断网失败后 SDK 会把它们停住）。
+    private func refreshSendQueues() async {
+        guard myDevicesKnown, let client else { return }
+        for room in client.rooms() where room.membership() == .joined {
+            await room.prepareSendQueue()
+            guard !tornDown, self.client === client else { return }
+            if let limit = await memberLimit(of: room) {
+                gate.watch(room, limit: limit, me: credentials.userID, client: client)
+            } else {
+                room.enableSendQueue(enable: true)
+            }
+        }
+        if syncedSinceReconnect { gate.markFresh() }
+    }
+
     public func open(roomID: String) async throws -> any ChatRoom {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do {
-            // “我的设备”只能有自己，私聊最多两个人：超了在会话里警告、不让发。
-            let limit: UInt64? = if roomID == myDevicesRoomID {
-                1
-            } else if (try? await room.roomInfo())?.isDirect == true {
-                2
+            await room.prepareSendQueue()
+            let limit = await memberLimit(of: room)
+            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
+            try checkAlive()
+            if let limit {
+                gate.watch(room, limit: limit, me: credentials.userID, client: client)
             } else {
-                nil
+                // 发送队列整体关着（见 bootstrap）：不用核对成员的会话打开时开它自己的。
+                room.enableSendQueue(enable: true)
             }
-            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate)
-            if let limit { gate.watch(room, limit: limit, me: credentials.userID, client: client) }
             return chat
         } catch let error as ChatServiceError {
             throw error
@@ -454,7 +536,7 @@ public actor MatrixChatService: ChatService {
               RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: credentials.userID)
         else { throw ChatServiceError.roomNotFound }
         do {
-            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, requiresEncryption: false)
+            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
             // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
             room.enableSendQueue(enable: true)
             return chat
@@ -568,6 +650,8 @@ public actor MatrixChatService: ChatService {
             let room = try? client.getRoom(roomId: id),
             room.membership() == .joined
         else { return nil }
+        // 混进了别人也记下来：以后它当普通群显示，但发送照样按“只能有自己”核对，排着的不会发出去。
+        rememberMyDevices(id)
         // 别的客户端往里拉了人：不再当“我的设备”（会新建一个），旧的当普通群显示。
         // 核对不清（离线）先照旧认它：打开后 MembershipGate 核对完之前不让发。
         guard await Self.onlyMe(in: room, userID: credentials.userID) != false else { return nil }
@@ -880,10 +964,13 @@ public actor MatrixChatService: ChatService {
         }
         // 发起的一方一般会自己开始比对（Beam 是自动的，有的客户端要用户点一下）；
         // 3 秒还没开始就由这边开始。对方已经开始了的话 SDK 什么也不做。
+        // 只认这一轮：等的时候取消了、又开了新的一轮，就不去动新的那轮。
         let delegate = verificationDelegate
+        let round = delegate?.currentRound
         Task {
             try? await Task.sleep(for: .seconds(3))
-            if delegate?.hasStartedSas == false { try? await controller.startSasVerification() }
+            guard let delegate, delegate.currentRound == round, !delegate.hasStartedSas else { return }
+            try? await controller.startSasVerification()
         }
     }
 
@@ -910,7 +997,20 @@ public actor MatrixChatService: ChatService {
     }
 
     public func cancelVerification() async {
+        verificationDelegate?.endFlow()
         try? await verificationController?.cancelVerification()
+    }
+
+    /// 启动时：等加密层初始化完拿控制器；拿不到（比如还没连上）隔一会儿再试，不等到用户点“验证”才补拿。
+    private func prepareVerificationController() async {
+        guard let client else { return }
+        await client.encryption().waitForE2eeInitializationTasks()
+        for attempt in 0..<6 {
+            guard !Task.isCancelled, !tornDown, self.client === client else { return }
+            await setUpVerificationController()
+            if verificationController != nil { return }
+            try? await Task.sleep(for: .seconds(2 << attempt))
+        }
     }
 
     /// 拿验证控制器、挂上代理。只拿一次，常驻持有（加密层初始化完之后才能拿）。
@@ -955,14 +1055,16 @@ final class MatrixChatRoom: ChatRoom {
     /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
     private let cache: URL
     private let gate: MembershipGate
+    private let files: AccountFiles
 
-    private init(room: Room, client: Client, timeline: Timeline, cache: URL, gate: MembershipGate) {
+    private init(room: Room, client: Client, timeline: Timeline, cache: URL, gate: MembershipGate, files: AccountFiles) {
         id = room.id()
         self.room = room
         self.client = client
         self.timeline = timeline
         self.cache = cache
         self.gate = gate
+        self.files = files
         state = TimelineState()
     }
 
@@ -973,7 +1075,7 @@ final class MatrixChatRoom: ChatRoom {
     /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
     /// 唯一的例外是服务器管理房间（`requiresEncryption: false`）：tuwunel 禁止它加密。
     static func open(
-        _ room: Room, client: Client, cache: URL, gate: MembershipGate, requiresEncryption: Bool = true
+        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles, requiresEncryption: Bool = true
     ) async throws -> MatrixChatRoom {
         var state = (try? await room.latestEncryptionState()) ?? .unknown
         if state == .unknown {
@@ -987,7 +1089,7 @@ final class MatrixChatRoom: ChatRoom {
             }
         }
         let chat = MatrixChatRoom(
-            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate)
+            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate, files: files)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
         return chat
@@ -1018,7 +1120,8 @@ final class MatrixChatRoom: ChatRoom {
         do {
             // 不可恢复的失败要 retrySend 解开；断网这类可恢复的，SDK 停的是整个会话的发送，要重新打开。
             _ = try await timeline.retrySend(itemId: id, target: .event)
-            room.enableSendQueue(enable: true)
+            // 等重发的时候可能有人进来、成员检查停了队列：交给 gate 判断，不无条件打开。
+            gate.enableIfAllowed(room)
         } catch {
             throw ChatServiceError.failed("没能重发，请稍后再试")
         }
@@ -1029,8 +1132,8 @@ final class MatrixChatRoom: ChatRoom {
         do {
             _ = try await timeline.abortSend(itemId: id, target: .event)
             // 删掉的是断网这类可恢复的失败时，SDK 停掉的会话发送不会自己打开，后面的消息会一直排着。
-            // 人数不对停掉的不打开。
-            if gate.warning(for: self.id) == nil { room.enableSendQueue(enable: true) }
+            // 人数不对、还没核对完、断线后还没收到新数据的都不打开。
+            gate.enableIfAllowed(room)
         } catch {
             throw ChatServiceError.failed("没删掉，请稍后再试")
         }
@@ -1116,16 +1219,21 @@ final class MatrixChatRoom: ChatRoom {
         if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
         do {
             let source = try MediaSource.fromJson(json: attachment.source)
-            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            try files.write { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
             let file = try await client.getMediaFile(
                 mediaSource: source, filename: attachment.filename,
                 mimeType: attachment.mimeType ?? "application/octet-stream",
                 useCache: true, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if !(try file.persist(path: destination.path(percentEncoded: false))) {
-                try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+            // 下载期间退出登录了：账号目录已经删了，不再建回来、不落明文（临时文件随 file 释放删掉）。
+            try files.write {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                if !(try file.persist(path: destination.path(percentEncoded: false))) {
+                    try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+                }
             }
             return destination
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw ChatServiceError.failed("“\(attachment.filename)”没下载下来，请稍后再试")
         }
@@ -1398,8 +1506,9 @@ final class MembershipGate: Sendable {
         let limit: UInt64
         let me: String
         let client: Client
-        /// 上次核对时的人数（活跃、已加入、被邀请），变了才重新核对。
-        var counts: [UInt64] = []
+        /// 上次核对时的人数（活跃、已加入、被邀请）和除自己以外的成员（服务器给的 heroes），变了才重新核对。
+        /// 只看人数的话，私聊里一个人走、另一个人进来，人数不变就不会重新核对。
+        var fingerprint: [String] = []
         /// 第几次核对，晚回来的旧结果不算数。
         var generation = 0
         /// 核对完了（不管结果是什么）。核对完之前不让发，但不在界面上闪一条提醒。
@@ -1407,6 +1516,8 @@ final class MembershipGate: Sendable {
     }
 
     private struct State {
+        /// 断线后收到过新数据（本机成员列表是新的）。不是新的时，核对结果再好也不开队列。
+        var fresh = false
         var warnings: [String: String] = [:]
         var broadcasts: [String: Broadcast<String?>] = [:]
         var watched: [String: Watched] = [:]
@@ -1454,27 +1565,61 @@ final class MembershipGate: Sendable {
         room.enableSendQueue(enable: false)
         verify(id)
         let handle = room.subscribeToRoomInfoUpdates(listener: RoomInfoUpdates { [weak self] info in
-            self?.infoChanged(id, counts: [info.activeMembersCount, info.joinedMembersCount, info.invitedMembersCount])
+            self?.infoChanged(id, fingerprint: Self.fingerprint(of: info))
         })
         state.withLock { $0.handles[id] = handle }
     }
 
-    /// 重连时 SDK 把所有会话的队列都打开了：不让发的关回去；没核对清楚的趁有网再核对一次。
-    func reapply(_ client: Client) {
-        let (blocked, unknown) = state.withLock { state -> ([String], [String]) in
-            let blocked = state.watched.filter { state.warnings[$0.key] != nil || !$0.value.verified }.map(\.key)
-            let unknown = state.warnings.filter { $0.value == Self.unknownText }.map(\.key)
-            return (blocked, unknown)
+    /// 断线、出错、退到后台：本机的成员列表可能要过时了，所有盯着的会话先停住队列。
+    /// 上次的结果还留着给“发送前查”用（离线时照样能排进队列），收到新数据后 `markFresh` 重新核对才开。
+    func markStale() {
+        queueLock.withLock { _ in
+            let rooms = state.withLock { state -> [Room] in
+                state.fresh = false
+                return state.watched.values.map(\.room)
+            }
+            for room in rooms { room.enableSendQueue(enable: false) }
         }
-        for id in blocked {
-            (try? client.getRoom(roomId: id))?.enableSendQueue(enable: false)
+    }
+
+    /// 重连后收到了新数据：每个盯着的会话重新核对一遍，核对完没问题才开（不拿断线前的结果直接放行）。
+    /// 先在锁里把所有旧结果作废（包括还没回来的旧核对），再标成“新的”：中间不会有人拿断线前的结果开队列。
+    func markFresh() {
+        let started = queueLock.withLock { _ -> [(String, Watched, Int)] in
+            let started = state.withLock { state -> [(String, Watched, Int)] in
+                var started: [(String, Watched, Int)] = []
+                for (id, var watched) in state.watched {
+                    watched.generation += 1
+                    watched.verified = false
+                    state.watched[id] = watched
+                    started.append((id, watched, watched.generation))
+                }
+                state.fresh = true
+                return started
+            }
+            for (_, watched, _) in started { watched.room.enableSendQueue(enable: false) }
+            return started
         }
-        for id in unknown { verify(id) }
+        for (id, watched, generation) in started { runCheck(id, watched, generation: generation, attempt: 0) }
+    }
+
+    /// 重发、删掉没发出去的消息之后要打开会话的发送（断网这类失败 SDK 会停住整个会话）：
+    /// 盯着的会话只有最新一轮核对过、没问题、数据是新的时才开。和核对在同一把锁里。
+    func enableIfAllowed(_ room: Room) {
+        queueLock.withLock { _ in
+            let allowed = state.withLock { state -> Bool in
+                let id = room.id()
+                guard let watched = state.watched[id] else { return true }
+                return state.fresh && watched.verified && state.warnings[id] == nil
+            }
+            if allowed { room.enableSendQueue(enable: true) }
+        }
     }
 
     func stopAll() {
         let handles = state.withLock { state -> [TaskHandle] in
             defer {
+                state.fresh = false
                 state.handles = [:]
                 state.watched = [:]
             }
@@ -1483,15 +1628,20 @@ final class MembershipGate: Sendable {
         for handle in handles { handle.cancel() }
     }
 
-    /// 会话信息一直在变（未读数等），人数变了才重新核对。
-    private func infoChanged(_ id: String, counts: [UInt64]) {
+    /// 会话信息一直在变（未读数等），人数或成员变了才重新核对。
+    private func infoChanged(_ id: String, fingerprint: [String]) {
         let changed = state.withLock { state -> Bool in
-            guard var watched = state.watched[id], watched.counts != counts else { return false }
-            watched.counts = counts
+            guard var watched = state.watched[id], watched.fingerprint != fingerprint else { return false }
+            watched.fingerprint = fingerprint
             state.watched[id] = watched
             return true
         }
         if changed { verify(id) }
+    }
+
+    static func fingerprint(of info: RoomInfo) -> [String] {
+        [String(info.activeMembersCount), String(info.joinedMembersCount), String(info.invitedMembersCount)]
+            + info.heroes.map(\.userId).sorted()
     }
 
     /// - Parameter attempt: 第几次重试“核对不清楚”（成员没拉到）。连着网也可能偶尔失败，隔一会儿自己再试几次。
@@ -1509,20 +1659,25 @@ final class MembershipGate: Sendable {
             return started
         }
         guard let started else { return }
-        let (watched, generation) = started
+        runCheck(id, started.0, generation: started.1, attempt: attempt)
+    }
+
+    /// 核对一轮（`generation` 已经在锁里登记好），回来时还是最新一轮才算数。
+    private func runCheck(_ id: String, _ watched: Watched, generation: Int, attempt: Int) {
         Task { [weak self] in
             guard let self else { return }
             let text = await Self.check(watched)
             let broadcast = queueLock.withLock { _ -> Broadcast<String?>? in
-                let broadcast = state.withLock { state -> Broadcast<String?>? in
+                let result = state.withLock { state -> (Broadcast<String?>, Bool)? in
                     guard var current = state.watched[id], current.generation == generation else { return nil }
                     current.verified = true
                     state.watched[id] = current
                     state.warnings[id] = text
-                    return Self.broadcast(for: id, in: &state)
+                    return (Self.broadcast(for: id, in: &state), state.fresh)
                 }
-                // 还是最新一轮的结果才动队列；已经有新一轮在核对，就让它停着。
-                if broadcast != nil { watched.room.enableSendQueue(enable: text == nil) }
+                // 还是最新一轮的结果才动队列；已经有新一轮在核对，就让它停着。数据不是新的也先停着，等 markFresh。
+                guard let (broadcast, fresh) = result else { return nil }
+                watched.room.enableSendQueue(enable: text == nil && fresh)
                 return broadcast
             }
             guard let broadcast else { return }
@@ -1654,6 +1809,18 @@ private final class RecoveryProgress: EnableRecoveryProgressListener {
     func onUpdate(status: EnableRecoveryProgress) {}
 }
 
+private final class RoomListStateListener: RoomListServiceStateListener {
+    private let handler: @Sendable (RoomListServiceState) -> Void
+
+    init(_ handler: @escaping @Sendable (RoomListServiceState) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(state: RoomListServiceState) {
+        handler(state)
+    }
+}
+
 private final class SyncStateListener: SyncServiceStateObserver {
     private let handler: @Sendable (SyncServiceState) -> Void
 
@@ -1702,6 +1869,22 @@ final class Broadcast<Value: Sendable>: Sendable {
 
 /// 这个账号 + 设备在本机的 SDK 数据库目录：数据放 Application Support（不进 iCloud 备份），
 /// 缓存放 Caches。再记一下服务器用哪种 Sliding Sync。
+/// 账号目录能不能写。写和关在同一把锁里：关的时候正在写的那一个写完才关，关了以后谁也写不进去。
+final class AccountFiles: Sendable {
+    private let open = Mutex(true)
+
+    func write(_ body: () throws -> Void) throws {
+        try open.withLock { isOpen in
+            guard isOpen else { throw CancellationError() }
+            try body()
+        }
+    }
+
+    func close() {
+        open.withLock { $0 = false }
+    }
+}
+
 struct StorePaths: Sendable {
     let data: URL
     let cache: URL
@@ -1742,6 +1925,20 @@ struct StorePaths: Sendable {
         try? dataURL.setResourceValues(values)
     }
 
+    /// 当过“我的设备”的会话 ID（见 MatrixChatService.myDevicesHistory）。跟着库一起删。
+    private var myDevicesHistoryURL: URL { data.appending(path: "my-devices-rooms.json") }
+
+    func loadMyDevicesHistory() -> Set<String> {
+        guard let data = try? Data(contentsOf: myDevicesHistoryURL),
+              let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Set(ids)
+    }
+
+    func saveMyDevicesHistory(_ ids: Set<String>) {
+        guard let data = try? JSONEncoder().encode(ids.sorted()) else { return }
+        try? data.write(to: myDevicesHistoryURL, options: .atomic)
+    }
+
     func remove() {
         try? FileManager.default.removeItem(at: data)
         try? FileManager.default.removeItem(at: cache)
@@ -1764,4 +1961,19 @@ struct StorePaths: Sendable {
         }
         if let name { UserDefaults.standard.set(name, forKey: versionKey) }
     }
+}
+
+extension Room {
+    /// 同步的 `enableSendQueue` 第一次碰到某个会话时，SDK 会建它的发送队列并 `tokio::spawn` 后台任务；
+    /// 从 Swift 直接调用不在 tokio 运行时里，会 panic 闪退（关掉全局发送后 SDK 不会替我们先建）。
+    /// FFI 的 async 方法都在运行时里跑：先订阅一下发送队列把它建出来，马上取消订阅。
+    /// 之后对这个会话调 `enableSendQueue` / `isSendQueueEnabled` 才安全。
+    func prepareSendQueue() async {
+        guard let handle = try? await subscribeToSendQueueUpdates(listener: IgnoredSendQueueUpdates()) else { return }
+        handle.cancel()
+    }
+}
+
+private final class IgnoredSendQueueUpdates: SendQueueListener {
+    func onUpdate(update: RoomSendQueueUpdate) {}
 }
