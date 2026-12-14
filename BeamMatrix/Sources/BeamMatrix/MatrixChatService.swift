@@ -770,9 +770,13 @@ public actor MatrixChatService: ChatService {
         // 等服务器的时候退出了、或者这一次被取消（SDK 取消后 reset 也照样返回成功）：不再往下开。
         try checkAlive()
         guard identityReset?.id == pending.id else { throw ChatServiceError.failed("重置已经取消了，请重新开始") }
-        identityReset = nil
-        // 旧的恢复密码已经作废：开一个新的，给用户存。
-        return try await enableRecovery()
+        // 身份已经换好，只差开新的恢复密码（旧的已经作废）。开失败了（比如断网）留着这一步：
+        // 再提交一次直接重试开恢复密码，不用再走一遍重置。
+        let resetDone = PendingIdentityReset(handle: nil)
+        identityReset = resetDone
+        let key = try await enableRecovery()
+        if identityReset?.id == resetDone.id { identityReset = nil }
+        return key
     }
 
     /// 正在提交时不取消：服务器那边可能已经换了身份，半路停下反而不知道停在哪。
