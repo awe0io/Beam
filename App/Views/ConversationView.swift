@@ -29,6 +29,12 @@ struct ConversationView: View {
         return count > 1 ? "有 \(count) 项带着拍摄位置" : "这一项带着拍摄位置"
     }
 
+    private var locationMessage: String {
+        let base = "对方能从照片里看到拍摄地点。去掉位置只删这一项信息，画质不变。"
+        guard let livePhotos = model.locationQuestion?.livePhotos, livePhotos > 0 else { return base }
+        return base + (livePhotos == 1 ? "这张实况照片" : "其中 \(livePhotos) 张实况照片") + "去掉位置后只发静态照片（视频里也有位置）。"
+    }
+
     private var isServerConsole: Bool {
         if case .serverConsole = route { return true }
         return false
@@ -89,7 +95,7 @@ struct ConversationView: View {
                 Button("照原样发") { model.answerLocation(removing: false) }
                 Button("取消", role: .cancel) { model.answerLocation(removing: nil) }
             } message: {
-                Text("对方能从照片里看到拍摄地点。去掉位置只删这一项信息，画质不变。")
+                Text(locationMessage)
             }
             .alert("没成功", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("好") {}
@@ -265,6 +271,14 @@ final class ConversationModel {
     private(set) var olderFailed = false
     /// 正在下载原文件的消息。
     private(set) var downloading: Set<String> = []
+    /// 下载原文件的任务，再点一下取消。
+    @ObservationIgnored private var downloadTasks: [String: Task<Void, Never>] = [:]
+    /// 选好了、还排着没开始发的项数（正在传的那一项不算）。取消发送时问要不要连这些一起取消。
+    private(set) var queuedCount = 0
+    /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
+    @ObservationIgnored private var sendGeneration = 0
+    /// 用户刚取消了正在传的那一项：那一项“没发出去”不报错。
+    @ObservationIgnored private var cancelledUpload = false
     /// 用户点过、允许下载的图片（不受“自动下载”设置限制）。
     private(set) var allowedImages: Set<String> = []
     var draft = ""
@@ -295,6 +309,8 @@ final class ConversationModel {
         let id = UUID()
         var files: [PreparedFile]
         var count: Int
+        /// 带位置的实况照片：去掉位置后只发静态照片，问的时候就说清楚。
+        var livePhotos: Int
     }
     /// 下好的原文件，用系统的快速查看打开（能存相册、分享、用别的 App 打开）。
     var previewURL: URL?
@@ -485,11 +501,14 @@ final class ConversationModel {
     private func sendAskingAboutLocation(_ prepared: [PreparedFile]) async {
         if !isMyDevices {
             var withLocation = 0
+            var livePhotos = 0
             for item in prepared {
-                if await LocationPrivacy.hasLocation(item.file) { withLocation += 1 }
+                guard await LocationPrivacy.hasLocation(item.file) else { continue }
+                withLocation += 1
+                if item.file.livePhotoVideo != nil { livePhotos += 1 }
             }
             if withLocation > 0 {
-                ask(LocationQuestion(files: prepared, count: withLocation))
+                ask(LocationQuestion(files: prepared, count: withLocation, livePhotos: livePhotos))
                 return
             }
         }
@@ -528,31 +547,62 @@ final class ConversationModel {
             prepared.forEach { OutgoingFiles.discard($0.file) }
             return
         }
+        let generation = sendGeneration
+        queuedCount += prepared.count
+        // 一批里的失败和提示攒起来最后说一次，不一项盖一项（#50）。
+        var failures: [(filename: String, message: String)] = []
+        var stillPhotos: [String] = []
         for (index, item) in prepared.enumerated() {
-            // 发到一半有了不该有的人：剩下的不发了。
-            if let membershipWarning {
-                error = membershipWarning
+            // 发到一半有了不该有的人，或者用户取消了后面的：剩下的不发了。
+            if membershipWarning != nil || generation != sendGeneration {
+                if let membershipWarning { failures.append((item.file.filename, membershipWarning)) }
+                queuedCount -= prepared.count - index
                 prepared[index...].forEach { OutgoingFiles.discard($0.file) }
                 break
             }
+            queuedCount -= 1
             defer { OutgoingFiles.discard(item.file) }
             do {
                 var file = item.file
-                var droppedVideo = false
                 if removingLocation, await LocationPrivacy.hasLocation(file) {
-                    droppedVideo = file.livePhotoVideo != nil
                     file = try await LocationPrivacy.stripped(file)
                 }
                 defer { if file != item.file { OutgoingFiles.discard(file) } }
+                cancelledUpload = false
                 try await room.send(file: file)
-                if item.lostVideo {
-                    notice = "“\(file.filename)”的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
-                } else if droppedVideo {
-                    notice = "“\(file.filename)”是实况照片，视频里也带着位置，去掉位置后只发了静态照片。"
-                }
+                if item.lostVideo { stillPhotos.append(file.filename) }
             } catch {
-                self.error = error.userMessage
+                // 用户自己取消的那一项不算失败。
+                if cancelledUpload {
+                    cancelledUpload = false
+                    continue
+                }
+                failures.append((item.file.filename, error.userMessage))
             }
+        }
+        if let failure = failures.first {
+            error = failures.count == 1
+                ? failure.message
+                : "有 \(failures.count) 项没发出去：\(Self.names(failures.map(\.filename)))。\(failure.message)"
+        }
+        if !stillPhotos.isEmpty {
+            notice = "\(Self.names(stillPhotos)) 的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
+        }
+    }
+
+    /// “a.heic”“a.heic、b.mov”“a.heic、b.mov 等 5 项”。
+    private static func names(_ filenames: [String]) -> String {
+        let quoted = filenames.prefix(2).map { "“\($0)”" }.joined(separator: "、")
+        return filenames.count > 2 ? "\(quoted) 等 \(filenames.count) 项" : quoted
+    }
+
+    /// 取消正在传的那一项；`includingQueued` 时排着的也都不发了。
+    func cancelSending(_ messageID: String, includingQueued: Bool) {
+        guard let room else { return }
+        if includingQueued { sendGeneration += 1 }
+        cancelledUpload = true
+        Task {
+            do { try await room.discardUnsent(messageID: messageID) } catch { self.error = error.userMessage }
         }
     }
 
@@ -612,21 +662,33 @@ final class ConversationModel {
         }
     }
 
-    /// 下载原文件，下好打开：图片用自己的查看器（iPhone），别的用快速查看。
+    /// 下载原文件，下好打开：图片用自己的查看器（iPhone），别的用快速查看。正在下的再点一下就取消（不再弹出来）。
     func open(_ attachment: Attachment, messageID: String) {
-        guard let room, !downloading.contains(messageID) else { return }
+        guard let room else { return }
+        if downloading.contains(messageID) {
+            downloadTasks.removeValue(forKey: messageID)?.cancel()
+            downloading.remove(messageID)
+            return
+        }
         if attachment.kind == .image { allowedImages.insert(attachment.source) }
         downloading.insert(messageID)
-        Task {
-            defer { downloading.remove(messageID) }
+        downloadTasks[messageID] = Task {
+            defer {
+                if !Task.isCancelled {
+                    downloading.remove(messageID)
+                    downloadTasks[messageID] = nil
+                }
+            }
             do {
                 if let video = attachment.livePhotoVideoAttachment {
                     async let photoURL = room.download(attachment)
                     async let videoURL = room.download(video)
-                    livePhoto = LivePhotoFiles(photo: try await photoURL, video: try await videoURL)
+                    let files = LivePhotoFiles(photo: try await photoURL, video: try await videoURL)
+                    if !Task.isCancelled { livePhoto = files }
                     return
                 }
                 let url = try await room.download(attachment)
+                guard !Task.isCancelled else { return }
                 #if os(iOS)
                 if attachment.kind == .image, ImageViewer.canShow(url) {
                     viewedImage = ViewedImage(url: url)
@@ -635,7 +697,7 @@ final class ConversationModel {
                 #endif
                 previewURL = url
             } catch {
-                self.error = error.userMessage
+                if !Task.isCancelled, !(error is CancellationError) { self.error = error.userMessage }
             }
         }
     }
@@ -773,6 +835,16 @@ private struct MessageBubble: View {
     }
 
     @State private var isShowingFailure = false
+    @State private var isConfirmingCancel = false
+
+    /// 点附件：自己正在传的问要不要取消，其他的下载打开（正在下的再点取消）。
+    private func tapAttachment(_ attachment: Attachment) {
+        if message.isOwn, uploadProgress != nil {
+            isConfirmingCancel = true
+        } else {
+            model.open(attachment, messageID: message.id)
+        }
+    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
@@ -809,6 +881,17 @@ private struct MessageBubble: View {
                 }
                 bubble
                     .opacity(isSending && uploadProgress == nil ? 0.6 : 1)
+                    .confirmationDialog("取消发送？", isPresented: $isConfirmingCancel, titleVisibility: .visible) {
+                        Button("取消这一项", role: .destructive) {
+                            model.cancelSending(message.id, includingQueued: false)
+                        }
+                        if model.queuedCount > 0 {
+                            Button("取消这一项和后面的 \(model.queuedCount) 项", role: .destructive) {
+                                model.cancelSending(message.id, includingQueued: true)
+                            }
+                        }
+                        Button("继续发送", role: .cancel) {}
+                    }
             }
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
             .accessibilityElement(children: .combine)
@@ -822,7 +905,7 @@ private struct MessageBubble: View {
         // 视频有预览小图时也像照片一样显示画面，中间一个播放标记；没有小图的（旧消息）还是文件卡片。
         case .attachment(let attachment) where attachment.kind == .image || (attachment.kind == .video && attachment.thumbnailSource != nil):
             Button {
-                model.open(attachment, messageID: message.id)
+                tapAttachment(attachment)
             } label: {
                 ImageAttachmentView(attachment: attachment, model: model, progress: uploadProgress,
                                     isDownloading: model.downloading.contains(message.id),
@@ -835,7 +918,7 @@ private struct MessageBubble: View {
             .accessibilityLabel(mediaLabel(attachment))
         case .attachment(let attachment):
             Button {
-                model.open(attachment, messageID: message.id)
+                tapAttachment(attachment)
             } label: {
                 FileAttachmentView(attachment: attachment, isOwn: message.isOwn, progress: uploadProgress,
                                    isDownloading: model.downloading.contains(message.id))
@@ -901,11 +984,13 @@ private struct ImageAttachmentView: View {
                         ProgressView(value: progress)
                             .progressViewStyle(.circular)
                             .tint(.white)
+                        CancelMark()
                     }
                 } else if isDownloading {
                     ZStack {
                         Color.black.opacity(0.2)
                         ProgressView().tint(.white)
+                        CancelMark()
                     }
                 } else if attachment.kind == .video {
                     // 视频：中间一个播放标记，右下角时长。
@@ -951,6 +1036,18 @@ private struct ImageAttachmentView: View {
     }
 }
 
+/// 进度圈中间的小叉：提示再点一下能取消。
+private struct CancelMark: View {
+    var color: Color = .white
+
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(color)
+            .accessibilityHidden(true)
+    }
+}
+
 /// 视频、文件、语音的小卡片：图标（下载时转圈）、文件名、大小；上传中下面一条进度。
 private struct FileAttachmentView: View {
     let attachment: Attachment
@@ -974,6 +1071,7 @@ private struct FileAttachmentView: View {
                     .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
                 if isDownloading {
                     ProgressView().tint(isOwn ? .white : .accentColor)
+                        .overlay { CancelMark(color: isOwn ? .white : .accentColor) }
                 } else {
                     Image(systemName: attachment.kind.systemImage)
                         .font(.system(size: 17, weight: .semibold))
