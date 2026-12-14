@@ -565,14 +565,18 @@ final class AppModel {
         let restored: SessionInfo?
         do {
             restored = try await matrix.retryRestore()
+        } catch RestoreProblem.keychainUnreadable {
+            restoreRetryFailed += 1
+            return
         } catch {
             // 读出来的是作废的旧凭据：已经清掉了，去登录页重新登录。
             restoreProblem = nil
             signInNotice = "上次换的登录凭据没存好，为了账号安全请重新登录"
             return
         }
+        // 钥匙串好了但里面本来就没有：去正常登录。
         guard let restored else {
-            restoreRetryFailed += 1
+            restoreProblem = nil
             return
         }
         restoreProblem = nil

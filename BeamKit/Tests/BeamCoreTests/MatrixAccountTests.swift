@@ -592,11 +592,23 @@ private func isolatedDefaults() -> UserDefaults {
         let session = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
         #expect(session.restoredSession == nil)
         #expect(session.restoreProblem == .keychainUnreadable)
-        #expect(try await session.retryRestore() == nil)
+        await #expect(throws: RestoreProblem.keychainUnreadable) { try await session.retryRestore() }
 
         store.failsLoad = false
         #expect(try await session.retryRestore() == SessionInfo(credentials))
         #expect(await session.credentials() == credentials)
+    }
+
+    /// 第一次读不出来、后来读得出来但里面没有（比如新装的）：是 nil，不当作还读不出来。
+    @Test func retryWithEmptyKeychainIsNotAFailure() async throws {
+        let defaults = makeDefaults()
+        let store = SwitchableStore(nil)
+        store.failsLoad = true
+        let session = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
+        #expect(session.restoreProblem == .keychainUnreadable)
+
+        store.failsLoad = false
+        #expect(try await session.retryRestore() == nil)
     }
 
     /// 第一次读不出来、新令牌也没存上：钥匙串好了以后读出来的是作废的旧凭据，不能用，清掉要求重新登录。

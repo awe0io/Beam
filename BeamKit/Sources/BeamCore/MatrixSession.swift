@@ -83,7 +83,8 @@ public protocol MatrixSession: Sendable {
     var restoredSession: SessionInfo? { get }
     /// 启动时没能恢复登录的原因。nil：没问题（有账号就恢复了，没有就是真没登录过）。
     var restoreProblem: RestoreProblem? { get }
-    /// 钥匙串上次读不出来：再读一次，读到了就接着用；还是读不出来是 nil。
+    /// 钥匙串上次读不出来：再读一次，读到了就接着用；读得出来但里面没有是 nil（去正常登录）。
+    /// 还是读不出来抛 `RestoreProblem.keychainUnreadable`；
     /// 读出来的是没存上新令牌之前的旧凭据时清掉、抛 `RestoreProblem.tokensNotSaved`，要重新登录。
     func retryRestore() async throws -> SessionInfo?
     /// 不要读不出来的那份了，清掉，接着走正常登录（本机那个账号的聊天数据就打不开了）。
@@ -173,7 +174,14 @@ public actor RESTMatrixSession: MatrixSession {
     }
 
     public func retryRestore() async throws -> SessionInfo? {
-        guard current == nil, let saved = try? store.load() else { return nil }
+        guard current == nil else { return nil }
+        let loaded: MatrixCredentials?
+        do {
+            loaded = try store.load()
+        } catch {
+            throw RestoreProblem.keychainUnreadable
+        }
+        guard let saved = loaded else { return nil }
         // 和启动时一样：没存上新令牌之前的旧凭据不能用（refresh token 已经用过）。
         let marker = UnsavedTokensMarker(defaults: defaults)
         if saved.usesOAuth, marker.matches(saved) {
