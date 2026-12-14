@@ -41,6 +41,8 @@ struct MeView: View {
     @State private var isScanningToSignIn = false
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
+    /// 列表能看到的高度（去掉状态栏、底栏）。
+    @State private var visibleHeight: CGFloat = 0
     #if os(iOS)
     /// 交给 UIKit 画的头像图（照片或首字母），头像或昵称变了才重画。
     @State private var avatarImage: UIImage?
@@ -53,8 +55,11 @@ struct MeView: View {
         /// 正好对齐时才开始吸。原来头像中心只有 120pt（16 Pro：安全区 62 + 8 + 50），一滚遮罩就把头像上沿切掉一截
         /// （用户反馈“上半部分一帧缩小”）。加 14 后 16 Pro 是 134、14 Pro 是 131，都在遮罩下面。
         static let avatarExtraTop: CGFloat = 14
-        /// 滚动停在这个范围里就自动展开或收起头部。
-        static let snapRange: CGFloat = 80
+        /// 滚动停在这个范围里就自动展开或收起头部：覆盖头像那一整段，过一半收起，不到一半展开。
+        /// （原来只到 80，停在 80～122 之间不吸，没有灵动岛的机型头像还半透明地停着。）
+        static let snapRange: CGFloat = collapseDistance
+        /// 头像那一段的高度：往上滚这么多，名字正好吊到顶上（完全收起）。
+        static let collapseDistance: CGFloat = avatarExtraTop + avatarSize + avatarTopPadding
     }
 
     private static let avatarID = "avatar"
@@ -114,14 +119,14 @@ struct MeView: View {
             upload(item)
         }
         #endif
+        // “高级 → 服务器管理”打开的管理房间。
+        .navigationDestination(for: ChatRoute.self) { route in
+            ConversationView(route: route)
+        }
         .navigationDestination(for: MeRoute.self) { route in
             switch route {
             case .devices:
-                MePlaceholderPage(
-                    title: "已登录的设备",
-                    systemImage: "laptopcomputer.and.iphone",
-                    message: "登录了这个账号的手机和电脑会列在这里，可以确认是本人设备，或让丢失的设备退出。"
-                )
+                DevicesView()
             case .recoveryKey:
                 RecoveryKeyView()
                     .hidesTabBarWithTransition()
@@ -161,10 +166,27 @@ struct MeView: View {
                             .id(Self.headerID)
                     }
                 }
+                // 内容不够长时也要能完全收起：至少比可见高度多出头像那一段。不然最多只能往上滚一点，
+                // 停下来正好落在“自动收起”的范围里，收起要滚到的位置又够不着，就卡在头像吸了一半、
+                // 上下都滑不动的样子（用户 2026-12-14 录屏：停在约 45pt，内容只比屏幕长这么多）。
+                .frame(minHeight: visibleHeight + Metrics.collapseDistance, alignment: .top)
             }
             .scrollIndicators(.hidden)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in
-                offset = value
+            // 可见高度和滚动位置一起读。上一版单独读可见高度，补高度没生效（用户第二段录屏：往上滚到底
+            // 还是只能停在约 45pt，然后慢慢弹回展开）；可见高度本身不变，回调很可能一次都没来。
+            // 和滚动位置放在一起，滚动一变就一起送来。
+            .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+                ScrollMetrics(
+                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                    visibleHeight: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+                )
+            } action: { _, metrics in
+                offset = metrics.offset
+                if metrics.visibleHeight != visibleHeight { visibleHeight = metrics.visibleHeight }
+            }
+            // 第一次滚动之前也要有：按列表自己的尺寸先算一个（比真实可见高度大一点也没关系，只是底下多空一点）。
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if visibleHeight == 0 { visibleHeight = height }
             }
             .onScrollPhaseChange { _, phase in
                 // 停在半截就自动展开或收起，不会卡在头像半大不小的样子。
@@ -298,8 +320,6 @@ struct MeView: View {
             }
             #endif
 
-            backupCard
-
             MeGroup {
                 NavigationLink(value: MeRoute.devices) {
                     MeRow { SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
@@ -318,7 +338,10 @@ struct MeView: View {
                 }
                 #endif
                 NavigationLink(value: MeRoute.recoveryKey) {
-                    MeRow { SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue) } trailing: {
+                        recoveryStatus
+                        MeChevron()
+                    }
                 }
                 .buttonStyle(.plain)
             }
@@ -411,24 +434,24 @@ struct MeView: View {
         }
     }
 
-    private var backupCard: some View {
-        let (tone, title, detail): (StatusTone, String, String) = switch app.recovery {
+    /// “聊天恢复密码”行尾的状态，和系统设置的“值 ›”一样（用户 2026-12-14 嫌顶部的大状态卡片丑）。
+    /// 行尾状态用红、蓝、绿：开着绿字，没开红字，要输入蓝字（不做带底色的卡片）。
+    @ViewBuilder private var recoveryStatus: some View {
+        switch app.recovery {
         // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
-        case .enabled: (.success, "聊天恢复密码已开启", "换手机或重装后，用聊天恢复密码就能找回以前的消息。")
-        case .disabled: (.danger, "聊天记录未备份", "换手机或重装后会看不到以前的消息，去开启聊天恢复密码。")
-        case .needsRecoveryKey: (.progress, "这台设备还没找回以前的消息", "去“聊天恢复密码”输入那时保存的恢复密码。")
-        case .unknown: (.neutral, "正在核对聊天记录备份", "连上服务器后显示是否已备份。")
+        case .enabled: Text("已开启").foregroundStyle(StatusTone.success.color)
+        case .disabled: Text("未开启").foregroundStyle(.red)
+        case .needsRecoveryKey: Text("待输入").foregroundStyle(Color.accentColor)
+        case .unknown: EmptyView()
         }
-        return StatusCard(tone: tone, title: title, detail: detail)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tone.color.opacity(0.12), in: .rect(cornerRadius: meGroupCornerRadius, style: .continuous))
     }
 }
 
-/// 分组卡片的圆角，和 iOS 26 系统分组列表一致。
-private let meGroupCornerRadius: CGFloat = 26
+/// 列表滚到哪、能看到多高。
+private struct ScrollMetrics: Equatable {
+    var offset: CGFloat
+    var visibleHeight: CGFloat
+}
 
 /// 列表里的一组：和系统分组列表一样的圆角卡片。
 private struct MeGroup<Content: View>: View {
@@ -436,7 +459,7 @@ private struct MeGroup<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(Color.beamSurface, in: .rect(cornerRadius: meGroupCornerRadius, style: .continuous))
+            .background(Color.beamSurface, in: .beamCard)
     }
 }
 
@@ -589,22 +612,6 @@ enum MeRoute: Hashable {
     case devices, recoveryKey, advanced
 }
 
-private struct MePlaceholderPage: View {
-    let title: String
-    let systemImage: String
-    let message: String
-
-    var body: some View {
-        EmptyState(title: title, systemImage: systemImage, message: message)
-            .background(Color.beamBackground)
-            .navigationTitle(title)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .hidesTabBarWithTransition()
-    }
-}
-
 /// 服务器地址、版本这类懂的人才看的东西。
 private struct AdvancedView: View {
     @Environment(AppModel.self) private var app
@@ -627,6 +634,22 @@ private struct AdvancedView: View {
                     .monospacedDigit()
                 LabeledContent("Matrix SDK", value: String(MatrixSDKInfo.gitSHA.prefix(7)))
                     .monospaced()
+            }
+
+            if let console = app.serverConsole {
+                Section {
+                    NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
+                        LabeledContent("服务器管理") {
+                            if console.unreadCount > 0 {
+                                Text("\(console.unreadCount) 条新通知")
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("你是这台服务器的管理员。新用户注册这类服务器通知发到这里（英文），也可以在这里输入管理命令。")
+                }
             }
 
             Section("开源致谢") {

@@ -1,0 +1,316 @@
+import BeamCore
+import SwiftUI
+
+/// “我 → 已登录的设备”（docs/M2.md §2.2）：这个账号登录着的手机和电脑。
+/// - 本机在最上面，带验证状态（没验证点一下去验证）；FFI 查不到别的设备的验证状态，其他设备不显示。
+/// - 点别的设备让它退出：服务器要确认是本人，要密码就弹 Sheet 输密码，不收密码就到账号管理网页上移除。
+struct DevicesView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var devices: [AccountDevice]?
+    @State private var loadError: String?
+    @State private var confirming: AccountDevice?
+    @State private var askingPassword: AccountDevice?
+    @State private var removingID: String?
+    @State private var error: String?
+    @State private var isVerifying = false
+    /// 每次读列表、删设备都加一：晚回来的旧列表（比如删之前发出的刷新）不再盖掉新的。
+    @State private var loadGeneration = 0
+
+    var body: some View {
+        Form {
+            if let devices {
+                list(devices)
+            } else if let loadError {
+                failed(loadError)
+            } else {
+                loading
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("已登录的设备")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .hidesTabBarWithTransition()
+        .task { await load(explicit: false) }
+        .refreshable { await load(explicit: true) }
+        // 从浏览器的账号管理页回来：那边可能刚移除了设备。
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await load(explicit: false) } }
+        }
+        .confirmationDialog(
+            "让“\(confirming?.displayName ?? "")”退出登录？",
+            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            titleVisibility: .visible,
+            presenting: confirming
+        ) { device in
+            Button("退出登录", role: .destructive) { remove(device) }
+        } message: { _ in
+            Text("那台设备上的 Beam 会退出，不能再收发消息。不认识的设备，退出后最好再改一下密码。")
+        }
+        .sheet(item: $askingPassword) { device in
+            RemoveDevicePasswordSheet(device: device) { removed(device.id) }
+        }
+        .sheet(isPresented: $isVerifying) {
+            VerifyDeviceSheet()
+        }
+        .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("好") {}
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    // MARK: 各个状态
+
+    private var loading: some View {
+        Section {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("正在读取…")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func failed(_ message: String) -> some View {
+        Section {
+            StatusCard(tone: .danger, title: "没读到设备列表", detail: message)
+        }
+        Section {
+            Button("重试") {
+                loadError = nil
+                Task { await load(explicit: true) }
+            }
+        }
+    }
+
+    @ViewBuilder private func list(_ devices: [AccountDevice]) -> some View {
+        let currentID = app.session?.deviceID
+        let others = devices.filter { $0.id != currentID }
+        Section("这台设备") {
+            thisDevice(devices.first { $0.id == currentID })
+        }
+        Section {
+            if others.isEmpty {
+                Text("只有这台设备登录着你的账号。")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(others) { device in
+                    Button { confirming = device } label: { row(device) }
+                        .buttonStyle(.plain)
+                        .disabled(removingID != nil)
+                        .accessibilityHint("让这台设备退出登录")
+                }
+            }
+        } header: {
+            Text("其他设备")
+        } footer: {
+            if !others.isEmpty {
+                Text("点一台设备可以让它退出登录。看到不认识的，马上让它退出。")
+            }
+        }
+    }
+
+    /// 本机：名字 + 验证状态。没验证时整行可点，去验证。
+    @ViewBuilder private func thisDevice(_ device: AccountDevice?) -> some View {
+        let name = device?.displayName ?? app.session?.deviceID ?? "这台设备"
+        if app.deviceVerification == .unverified {
+            Button { isVerifying = true } label: {
+                HStack {
+                    deviceLabel(name, detail: "没验证，点一下去验证", tone: .progress)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        } else {
+            deviceLabel(
+                name,
+                detail: app.deviceVerification == .verified ? "已验证" : "正在检查验证状态…",
+                tone: app.deviceVerification == .verified ? .success : .neutral
+            )
+        }
+    }
+
+    private func deviceLabel(_ name: String, detail: String, tone: StatusTone) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(tone.color)
+                    .frame(width: 7, height: 7)
+                Text(detail)
+                    .foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
+            }
+            .font(.subheadline)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func row(_ device: AccountDevice) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.displayName)
+                    .foregroundStyle(.primary)
+                Text(device.lastSeen.map { "最后活跃 \(AccountDevice.lastSeenText($0))" } ?? "没有活跃记录")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 8)
+            if removingID == device.id {
+                ProgressView()
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: 动作
+
+    /// - Parameter explicit: 用户自己点的重试、下拉刷新：失败要说。自动刷新失败就保留旧列表不打扰。
+    private func load(explicit: Bool) async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        do {
+            let fresh = try await app.devices()
+            guard generation == loadGeneration else { return }
+            withAnimation { devices = fresh }
+            loadError = nil
+        } catch is CancellationError {
+        } catch {
+            guard generation == loadGeneration else { return }
+            let message = (error as? MatrixAccountError)?.message ?? "稍后再试"
+            if devices == nil {
+                loadError = message
+            } else if explicit {
+                self.error = message
+            }
+        }
+    }
+
+    private func remove(_ device: AccountDevice) {
+        removingID = device.id
+        Task {
+            defer { removingID = nil }
+            do {
+                try await app.removeDevice(device.id)
+                removed(device.id)
+            } catch DeviceRemovalError.needsPassword {
+                askingPassword = device
+            } catch DeviceRemovalError.needsBrowser {
+                if let url = await app.deviceRemovalURL(device.id) {
+                    openURL(url)
+                } else {
+                    error = "这个服务器要在网页上确认，但没给出地址。到服务器的账号管理页面移除这台设备。"
+                }
+            } catch let failure as MatrixAccountError {
+                error = failure.message
+            } catch {
+                self.error = "没能让它退出，稍后再试"
+            }
+        }
+    }
+
+    private func removed(_ id: String) {
+        // 删之前发出去的刷新作废，再按服务器现在的样子读一次。
+        loadGeneration += 1
+        withAnimation { devices?.removeAll { $0.id == id } }
+        Task { await load(explicit: false) }
+    }
+}
+
+/// 让别的设备退出前，服务器要输登录密码确认是本人。
+private struct RemoveDevicePasswordSheet: View {
+    let device: AccountDevice
+    let onRemoved: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var isWorking = false
+    @State private var error: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("设备", value: device.displayName)
+                    SecureField("登录密码", text: $password)
+                        .textContentType(.password)
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit(submit)
+                        .onChange(of: password) { error = nil }
+                        .accessibilityIdentifier("remove-device-password")
+                } footer: {
+                    if let error {
+                        Text(error).foregroundStyle(.red)
+                    } else {
+                        Text("服务器要确认是你本人在操作。")
+                    }
+                }
+                Section {
+                    Button(action: submit) {
+                        OnboardingButtonLabel(title: "让它退出登录", isWorking: isWorking)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(.red)
+                    .disabled(isWorking || password.isEmpty)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("输入密码")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            #if os(macOS)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            #endif
+        }
+        .onAppear { focused = true }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #else
+        .frame(minWidth: 400, minHeight: 260)
+        #endif
+        .interactiveDismissDisabled(isWorking)
+    }
+
+    private func submit() {
+        guard !isWorking, !password.isEmpty else { return }
+        isWorking = true
+        error = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await app.removeDevice(device.id, password: password)
+                onRemoved()
+                dismiss()
+            } catch MatrixAccountError.wrongCredentials {
+                error = "密码不对，再试一次"
+            } catch let failure as MatrixAccountError {
+                error = failure.message
+            } catch {
+                self.error = "没能让它退出，稍后再试"
+            }
+        }
+    }
+}

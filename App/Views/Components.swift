@@ -25,8 +25,8 @@ struct EmptyState: View {
     }
 }
 
-/// 功能页头部的状态卡片：和下面分组同宽，底色是状态色的浅色，
-/// 第一行彩色圆点 + 状态，第二行一句说明（硬规则 15）。放在 List / Form 的第一个 Section 里。
+/// 要提醒的异常（出错、要用户处理）：普通白底的一行，彩色圆点 + 红 / 蓝标题，下面一句说明。
+/// 不加状态色底（用户 2026-12-14 否掉空大的彩色卡片）；平常的状态用 `StatusValueRow`。
 struct StatusCard: View {
     let tone: StatusTone
     let title: String
@@ -49,7 +49,21 @@ struct StatusCard: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
-        .listRowBackground(tone.color.opacity(0.12))
+    }
+}
+
+/// 分组里显示状态的一行：左边名称，行尾状态文字用状态色（红、蓝、绿，未知灰）；说明放分组脚注。
+/// 不做带底色的大卡片（用户 2026-12-14：绿字可以，空大的彩色卡片不要）。
+struct StatusValueRow: View {
+    let title: String
+    let value: String
+    let tone: StatusTone
+
+    var body: some View {
+        LabeledContent(title) {
+            Text(value)
+                .foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
+        }
     }
 }
 
@@ -125,6 +139,87 @@ struct OnboardingButtonLabel: View {
         .font(.body.weight(.semibold))
         .frame(width: 220)
         .padding(.vertical, 5)
+    }
+}
+
+/// 玻璃胶囊按钮的文字：和 `OnboardingButtonLabel` 一样高。几颗并排时传 `width: nil`，放进同一个定宽容器里排。
+struct ButtonLabel: View {
+    let title: String
+    var systemImage: String?
+    /// nil：撑满外面给的宽度（几颗按钮在同一个定宽容器里排，合起来才严格一样宽）。
+    var width: CGFloat? = 220
+    var isWorking = false
+
+    var body: some View {
+        ZStack {
+            Group {
+                if let systemImage {
+                    Label(title, systemImage: systemImage)
+                        .contentTransition(.symbolEffect(.replace))
+                } else {
+                    Text(title)
+                }
+            }
+            .opacity(isWorking ? 0 : 1)
+            if isWorking { ProgressView() }
+        }
+        .font(.body.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(width: width)
+        .frame(maxWidth: width == nil ? .infinity : nil)
+        .padding(.vertical, 5)
+    }
+}
+
+/// 列表里带圆形图标的一行：44pt 圆底白图标 + 标题 + 一行说明。“我的设备”和聊天页顶部的提醒共用，
+/// 行高、字号一致（用户 2026-12-14 嫌提醒写了一大段、和“我的设备”大小不一样）。
+struct IconRow: View {
+    let systemImage: String
+    var tint: Color = .accentColor
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(tint, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 列表里点了弹出 Sheet 的一行：和 NavigationLink 一样行尾带箭头。
+struct DisclosureButtonRow<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                label
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }
 

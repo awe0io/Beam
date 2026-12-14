@@ -5,6 +5,8 @@ enum ChatRoute: Hashable {
     /// 自己所有设备共用的私人会话，手机和电脑互传在这里。
     case myDevices
     case room(id: String, name: String, isDirect: Bool)
+    /// 服务器的管理房间（“我 → 高级 → 服务器管理”）：tuwunel 不许它加密，只收发文字。
+    case serverConsole(id: String)
 }
 
 /// 聊天列表：顶部固定“我的设备”，下面是按最近活动排的聊天，右上角“+”系统菜单。
@@ -19,22 +21,21 @@ struct ChatsView: View {
     @State private var isShowingRecovery = false
     @State private var isScanningToSignIn = false
     @State private var isVerifyingDevice = false
+    /// 提前查好有没有别的设备在线，点验证提醒时直接到对的那一步，不先转圈。
+    @State private var otherDeviceOnline: Bool?
 
     var body: some View {
         List {
+            // 提醒和“我的设备”放在同一组，一样的行（图标 + 标题 + 一行说明），不单独占一张大卡片。
             Section {
                 NavigationLink(value: ChatRoute.myDevices) {
                     MyDevicesRow()
                 }
-            }
-            // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
-            if app.deviceVerification == .unverified {
-                Section {
+                // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
+                if app.deviceVerification == .unverified {
                     VerifyDeviceReminder { isVerifyingDevice = true }
-                }
-            } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
-                // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
-                Section {
+                } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
+                    // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
                     RecoveryReminder(status: app.recovery) { isShowingRecovery = true }
                 }
             }
@@ -105,7 +106,11 @@ struct ChatsView: View {
             PlaceholderSheet(feature: feature)
         }
         .sheet(isPresented: $isVerifyingDevice) {
-            VerifyDeviceSheet()
+            VerifyDeviceSheet(otherDevice: otherDeviceOnline)
+        }
+        .task(id: app.deviceVerification) {
+            guard app.deviceVerification == .unverified else { return }
+            if let found = await app.canVerifyWithOtherDevice() { otherDeviceOnline = found }
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
@@ -135,6 +140,10 @@ struct ChatsView: View {
                     }
             }
             .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
+            // 点了“我已经存好了”：这页是为了存恢复密码弹的，存好就收起来，不留在设置页让人不知道往哪走。
+            .onChange(of: app.unsavedRecoveryKey) { old, new in
+                if old != nil, new == nil { isShowingRecovery = false }
+            }
             #if os(macOS)
             .frame(minWidth: 460, minHeight: 420)
             #endif
@@ -179,23 +188,7 @@ struct ChatsView: View {
 
 private struct MyDevicesRow: View {
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Color.accentColor, in: Circle())
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("我的设备")
-                    .font(.body.weight(.semibold))
-                Text("在自己的手机和电脑之间互传，原文件不压缩")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.vertical, 2)
+        IconRow(systemImage: "laptopcomputer.and.iphone", title: "我的设备", subtitle: "手机和电脑之间互传原文件")
     }
 }
 
