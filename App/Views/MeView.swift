@@ -294,8 +294,6 @@ struct MeView: View {
             }
             #endif
 
-            backupCard
-
             MeGroup {
                 NavigationLink(value: MeRoute.devices) {
                     MeRow { SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
@@ -314,7 +312,10 @@ struct MeView: View {
                 }
                 #endif
                 NavigationLink(value: MeRoute.recoveryKey) {
-                    MeRow { SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue) } trailing: {
+                        recoveryStatus
+                        MeChevron()
+                    }
                 }
                 .buttonStyle(.plain)
             }
@@ -407,19 +408,16 @@ struct MeView: View {
         }
     }
 
-    private var backupCard: some View {
-        let (tone, title, detail): (StatusTone, String, String) = switch app.recovery {
+    /// “聊天恢复密码”行尾的状态，和系统设置的“值 ›”一样（用户 2026-12-14 嫌顶部的大状态卡片丑）。
+    /// 开着是正常状态，灰字不抢眼；没开、要输入才用红、蓝提醒。
+    @ViewBuilder private var recoveryStatus: some View {
+        switch app.recovery {
         // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
-        case .enabled: (.success, "聊天恢复密码已开启", "换手机或重装后，用聊天恢复密码就能找回以前的消息。")
-        case .disabled: (.danger, "聊天记录未备份", "换手机或重装后会看不到以前的消息，去开启聊天恢复密码。")
-        case .needsRecoveryKey: (.progress, "这台设备还没找回以前的消息", "去“聊天恢复密码”输入那时保存的恢复密码。")
-        case .unknown: (.neutral, "正在核对聊天记录备份", "连上服务器后显示是否已备份。")
+        case .enabled: Text("已开启").foregroundStyle(.secondary)
+        case .disabled: Text("未开启").foregroundStyle(.red)
+        case .needsRecoveryKey: Text("待输入").foregroundStyle(Color.accentColor)
+        case .unknown: EmptyView()
         }
-        return StatusCard(tone: tone, title: title, detail: detail)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tone.color.opacity(0.12), in: .rect(cornerRadius: meGroupCornerRadius, style: .continuous))
     }
 }
 
