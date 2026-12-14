@@ -85,7 +85,7 @@ struct SignInView: View {
         }
         .padding(.horizontal, 20)
         .frame(minHeight: 44)
-        .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
+        .background(Color.beamSurface, in: .beamCard)
         .accessibilityElement(children: .combine)
     }
 
@@ -182,9 +182,9 @@ struct SignInView: View {
         .font(.body)
         .padding(.horizontal, 20)
         .frame(minHeight: 53)
-        .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
+        .background(Color.beamSurface, in: .beamCard)
         .overlay {
-            RoundedRectangle(cornerRadius: 26)
+            RoundedRectangle.beamCard
                 .strokeBorder(Color.red.opacity(model.error == nil ? 0 : 1), lineWidth: 1)
         }
         .animation(Motion.snappy(reduceMotion), value: model.currentInputIsValid)
@@ -227,8 +227,8 @@ struct SignInView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
             .frame(minHeight: 53)
-            .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
-            .contentShape(RoundedRectangle(cornerRadius: 26))
+            .background(Color.beamSurface, in: .beamCard)
+            .contentShape(RoundedRectangle.beamCard)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)

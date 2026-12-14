@@ -384,7 +384,7 @@ struct ScanToSignInView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .glassEffect(.regular, in: .beamCard)
         .accessibilityElement(children: .combine)
         .animation(.easeInOut(duration: 0.2), value: hint)
         .animation(.easeInOut(duration: 0.2), value: connecting)

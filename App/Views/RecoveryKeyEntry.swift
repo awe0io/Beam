@@ -94,9 +94,9 @@ struct RecoveryKeyEntry: View {
             .onChange(of: input) { _, new in inputChanged(new) }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
-            .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
+            .background(Color.beamSurface, in: .beamCard)
             .overlay {
-                RoundedRectangle(cornerRadius: 26)
+                RoundedRectangle.beamCard
                     .strokeBorder(Color.red, lineWidth: 1)
                     .opacity(error == nil && invalid.isEmpty ? 0 : 1)
             }
@@ -253,7 +253,7 @@ private struct IdentityResetPasswordSheet: View {
                     .onChange(of: password) { error = nil }
                     .padding(.horizontal, 20)
                     .frame(minHeight: 52)
-                    .background(Color.beamSurface, in: RoundedRectangle(cornerRadius: 26))
+                    .background(Color.beamSurface, in: .beamCard)
                     .accessibilityIdentifier("identity-reset-password")
                 Group {
                     if let error {
