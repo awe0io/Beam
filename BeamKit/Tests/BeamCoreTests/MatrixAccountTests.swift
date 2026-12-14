@@ -670,6 +670,14 @@ extension MatrixAccountClientTests {
         try await client.deleteDevice("GONE", credentials: credentials, password: nil)
     }
 
+    /// 登录交给 OAuth 的服务器（Synapse + MAS）删设备回 404 M_UNRECOGNIZED，其实什么都没删。
+    @Test func deleteDeviceUnsupportedHereNeedsBrowser() async throws {
+        let client = makeClient { _ in .json(404, #"{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}"#) }
+        await #expect(throws: DeviceRemovalError.needsBrowser) {
+            try await client.deleteDevice("MAC9", credentials: credentials, password: nil)
+        }
+    }
+
     @Test func deleteDeviceReportsRevokedToken() async throws {
         let client = makeClient { _ in .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"Unknown access token."}"#) }
         await #expect(throws: MatrixAccountError.invalidToken) {

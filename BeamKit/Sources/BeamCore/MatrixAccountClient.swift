@@ -309,7 +309,8 @@ public struct MatrixAccountClient: Sendable {
     /// 服务器要先确认是本人（交互式认证，规范 v1.x 10.12.2）：
     /// - 不带 `password` 时服务器回 401 和可选的方式：有密码这一种就抛 `.needsPassword`，没有抛 `.needsBrowser`；
     /// - 带 `password` 时用 `m.login.password` 重发一次，密码不对抛 `.wrongCredentials`。
-    /// 设备已经不在了（404）也算成功。
+    /// 设备已经不在了（404 + M_NOT_FOUND）也算成功；别的 404（比如服务器把登录交给 OAuth 后 Synapse 回
+    /// M_UNRECOGNIZED，什么都没删）当作这里删不了，抛 `.needsBrowser` 去账号管理网页。
     public func deleteDevice(_ deviceID: String, credentials: MatrixCredentials, password: String?) async throws {
         let url = credentials.homeserver.appending(path: "_matrix/client/v3/devices").appending(component: deviceID)
         var auth: PasswordAuthBody?
@@ -317,8 +318,12 @@ public struct MatrixAccountClient: Sendable {
         for _ in 0..<2 {
             let (data, response) = try await send("DELETE", url, body: DeleteDeviceBody(auth: auth), token: credentials.accessToken)
             switch response.statusCode {
-            case 200, 404:
+            case 200:
                 return
+            case 404:
+                let errcode = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.errcode
+                if errcode == "M_NOT_FOUND" { return }
+                throw DeviceRemovalError.needsBrowser
             case 401:
                 guard let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),
                       let flows = challenge.flows
