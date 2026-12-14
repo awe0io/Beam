@@ -1057,6 +1057,181 @@ final class MatrixChatRoom: ChatRoom {
         gate.enableIfAllowed(room)
     }
 
+    func messages() -> AsyncStream<[ChatMessage]> {
+        state.broadcast.subscribe()
+    }
+
+    /// 有了不该有的人就不发（最后一道关：界面上挡过了，这里再挡一次，异步准备文件期间有人进来也挡得住）。
+    private func ensureAllowedToSend() throws {
+        if let warning = gate.warning(for: id) { throw ChatServiceError.failed(warning) }
+    }
+
+    func send(text: String) async throws {
+        try ensureAllowedToSend()
+        do {
+            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
+            _ = try await timeline.send(msg: content)
+        } catch {
+            throw ChatServiceError.failed("没发出去，请稍后再试")
+        }
+    }
+
+    func retrySend(messageID: String) async throws {
+        try ensureAllowedToSend()
+        guard let id = state.sendID(for: messageID) else { return }
+        do {
+            // 不可恢复的失败要 retrySend 解开；断网这类可恢复的，SDK 停的是整个会话的发送，要重新打开。
+            _ = try await timeline.retrySend(itemId: id, target: .event)
+            // 等重发的时候可能有人进来、成员检查停了队列：交给 gate 判断，不无条件打开。
+            gate.enableIfAllowed(room)
+        } catch {
+            throw ChatServiceError.failed("没能重发，请稍后再试")
+        }
+    }
+
+    func discardUnsent(messageID: String) async throws {
+        guard let id = state.sendID(for: messageID) else { return }
+        do {
+            _ = try await timeline.abortSend(itemId: id, target: .event)
+            // 删掉的是断网这类可恢复的失败时，SDK 停掉的会话发送不会自己打开，后面的消息会一直排着。
+            // 人数不对、还没核对完、断线后还没收到新数据的都不打开。
+            gate.enableIfAllowed(room)
+        } catch {
+            throw ChatServiceError.failed("没删掉，请稍后再试")
+        }
+    }
+
+    /// 原文件照原样交给 SDK（它加密后上传），不转码、不压缩。
+    func uploadLimit() async -> Int64? {
+        (try? await client.getMaxMediaUploadSize()).map { Int64(clamping: $0) }
+    }
+
+    func send(file: OutgoingFile) async throws {
+        try ensureAllowedToSend()
+        if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
+            throw ChatServiceError.failed(
+                "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。大文件直连传输下个阶段开放。")
+        }
+        // 实况照片：先把配对的视频加密传上去，照片消息里带上它（见 LivePhotoContent）。
+        var extraContent: String?
+        if file.kind == .image, let video = file.livePhotoVideo {
+            extraContent = try await uploadLivePhotoVideo(video, photoName: file.filename)
+        }
+        // 传实况视频的时候可能有人进来了：交给 SDK 前再看一次。
+        try ensureAllowedToSend()
+        let params = UploadParameters(
+            source: .file(filename: file.url.path(percentEncoded: false)),
+            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: extraContent
+        )
+        let size = file.size.map { UInt64(max(0, $0)) }
+        let width = file.width.map { UInt64(max(0, $0)) }
+        let height = file.height.map { UInt64(max(0, $0)) }
+        do {
+            let handle: SendAttachmentJoinHandle
+            switch file.kind {
+            case .image:
+                handle = try timeline.sendImage(params: params, thumbnailSource: nil, imageInfo: ImageInfo(
+                    height: height, width: width, mimetype: file.mimeType, size: size,
+                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil))
+            case .video:
+                handle = try timeline.sendVideo(params: params, thumbnailSource: nil, videoInfo: VideoInfo(
+                    duration: file.duration, height: height, width: width, mimetype: file.mimeType, size: size,
+                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, circle: false))
+            case .audio:
+                handle = try timeline.sendAudio(params: params, audioInfo: AudioInfo(
+                    duration: file.duration, size: size, mimetype: file.mimeType))
+            case .file:
+                handle = try timeline.sendFile(params: params, fileInfo: FileInfo(
+                    mimetype: file.mimeType, size: size, thumbnailInfo: nil, thumbnailSource: nil))
+            }
+            try await handle.join()
+        } catch {
+            throw ChatServiceError.failed("“\(file.filename)”没发出去，请稍后再试")
+        }
+    }
+
+    /// 实况照片的视频一般几 MB，读进内存加密后整段上传（SDK 的 uploadMedia 不加密，所以自己加）。
+    private func uploadLivePhotoVideo(_ url: URL, photoName: String) async throws -> String {
+        // 视频单独一个上传，也要看服务器的上限。
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           let limit = try? await client.getMaxMediaUploadSize(), UInt64(size) > limit {
+            throw ChatServiceError.failed(
+                "“\(photoName)”的实况视频 \(FileSize.string(bytes: Int64(size)))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。")
+        }
+        do {
+            let media = try await Task.detached(priority: .userInitiated) {
+                try EncryptedMedia.encrypt(try Data(contentsOf: url))
+            }.value
+            let mxc = try await client.uploadMedia(
+                mimeType: "application/octet-stream", data: media.ciphertext, progressWatcher: nil)
+            return try LivePhotoContent.extraContentJSON(video: media, url: mxc, mimeType: "video/quicktime")
+        } catch {
+            throw ChatServiceError.failed("“\(photoName)”的实况视频没传上去，请稍后再试")
+        }
+    }
+
+    /// 下到 <账号缓存目录>/Downloads/<来源的哈希>/<文件名>，下过的直接用；退出登录时随库删掉。
+    /// SDK 解密时的临时文件也放在账号目录下（MediaTemp），不落到系统的 tmp 里。
+    func download(_ attachment: Attachment) async throws -> URL {
+        let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
+        let folder = cache
+            .appending(path: "Downloads", directoryHint: .isDirectory)
+            .appending(path: Self.digest(attachment.source), directoryHint: .isDirectory)
+        let destination = folder.appending(path: Self.safeFilename(attachment.filename))
+        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
+        do {
+            let source = try MediaSource.fromJson(json: attachment.source)
+            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            let file = try await client.getMediaFile(
+                mediaSource: source, filename: attachment.filename,
+                mimeType: attachment.mimeType ?? "application/octet-stream",
+                useCache: true, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if !(try file.persist(path: destination.path(percentEncoded: false))) {
+                try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+            }
+            return destination
+        } catch {
+            throw ChatServiceError.failed("“\(attachment.filename)”没下载下来，请稍后再试")
+        }
+    }
+
+    func imageData(for attachment: Attachment) async throws -> Data {
+        do {
+            let source = try MediaSource.fromJson(json: attachment.source)
+            return try await client.getMediaContent(mediaSource: source, progressWatcher: nil)
+        } catch {
+            throw ChatServiceError.failed("图片没加载出来")
+        }
+    }
+
+    private static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 文件名里去掉路径分隔符，空的叫“文件”。
+    private static func safeFilename(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "文件" : cleaned
+    }
+
+    func loadOlder() async throws -> Bool {
+        do {
+            return try await timeline.paginateBackwards(numEvents: 40)
+        } catch {
+            throw ChatServiceError.failed("没能加载更早的消息")
+        }
+    }
+
+    func markAsRead() async -> Bool {
+        do {
+            try await timeline.markAsRead(receiptType: .read)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func close() {
         handle.withLock { handle in
             handle?.cancel()
