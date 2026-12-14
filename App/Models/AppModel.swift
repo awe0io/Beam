@@ -616,7 +616,16 @@ final class AppModel {
     /// 钥匙串上次读不出来：再读一次。
     func retryRestore() async {
         guard restoreProblem == .keychainUnreadable, session == nil else { return }
-        guard let restored = await matrix.retryRestore() else {
+        let restored: SessionInfo?
+        do {
+            restored = try await matrix.retryRestore()
+        } catch {
+            // 读出来的是作废的旧凭据：已经清掉了，去登录页重新登录。
+            restoreProblem = nil
+            signInNotice = "上次换的登录凭据没存好，为了账号安全请重新登录"
+            return
+        }
+        guard let restored else {
             restoreRetryFailed += 1
             return
         }
