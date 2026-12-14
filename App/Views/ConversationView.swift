@@ -387,18 +387,24 @@ final class ConversationModel {
                     self.error = error.localizedDescription
                 }
             }
-            if !isMyDevices {
-                var withLocation = 0
-                for item in prepared {
-                    if await LocationPrivacy.hasLocation(item.file) { withLocation += 1 }
-                }
-                if withLocation > 0 {
-                    ask(LocationQuestion(files: prepared, count: withLocation))
-                    return
-                }
-            }
-            await send(prepared, removingLocation: false)
+            await sendAskingAboutLocation(prepared)
         }
+    }
+
+    /// 发给别人的照片、视频带着拍摄位置：先问要不要去掉。相册和“文件”两个入口都走这里，
+    /// 只有“我的设备”（只有自己）不问。
+    private func sendAskingAboutLocation(_ prepared: [PreparedFile]) async {
+        if !isMyDevices {
+            var withLocation = 0
+            for item in prepared {
+                if await LocationPrivacy.hasLocation(item.file) { withLocation += 1 }
+            }
+            if withLocation > 0 {
+                ask(LocationQuestion(files: prepared, count: withLocation))
+                return
+            }
+        }
+        await send(prepared, removingLocation: false)
     }
 
     /// 回答位置的问题：nil 是取消（都不发）。
@@ -467,6 +473,7 @@ final class ConversationModel {
         if let membershipWarning { error = membershipWarning; return }
         Task {
             let limit = await room.uploadLimit()
+            var prepared: [PreparedFile] = []
             for url in urls {
                 if let membershipWarning { error = membershipWarning; break }
                 do {
@@ -477,13 +484,13 @@ final class ConversationModel {
                     let staged = try await Task.detached(priority: .userInitiated) {
                         try OutgoingFiles.stageImported(url)
                     }.value
-                    let file = await OutgoingFiles.describe(staged)
-                    defer { OutgoingFiles.discard(file) }
-                    try await room.send(file: file)
+                    prepared.append(PreparedFile(file: await OutgoingFiles.describe(staged), lostVideo: false))
                 } catch {
                     self.error = error.localizedDescription
                 }
             }
+            // 存在“文件”里的照片、视频一样可能带着位置（原来这条路不问，Codex 审查发现）。
+            await sendAskingAboutLocation(prepared)
         }
     }
 
