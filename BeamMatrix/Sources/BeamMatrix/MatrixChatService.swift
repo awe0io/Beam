@@ -696,6 +696,69 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    // MARK: 忘了恢复密码：重置加密身份
+
+    private var identityReset: IdentityResetHandle?
+
+    public func startIdentityReset() async throws -> IdentityResetAuth {
+        let encryption = try await readyClient().encryption()
+        await encryption.waitForE2eeInitializationTasks()
+        await identityReset?.cancel()
+        identityReset = nil
+        let handle: IdentityResetHandle?
+        do {
+            handle = try await encryption.resetIdentity()
+        } catch {
+            throw ChatServiceError.failed("暂时没法重置，请稍后再试")
+        }
+        // 没有 handle：服务器不要求确认，已经重置好了。
+        guard let handle else { return .none }
+        identityReset = handle
+        switch handle.authType() {
+        case .uiaa:
+            return .password
+        case .oAuth(let info):
+            guard let url = URL(string: info.approvalUrl) else {
+                await handle.cancel()
+                identityReset = nil
+                throw ChatServiceError.failed("暂时没法重置，请稍后再试")
+            }
+            return .browser(url)
+        }
+    }
+
+    public func finishIdentityReset(password: String?) async throws -> String {
+        if let handle = identityReset {
+            let auth: AuthData
+            switch handle.authType() {
+            case .uiaa(let info):
+                guard let password, !password.isEmpty else { throw ChatServiceError.failed("输入登录密码") }
+                auth = .password(passwordDetails: AuthDataPasswordDetails(
+                    identifier: String(describing: credentials.userID), password: password, session: info.session))
+            case .oAuth(let info):
+                auth = .oAuth(session: info.session)
+            }
+            do {
+                // SDK 依次：删掉旧的密钥备份和恢复密码 → 换新的交叉签名身份（这台设备成了已验证）→ 原来开着备份就重新开。
+                try await handle.reset(auth: auth)
+            } catch {
+                let text = String(describing: error)
+                if text.contains("M_FORBIDDEN") || text.localizedCaseInsensitiveContains("forbidden") {
+                    throw ChatServiceError.failed("登录密码不对")
+                }
+                throw ChatServiceError.failed("没重置成，请稍后再试")
+            }
+            identityReset = nil
+        }
+        // 旧的恢复密码已经作废：开一个新的，给用户存。
+        return try await enableRecovery()
+    }
+
+    public func cancelIdentityReset() async {
+        await identityReset?.cancel()
+        identityReset = nil
+    }
+
     public func signOutRisk() async -> SignOutRisk {
         guard let client else { return .unknown }
         let encryption = client.encryption()

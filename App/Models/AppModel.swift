@@ -603,6 +603,21 @@ final class AppModel {
         showRecoveryKey(key, from: chat)
     }
 
+    /// 忘了恢复密码：开始重置加密身份，返回要怎么确认是本人。
+    func startIdentityReset() async throws -> IdentityResetAuth {
+        guard let chat else { throw ChatServiceError.unavailable }
+        return try await chat.startIdentityReset()
+    }
+
+    /// 确认后重置，重置好的新恢复密码照“开启”一样亮给用户存。
+    func finishIdentityReset(password: String?) async throws {
+        try await changeRecovery { try await $0.finishIdentityReset(password: password) }
+    }
+
+    func cancelIdentityReset() async {
+        await chat?.cancelIdentityReset()
+    }
+
     func recoverySetupPresented() {
         presentsRecoverySetup = false
     }

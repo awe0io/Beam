@@ -79,13 +79,18 @@ struct VerifyDeviceSheet: View {
         }
         // 验证好了（比如在另一台设备上输了恢复密码，或别的途径）：这页没用了。
         // 输恢复密码找回的：输入页亮着绿勾，停一会儿再关。
+        // 忘了恢复密码重置的：新的恢复密码正在生成或亮着让用户存，存好（“我已经存好了”）才关。
         .onChange(of: app.deviceVerification) { _, status in
             guard status == .verified, app.verification == nil else { return }
             Task {
                 try? await Task.sleep(for: .seconds(0.8))
-                dismiss()
+                if app.unsavedRecoveryKey == nil, !app.isChangingRecovery { dismiss() }
             }
         }
+        .onChange(of: app.unsavedRecoveryKey) { _, key in
+            if key == nil, app.deviceVerification == .verified, app.verification == nil { dismiss() }
+        }
+        .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
     }
 
     @ViewBuilder private var choices: some View {
