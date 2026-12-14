@@ -196,19 +196,35 @@ struct ScanToSignInView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = ScanToSignInModel()
+    @State private var torchOn = false
+
+    /// 扫码这一步：相机铺满整个 Sheet，导航栏藏起来，按钮和说明浮在相机上（照用户的 Tempo“扫码配对”）。
+    private var showsCamera: Bool { model.phase == .scanning || model.phase == .connecting }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                content
-                    .padding(16)
-                    .frame(maxWidth: 520)
-                    .frame(maxWidth: .infinity)
+            ZStack {
+                if showsCamera {
+                    camera
+                        .transition(.opacity)
+                } else {
+                    ScrollView {
+                        content
+                            .padding(16)
+                            .frame(maxWidth: 520)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .background(Color.beamBackground)
+                }
             }
-            .background(Color.beamBackground)
             .navigationTitle("扫码登录电脑")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(showsCamera ? .hidden : .visible, for: .navigationBar)
             .animation(Motion.standard(reduceMotion), value: model.phase)
+        }
+        .presentationDragIndicator(showsCamera ? .visible : .automatic)
+        .onChange(of: model.phase) { _, phase in
+            if phase != .scanning { torchOn = false }
         }
         .task { await model.start() }
         .task(id: model.browserURL) { await openBrowser() }
@@ -244,7 +260,8 @@ struct ScanToSignInView: View {
             }
             .padding(.top, 40)
         case .scanning, .connecting:
-            scanner
+            // 相机另外铺满整个 Sheet（见 body）。
+            EmptyView()
         case .checkCode(let code):
             checkCode(code)
         case .approve:
@@ -268,35 +285,105 @@ struct ScanToSignInView: View {
 
     // MARK: 各步
 
-    private var scanner: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            QRScannerView(isScanning: model.phase == .scanning) { code in
+    private var camera: some View {
+        ZStack {
+            Color.black
+                .ignoresSafeArea()
+            QRScannerView(
+                isScanning: model.phase == .scanning,
+                isConfirmed: model.phase == .connecting,
+                torchOn: torchOn,
+                onTorchFailed: { torchOn = false }
+            ) { code in
                 model.scanned(code, app: app)
             }
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if model.phase == .connecting {
-                    ZStack {
-                        Color.black.opacity(0.45)
-                        ProgressView()
-                            .tint(.white)
-                            .controlSize(.large)
+            .ignoresSafeArea()
+            .accessibilityLabel("相机取景框")
+            cameraChrome
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    /// 相机上面：左边关闭、右边手电筒、中间标题；下面一张玻璃卡片说要扫什么。
+    private var cameraChrome: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("扫码登录电脑")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 6)
+                    .accessibilityAddTraits(.isHeader)
+                HStack {
+                    // 铺满的相机页没有导航栏，放一个关闭（界面规范第 14 条的例外）。
+                    cameraButton(symbol: "xmark", label: "关闭") { dismiss() }
+                    Spacer()
+                    if QRScannerController.hasTorch {
+                        cameraButton(
+                            symbol: torchOn ? "flashlight.on.fill" : "flashlight.off.fill",
+                            label: torchOn ? "关闭手电筒" : "打开手电筒",
+                            highlighted: torchOn
+                        ) { torchOn.toggle() }
+                        .disabled(model.phase != .scanning)
                     }
-                    .transition(.opacity)
                 }
             }
-            .clipShape(.rect(cornerRadius: 26, style: .continuous))
-            .accessibilityLabel("相机取景框")
-            Text("在电脑上打开 Beam，选“用手机扫码登录”，再扫屏幕上的二维码。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            if let hint = model.scanHint {
-                Label(hint, systemImage: "exclamationmark.circle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .transition(.opacity)
-            }
+            .padding(.horizontal, 20)
+            .padding(.top, 28)
+
+            Spacer()
+
+            hintCard
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
         }
+    }
+
+    private var hintCard: some View {
+        let connecting = model.phase == .connecting
+        let hint = connecting ? nil : model.scanHint
+        return HStack(alignment: .top, spacing: 12) {
+            Group {
+                if connecting {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    Image(systemName: hint == nil ? "qrcode" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(hint == nil ? Color.white : Color.red)
+                }
+            }
+            .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(connecting ? "正在连接电脑…" : hint ?? "将电脑上的二维码放入框内")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text("在电脑上打开 Beam，选“用手机扫码登录”")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(16)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .animation(.easeInOut(duration: 0.2), value: hint)
+        .animation(.easeInOut(duration: 0.2), value: connecting)
+    }
+
+    /// 相机上的圆形液态玻璃按钮，像系统相机的。手电筒开着时玻璃带点黄、图标变黄。
+    private func cameraButton(symbol: String, label: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(highlighted ? Color.yellow : Color.white)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
+                .glassEffect(highlighted ? .regular.tint(.yellow.opacity(0.28)).interactive() : .regular.interactive(), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 
     private func checkCode(_ code: String) -> some View {

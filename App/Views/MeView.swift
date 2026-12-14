@@ -171,13 +171,21 @@ struct MeView: View {
                 .frame(minHeight: visibleHeight + Metrics.collapseDistance, alignment: .top)
             }
             .scrollIndicators(.hidden)
-            .onScrollGeometryChange(for: CGFloat.self) {
-                $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom
-            } action: { _, value in
-                visibleHeight = value
+            // 可见高度和滚动位置一起读。上一版单独读可见高度，补高度没生效（用户第二段录屏：往上滚到底
+            // 还是只能停在约 45pt，然后慢慢弹回展开）；可见高度本身不变，回调很可能一次都没来。
+            // 和滚动位置放在一起，滚动一变就一起送来。
+            .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+                ScrollMetrics(
+                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                    visibleHeight: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+                )
+            } action: { _, metrics in
+                offset = metrics.offset
+                if metrics.visibleHeight != visibleHeight { visibleHeight = metrics.visibleHeight }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in
-                offset = value
+            // 第一次滚动之前也要有：按列表自己的尺寸先算一个（比真实可见高度大一点也没关系，只是底下多空一点）。
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if visibleHeight == 0 { visibleHeight = height }
             }
             .onScrollPhaseChange { _, phase in
                 // 停在半截就自动展开或收起，不会卡在头像半大不小的样子。
@@ -436,6 +444,12 @@ struct MeView: View {
         case .unknown: EmptyView()
         }
     }
+}
+
+/// 列表滚到哪、能看到多高。
+private struct ScrollMetrics: Equatable {
+    var offset: CGFloat
+    var visibleHeight: CGFloat
 }
 
 /// 分组卡片的圆角，和 iOS 26 系统分组列表一致。
