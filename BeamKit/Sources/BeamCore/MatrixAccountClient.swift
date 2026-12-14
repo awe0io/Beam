@@ -178,16 +178,21 @@ public struct MatrixAccountClient: Sendable {
               let body = try? JSONDecoder().decode(WellKnown.self, from: data),
               let raw = body.homeserver?.baseURL
         else { return nil }
-        return Self.trimmedBaseURL(raw)
+        // 用户填的是 https，`.well-known` 不能把它降成明文 http（配错了或被改了，密码就明文发出去了）。
+        guard let url = Self.trimmedBaseURL(raw),
+              server.scheme != "https" || url.scheme?.lowercased() == "https"
+        else { return nil }
+        return url
     }
 
-    /// `https://beam.awe0.com/` → `https://beam.awe0.com`；只认 http / https。
+    /// `https://beam.awe0.com/` → `https://beam.awe0.com`；只认 https，明文 http 只给本机和局域网。
     static func trimmedBaseURL(_ raw: String) -> URL? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while text.hasSuffix("/") { text.removeLast() }
         guard let url = URL(string: text),
-              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              url.host(percentEncoded: false)?.isEmpty == false
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host(percentEncoded: false), !host.isEmpty,
+              scheme == "https" || (scheme == "http" && HomeserverAddress.isLocal(host: host))
         else { return nil }
         return url
     }

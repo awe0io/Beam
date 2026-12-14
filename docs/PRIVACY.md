@@ -1,0 +1,101 @@
+# Beam 隐私政策 / Privacy Policy
+
+最后更新 / Last updated: 2026-12-14
+
+[中文](#中文) · [English](#english)
+
+---
+
+## 中文
+
+Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matrix 协议。本政策说明 Beam App 和默认服务器 `beam.awe0.com`（下称“我们的服务器”）会处理哪些数据。如果你在 App 里换成了别的 Matrix 服务器，那台服务器上的数据由它的运营者负责，适用它的隐私政策。
+
+### 我们看不到的
+
+- **消息和文件的内容。** 消息、照片、视频、文件在你的设备上加密后才发出去，只有聊天里的设备能解开。我们的服务器只存加密后的数据，没有解开的钥匙。
+- **你的恢复密码。** 聊天记录钥匙的备份用你的恢复密码加密后存在服务器上，恢复密码本身只在你那里。
+
+### 我们的服务器存了什么
+
+为了让聊天能用，服务器需要存这些（Matrix 协议本身决定的）：
+
+| 数据 | 用来做什么 |
+|---|---|
+| 账号：用户名、昵称、头像、密码的哈希值 | 登录，让好友找到你 |
+| 设备：设备名、设备 ID、最近一次使用的时间和 IP 地址 | 在“已登录的设备”里给你看，发现陌生设备 |
+| 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
+| 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小 | 把消息送到对的人；这部分不是加密的 |
+| 访问日志：IP 地址、时间、请求的接口 | 排查故障、防止滥用（比如限制猜密码），定期轮转清理 |
+
+我们不要求手机号或邮箱，不收集通讯录。
+
+### App 在你设备上做的
+
+- 聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。
+- 发照片和视频用系统的照片选择器，不申请访问整个相册；照片带拍摄位置时会先问你要不要去掉。
+- 扫码登录电脑时用相机读二维码，画面不保存、不上传。
+- **没有**广告、统计分析、追踪，也没有任何第三方 SDK 收集你的数据。
+
+### 分享
+
+我们不出售、不出租你的数据，也不和广告商或数据商分享。只有在法律要求时，才会提供我们实际持有的数据；消息和文件的内容是加密的，我们无法提供。
+
+### 保存多久、怎么删除
+
+数据保存到你注销账号为止。注销后，服务器会停用账号、删除登录凭据和设备，加密的消息按 Matrix 协议的方式处理（对方设备上已收到的副本不受影响）。App 内的注销功能会在上架时提供；在那之前，可以通过下面的方式联系我们删除。退出登录时，App 会删掉这台设备上的聊天数据。
+
+### 儿童
+
+Beam 不面向 13 岁以下的儿童（在欧盟为 16 岁以下）。
+
+### 变更和联系
+
+本政策有变化时会更新这个页面并修改上面的日期。问题和请求请在 <https://github.com/awe0io/Beam/issues> 联系我们。
+
+---
+
+## English
+
+Beam is an end-to-end encrypted messaging and file-transfer app built on the open Matrix protocol. This policy explains what data the Beam app and the default server `beam.awe0.com` ("our server") handle. If you switch to another Matrix server in the app, that server's operator is responsible for the data there and their privacy policy applies.
+
+### What we cannot see
+
+- **The content of your messages and files.** Messages, photos, videos and files are encrypted on your device before they are sent, and only the devices in the conversation can decrypt them. Our server stores only encrypted data and has no keys to decrypt it.
+- **Your recovery key.** The backup of your message keys is encrypted with your recovery key before it is stored on the server. The recovery key itself stays with you.
+
+### What our server stores
+
+To make messaging work, the server has to store the following (as required by the Matrix protocol):
+
+| Data | Purpose |
+|---|---|
+| Account: username, display name, avatar, password hash | Signing in, letting friends find you |
+| Devices: device name, device ID, last-seen time and IP address | Showing you your signed-in devices so you can spot unknown ones |
+| Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
+| Conversation metadata: which conversations you are in, their members, message times and sizes | Routing messages to the right people; this part is not encrypted |
+| Access logs: IP address, time, requested endpoint | Troubleshooting and preventing abuse (such as password guessing); rotated regularly |
+
+We do not ask for a phone number or email address, and we do not collect your contacts.
+
+### What the app does on your device
+
+- Your message history is stored on the device, encrypted with a key kept in the Keychain. Sign-in credentials are kept in the Keychain; your password is not stored.
+- Photos and videos are picked with the system photo picker, without access to your whole library. If a photo contains a location, the app asks whether to remove it before sending.
+- When signing in on a computer by QR code, the camera is used only to read the code; images are not saved or uploaded.
+- There are **no** ads, analytics or tracking, and no third-party SDKs collecting your data.
+
+### Sharing
+
+We do not sell or rent your data or share it with advertisers or data brokers. We disclose data only when legally required, and only what we actually hold; the content of messages and files is encrypted and we cannot provide it.
+
+### Retention and deletion
+
+Data is kept until you delete your account. When you delete it, the server deactivates the account and removes your credentials and devices; encrypted messages are handled as the Matrix protocol specifies (copies already delivered to other people's devices are not affected). In-app account deletion will be available at launch; until then, contact us to have your account deleted. Signing out removes the message data from that device.
+
+### Children
+
+Beam is not directed at children under 13 (under 16 in the EU).
+
+### Changes and contact
+
+If this policy changes, we will update this page and the date above. For questions or requests, contact us at <https://github.com/awe0io/Beam/issues>.
