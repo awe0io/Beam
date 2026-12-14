@@ -30,7 +30,8 @@ final class ScreenshotTests: XCTestCase {
         capture("2-files", appearance)
 
         tab(app, "我")
-        wait(for: app.navigationBars["我"], "the me tab", in: appearance)
+        // iOS 的“我”页没有系统导航栏（头像页头），等列表里的一行出现。
+        wait(for: app.staticTexts["已登录的设备"], "the me tab", in: appearance)
         capture("3-me", appearance)
         app.terminate()
     }
