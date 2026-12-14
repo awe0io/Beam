@@ -1162,11 +1162,12 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
+    /// 拍快照和推送在同一把锁里：查名字的任务和 SDK 回调同时推时，晚推的不会是旧快照。
     private func publishViolations() {
-        let list = violations.withLock { violations in
-            violations.sorted { $0.value.order < $1.value.order }.map { IdentityChange(userID: $0.key, name: $0.value.name) }
+        violations.withLock { violations in
+            identityBroadcast.send(
+                violations.sorted { $0.value.order < $1.value.order }.map { IdentityChange(userID: $0.key, name: $0.value.name) })
         }
-        identityBroadcast.send(list)
     }
 
     /// 好友换了设备（最常见的是 pinViolation：M2 没有“验证好友”，身份是第一次见到时记住的）：记住新的。
