@@ -142,6 +142,28 @@ struct OnboardingButtonLabel: View {
     }
 }
 
+/// 并排的次要按钮（玻璃胶囊）：和 `OnboardingButtonLabel` 一样高，两个加间距正好和它一样宽。
+struct ButtonLabel: View {
+    let title: String
+    var systemImage: String?
+    var width: CGFloat = 220
+
+    var body: some View {
+        Group {
+            if let systemImage {
+                Label(title, systemImage: systemImage)
+                    .contentTransition(.symbolEffect(.replace))
+            } else {
+                Text(title)
+            }
+        }
+        .font(.body.weight(.semibold))
+        .lineLimit(1)
+        .frame(width: width)
+        .padding(.vertical, 5)
+    }
+}
+
 /// 列表里带圆形图标的一行：44pt 圆底白图标 + 标题 + 一行说明。“我的设备”和聊天页顶部的提醒共用，
 /// 行高、字号一致（用户 2026-12-14 嫌提醒写了一大段、和“我的设备”大小不一样）。
 struct IconRow: View {

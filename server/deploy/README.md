@@ -44,5 +44,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/ve
 ## 还没做
 
 - 数据库定时备份（tuwunel 的 `database.backup` 要通过管理员命令触发）。
-- tusd（大文件离线中转，M3）。
-- Sygnal 推送网关（M5）。
+- tusd（大文件离线中转，M6）。
+- Sygnal 推送网关（M4）。
