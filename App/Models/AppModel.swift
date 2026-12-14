@@ -43,6 +43,10 @@ final class AppModel {
     private(set) var presentsRecoverySetup = false
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
+    /// 启动时钥匙串读不出来（不等于没登录）：盖一页让用户重试或明确放弃，不直接进登录页。
+    private(set) var restoreProblem: RestoreProblem?
+    /// “再试一次”还是读不出来的次数（界面据此震一下、说一句）。
+    private(set) var restoreRetryFailed = 0
     private(set) var isSigningOut = false
     /// 聊天列表（不含“我的设备”），按最近活动排。
     private(set) var rooms: [RoomSummary] = []
@@ -94,6 +98,14 @@ final class AppModel {
         // 上次没发完的副本、旧版本的下载目录：这时还没有在发的东西，整个清掉。
         OutgoingFiles.sweep()
         session = matrix.restoredSession
+        switch matrix.restoreProblem {
+        case .keychainUnreadable:
+            restoreProblem = .keychainUnreadable
+        case .tokensNotSaved:
+            signInNotice = "上次换的登录凭据没存好，为了账号安全请重新登录"
+        case nil:
+            break
+        }
         if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
         // 断网又连上时，把没传成的昵称再传一次（同步自己会重连，但不经过这里）。
@@ -539,8 +551,31 @@ final class AppModel {
         let wasIdle = activeScenes.isEmpty
         activeScenes.insert(id)
         guard wasIdle else { return }
+        // 上次刷新的令牌没存进钥匙串：趁回到前台再存一次。
+        matrix.vault?.retryPendingSave()
         await validateSession()
+        // 核对期间又退到后台了：不开同步（sceneWentAway 已经停过了）。
+        guard !activeScenes.isEmpty else { return }
         await startChat()
+    }
+
+    /// 钥匙串上次读不出来：再读一次。
+    func retryRestore() async {
+        guard restoreProblem == .keychainUnreadable, session == nil else { return }
+        guard let restored = await matrix.retryRestore() else {
+            restoreRetryFailed += 1
+            return
+        }
+        restoreProblem = nil
+        pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(restored))
+        session = restored
+        await startChat()
+    }
+
+    /// 用户明确放弃读不出来的那份：清掉，去登录。
+    func discardUnreadableCredentials() async {
+        await matrix.discardUnreadableCredentials()
+        restoreProblem = nil
     }
 
     /// 最后一个前台窗口退到后台（或关掉）：停同步。
