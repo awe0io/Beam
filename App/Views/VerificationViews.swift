@@ -9,26 +9,9 @@ struct VerifyDeviceReminder: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("验证这台设备，才能看到以前的消息")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                    Text("用你已经登录的另一台设备确认，或者输入聊天恢复密码。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.vertical, 4)
-            .contentShape(.rect)
+        DisclosureButtonRow(action: action) {
+            IconRow(systemImage: "checkmark.shield.fill", title: "验证这台设备", subtitle: "验证后才能看到以前的消息")
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("verify-device-reminder")
     }
 }
@@ -44,6 +27,13 @@ struct VerifyDeviceSheet: View {
             Group {
                 if app.verification != nil, !app.verificationIsIncoming {
                     VerificationFlowView(onFinish: { dismiss() })
+                } else if hasOtherDevice == false, app.recovery == .needsRecoveryKey {
+                    // 只能输恢复密码：不让用户先选一遍，直接到输入。
+                    RecoveryKeyView()
+                } else if hasOtherDevice == nil {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.beamBackground)
                 } else {
                     choices
                 }
@@ -80,13 +70,6 @@ struct VerifyDeviceSheet: View {
     private var choices: some View {
         List {
             Section {
-                StatusCard(
-                    tone: .progress,
-                    title: "这台设备还没验证",
-                    detail: "验证后能看到以前的消息，你的其他设备也会信任它。"
-                )
-            }
-            Section {
                 if hasOtherDevice == true {
                     Button {
                         Task { await app.startVerification() }
@@ -104,6 +87,8 @@ struct VerifyDeviceSheet: View {
             } footer: {
                 if hasOtherDevice == false, app.recovery != .needsRecoveryKey {
                     Text("这个账号没有别的设备在线，也没开聊天恢复密码，暂时没法验证。以前的消息看不到，新消息不受影响。")
+                } else {
+                    Text("验证后能看到以前的消息，你的其他设备也会信任它。")
                 }
             }
         }

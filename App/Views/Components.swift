@@ -142,6 +142,57 @@ struct OnboardingButtonLabel: View {
     }
 }
 
+/// 列表里带圆形图标的一行：44pt 圆底白图标 + 标题 + 一行说明。“我的设备”和聊天页顶部的提醒共用，
+/// 行高、字号一致（用户 2026-12-14 嫌提醒写了一大段、和“我的设备”大小不一样）。
+struct IconRow: View {
+    let systemImage: String
+    var tint: Color = .accentColor
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(tint, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 列表里点了弹出 Sheet 的一行：和 NavigationLink 一样行尾带箭头。
+struct DisclosureButtonRow<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                label
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// 圆形头像：有图片用图片，没有就用名字首字（浅强调色底、强调色字）。
 struct Avatar: View {
     let name: String
