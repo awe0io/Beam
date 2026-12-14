@@ -44,7 +44,18 @@ struct ChatsView: View {
                     StatusCard(tone: .danger, title: "没连上服务器", detail: problem)
                 }
             }
-            if app.rooms.isEmpty {
+            if app.rooms.isEmpty, !app.roomsSettled {
+                // 还没载入完：不说“还没有聊天”，免得冷启动先闪一下。
+                Section {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在载入聊天…")
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+            } else if app.rooms.isEmpty {
                 Section {
                     ContentUnavailableView(
                         "还没有聊天",
@@ -175,7 +186,10 @@ struct ChatsView: View {
             do {
                 if accept {
                     try await chat.acceptInvite(roomID: room.id)
-                    opened = .room(id: room.id, name: room.name, isDirect: room.isDirect)
+                    // 管理房间（被提升为管理员时邀请的）不加密，要走它自己的入口，不能当普通会话打开。
+                    opened = room.isServerConsole
+                        ? .serverConsole(id: room.id)
+                        : .room(id: room.id, name: room.name, isDirect: room.isDirect)
                 } else {
                     try await chat.declineInvite(roomID: room.id)
                 }

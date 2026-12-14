@@ -231,11 +231,14 @@ struct RecoveryKeyView: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(key, forType: .string)
-        // Mac 的剪贴板没有过期时间：两分钟后还是这串恢复密码就清掉（用户又拷了别的就不动）。
+        // Mac 的剪贴板没有过期时间：两分钟后、或者在那之前退出 App 时，还是这串恢复密码就清掉
+        // （用户又拷了别的就不动）。
         let change = pasteboard.changeCount
+        SecretClipboard.remember(change)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(120))
-            if pasteboard.changeCount == change { pasteboard.clearContents() }
+            // 只清自己这次拷的：两分钟内又拷了一次，由那次的定时去清，不提前清掉。
+            SecretClipboard.clearIfUnchanged(expected: change)
         }
         #endif
         copied = true
@@ -294,3 +297,29 @@ struct RecoveryKeyExport: Transferable {
         try? FileManager.default.removeItem(at: folder)
     }
 }
+
+#if os(macOS)
+/// 拷到剪贴板的恢复密码：到时间或者退出 App 时清掉，期间用户又拷了别的就不动。
+@MainActor
+private enum SecretClipboard {
+    private static var change: Int?
+    private static var observer: NSObjectProtocol?
+
+    static func remember(_ change: Int) {
+        self.change = change
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { clearIfUnchanged() }
+        }
+    }
+
+    /// - Parameter expected: 定时清理传自己那次拷贝的编号；退出时不传，清最近那次。
+    static func clearIfUnchanged(expected: Int? = nil) {
+        guard let change, expected == nil || expected == change, NSPasteboard.general.changeCount == change else { return }
+        NSPasteboard.general.clearContents()
+        self.change = nil
+    }
+}
+#endif

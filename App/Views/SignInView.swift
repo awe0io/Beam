@@ -8,6 +8,8 @@ struct SignInView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = SignInModel()
+    /// 注册时设密码可以点眼睛看一眼，确认没打错。
+    @State private var showsPassword = false
     @FocusState private var focusedStep: SignInModel.Step?
     /// 电脑上“用手机扫码登录”的 Sheet。
     @State private var isShowingQRSignIn = false
@@ -167,6 +169,19 @@ struct SignInView: View {
                 .autocorrectionDisabled()
                 .modifier(FieldTraits(step: model.step, mode: model.mode))
                 .disabled(model.isWorking)
+            if model.step == .password, model.mode == .register {
+                Button {
+                    showsPassword.toggle()
+                    focusedStep = .password
+                } label: {
+                    Image(systemName: showsPassword ? "eye.slash" : "eye")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsPassword ? "隐藏密码" : "显示密码")
+            }
             if model.step == .server, model.serverCheck == .checking {
                 ProgressView()
                     .controlSize(.small)
@@ -264,8 +279,13 @@ extension SignInView {
             TextField("用户名", text: $model.usernameText)
                 .accessibilityIdentifier("signin-username")
         case .password:
-            SecureField("密码", text: $model.password)
-                .accessibilityIdentifier("signin-password")
+            if showsPassword, model.mode == .register {
+                TextField("密码", text: $model.password)
+                    .accessibilityIdentifier("signin-password")
+            } else {
+                SecureField("密码", text: $model.password)
+                    .accessibilityIdentifier("signin-password")
+            }
         case .invite:
             TextField("邀请码", text: $model.inviteCode)
                 .accessibilityIdentifier("signin-invite")

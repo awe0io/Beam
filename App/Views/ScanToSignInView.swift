@@ -18,6 +18,8 @@ final class ScanToSignInModel {
         /// 手机没设锁屏密码：没法确认是机主，不让授权（不然捡到手机的人能把账号导到自己电脑上）。
         case passcodeNotSet
         case cameraDenied
+        /// 相机开不起来（被别的 App 占用、出错）。
+        case cameraFailed
         case scanning
         case connecting
         case checkCode(String)
@@ -150,7 +152,17 @@ final class ScanToSignInModel {
             // 打开审批页的同时让手机这边接着走，不然会一直卡住（审批页没有回调，Element X 也是这么做的）。
             if !hasContinued, let grant {
                 hasContinued = true
-                Task { try? await grant.continueAfterOpeningBrowser() }
+                Task { [weak self] in
+                    do {
+                        try await grant.continueAfterOpeningBrowser()
+                    } catch {
+                        // 没接上（断网等）：不能一直停在“去浏览器批准”，说清楚、给重新扫的出路。
+                        guard let self, self.grant === grant, (error as? QRLoginError)?.isCancelled != true else { return }
+                        grant.cancel()
+                        self.browserURL = nil
+                        self.phase = .failed(Self.message(error))
+                    }
+                }
             }
         case .syncing:
             phase = .syncing
@@ -169,6 +181,12 @@ final class ScanToSignInModel {
     func reopenBrowser() {
         guard phase == .approve else { return }
         browserURL = approvalURL
+    }
+
+    /// 相机开不起来：换成错误页（只在扫码时算数，已经扫到、在走后面的步骤时不打断）。
+    func cameraFailed() {
+        guard phase == .scanning else { return }
+        phase = .cameraFailed
     }
 
     /// 出错后重新扫（机主已经确认过）。
@@ -284,6 +302,17 @@ struct ScanToSignInView: View {
                 .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
+        case .cameraFailed:
+            ContentUnavailableView {
+                Label("相机打不开", systemImage: "camera.badge.ellipsis")
+            } description: {
+                Text("可能正被别的 App 用着。关掉用相机的 App 后再试一次。")
+            } actions: {
+                Button("再试一次") { model.scanAgain() }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+            }
+            .padding(.top, 40)
         case .scanning, .connecting:
             // 相机另外铺满整个 Sheet（见 body）。
             EmptyView()
@@ -319,7 +348,8 @@ struct ScanToSignInView: View {
                 isScanning: model.phase == .scanning,
                 isConfirmed: model.phase == .connecting,
                 torchOn: torchOn,
-                onTorchFailed: { torchOn = false }
+                onTorchFailed: { torchOn = false },
+                onCameraFailed: { model.cameraFailed() }
             ) { code in
                 model.scanned(code, app: app)
             }

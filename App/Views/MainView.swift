@@ -30,6 +30,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 struct MainView: View {
     #if os(iOS)
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @State private var tab: AppSection = .chats
     /// “我”那一格用自己的头像（选中、没选中各一张），没画好之前用系统图标。
     @State private var meIcons: (normal: UIImage, selected: UIImage)?
@@ -62,8 +63,9 @@ struct MainView: View {
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
-        .task(id: TabAvatarKey(name: avatarName, data: app.profile.avatar)) {
-            meIcons = Self.renderMeIcons(name: avatarName, data: app.profile.avatar)
+        // 深浅模式切换也要重画（画出来的是图片，不会自己跟着变）。
+        .task(id: TabAvatarKey(name: avatarName, data: app.profile.avatar, colorScheme: colorScheme)) {
+            meIcons = Self.renderMeIcons(name: avatarName, data: app.profile.avatar, colorScheme: colorScheme)
         }
         #else
         NavigationSplitView {
@@ -113,10 +115,12 @@ extension MainView {
     /// 底栏图标的大小（和系统图标差不多高）。选中时外面加一圈强调色，像 Telegram 的。
     private static let meIconSize: CGFloat = 28
 
-    private static func renderMeIcons(name: String, data: Data?) -> (normal: UIImage, selected: UIImage)? {
+    private static func renderMeIcons(name: String, data: Data?, colorScheme: ColorScheme) -> (normal: UIImage, selected: UIImage)? {
         guard !name.isEmpty || data != nil else { return nil }
         func render(_ view: some View) -> UIImage? {
-            let renderer = ImageRenderer(content: view.frame(width: meIconSize, height: meIconSize))
+            // ImageRenderer 不继承界面的深浅模式，要自己传进去。
+            let renderer = ImageRenderer(
+                content: view.frame(width: meIconSize, height: meIconSize).environment(\.colorScheme, colorScheme))
             renderer.scale = 3
             return renderer.uiImage?.withRenderingMode(.alwaysOriginal)
         }
@@ -135,6 +139,7 @@ extension MainView {
 private struct TabAvatarKey: Hashable {
     let name: String
     let data: Data?
+    let colorScheme: ColorScheme
 }
 
 extension AppSection {
