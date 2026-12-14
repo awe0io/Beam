@@ -16,27 +16,36 @@ import AppKit
 /// “我 → 聊天恢复密码”推入它；聊天页顶部的提醒用 Sheet 打开它。
 struct RecoveryKeyView: View {
     @Environment(AppModel.self) private var app
+    /// 嵌在“验证这台设备”里时用那边的标题，不让标题跳。
+    var title = "聊天恢复密码"
+    /// 刚找回来：输入页多停一会儿，让用户看到绿勾（见 `RecoveryKeyEntry`）。
+    @State private var justRecovered = false
     @State private var isWorking = false
     @State private var error: String?
-    @State private var input = ""
     @State private var isConfirmingReset = false
     @State private var copied = false
 
     var body: some View {
-        Form {
-            if let key = app.unsavedRecoveryKey {
-                reveal(key)
+        Group {
+            if app.unsavedRecoveryKey == nil, app.recovery == .needsRecoveryKey || justRecovered {
+                RecoveryKeyEntry(succeeded: $justRecovered)
             } else {
-                switch app.recovery {
-                case .unknown: checking
-                case .disabled: disabled
-                case .enabled: enabled
-                case .needsRecoveryKey: needsKey
+                Form {
+                    if let key = app.unsavedRecoveryKey {
+                        reveal(key)
+                    } else {
+                        switch app.recovery {
+                        case .unknown: checking
+                        case .disabled: disabled
+                        case .enabled: enabled
+                        case .needsRecoveryKey: EmptyView()
+                        }
+                    }
                 }
+                .formStyle(.grouped)
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("聊天恢复密码")
+        .navigationTitle(title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -46,6 +55,14 @@ struct RecoveryKeyView: View {
             Text("旧的恢复密码会作废。以前的消息还在，用新的恢复密码就能找回。")
         }
         .onChange(of: app.recovery) { error = nil }
+        .onChange(of: justRecovered) { _, done in
+            guard done else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(0.8))
+                justRecovered = false
+            }
+        }
+        .sensoryFeedback(.success, trigger: copied) { _, new in new }
     }
 
     /// 自己在做，或者注册后的自动设置正在开（这时点按钮会撞上）。
@@ -96,51 +113,33 @@ struct RecoveryKeyView: View {
         }
     }
 
-    @ViewBuilder private var needsKey: some View {
-        Section {
-            TextField("恢复密码", text: $input, axis: .vertical)
-                .font(.body.monospaced())
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .lineLimit(2...4)
-                .onSubmit(recover)
-                .onChange(of: input) { error = nil }
-                .accessibilityIdentifier("recovery-key-input")
-        } footer: {
-            footer("开启聊天恢复密码时保存的那一串字符，不是登录密码。")
-        }
-        // 唯一的提交：居中的玻璃胶囊（硬规则 2、19），不是看着像占位字的灰色行。
-        Section {
-            Button(action: recover) {
-                OnboardingButtonLabel(title: "找回以前的消息", isWorking: isWorking)
-            }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
-            .disabled(isWorking || app.chat == nil || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-            .accessibilityIdentifier("recovery-key-submit")
-        }
-    }
-
     @ViewBuilder private func reveal(_ key: String) -> some View {
         Section {
-            Text(key)
-                .font(.body.monospaced())
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("恢复密码 \(key)")
-            Button {
-                copy(key)
-            } label: {
-                Label(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc")
+            // 每 4 个一组排成 3 行，方便逐组核对、抄写（照 Apple 账号恢复密钥的样子）。
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 10) {
+                ForEach(Array(key.split(separator: " ").enumerated()), id: \.offset) { _, group in
+                    Text(group)
+                        .font(.body.monospaced().weight(.medium))
+                }
             }
-            ShareLink(item: key) {
-                Label("存储或打印", systemImage: "square.and.arrow.up")
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("恢复密码 \(key)")
+            HStack(spacing: 10) {
+                Button {
+                    copy(key)
+                } label: {
+                    Label(copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                ShareLink(item: key) {
+                    Label("存储或打印", systemImage: "square.and.arrow.up")
+                }
             }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
         } header: {
             Text("你的聊天恢复密码")
         } footer: {
@@ -150,8 +149,13 @@ struct RecoveryKeyView: View {
             Button {
                 app.recoveryKeySaved()
             } label: {
-                rowLabel("我已经存好了")
+                OnboardingButtonLabel(title: "我已经存好了")
             }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
         }
     }
 
@@ -194,22 +198,6 @@ struct RecoveryKeyView: View {
                 // 存在 AppModel 里：开着的时候用户关了页面，回来还能看到这串恢复密码。
                 try await app.changeRecovery(action)
                 copied = false
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
-    private func recover() {
-        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let chat = app.chat, !isWorking, !key.isEmpty else { return }
-        isWorking = true
-        error = nil
-        Task {
-            defer { isWorking = false }
-            do {
-                try await chat.recover(with: key)
-                input = ""
             } catch {
                 self.error = error.localizedDescription
             }

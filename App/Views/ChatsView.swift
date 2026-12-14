@@ -21,6 +21,8 @@ struct ChatsView: View {
     @State private var isShowingRecovery = false
     @State private var isScanningToSignIn = false
     @State private var isVerifyingDevice = false
+    /// 提前查好有没有别的设备在线，点验证提醒时直接到对的那一步，不先转圈。
+    @State private var otherDeviceOnline: Bool?
 
     var body: some View {
         List {
@@ -104,7 +106,11 @@ struct ChatsView: View {
             PlaceholderSheet(feature: feature)
         }
         .sheet(isPresented: $isVerifyingDevice) {
-            VerifyDeviceSheet()
+            VerifyDeviceSheet(otherDevice: otherDeviceOnline)
+        }
+        .task(id: app.deviceVerification) {
+            guard app.deviceVerification == .unverified else { return }
+            otherDeviceOnline = await app.canVerifyWithOtherDevice()
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
@@ -178,7 +184,7 @@ struct ChatsView: View {
 
 private struct MyDevicesRow: View {
     var body: some View {
-        IconRow(systemImage: "laptopcomputer.and.iphone", title: "我的设备", subtitle: "在自己的手机和电脑之间互传，原文件不压缩")
+        IconRow(systemImage: "laptopcomputer.and.iphone", title: "我的设备", subtitle: "手机和电脑之间互传原文件")
     }
 }
 
