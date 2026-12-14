@@ -200,14 +200,13 @@ struct QRSignInView: View {
         VStack(spacing: 16) {
             if let image = model.qrImage {
                 // 深色模式下也是白底黑码，四周留白（扫码要的静区）。
-                Image(decorative: image, scale: 1)
+                Image(image, scale: 1, label: Text("登录二维码"))
                     .resizable()
                     .interpolation(.none)
                     .scaledToFit()
                     .frame(width: 220, height: 220)
                     .padding(14)
                     .background(.white, in: .beamMedium)
-                    .accessibilityLabel("登录二维码")
             }
             VStack(alignment: .leading, spacing: 6) {
                 step(1, "在 iPhone 上打开 Beam")

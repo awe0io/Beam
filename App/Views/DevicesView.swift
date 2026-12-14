@@ -260,15 +260,16 @@ private struct RemoveDevicePasswordSheet: View {
                     }
                 }
                 Section {
-                    Button(role: .destructive, action: submit) {
-                        HStack {
-                            Text("让它退出登录")
-                            Spacer()
-                            if isWorking { ProgressView() }
-                        }
-                        .contentShape(.rect)
+                    Button(action: submit) {
+                        OnboardingButtonLabel(title: "让它退出登录", isWorking: isWorking)
                     }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(.red)
                     .disabled(isWorking || password.isEmpty)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
             }
             .formStyle(.grouped)

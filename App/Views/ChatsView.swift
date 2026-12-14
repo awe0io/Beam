@@ -110,7 +110,7 @@ struct ChatsView: View {
         }
         .task(id: app.deviceVerification) {
             guard app.deviceVerification == .unverified else { return }
-            otherDeviceOnline = await app.canVerifyWithOtherDevice()
+            if let found = await app.canVerifyWithOtherDevice() { otherDeviceOnline = found }
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
@@ -140,6 +140,10 @@ struct ChatsView: View {
                     }
             }
             .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
+            // 点了“我已经存好了”：这页是为了存恢复密码弹的，存好就收起来，不留在设置页让人不知道往哪走。
+            .onChange(of: app.unsavedRecoveryKey) { old, new in
+                if old != nil, new == nil { isShowingRecovery = false }
+            }
             #if os(macOS)
             .frame(minWidth: 460, minHeight: 420)
             #endif
