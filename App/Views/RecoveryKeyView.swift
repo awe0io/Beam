@@ -229,11 +229,12 @@ struct RecoveryKeyView: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(key, forType: .string)
-        // Mac 的剪贴板没有过期时间：两分钟后还是这串恢复密码就清掉（用户又拷了别的就不动）。
-        let change = pasteboard.changeCount
+        // Mac 的剪贴板没有过期时间：两分钟后、或者在那之前退出 App 时，还是这串恢复密码就清掉
+        // （用户又拷了别的就不动）。
+        SecretClipboard.remember(pasteboard.changeCount)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(120))
-            if pasteboard.changeCount == change { pasteboard.clearContents() }
+            SecretClipboard.clearIfUnchanged()
         }
         #endif
         copied = true
@@ -292,3 +293,28 @@ struct RecoveryKeyExport: Transferable {
         try? FileManager.default.removeItem(at: folder)
     }
 }
+
+#if os(macOS)
+/// 拷到剪贴板的恢复密码：到时间或者退出 App 时清掉，期间用户又拷了别的就不动。
+@MainActor
+private enum SecretClipboard {
+    private static var change: Int?
+    private static var observer: NSObjectProtocol?
+
+    static func remember(_ change: Int) {
+        self.change = change
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { clearIfUnchanged() }
+        }
+    }
+
+    static func clearIfUnchanged() {
+        guard let change, NSPasteboard.general.changeCount == change else { return }
+        NSPasteboard.general.clearContents()
+        self.change = nil
+    }
+}
+#endif

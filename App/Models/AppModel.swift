@@ -58,6 +58,9 @@ final class AppModel {
     private(set) var storeUnencrypted = false
     /// 聊天列表（不含“我的设备”），按最近活动排。
     private(set) var rooms: [RoomSummary] = []
+    /// 聊天列表是不是已经有准了：收到过聊天，或者同步连上过 / 确定连不上。
+    /// 之前列表是空的只是还没载入，不能说“还没有聊天”（冷启动会先闪一下）。
+    private(set) var roomsSettled = false
     /// 服务器的管理房间（只有管理员有），不在聊天列表里，放“我 → 高级”。
     private(set) var serverConsole: RoomSummary?
     /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
@@ -198,7 +201,10 @@ final class AppModel {
             guard let credentials = await matrix.credentials(), session != nil, !isSigningOut, chat == nil else {
                 // 演示账号（UI 测试）没有凭据，聊天列表是空的。真账号没凭据就什么也不建，下次登录再建。
                 #if DEBUG
-                if UITestLaunch.signedInSession != nil, chat == nil { chat = UnavailableChatService() }
+                if UITestLaunch.signedInSession != nil, chat == nil {
+                    chat = UnavailableChatService()
+                    roomsSettled = true
+                }
                 #endif
                 return
             }
@@ -215,6 +221,7 @@ final class AppModel {
                 for await rooms in service.rooms() {
                     // 只把已加入的管理房间挪走；邀请（比如被提升为管理员）留在列表里，接受后再挪到“高级”。
                     let console = rooms.first { $0.isServerConsole && $0.membership == .joined }
+                    if !rooms.isEmpty { self?.roomsSettled = true }
                     self?.rooms = rooms.filter { $0.id != console?.id }
                     self?.serverConsole = console
                 }
@@ -240,10 +247,12 @@ final class AppModel {
                     guard let self else { return }
                     switch status {
                     case .online:
+                        self.roomsSettled = true
                         self.chatProblem = nil
                         Task { await self.continueRecoverySetup() }
                         await self.pushPendingName()
                     case .offline:
+                        self.roomsSettled = true
                         self.chatProblem = "暂时连不上服务器，聊天记录稍后同步"
                     case .connecting:
                         break
@@ -513,6 +522,7 @@ final class AppModel {
     private func tearDownChat() async {
         cancelSubscriptions()
         storeUnencrypted = false
+        roomsSettled = false
         needsPassword = false
         recovery = .unknown
         unsavedRecoveryKey = nil
