@@ -84,11 +84,10 @@ struct ConversationView: View {
             } message: { _ in
                 Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
             }
-            .alert("已举报", isPresented: $model.reported) {
-                Button("好") {}
-            } message: {
-                Text("服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。")
-            }
+            .topNotice("已举报", message: Binding(
+                get: { model.reported ? "服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。" : nil },
+                set: { if $0 == nil { model.reported = false } }
+            ), tone: .success)
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task { await model.run(route, chat: app.chat) }
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
@@ -134,16 +133,11 @@ struct ConversationView: View {
             } message: {
                 Text(locationMessage)
             }
-            .alert("没成功", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
-                Button("好") {}
-            } message: {
-                Text(model.error ?? "")
-            }
-            .alert("只发了静态照片", isPresented: Binding(get: { model.notice != nil && model.error == nil }, set: { if !$0 { model.notice = nil } })) {
-                Button("好") {}
-            } message: {
-                Text(model.notice ?? "")
-            }
+            .topNotice("只发了静态照片", message: Binding(
+                get: { model.error == nil ? model.notice : nil },
+                set: { if $0 == nil { model.notice = nil } }
+            ), tone: .progress)
+            .topNotice("没成功", message: $model.error)
     }
 
     @ViewBuilder private var content: some View {
@@ -203,9 +197,6 @@ struct ConversationView: View {
                             .onAppear { model.loadOlder() }
                     }
                 }
-                if model.messages.isEmpty, model.reachedStart {
-                    emptyHint
-                }
                 ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames)) { row in
                     MessageRowView(row: row, model: model)
                 }
@@ -220,6 +211,21 @@ struct ConversationView: View {
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
         .animation(Motion.snappy(reduceMotion), value: model.messages)
+        // 空会话的说明放在上三分之一（硬规则 11）：放进滚动内容会跟着底部锚点沉到输入栏上面。
+        .overlay {
+            if model.messages.isEmpty, model.reachedStart {
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0).frame(height: proxy.size.height * 0.12)
+                        emptyHint.fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
     }
 
     @ViewBuilder private var emptyHint: some View {
@@ -229,21 +235,18 @@ struct ConversationView: View {
                 systemImage: "arrow.left.arrow.right",
                 description: Text("发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。")
             )
-            .padding(.top, 40)
         } else if isServerConsole {
             ContentUnavailableView(
                 "还没有通知",
                 systemImage: "server.rack",
                 description: Text("新用户注册这类服务器通知会发到这里。")
             )
-            .padding(.top, 40)
         } else {
             ContentUnavailableView(
                 "还没有消息",
                 systemImage: "lock.fill",
                 description: Text("消息端到端加密，只有你们能看到。")
             )
-            .padding(.top, 40)
         }
     }
 
@@ -313,6 +316,8 @@ struct ConversationView: View {
                     .accessibilityIdentifier("conversation-attach")
                 }
                 TextField("消息", text: $model.draft, axis: .vertical)
+                    // Mac 默认的带框样式会在玻璃里再画一圈框。
+                    .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .focused($inputFocused)
                     .padding(.horizontal, 16)
@@ -1113,6 +1118,7 @@ private struct MessageBubble: View {
                 if attachment.livePhotoVideo != nil { LivePhotoBadge() }
             }
             .accessibilityLabel(mediaLabel(attachment))
+            .accessibilityValue(transferValue(uploadProgress))
         case .attachment(let attachment):
             Button {
                 tapAttachment(attachment)
@@ -1126,6 +1132,11 @@ private struct MessageBubble: View {
                                 in: .beamMedium)
             }
             .buttonStyle(.plain)
+            // 旁白读成一句：“文件 报告.pdf，2.1 MB”，进度放在值里随时读。
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(fileLabel(attachment))
+            .accessibilityValue(transferValue(uploadProgress))
+            .accessibilityAddTraits(.isButton)
         case .text(let body):
             textBubble(Text(body).textSelection(.enabled))
         case .undecryptable:
@@ -1135,6 +1146,26 @@ private struct MessageBubble: View {
         case .unsupported(let what):
             hintBubble(Text("\(what)（Beam 还显示不了）"))
         }
+    }
+
+    private func fileLabel(_ attachment: Attachment) -> String {
+        let kind = switch attachment.kind {
+        case .image: "图片"
+        case .video: "视频"
+        case .audio: "语音"
+        case .file: "文件"
+        }
+        let size = attachment.size.map { "，" + FileSize.string(bytes: $0) } ?? ""
+        return "\(kind) \(attachment.filename)\(size)"
+    }
+
+    /// 上传、下载进行中读百分比（还不知道进度就只说“正在下载”），平时不读。
+    private func transferValue(_ upload: Double?) -> String {
+        let percent = { (value: Double) in value.formatted(.percent.precision(.fractionLength(0))) }
+        if let upload { return "正在发送，\(percent(upload))" }
+        guard model.downloading.contains(message.id) else { return "" }
+        if let download = model.downloadProgress[message.id] { return "正在下载，\(percent(download))" }
+        return "正在下载"
     }
 
     private func mediaLabel(_ attachment: Attachment) -> String {

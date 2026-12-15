@@ -257,3 +257,71 @@ struct Avatar: View {
         #endif
     }
 }
+
+/// 顶部提示：用户操作没成功、或做完要告诉一声。浮在顶上的一张玻璃小卡片，约 5 秒自己收起，点一下也收
+/// （DESIGN.md“反馈”：错误用顶部提示，不挡底栏和新增按钮）。不用 alert：alert 挡住整个界面、非点“好”不可。
+/// 开着旁白时多留一会儿，并把内容读出来。
+private struct TopNoticeModifier: ViewModifier {
+    let title: String
+    @Binding var message: String?
+    let tone: StatusTone
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if let message {
+                    card(message)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .task(id: message) {
+                            AccessibilityNotification.Announcement("\(title)。\(message)").post()
+                            try? await Task.sleep(for: .seconds(voiceOver ? 10 : 5))
+                            guard !Task.isCancelled else { return }
+                            self.message = nil
+                        }
+                }
+            }
+            .animation(Motion.standard(reduceMotion), value: message)
+    }
+
+    private func card(_ message: String) -> some View {
+        Button { self.message = nil } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle()
+                    .fill(tone.color)
+                    .frame(width: 8, height: 8)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tone.color)
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(.beamCard)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .beamCard)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .frame(maxWidth: 520)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("点一下收起")
+        .accessibilityIdentifier("top-notice")
+    }
+}
+
+extension View {
+    /// `message` 不是 nil 时在顶上提示，收起时置回 nil。错误用 `.danger`，提醒用 `.progress`，做成了用 `.success`。
+    func topNotice(_ title: String, message: Binding<String?>, tone: StatusTone = .danger) -> some View {
+        modifier(TopNoticeModifier(title: title, message: message, tone: tone))
+    }
+}

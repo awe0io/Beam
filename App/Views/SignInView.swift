@@ -175,6 +175,8 @@ struct SignInView: View {
     private var field: some View {
         HStack(spacing: 12) {
             input
+                // Mac 默认的带框样式会在自己画的底里再画一圈框（DESIGN.md 平台差异）。
+                .textFieldStyle(.plain)
                 .focused($focusedStep, equals: model.step)
                 .onSubmit(submit)
                 .submitLabel(model.submitTitle == "继续" ? .next : .go)

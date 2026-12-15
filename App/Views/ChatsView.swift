@@ -14,8 +14,8 @@ struct ChatsView: View {
     @Environment(AppModel.self) private var app
     @State private var placeholder: PlaceholderFeature?
     @State private var isAddingFriend = false
-    /// 新建私聊后直接进去。
-    @State private var opened: ChatRoute?
+    /// 新建私聊、接受邀请后直接进去。
+    @Environment(\.openChat) private var openChat
     @State private var invite: RoomSummary?
     @State private var inviteError: String?
     @State private var isShowingRecovery = false
@@ -110,9 +110,6 @@ struct ChatsView: View {
         .navigationDestination(for: ChatRoute.self) { route in
             ConversationView(route: route)
         }
-        .navigationDestination(item: $opened) { route in
-            ConversationView(route: route)
-        }
         .sheet(item: $placeholder) { feature in
             PlaceholderSheet(feature: feature)
         }
@@ -134,7 +131,7 @@ struct ChatsView: View {
         }
         .sheet(isPresented: $isAddingFriend) {
             AddFriendSheet { roomID, name in
-                opened = .room(id: roomID, name: name, isDirect: true)
+                openChat(.room(id: roomID, name: name, isDirect: true))
             }
         }
         .confirmationDialog(
@@ -154,11 +151,7 @@ struct ChatsView: View {
                 Text("对方的账号是 \(inviter)。不认识就拒绝，昵称可以随便改，看账号。")
             }
         }
-        .alert("没成功", isPresented: Binding(get: { inviteError != nil }, set: { if !$0 { inviteError = nil } })) {
-            Button("好") {}
-        } message: {
-            Text(inviteError ?? "")
-        }
+        .topNotice("没成功", message: $inviteError)
     }
 
     private func respond(to room: RoomSummary, accept: Bool, blocking inviter: String? = nil) {
@@ -169,9 +162,9 @@ struct ChatsView: View {
                 if accept {
                     try await chat.acceptInvite(roomID: room.id)
                     // 管理房间（被提升为管理员时邀请的）不加密，要走它自己的入口，不能当普通会话打开。
-                    opened = room.isServerConsole
+                    openChat(room.isServerConsole
                         ? .serverConsole(id: room.id)
-                        : .room(id: room.id, name: room.name, isDirect: room.isDirect)
+                        : .room(id: room.id, name: room.name, isDirect: room.isDirect))
                 } else {
                     try await chat.declineInvite(roomID: room.id)
                 }
@@ -228,6 +221,8 @@ private struct RoomRow: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
+        // 旁白一行读一次：名字、时间、最后一条、未读，不要一块一块停。
+        .accessibilityElement(children: .combine)
     }
 }
 

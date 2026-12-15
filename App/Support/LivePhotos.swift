@@ -227,7 +227,8 @@ struct LivePhotoBadge: View {
             .labelStyle(.titleAndIcon)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(.ultraThinMaterial, in: Capsule())
+            // 浮在照片上的小标用玻璃（硬规则 3），不用旧的磨砂材质。
+            .glassEffect(.regular, in: Capsule())
             .padding(8)
             .accessibilityHidden(true)
     }

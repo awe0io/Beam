@@ -51,9 +51,7 @@ struct MainView: View {
         TabView(selection: $tab) {
             ForEach(AppSection.allCases) { section in
                 Tab(value: section) {
-                    NavigationStack {
-                        SectionRoot(section: section)
-                    }
+                    SectionStack(section: section)
                 } label: {
                     tabLabel(section)
                 }
@@ -78,11 +76,9 @@ struct MainView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
         } detail: {
-            NavigationStack {
-                SectionRoot(section: selection ?? .chats)
-            }
-            // 换一栏就回到那一栏的首页。
-            .id(selection)
+            SectionStack(section: selection ?? .chats)
+                // 换一栏就回到那一栏的首页。
+                .id(selection)
         }
         #endif
     }
@@ -200,6 +196,25 @@ private final class TabIconPlayerView: UIView {
     }
 }
 #endif
+
+/// 每一栏一个导航栈。代码里要进的页（新建私聊、接受邀请后直接进会话）也压进同一条路径，
+/// 和点列表进去的走同一个 `navigationDestination(for:)`，不再混用 `(item:)`（混用时两条路叠在一起，返回会乱）。
+private struct SectionStack: View {
+    let section: AppSection
+    @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            SectionRoot(section: section)
+        }
+        .environment(\.openChat) { route in path.append(route) }
+    }
+}
+
+extension EnvironmentValues {
+    /// 从代码里打开一个会话（压进当前栏的导航路径）。
+    @Entry var openChat: (ChatRoute) -> Void = { _ in }
+}
 
 private struct SectionRoot: View {
     let section: AppSection

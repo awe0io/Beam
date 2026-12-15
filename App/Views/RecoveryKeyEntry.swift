@@ -80,6 +80,7 @@ struct RecoveryKeyEntry: View {
 
     private var field: some View {
         TextField("EsTc LW2K PGiF …", text: $input, axis: .vertical)
+            .textFieldStyle(.plain)
             .font(.body.monospaced())
             .autocorrectionDisabled()
             #if os(iOS)
@@ -345,6 +346,7 @@ private struct IdentityResetPasswordSheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 SecureField("登录密码", text: $password)
+                    .textFieldStyle(.plain)
                     .textContentType(.password)
                     .focused($focused)
                     .submitLabel(.done)

@@ -610,15 +610,16 @@ private struct SettingsRowLabel: View {
     }
 }
 
-/// 改昵称：改了就保存（硬规则 10），关掉 Sheet 或按键盘上的“完成”时提交。
+/// 改昵称：点“完成”或键盘上的“完成”才保存。有“取消”“完成”两颗按钮时，下滑关掉和“取消”一样不保存
+/// （系统的习惯；之前下滑也悄悄保存，和“取消”按钮对不上）。
 private struct EditNameSheet: View {
     let original: String
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
-    /// 点了“取消”（Mac 上按 Esc）就不保存；iPhone 下滑关掉照样保存。
-    @State private var cancelled = false
+    /// 点了“完成”才保存；“取消”、Esc、下滑关掉都不保存。
+    @State private var confirmed = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -628,7 +629,7 @@ private struct EditNameSheet: View {
                     TextField("昵称", text: $name)
                         .focused($focused)
                         .submitLabel(.done)
-                        .onSubmit { dismiss() }
+                        .onSubmit(confirm)
                         // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
                         // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
                         .onChange(of: name) { _, new in
@@ -644,14 +645,11 @@ private struct EditNameSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        cancelled = true
-                        dismiss()
-                    }
-                    .keyboardShortcut(.cancelAction)
+                    Button("取消") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成", action: confirm)
                 }
             }
         }
@@ -669,9 +667,14 @@ private struct EditNameSheet: View {
 
     private static let maxLength = 64
 
+    private func confirm() {
+        confirmed = true
+        dismiss()
+    }
+
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cancelled, !trimmed.isEmpty, trimmed != original, app.chat != nil else { return }
+        guard confirmed, !trimmed.isEmpty, trimmed != original, app.chat != nil else { return }
         Task { await app.rename(trimmed) }
     }
 }
@@ -833,9 +836,7 @@ private struct BlockedUsersView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { users = await app.chat?.blockedUsers() ?? [] }
-        .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") {}
-        } message: { Text(error ?? "") }
+        .topNotice("没成功", message: $error)
     }
 
     private func unblock(_ user: String) {

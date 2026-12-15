@@ -57,11 +57,7 @@ struct DevicesView: View {
         .sheet(isPresented: $isVerifying) {
             VerifyDeviceSheet()
         }
-        .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") {}
-        } message: {
-            Text(error ?? "")
-        }
+        .topNotice("没成功", message: $error)
     }
 
     // MARK: 各个状态
