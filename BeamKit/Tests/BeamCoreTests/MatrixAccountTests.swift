@@ -908,6 +908,42 @@ extension MatrixAccountClientTests {
         }
     }
 
+    /// 注销账号：响应照本机 tuwunel 实测抄的（2026-12-15）。
+    @Test func deactivateConfirmsWithPassword() async throws {
+        let challenge = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-9"}"#
+        let handler: StubServer.Handler = { request in
+            guard request.method == "POST", request.path == "/_matrix/client/v3/account/deactivate" else { return notFound }
+            guard let auth = request.json["auth"] as? [String: Any] else { return .json(401, challenge) }
+            guard auth["password"] as? String == "pw-1" else {
+                return .json(401, #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-10","errcode":"M_FORBIDDEN","error":"Invalid username or password."}"#)
+            }
+            return .json(200, #"{"id_server_unbind_result":"no-support"}"#)
+        }
+        let client = makeClient(handler)
+        await #expect(throws: MatrixAccountError.wrongCredentials) {
+            try await client.deactivate(password: "nope", credentials: credentials)
+        }
+        try await client.deactivate(password: "pw-1", credentials: credentials)
+        let sent = try #require(StubServer.shared.log.last?.json)
+        #expect(sent["erase"] as? Bool == true)
+        let auth = try #require(sent["auth"] as? [String: Any])
+        #expect(auth["type"] as? String == "m.login.password")
+        #expect(auth["session"] as? String == "uia-9")
+        #expect((auth["identifier"] as? [String: Any])?["user"] as? String == "@lin:beam.example.com")
+    }
+
+    @Test func deactivatingTheLastAdminIsRefused() async {
+        let client = makeClient { request in
+            guard request.json["auth"] != nil else {
+                return .json(401, #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"s"}"#)
+            }
+            return .json(403, #"{"errcode":"M_FORBIDDEN","error":"M_FORBIDDEN: Cannot deactivate the last admin of this server. Make another user an admin first."}"#)
+        }
+        await #expect(throws: MatrixAccountError.lastAdmin) {
+            try await client.deactivate(password: "pw-1", credentials: credentials)
+        }
+    }
+
     @Test func deleteDeviceWithoutPasswordFlowNeedsBrowser() async throws {
         let client = makeClient { _ in .json(401, #"{"flows":[{"stages":["org.matrix.cross_signing_reset"]}],"session":"s"}"#) }
         await #expect(throws: DeviceRemovalError.needsBrowser) {
