@@ -4,8 +4,10 @@
 /opt/1panel/www/sites/beam/log/*.log {
     daily
     rotate 7
+    # 按天数删：没人访问的日子日志是空的，也照样轮转（不写 notifempty），旧的超过 7 天就删，
+    # 隐私政策说的“留 7 天”不会因为没流量而变长（Codex 审查）。
+    maxage 7
     missingok
-    notifempty
     compress
     delaycompress
     copytruncate

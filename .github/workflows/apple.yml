@@ -241,13 +241,18 @@ jobs:
               exit 1
             fi
             if [ "$target" != "$GITHUB_SHA" ]; then
-              echo "草稿 $tag 是 $target 的，不是这一轮的 $GITHUB_SHA：不动它。"
-              exit 1
+              # 以前某一轮停在草稿、main 后来又往前走了：草稿没人看得到，删掉按这一轮重新建，
+              # 不然算版本号时跳过草稿、一直算到同一个号，以后每轮都卡在这里（Codex 审查）。
+              echo "草稿 $tag 是 $target 的旧草稿，删掉按这一轮 $GITHUB_SHA 重新发。"
+              gh release delete "$tag" --yes --repo "$GITHUB_REPOSITORY"
+            else
+              gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
+              # 上次可能停在草稿（建了还没发布就断了）：传完把它发布出来。
+              gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+              exit 0
             fi
-            gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
-            # 上次可能停在草稿（建了还没发布就断了）：传完把它发布出来。
-            gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"
-          else
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" release/* \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
