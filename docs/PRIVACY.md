@@ -32,7 +32,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 ### App 在你设备上做的
 
 - 聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。
-- 发照片和视频用系统的照片选择器，不申请访问整个相册；照片带拍摄位置时会先问你要不要去掉。
+- 在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。照片带拍摄位置时会先问你要不要去掉。
 - 扫码登录电脑时用相机读二维码，画面不保存、不上传。
 - **没有**广告、统计分析、追踪，也没有任何第三方 SDK 收集你的数据。
 
@@ -80,7 +80,7 @@ We do not ask for a phone number or email address, and we do not collect your co
 ### What the app does on your device
 
 - Your message history is stored on the device, encrypted with a key kept in the Keychain. Sign-in credentials are kept in the Keychain; your password is not stored.
-- Photos and videos are picked with the system photo picker, without access to your whole library. If a photo contains a location, the app asks whether to remove it before sending.
+- Picking photos and videos in a chat uses photo library access (you can allow only selected photos, or decline and use the system photo picker instead). The library is read only on your phone to show what you can pick; only the items you choose to send are encrypted and sent. If a photo contains a location, the app asks whether to remove it before sending.
 - When signing in on a computer by QR code, the camera is used only to read the code; images are not saved or uploaded.
 - There are **no** ads, analytics or tracking, and no third-party SDKs collecting your data.
 
