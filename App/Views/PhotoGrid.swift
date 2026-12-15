@@ -52,7 +52,10 @@ struct PhotoGrid: View {
                 if let assets = model.assets {
                     ForEach(0..<assets.count, id: \.self) { index in
                         let asset = assets.object(at: index)
+                        // 按照片定身份：相册变了（加了、删了照片）同一个位置换成别的照片时，
+                        // 格子连同已经显示的小图一起换掉，不会显示旧图、点了却选中新的那张。
                         cell(asset)
+                            .id(asset.localIdentifier)
                     }
                 }
             }
