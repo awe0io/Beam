@@ -19,6 +19,31 @@ struct RecoveryKeyEntry: View {
     @State private var isImporting = false
     @FocusState private var focused: Bool
 
+    /// iPhone 上用 UIKit 的选择器：SwiftUI 的 `.fileImporter` 在真机上点“打开”可能没反应（见 `DocumentPicker`）。
+    private func importFile() {
+        #if os(iOS)
+        DocumentPicker.present(types: [.plainText, .text], allowsMultipleSelection: false) { urls in
+            if let url = urls.first { read(url) }
+        }
+        #else
+        isImporting = true
+        #endif
+    }
+
+    private func read(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            error = "这个文件读不出来"
+            return
+        }
+        guard RecoveryKeyFormat.extract(from: text) != nil else {
+            error = "这个文件里没找到恢复密码"
+            return
+        }
+        pasted(text)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -105,24 +130,15 @@ struct RecoveryKeyEntry: View {
             Spacer(minLength: 8)
             if !succeeded {
                 // 存成文件的那份：直接选文件，或者把整个文件的内容粘过来，都能挑出恢复密码。
-                Button("从文件", systemImage: "doc") { isImporting = true }
+                Button("从文件", systemImage: "doc", action: importFile)
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                     .controlSize(.small)
+                    #if os(macOS)
                     .fileImporter(isPresented: $isImporting, allowedContentTypes: [.plainText, .text]) { result in
-                        guard case .success(let url) = result else { return }
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-                            error = "这个文件读不出来"
-                            return
-                        }
-                        guard RecoveryKeyFormat.extract(from: text) != nil else {
-                            error = "这个文件里没找到恢复密码"
-                            return
-                        }
-                        pasted(text)
+                        if case .success(let url) = result { read(url) }
                     }
+                    #endif
                 PasteButton(payloadType: String.self) { strings in
                     guard let text = strings.first else { return }
                     Task { @MainActor in pasted(text) }
