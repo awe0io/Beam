@@ -54,11 +54,12 @@ struct ConversationView: View {
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
             .onAppear { model.setOnScreen(true) }
             .onDisappear { model.setOnScreen(false) }
-            // 点“+”从底部弹出附件面板（像 Telegram）：系统相册网格直接嵌在里面，右上角“发送”。
+            // 点“+”从底部弹出附件面板（像 Telegram）：相册网格直接嵌在里面，右上角“发送”。
             // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
             .sheet(isPresented: $isAttaching) {
                 AttachmentSheet(
                     onPhotos: { model.send(photos: $0) },
+                    onLibraryPhotos: { model.send(libraryPhotos: $0) },
                     onFiles: { model.send(files: $0) }
                 )
             }
@@ -439,6 +440,37 @@ final class ConversationModel {
             }
             await sendAskingAboutLocation(prepared)
         }
+    }
+
+    /// 自己画的相册网格里选的（相册的 localIdentifier）：从相册拿原文件，后面和 `send(photos:)` 一样。
+    func send(libraryPhotos identifiers: [String]) {
+        #if os(iOS)
+        guard room != nil else { return }
+        if let membershipWarning { error = membershipWarning; return }
+        Task {
+            var prepared: [PreparedFile] = []
+            for identifier in identifiers {
+                do {
+                    guard let exported = try await PhotoOriginals.export(localIdentifier: identifier) else {
+                        error = "有一项没读出来，跳过了"
+                        continue
+                    }
+                    var file = await OutgoingFiles.describe(exported.url)
+                    // 实况照片连配对的视频一起发；视频没拿到就只发照片，并告诉用户。
+                    var lostVideo = false
+                    switch exported.livePhotoVideo {
+                    case .none: break
+                    case .video(let url): file.livePhotoVideo = url
+                    case .failed: lostVideo = true
+                    }
+                    prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
+                } catch {
+                    self.error = "有一项没从相册里拿出来（可能还在 iCloud 上没下载），跳过了"
+                }
+            }
+            await sendAskingAboutLocation(prepared)
+        }
+        #endif
     }
 
     /// 发给别人的照片、视频带着拍摄位置：先问要不要去掉。相册和“文件”两个入口都走这里，
@@ -968,58 +1000,103 @@ private extension ChatMessage.AttachmentKind {
     }
 }
 
-/// 附件面板：系统相册网格（不用申请相册权限，按原始格式取），多选后右上角“发送”；
-/// 左上角“文件”从“文件”App 里选。中等高度，往上拉看更多。
+/// 附件面板：相册网格嵌在里面，多选后右上角“发送”；左上角“文件”从“文件”App 里选。
+/// 中等高度，往上拉看更多；半屏时网格直接能滑、能选（拉面板顶部的横条或标题栏展开）。
+///
+/// iPhone 上的网格是自己画的（`PhotoGrid`）：系统的内嵌相册是另一个进程画的，半屏 ↔ 全屏时会卡住
+/// （2026-12-15 诊断包 #59 对比证实）。没给相册权限时改用系统的照片选择器（全屏弹出）。
+/// Mac 上没有这个问题，照旧用系统的内嵌相册。照片都按原始格式取（HEIC、ProRes 原样），不转码。
 private struct AttachmentSheet: View {
+    /// 系统选择器选的（Mac 的内嵌相册、iPhone 没权限时的全屏选择器）。
     let onPhotos: ([PhotosPickerItem]) -> Void
+    /// 自己画的网格选的（相册里的 localIdentifier，按选的顺序）。
+    let onLibraryPhotos: ([String]) -> Void
     let onFiles: ([URL]) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var selection: [PhotosPickerItem] = []
     @State private var isImportingFiles = false
+    #if os(iOS)
+    @State private var library = PhotoGridModel()
+    @State private var picked: [String] = []
+    @State private var isUsingSystemPicker = false
+    #endif
+
+    private static let limit = 20
 
     var body: some View {
         NavigationStack {
-            // 照片按原始格式取（HEIC、ProRes 原样），不让系统转成 JPEG / H.264。
-            PhotosPicker(
-                selection: $selection, maxSelectionCount: 20, selectionBehavior: .continuousAndOrdered,
-                matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
-            ) {
-                Text("选择照片和视频")
-            }
-            .photosPickerStyle(.inline)
-            .photosPickerDisabledCapabilities(.selectionActions)
-            .photosPickerAccessoryVisibility(.hidden, edges: .all)
-            .ignoresSafeArea(edges: .bottom)
-            .navigationTitle(selection.isEmpty ? "照片和视频" : "已选 \(selection.count) 项")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("文件", systemImage: "folder") { isImportingFiles = true }
-                        .labelStyle(.titleAndIcon)
+            photos
+                .navigationTitle(count == 0 ? "照片和视频" : "已选 \(count) 项")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("文件", systemImage: "folder") { isImportingFiles = true }
+                            .labelStyle(.titleAndIcon)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("发送", action: send)
+                            .disabled(count == 0)
+                    }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("发送") {
-                        onPhotos(selection)
+                .fileImporter(isPresented: $isImportingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                    if case .success(let urls) = result, !urls.isEmpty {
+                        onFiles(urls)
                         dismiss()
                     }
-                    .disabled(selection.isEmpty)
                 }
-            }
-            .fileImporter(isPresented: $isImportingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result, !urls.isEmpty {
-                    onFiles(urls)
-                    dismiss()
-                }
-            }
         }
         #if os(iOS)
+        .photosPicker(
+            isPresented: $isUsingSystemPicker, selection: $selection, maxSelectionCount: Self.limit,
+            selectionBehavior: .ordered, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+        )
+        .onChange(of: selection) { _, items in
+            guard !items.isEmpty else { return }
+            onPhotos(items)
+            dismiss()
+        }
         .presentationDetents([.medium, .large])
+        // 半屏时手指在网格上滑就是滑网格（和以前的系统相册一样），不是把面板拉高。
+        .presentationContentInteraction(.scrolls)
         #else
         .frame(minWidth: 560, minHeight: 480)
         #endif
+    }
+
+    private var count: Int {
+        #if os(iOS)
+        return picked.count
+        #else
+        return selection.count
+        #endif
+    }
+
+    @ViewBuilder private var photos: some View {
+        #if os(iOS)
+        PhotoGrid(model: library, selection: $picked, limit: Self.limit) { isUsingSystemPicker = true }
+        #else
+        PhotosPicker(
+            selection: $selection, maxSelectionCount: Self.limit, selectionBehavior: .continuousAndOrdered,
+            matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+        ) {
+            Text("选择照片和视频")
+        }
+        .photosPickerStyle(.inline)
+        .photosPickerDisabledCapabilities(.selectionActions)
+        .photosPickerAccessoryVisibility(.hidden, edges: .all)
+        #endif
+    }
+
+    private func send() {
+        #if os(iOS)
+        onLibraryPhotos(picked)
+        #else
+        onPhotos(selection)
+        #endif
+        dismiss()
     }
 }
 
