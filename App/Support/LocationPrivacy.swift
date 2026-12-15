@@ -16,17 +16,29 @@ enum LocationPrivacy {
         var errorDescription: String? { "“\(filename)”的位置信息去不掉，这一项没有发。" }
     }
 
+    /// 查位置的结果。读不出元数据的算 `unknown`：问用户时当作可能带位置，选了“去掉位置”就一定走去除，
+    /// 去不掉就不发（#64：以前读失败当成没有，会把带位置的原文件发出去）。
+    enum Check: Equatable {
+        case none, present, unknown
+
+        /// 要不要问、选了“去掉”时要不要去。
+        var mayHaveLocation: Bool { self != .none }
+    }
+
     /// 这一项带不带拍摄位置（实况照片的视频也看）。
-    static func hasLocation(_ file: OutgoingFile) async -> Bool {
+    static func check(_ file: OutgoingFile) async -> Check {
         switch file.kind {
         case .image:
-            if imageHasLocation(file.url) { return true }
-            if let video = file.livePhotoVideo { return await videoHasLocation(video) }
-            return false
+            let photo = imageLocation(file.url)
+            if photo == .present { return .present }
+            guard let video = file.livePhotoVideo else { return photo }
+            let paired = await videoLocation(video, mimeType: "video/quicktime")
+            if paired == .present { return .present }
+            return photo == .none && paired == .none ? .none : .unknown
         case .video:
-            return await videoHasLocation(file.url)
+            return await videoLocation(file.url, mimeType: file.mimeType)
         default:
-            return false
+            return .none
         }
     }
 
@@ -41,7 +53,9 @@ enum LocationPrivacy {
         case .image:
             guard copyImageWithoutLocation(from: file.url, to: destination) else { throw Failure(filename: file.filename) }
         case .video:
-            guard await exportVideoWithoutLocation(from: file.url, to: destination) else { throw Failure(filename: file.filename) }
+            guard await exportVideoWithoutLocation(from: file.url, mimeType: file.mimeType, to: destination) else {
+                throw Failure(filename: file.filename)
+            }
         default:
             return file
         }
@@ -51,19 +65,19 @@ enum LocationPrivacy {
         return result
     }
 
-    private static func imageHasLocation(_ url: URL) -> Bool {
+    private static func imageLocation(_ url: URL) -> Check {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return false }
-        return properties[kCGImagePropertyGPSDictionary] != nil
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return .unknown }
+        return properties[kCGImagePropertyGPSDictionary] != nil ? .present : .none
     }
 
-    private static func videoHasLocation(_ url: URL) async -> Bool {
-        let asset = AVURLAsset(url: url)
-        guard let items = try? await asset.load(.metadata) else { return false }
-        return items.contains { item in
+    private static func videoLocation(_ url: URL, mimeType: String?) async -> Check {
+        guard let items = try? await OutgoingFiles.asset(url, mimeType: mimeType).load(.metadata) else { return .unknown }
+        let found = items.contains { item in
             item.identifier == .quickTimeMetadataLocationISO6709 || item.identifier == .commonIdentifierLocation
                 || item.commonKey == .commonKeyLocation
         }
+        return found ? .present : .none
     }
 
     private static func copyImageWithoutLocation(from source: URL, to destination: URL) -> Bool {
@@ -73,20 +87,22 @@ enum LocationPrivacy {
         let options: [CFString: Any] = [kCGImageMetadataShouldExcludeGPS: true]
         var error: Unmanaged<CFError>?
         let copied = CGImageDestinationCopyImageSource(imageDestination, imageSource, options as CFDictionary, &error)
-        // 拷完再确认一次：没去掉就当失败，不能把带位置的发出去。
-        return copied && !imageHasLocation(destination)
+        // 失败时 ImageIO 交出来的错误对象归我们释放。
+        _ = error?.takeRetainedValue()
+        // 拷完再确认一次：确认不了或者没去掉都当失败，不能把带位置的发出去。
+        return copied && imageLocation(destination) == .none
     }
 
-    private static func exportVideoWithoutLocation(from source: URL, to destination: URL) async -> Bool {
-        let asset = AVURLAsset(url: source)
+    private static func exportVideoWithoutLocation(from source: URL, mimeType: String?, to destination: URL) async -> Bool {
+        let asset = OutgoingFiles.asset(source, mimeType: mimeType)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else { return false }
         session.metadataItemFilter = .forSharing()
-        let type: AVFileType = UTType(filenameExtension: source.pathExtension)?.conforms(to: .mpeg4Movie) == true ? .mp4 : .mov
+        let type: AVFileType = mimeType.flatMap { UTType(mimeType: $0) }?.conforms(to: .mpeg4Movie) == true ? .mp4 : .mov
         do {
             try await session.export(to: destination, as: type)
         } catch {
             return false
         }
-        return await !videoHasLocation(destination)
+        return await videoLocation(destination, mimeType: mimeType) == .none
     }
 }

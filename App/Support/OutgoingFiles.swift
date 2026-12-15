@@ -58,7 +58,9 @@ enum OutgoingFiles {
 
     /// 读出要发的文件的信息。
     static func describe(_ url: URL) async -> OutgoingFile {
-        let type = UTType(filenameExtension: url.pathExtension)
+        // 没扩展名或扩展名不认识的（“文件”里常见）看内容认：照片、视频照样读宽高、问位置（#64）。
+        var type = url.pathExtension.isEmpty ? nil : UTType(filenameExtension: url.pathExtension)
+        if type == nil || type?.isDynamic == true { type = sniffedType(url) ?? type }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
         var file = OutgoingFile(
             url: url, kind: kind(of: type), filename: url.lastPathComponent,
@@ -71,7 +73,7 @@ enum OutgoingFiles {
                 file.height = size.height
             }
         case .video:
-            let asset = AVURLAsset(url: url)
+            let asset = Self.asset(url, mimeType: file.mimeType)
             if let duration = try? await asset.load(.duration), duration.isNumeric {
                 file.duration = duration.seconds
             }
@@ -82,13 +84,34 @@ enum OutgoingFiles {
                 file.height = Int(abs(rect.height).rounded())
             }
         case .audio:
-            if let duration = try? await AVURLAsset(url: url).load(.duration), duration.isNumeric {
+            if let duration = try? await asset(url, mimeType: file.mimeType).load(.duration), duration.isNumeric {
                 file.duration = duration.seconds
             }
         case .file:
             break
         }
         return file
+    }
+
+    /// 读视频：没扩展名时 AVFoundation 认不出格式，把认出来的类型告诉它。
+    static func asset(_ url: URL, mimeType: String?) -> AVURLAsset {
+        guard url.pathExtension.isEmpty || UTType(filenameExtension: url.pathExtension)?.isDynamic != false,
+              let mimeType, mimeType != "application/octet-stream" else { return AVURLAsset(url: url) }
+        return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: mimeType])
+    }
+
+    /// 按内容认类型：ImageIO 认得的照片；文件头是 ISO 媒体（ftyp）的视频（QuickTime 或 MP4）。
+    static func sniffedType(_ url: URL) -> UTType? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let identifier = CGImageSourceGetType(source) as String?,
+           let type = UTType(identifier), type.conforms(to: .image) {
+            return type
+        }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 12), header.count == 12,
+              header[4..<8] == Data("ftyp".utf8) else { return nil }
+        return header[8..<12] == Data("qt  ".utf8) ? .quickTimeMovie : .mpeg4Movie
     }
 
     static func kind(of type: UTType?) -> ChatMessage.AttachmentKind {

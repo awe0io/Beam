@@ -11,25 +11,29 @@ import UniformTypeIdentifiers
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appending(path: "photo.png")
+        let url = folder.appending(path: "photo.jpg")
         let context = try #require(CGContext(
             data: nil, width: 2000, height: 1000, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 2000, height: 1000))
         let image = try #require(context.makeImage())
-        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
         let gps: [CFString: Any] = [kCGImagePropertyGPSLatitude: 35.68, kCGImagePropertyGPSLongitude: 139.76]
         CGImageDestinationAddImage(destination, image, [kCGImagePropertyGPSDictionary: gps] as CFDictionary)
         #expect(CGImageDestinationFinalize(destination))
+        // 先确认原图里真有位置，不然下面“没带位置”什么也没测到（#64）。
+        let original = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let originalProperties = try #require(CGImageSourceCopyPropertiesAtIndex(original, 0, nil) as? [CFString: Any])
+        #expect(originalProperties[kCGImagePropertyGPSDictionary] != nil)
 
         let thumbnail = try #require(MediaThumbnail.image(at: url))
         #expect(thumbnail.width == 800)
         #expect(thumbnail.height == 400)
         #expect(thumbnail.data.prefix(2) == Data([0xFF, 0xD8]))
         let source = try #require(CGImageSourceCreateWithData(thumbnail.data as CFData, nil))
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        #expect(properties?[kCGImagePropertyGPSDictionary] == nil)
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect(properties[kCGImagePropertyGPSDictionary] == nil)
     }
 
     @Test func noThumbnailForOtherFiles() async throws {
