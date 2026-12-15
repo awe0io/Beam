@@ -13,14 +13,14 @@ public struct SignInRequest: Sendable, Equatable {
     }
 }
 
-/// 注册时填的：比登录多一个邀请码（服务器的注册令牌）。
+/// 注册时填的：比登录多一个邀请码（服务器的注册令牌）；先不带，服务器要了再填。
 public struct RegisterRequest: Sendable, Equatable {
     public var homeserver: URL
     public var localpart: String
     public var password: String
-    public var registrationToken: String
+    public var registrationToken: String?
 
-    public init(homeserver: URL, localpart: String, password: String, registrationToken: String) {
+    public init(homeserver: URL, localpart: String, password: String, registrationToken: String?) {
         self.homeserver = homeserver
         self.localpart = localpart
         self.password = password
@@ -116,6 +116,8 @@ public protocol MatrixSession: Sendable {
     func devices() async throws -> [AccountDevice]
     /// 让另一台设备退出。服务器要确认是本人时抛 `DeviceRemovalError`：要密码就带上 `password` 再调一次。
     func removeDevice(_ deviceID: String, password: String?) async throws
+    /// 改密码（要当前密码确认）；`signOutOtherDevices` 让别的设备都退出，这台不受影响。
+    func changePassword(current: String, new: String, signOutOtherDevices: Bool) async throws
 }
 
 /// 启动时恢复登录出的问题。
@@ -356,6 +358,13 @@ public actor RESTMatrixSession: MatrixSession {
         try await authorized { try await self.client.deleteDevice(deviceID, credentials: $0, password: password) }
     }
 
+    public func changePassword(current: String, new: String, signOutOtherDevices: Bool) async throws {
+        try await authorized {
+            try await self.client.changePassword(
+                current: current, new: new, signOutOtherDevices: signOutOtherDevices, credentials: $0)
+        }
+    }
+
     /// 用最新的令牌调一个带令牌的接口。扫码登录（OAuth）的访问令牌会过期，过期了由 SDK 用 refresh token
     /// 换新的（SDK 自己的请求被拒时才换，同步一直在跑，最多等一轮长轮询）：这里等 vault 里的令牌换掉再试一次，
     /// 不自己去刷新（refresh token 只能用一次，两边一起刷会把设备弄丢，见 `CredentialVault`）。
@@ -460,6 +469,8 @@ public actor PlaceholderMatrixSession: MatrixSession {
     }
 
     public func removeDevice(_ deviceID: String, password: String?) async throws {}
+
+    public func changePassword(current: String, new: String, signOutOtherDevices: Bool) async throws {}
 
     public func currentSession() -> SessionInfo? {
         current

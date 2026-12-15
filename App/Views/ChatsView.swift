@@ -129,35 +129,8 @@ struct ChatsView: View {
         }
         .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
         #endif
-        // 注册后自动开好了恢复密码：弹出来让用户存。
-        .onChange(of: app.presentsRecoverySetup, initial: true) { _, presents in
-            guard presents else { return }
-            isShowingRecovery = true
-            app.recoverySetupPresented()
-        }
         .sheet(isPresented: $isShowingRecovery) {
-            NavigationStack {
-                RecoveryKeyView()
-                    .toolbar {
-                        // 恢复密码亮出来以后，要点“我已经存好了”才能关。iOS 下拉就能关，
-                        // 不放多余的关闭按钮（规范第 14 条）；Mac 的 Sheet 没有手势，要留一个。
-                        #if os(macOS)
-                        if app.unsavedRecoveryKey == nil {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("完成") { isShowingRecovery = false }
-                            }
-                        }
-                        #endif
-                    }
-            }
-            .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
-            // 点了“我已经存好了”：这页是为了存恢复密码弹的，存好就收起来，不留在设置页让人不知道往哪走。
-            .onChange(of: app.unsavedRecoveryKey) { old, new in
-                if old != nil, new == nil { isShowingRecovery = false }
-            }
-            #if os(macOS)
-            .frame(minWidth: 460, minHeight: 420)
-            #endif
+            RecoveryKeySheet(isPresented: $isShowingRecovery)
         }
         .sheet(isPresented: $isAddingFriend) {
             AddFriendSheet { roomID, name in
@@ -340,5 +313,36 @@ private struct AddFriendSheet: View {
                 self.error = error.userMessage
             }
         }
+    }
+}
+
+/// 恢复密码的 Sheet：亮出来以后要点“我已经存好了”才能关（iOS 下拉也关不掉）；点了就收起来。
+/// 聊天页顶上的提醒、注册后自动弹出（MainView）都用它。
+struct RecoveryKeySheet: View {
+    @Binding var isPresented: Bool
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        NavigationStack {
+            RecoveryKeyView()
+                .toolbar {
+                    // iOS 下拉就能关，不放多余的关闭按钮（规范第 14 条）；Mac 的 Sheet 没有手势，要留一个。
+                    #if os(macOS)
+                    if app.unsavedRecoveryKey == nil {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { isPresented = false }
+                        }
+                    }
+                    #endif
+                }
+        }
+        .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
+        // 点了“我已经存好了”：这页是为了存恢复密码弹的，存好就收起来，不留在设置页让人不知道往哪走。
+        .onChange(of: app.unsavedRecoveryKey) { old, new in
+            if old != nil, new == nil { isPresented = false }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 420)
+        #endif
     }
 }

@@ -1,3 +1,5 @@
+import Foundation
+
 /// 聊天恢复密码（Matrix 恢复密钥）的输入整理。
 ///
 /// 恢复密钥是 2 字节前缀 + 32 字节密钥 + 1 字节校验，Base58 编码后正好 48 个字符，
@@ -30,6 +32,24 @@ public enum RecoveryKeyFormat {
             seen.append(character)
         }
         return seen
+    }
+
+    /// 从一大段文字里挑出恢复密码：存成文件的 .txt 整个拷过来、或者选了那个文件，里面有中文说明，
+    /// 找“12 组每组 4 个”或者连着 48 个 Base58 字符的那一段。找不到返回 nil。
+    public static func extract(from text: String) -> String? {
+        let base58 = "[1-9A-HJ-NP-Za-km-z]"
+        let patterns = [
+            "(?<![1-9A-HJ-NP-Za-km-z])(\(base58){4}[ \t]){11}\(base58){4}(?![1-9A-HJ-NP-Za-km-z])",
+            "(?<![1-9A-HJ-NP-Za-km-z])\(base58){48}(?![1-9A-HJ-NP-Za-km-z])",
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range, in: text)
+            else { continue }
+            return grouped(String(text[range]))
+        }
+        return nil
     }
 
     /// 位数对、字符都合法（不代表密码对，对不对要服务器上的备份说了算）。

@@ -156,8 +156,15 @@ struct SignInView: View {
                     .foregroundStyle(.red)
                     .transition(.opacity)
             }
-            // 注册的最后一步：提交前明确告诉用户同意哪些条款（App Store 1.2）。
-            if model.step == .invite {
+            // 没有邮箱，找回不了密码：在登录输错的地方直说怎么办。
+            if model.mode == .signIn, model.step == .password {
+                Text("忘了密码：Beam 不收邮箱，没法自己找回，请服务器管理员帮你重置。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // 注册提交前（密码这一步可能就直接注册了）明确告诉用户同意哪些条款（App Store 1.2）。
+            if model.mode == .register, model.step == .password || model.step == .invite {
                 LegalLinksText(prefix: "注册即表示同意", alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -224,7 +231,7 @@ struct SignInView: View {
             #else
             modeRow(title: "登录", detail: "已经有账号", identifier: "signin-mode-signin") { model.choose(.signIn) }
             #endif
-            modeRow(title: "注册新账号", detail: "需要邀请码", identifier: "signin-mode-register") { model.choose(.register) }
+            modeRow(title: "注册新账号", detail: "有的服务器要邀请码", identifier: "signin-mode-register") { model.choose(.register) }
         }
     }
 

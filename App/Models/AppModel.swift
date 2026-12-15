@@ -44,8 +44,13 @@ final class AppModel {
     /// 忘了恢复密码、正在重置加密身份（从开始到新的恢复密码亮出来，或者取消）。
     /// 这期间不能输恢复密码、不能再开一次，验证页也不会提前关。
     private(set) var isResettingIdentity = false
-    /// 注册后自动开好了恢复密码：聊天页看到它就弹出来让用户存。
+    /// 注册后自动开好了恢复密码：主界面看到它就弹出来让用户存（在哪一栏都弹）。
     private(set) var presentsRecoverySetup = false
+    /// 自动开的恢复密码亮出来以后 App 被关了、没点“我已经存好了”：先问一句存好了没有。
+    /// 用户可能已经拷进密码 App、存成文件了，不能悄悄换一个新的把那份作废。
+    private(set) var asksIfRecoverySaved = false
+    /// 问的是哪个账号（哪台设备）的：换了账号再回答就不算数，免得把新账号的恢复密码换掉。
+    @ObservationIgnored private var recoveryQuestionSession: SessionInfo?
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
     /// 启动时钥匙串读不出来（不等于没登录）：盖一页让用户重试或明确放弃，不直接进登录页。
@@ -315,6 +320,15 @@ final class AppModel {
         }
     }
 
+    func changePassword(current: String, new: String, signOutOtherDevices: Bool) async throws {
+        do {
+            try await matrix.changePassword(current: current, new: new, signOutOtherDevices: signOutOtherDevices)
+        } catch let error as MatrixAccountError where error == .invalidToken || error == .softLoggedOut {
+            Task { await validateSession() }
+            throw error
+        }
+    }
+
     /// 服务器不收密码时，到账号管理网页上移除设备的地址。
     func deviceRemovalURL(_ deviceID: String) async -> URL? {
         await chat?.deviceRemovalURL(deviceID)
@@ -529,6 +543,8 @@ final class AppModel {
         unsavedRecoveryKeyCreated = nil
         isResettingIdentity = false
         presentsRecoverySetup = false
+        asksIfRecoverySaved = false
+        recoveryQuestionSession = nil
         if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
         if let session { UserDefaults.standard.removeObject(forKey: Self.pendingNameKey(session)) }
         pendingName = nil
@@ -721,7 +737,8 @@ final class AppModel {
 
     /// 注册后自动设置恢复密码，直到用户点了“我已经存好了”：
     /// - 没开：开启，弹出来让用户存。没网失败了，下次连上再试。
-    /// - 开了但恢复密码没存（开好后 App 被杀掉，那串只在内存里）：换一个新的给用户看，没存过的那个作废也不要紧。
+    /// - 开了但没点“已存好”（开好后 App 被杀掉，那串只在内存里）：先问存好了没有（`asksIfRecoverySaved`），
+    ///   存好了就不再管；没存才换一个新的给用户看。
     /// - 这个账号在别的设备上开过（要输恢复密码）：不用这台设，不再管。
     private func continueRecoverySetup() async {
         guard let session, chat != nil, !needsPassword, unsavedRecoveryKey == nil, !isChangingRecovery,
@@ -734,6 +751,20 @@ final class AppModel {
         case .disabled:
             await autoChangeRecovery { try await $0.enableRecovery() }
         case .enabled:
+            recoveryQuestionSession = session
+            asksIfRecoverySaved = true
+        }
+    }
+
+    /// 回答“上次的恢复密码存好了吗”。
+    func answerRecoverySaved(_ saved: Bool) async {
+        asksIfRecoverySaved = false
+        let asked = recoveryQuestionSession
+        recoveryQuestionSession = nil
+        guard let session, session == asked else { return }
+        if saved {
+            UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session))
+        } else {
             await autoChangeRecovery { try await $0.resetRecoveryKey() }
         }
     }

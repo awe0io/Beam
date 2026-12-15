@@ -1,5 +1,6 @@
 import BeamCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 输入聊天恢复密码，找回以前的消息（验证这台设备时、“我 → 聊天恢复密码”里都用它）。
 ///
@@ -15,7 +16,33 @@ struct RecoveryKeyEntry: View {
     @State private var error: String?
     @State private var isWorking = false
     @State private var rejections = 0
+    @State private var isImporting = false
     @FocusState private var focused: Bool
+
+    /// iPhone 上用 UIKit 的选择器：SwiftUI 的 `.fileImporter` 在真机上点“打开”可能没反应（见 `DocumentPicker`）。
+    private func importFile() {
+        #if os(iOS)
+        DocumentPicker.present(types: [.plainText, .text], allowsMultipleSelection: false) { urls in
+            if let url = urls.first { read(url) }
+        }
+        #else
+        isImporting = true
+        #endif
+    }
+
+    private func read(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            error = "这个文件读不出来"
+            return
+        }
+        guard RecoveryKeyFormat.extract(from: text) != nil else {
+            error = "这个文件里没找到恢复密码"
+            return
+        }
+        pasted(text)
+    }
 
     var body: some View {
         ScrollView {
@@ -102,6 +129,16 @@ struct RecoveryKeyEntry: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if !succeeded {
+                // 存成文件的那份：直接选文件，或者把整个文件的内容粘过来，都能挑出恢复密码。
+                Button("从文件", systemImage: "doc", action: importFile)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    #if os(macOS)
+                    .fileImporter(isPresented: $isImporting, allowedContentTypes: [.plainText, .text]) { result in
+                        if case .success(let url) = result { read(url) }
+                    }
+                    #endif
                 PasteButton(payloadType: String.self) { strings in
                     guard let text = strings.first else { return }
                     Task { @MainActor in pasted(text) }
@@ -137,13 +174,19 @@ struct RecoveryKeyEntry: View {
         error = nil
         // 多行输入框的回车是换行：当成“提交”。
         let submitted = new.contains("\n")
+        // 整段粘进来的（带中文说明的那份文件）：挑出恢复密码那一段。
+        if !RecoveryKeyFormat.invalidCharacters(new).isEmpty, let key = RecoveryKeyFormat.extract(from: new) {
+            input = key
+            if canSubmit, RecoveryKeyFormat.isComplete(key) { recover() }
+            return
+        }
         let formatted = RecoveryKeyFormat.grouped(new)
         if formatted != new { input = formatted }
         if submitted, canSubmit { recover() }
     }
 
     private func pasted(_ text: String) {
-        input = RecoveryKeyFormat.grouped(text)
+        input = RecoveryKeyFormat.extract(from: text) ?? RecoveryKeyFormat.grouped(text)
         if RecoveryKeyFormat.isComplete(input), canSubmit { recover() }
     }
 
