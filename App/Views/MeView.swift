@@ -165,6 +165,8 @@ struct MeView: View {
                     .hidesTabBarWithTransition()
             case .advanced:
                 AdvancedView()
+            case .deactivate:
+                DeactivateAccountView()
             }
         }
     }
@@ -467,6 +469,14 @@ struct MeView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(app.isSigningOut || isCheckingSignOut)
+                MeDivider()
+                // 上架要求 App 内能注销（#49）。放在退出登录下面，同样红字。
+                NavigationLink(value: MeRoute.deactivate) {
+                    MeRow { Text("注销账号").foregroundStyle(.red) } trailing: { MeChevron() }
+                }
+                .buttonStyle(.plain)
+                .disabled(app.isSigningOut)
+                .accessibilityIdentifier("me-deactivate")
             }
         }
         .padding(.horizontal, 16)
@@ -705,7 +715,7 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case devices, password, recoveryKey, advanced
+    case devices, password, recoveryKey, advanced, deactivate
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。

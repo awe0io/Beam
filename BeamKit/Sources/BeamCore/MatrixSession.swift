@@ -118,6 +118,8 @@ public protocol MatrixSession: Sendable {
     func removeDevice(_ deviceID: String, password: String?) async throws
     /// 改密码（要当前密码确认）；`signOutOtherDevices` 让别的设备都退出，这台不受影响。
     func changePassword(current: String, new: String, signOutOtherDevices: Bool) async throws
+    /// 注销账号（要密码确认）。服务器注销成功后清掉本机凭据；没成功（密码不对、断网）什么都不动。
+    func deactivate(password: String) async throws
 }
 
 /// 启动时恢复登录出的问题。
@@ -365,6 +367,15 @@ public actor RESTMatrixSession: MatrixSession {
         }
     }
 
+    public func deactivate(password: String) async throws {
+        // 等服务器期间别的窗口重新输密码拿到的新令牌也作废（和退出一样）。
+        signingOut = true
+        defer { signingOut = false }
+        try await authorized { try await self.client.deactivate(password: password, credentials: $0) }
+        // 服务器那边账号已经停用、令牌全部作废：本机凭据清掉。
+        forget()
+    }
+
     /// 用最新的令牌调一个带令牌的接口。扫码登录（OAuth）的访问令牌会过期，过期了由 SDK 用 refresh token
     /// 换新的（SDK 自己的请求被拒时才换，同步一直在跑，最多等一轮长轮询）：这里等 vault 里的令牌换掉再试一次，
     /// 不自己去刷新（refresh token 只能用一次，两边一起刷会把设备弄丢，见 `CredentialVault`）。
@@ -471,6 +482,10 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func removeDevice(_ deviceID: String, password: String?) async throws {}
 
     public func changePassword(current: String, new: String, signOutOtherDevices: Bool) async throws {}
+
+    public func deactivate(password: String) async throws {
+        current = nil
+    }
 
     public func currentSession() -> SessionInfo? {
         current

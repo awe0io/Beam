@@ -820,6 +820,26 @@ final class AppModel {
         session = nil
     }
 
+    /// 注销账号（上架要求 App 内能注销，#49）：服务器停用账号、作废所有设备，再删掉本机的聊天数据，回到登录页。
+    /// 等服务器期间挂着 `isSigningOut`：令牌作废后 SDK 报的失效不会被当成软退出或另起一次清理。
+    /// 失败（密码不对、断网、唯一管理员）时什么都不动，照常用。
+    func deactivateAccount(password: String) async throws {
+        guard session != nil, !isSigningOut else { return }
+        guard !isChangingRecovery else { throw ChatServiceError.failed("正在换恢复密码，等它完成再注销") }
+        isSigningOut = true
+        do {
+            try await matrix.deactivate(password: password)
+        } catch {
+            isSigningOut = false
+            throw error
+        }
+        await chat?.stop()
+        await tearDownChat()
+        isSigningOut = false
+        signInNotice = "账号已注销"
+        session = nil
+    }
+
     func dismissSignInNotice() {
         signInNotice = nil
     }

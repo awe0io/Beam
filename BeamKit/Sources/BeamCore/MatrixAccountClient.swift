@@ -89,6 +89,10 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case alreadySignedIn
     /// 登录成功了，但凭据存不进钥匙串。
     case keychainFailed
+    /// 注销账号时服务器不收密码确认，App 里注销不了。
+    case deactivationUnsupported
+    /// 这个账号是服务器唯一的管理员，服务器不让注销（tuwunel：Cannot deactivate the last admin）。
+    case lastAdmin
 
     public var message: String {
         switch self {
@@ -113,6 +117,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .server: "服务器出了点问题，稍后再试"
         case .alreadySignedIn: "已经在另一个窗口登录了"
         case .keychainFailed: "登录信息没存进钥匙串，请再试一次"
+        case .deactivationUnsupported: "这个服务器不能在 App 里注销账号，请联系服务器管理员"
+        case .lastAdmin: "这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员"
         }
     }
 
@@ -394,6 +400,44 @@ public struct MatrixAccountClient: Sendable {
         throw MatrixAccountError.invalidResponse
     }
 
+    /// 注销账号（`/account/deactivate`，要密码确认）：服务器停用账号、删掉所有设备和令牌，用户名不能再注册。
+    /// `erase: true` 请服务器尽量删掉这个账号的数据（加密消息别人设备上的副本不受影响）。
+    /// 本机 tuwunel 核实（2026-12-15）：先不带 auth 回 401 + flows `[m.login.password]`；密码不对 401 + M_FORBIDDEN；
+    /// 唯一的管理员 403 + M_FORBIDDEN “Cannot deactivate the last admin”；成功 200，之后令牌失效，登录回 M_USER_DEACTIVATED。
+    public func deactivate(password: String, credentials: MatrixCredentials) async throws {
+        let url = credentials.homeserver.appending(path: "_matrix/client/v3/account/deactivate")
+        var auth: PasswordAuthBody?
+        for _ in 0..<2 {
+            let body = DeactivateBody(auth: auth, erase: true)
+            let (data, response) = try await send("POST", url, body: body, token: credentials.accessToken)
+            switch response.statusCode {
+            case 200:
+                return
+            case 401:
+                guard let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),
+                      let flows = challenge.flows
+                else { throw Self.error(from: data, status: 401, during: .authenticated) }
+                if auth != nil {
+                    if challenge.errcode == "M_FORBIDDEN" { throw MatrixAccountError.wrongCredentials }
+                    throw Self.error(from: data, status: 401, during: .authenticated)
+                }
+                guard flows.contains(where: { $0.stages == [Self.passwordStage] }) else {
+                    throw MatrixAccountError.deactivationUnsupported
+                }
+                auth = PasswordAuthBody(identifier: .init(user: credentials.userID), password: password, session: challenge.session)
+            case 403:
+                let body = try? JSONDecoder().decode(ErrorBody.self, from: data)
+                if body?.errcode == "M_FORBIDDEN", body?.error?.localizedCaseInsensitiveContains("admin") == true {
+                    throw MatrixAccountError.lastAdmin
+                }
+                throw Self.error(from: data, status: 403, during: .authenticated)
+            default:
+                throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+            }
+        }
+        throw MatrixAccountError.invalidResponse
+    }
+
     /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
     /// 出错不抛（退出时本机照样清），返回服务器有没有都收下；没有的话，残留的设备用户可以在“已登录的设备”里再删。
     @discardableResult
@@ -599,6 +643,11 @@ extension MatrixAccountClient {
 
     private struct DeleteDeviceBody: Encodable {
         var auth: PasswordAuthBody?
+    }
+
+    private struct DeactivateBody: Encodable {
+        var auth: PasswordAuthBody?
+        var erase: Bool
     }
 
     private struct ChangePasswordBody: Encodable {
