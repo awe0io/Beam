@@ -8,6 +8,7 @@ struct DevicesView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var devices: [AccountDevice]?
     @State private var loadError: String?
     @State private var confirming: AccountDevice?
@@ -183,7 +184,7 @@ struct DevicesView: View {
         do {
             let fresh = try await app.devices()
             guard generation == loadGeneration else { return }
-            withAnimation { devices = fresh }
+            withAnimation(Motion.standard(reduceMotion)) { devices = fresh }
             loadError = nil
         } catch is CancellationError {
         } catch {
@@ -223,7 +224,7 @@ struct DevicesView: View {
     private func removed(_ id: String) {
         // 删之前发出去的刷新作废，再按服务器现在的样子读一次。
         loadGeneration += 1
-        withAnimation { devices?.removeAll { $0.id == id } }
+        withAnimation(Motion.standard(reduceMotion)) { devices?.removeAll { $0.id == id } }
         Task { await load(explicit: false) }
     }
 }

@@ -159,7 +159,7 @@ struct RecoveryKeyEntry: View {
                 focused = false
                 succeeded = true
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
                 rejections += 1
             }
         }
@@ -249,7 +249,7 @@ struct IdentityResetButton: View {
             } catch {
                 await app.cancelIdentityReset()
                 retryable = false
-                self.error = error.localizedDescription
+                self.error = error.userMessage
                 return
             }
             switch auth {
@@ -281,7 +281,7 @@ struct IdentityResetButton: View {
             try await app.finishIdentityReset(password: nil)
         } catch {
             retryable = true
-            self.error = error.localizedDescription
+            self.error = error.userMessage
         }
     }
 }
@@ -369,7 +369,7 @@ private struct IdentityResetPasswordSheet: View {
                 finished = true
                 dismiss()
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }

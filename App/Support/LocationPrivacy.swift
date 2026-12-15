@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// - 视频：`AVAssetExportSession` 直通（passthrough）导出，`forSharing` 过滤掉位置这类隐私元数据，画面不重编码。
 /// - 实况照片：配对的视频里也有位置，去掉位置时只发静态照片（再导出视频会破坏两份文件的配对）。
 enum LocationPrivacy {
-    struct Failure: LocalizedError {
+    struct Failure: UserFacingError {
         let filename: String
         var errorDescription: String? { "“\(filename)”的位置信息去不掉，这一项没有发。" }
     }

@@ -194,7 +194,7 @@ struct ChatsView: View {
                     try await chat.declineInvite(roomID: room.id)
                 }
             } catch {
-                inviteError = error.localizedDescription
+                inviteError = error.userMessage
             }
         }
     }
@@ -223,6 +223,7 @@ private struct RoomRow: View {
                         Text(ChatTime.listLabel(for: date))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                            .monospacedDigit()
                     }
                 }
                 HStack(alignment: .firstTextBaseline) {
@@ -320,7 +321,7 @@ private struct AddFriendSheet: View {
         }
         .onAppear { focused = true }
         #if os(iOS)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         #else
         .frame(minWidth: 420, minHeight: 220)
         #endif
@@ -336,7 +337,7 @@ private struct AddFriendSheet: View {
                 dismiss()
                 onOpened(roomID, contact.localpart)
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }

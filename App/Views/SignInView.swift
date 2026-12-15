@@ -140,7 +140,7 @@ struct SignInView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.question)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.title2.bold())
                 Text(model.hint)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -195,7 +195,7 @@ struct SignInView: View {
             } else if model.currentInputIsValid {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                     .accessibilityLabel(model.step == .server ? "找到了服务器" : "格式正确")
             }
         }

@@ -17,6 +17,7 @@ import AppKit
 /// “我 → 聊天恢复密码”推入它；聊天页顶部的提醒用 Sheet 打开它。
 struct RecoveryKeyView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// 嵌在“验证这台设备”里时用那边的标题，不让标题跳。
     var title = "聊天恢复密码"
     /// 刚找回来：输入页多停一会儿，让用户看到绿勾（见 `RecoveryKeyEntry`）。
@@ -118,7 +119,8 @@ struct RecoveryKeyView: View {
     @ViewBuilder private func reveal(_ key: String) -> some View {
         Section {
             // 每 4 个一组排成 3 行，方便逐组核对、抄写（照 Apple 账号恢复密钥的样子）。
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 10) {
+            // 无障碍大字号时 4 列放不下，切 2 列。
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4), spacing: 10) {
                 ForEach(Array(key.split(separator: " ").enumerated()), id: \.offset) { _, group in
                     Text(group)
                         .font(.body.monospaced().weight(.medium))
@@ -213,7 +215,7 @@ struct RecoveryKeyView: View {
                 try await app.changeRecovery(action)
                 copied = false
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userMessage
             }
         }
     }
