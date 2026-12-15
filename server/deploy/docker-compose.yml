@@ -9,5 +9,12 @@ services:
     volumes:
       - /opt/beam/tuwunel:/etc/tuwunel:ro
       - /opt/beam/data:/var/lib/tuwunel
+      - /opt/beam/backup:/var/lib/tuwunel-backup
     ports:
       - "127.0.0.1:6167:8008"
+    # 日志不轮转会一直长；留 3 个 10 MB。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

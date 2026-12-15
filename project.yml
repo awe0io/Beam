@@ -37,7 +37,7 @@ targets:
         PRODUCT_NAME: Beam
         # 图标：方向 2 玻璃气泡 + 光束（用户 2026-12-13 改选，原先是方向 1 纸飞机；Gemini 出图）。之后换成 Icon Composer 的 .icon。
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: "1"  # 首版只上 iPhone（ARCHITECTURE M5）
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         CODE_SIGN_STYLE: Automatic

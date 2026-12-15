@@ -137,6 +137,22 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(log.map(\.path) == ["/.well-known/matrix/client", "/_matrix/client/versions"])
     }
 
+    @Test func discoveryNeverDowngradesToHTTP() async throws {
+        // .well-known 把 https 的服务器指向明文的局域网地址：不跟，用填的地址本身。
+        let client = makeClient { request in
+            switch request.path {
+            case "/.well-known/matrix/client":
+                .json(200, #"{"m.homeserver":{"base_url":"http://192.168.1.2:8008"}}"#)
+            case "/_matrix/client/versions":
+                versionsOK
+            default:
+                notFound
+            }
+        }
+        let url = try await client.discoverHomeserver("beam.example.com")
+        #expect(url == base)
+    }
+
     @Test func discoveryFallsBackToTheServerItself() async throws {
         // 本机 tuwunel 没配 .well-known，回 404。
         let client = makeClient { request in
@@ -760,6 +776,8 @@ private final class FailingStore: CredentialStore {
         #expect(MatrixAccountClient.trimmedBaseURL("https://example.com/matrix//")?.absoluteString == "https://example.com/matrix")
         #expect(MatrixAccountClient.trimmedBaseURL("ftp://example.com") == nil)
         #expect(MatrixAccountClient.trimmedBaseURL("not a url") == nil)
+        #expect(MatrixAccountClient.trimmedBaseURL("http://matrix.example.com") == nil)
+        #expect(MatrixAccountClient.trimmedBaseURL("http://127.0.0.1:18990/")?.absoluteString == "http://127.0.0.1:18990")
     }
 
     @Test func picksASupportedFlow() {

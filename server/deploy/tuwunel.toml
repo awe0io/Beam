@@ -2,11 +2,20 @@
 [global]
 server_name = "beam.awe0.com"
 database_path = "/var/lib/tuwunel"
+# 数据库热备份：收到 SIGUSR2 就做一份增量备份（beam-backup.timer 每天发一次），留最近 7 份。
+# 和数据在同一块盘上，防的是库坏了、误删，不防整块盘坏。
+database_backup_path = "/var/lib/tuwunel-backup"
+database_backups_to_keep = 7
+admin_signal_execute = ["server backup-database"]
 
 [global.http]
 # 聊天里的小附件走 Matrix 媒体；大文件以后走 tusd，不走这里。
 max_request_size = "100 MiB"
 receive_timeout = 300
+# 客户端地址取反向代理写的 X-Real-IP。不设的话反代在本机回环，tuwunel 自带的按地址密码限流
+#（/login 和扫码审批用的内置 OIDC 登录页都算）不起作用。设了以后没带这个头的密码登录会被拒，
+# 所以只经反向代理访问（nginx 每个 location 都写了 X-Real-IP）。
+ip_source = "x_real_ip"
 
 [global.http.listen]
 address = ["0.0.0.0"]

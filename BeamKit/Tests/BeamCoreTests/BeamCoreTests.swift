@@ -78,6 +78,8 @@ import Testing
         ("http://127.0.0.1:18990", "http://127.0.0.1:18990"),
         ("http://localhost:18990/", "http://localhost:18990"),
         ("localhost", "https://localhost"),
+        ("http://192.168.1.20:8008", "http://192.168.1.20:8008"),
+        ("http://nas.local", "http://nas.local"),
     ])
     func accepts(input: String, expected: String) {
         #expect(HomeserverAddress.normalize(input)?.absoluteString == expected)
@@ -97,9 +99,22 @@ import Testing
         "matrix..example.com",
         "mat_rix.example.com",
         "https://",
+        // 公网只认 https。
+        "http://matrix.example.com",
+        "http://8.8.8.8",
+        "http://172.32.0.1",
     ])
     func rejects(input: String) {
         #expect(HomeserverAddress.normalize(input) == nil)
+    }
+
+    @Test func localHosts() {
+        for host in ["localhost", "127.0.0.1", "10.0.0.5", "172.16.0.1", "172.31.255.255", "192.168.0.1", "169.254.1.1", "nas.local"] {
+            #expect(HomeserverAddress.isLocal(host: host), "\(host)")
+        }
+        for host in ["example.com", "8.8.8.8", "172.15.0.1", "172.32.0.1", "192.169.0.1", "1.2.3", "256.1.1.1", "localhost.example.com"] {
+            #expect(!HomeserverAddress.isLocal(host: host), "\(host)")
+        }
     }
 }
 

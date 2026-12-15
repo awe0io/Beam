@@ -299,7 +299,7 @@ private struct AddFriendSheet: View {
                     if let error {
                         Text(error).foregroundStyle(.red)
                     } else if let server = app.session?.userID.server {
-                        Text("对方在 \(server) 上只填用户名；别的服务器填完整 ID，比如 @amy:example.com。")
+                        Text("填对方在 \(server) 上的用户名。别的服务器上的人填完整 ID（比如 @amy:example.com），两边服务器都开了互通才找得到。")
                     }
                 }
             }

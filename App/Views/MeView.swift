@@ -42,6 +42,9 @@ struct MeView: View {
     @State private var signOutWarning: SignOutRisk?
     @State private var isExplainingStoreEncryption = false
     @State private var isScanningToSignIn = false
+    /// 下载过的附件占的空间；nil 是还没算出来。
+    @State private var attachmentCacheSize: Int64?
+    @State private var isConfirmingCacheClear = false
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
     /// 列表能看到的高度（去掉状态栏、底栏）。
@@ -108,6 +111,19 @@ struct MeView: View {
         } message: { risk in
             Text(Self.signOutMessage(risk))
         }
+        .confirmationDialog("清理附件缓存？", isPresented: $isConfirmingCacheClear, titleVisibility: .visible) {
+            Button("清理", role: .destructive) {
+                Task {
+                    await app.chat?.clearAttachmentCache()
+                    attachmentCacheSize = await app.chat?.attachmentCacheSize()
+                }
+            }
+        } message: {
+            Text("删掉下载过的原文件，聊天记录不受影响，再点开会重新下。")
+        }
+        // 每次回到“我”页重新算一次（看过的附件会变多）。
+        .task(id: app.chat == nil) { attachmentCacheSize = await app.chat?.attachmentCacheSize() }
+        .onAppear { Task { attachmentCacheSize = await app.chat?.attachmentCacheSize() } }
         .confirmationDialog("重新登录来加密本机数据？", isPresented: $isExplainingStoreEncryption, titleVisibility: .visible) {
             Button("退出并重新登录") { checkSignOut() }
         } message: {
@@ -385,6 +401,19 @@ struct MeView: View {
                     .pickerStyle(.menu)
                 }
                 MeDivider()
+                Button { isConfirmingCacheClear = true } label: {
+                    MeRow { SettingsRowLabel("附件缓存", systemImage: "internaldrive.fill", color: .gray) } trailing: {
+                        if let attachmentCacheSize {
+                            Text(attachmentCacheSize == 0 ? "空" : FileSize.string(bytes: attachmentCacheSize))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(app.chat == nil || attachmentCacheSize == 0)
+                .accessibilityHint("清理下载过的原文件")
+                MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
                     MeRow { SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
                 }
@@ -639,6 +668,28 @@ enum MeRoute: Hashable {
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。
+/// “开源致谢”列的项目，和仓库里的 THIRD_PARTY_NOTICES.md 对应（有的许可要求注明作者并附链接）。
+private struct Acknowledgement: Identifiable {
+    let what: String
+    let who: String
+    let license: String
+    let url: URL
+    var id: String { what }
+
+    static let all = [
+        Acknowledgement(what: "聊天和加密", who: "matrix-rust-sdk", license: "Apache-2.0",
+                        url: URL(string: "https://github.com/matrix-org/matrix-rust-sdk")!),
+        Acknowledgement(what: "验证表情的中文名", who: "Matrix 规范", license: "Apache-2.0",
+                        url: URL(string: "https://github.com/matrix-org/matrix-spec")!),
+        Acknowledgement(what: "头像吸进灵动岛", who: "Innei / Yohaku", license: "参照 Telegram iOS",
+                        url: URL(string: "https://github.com/Innei/Yohaku")!),
+        Acknowledgement(what: "“我”页头部结构", who: "Konstantin Stolyarenko", license: "MIT",
+                        url: URL(string: "https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo")!),
+        Acknowledgement(what: "扫码读取的做法", who: "Element X iOS", license: "参考做法",
+                        url: URL(string: "https://github.com/element-hq/element-x-ios")!),
+    ]
+}
+
 private struct AdvancedView: View {
     @Environment(AppModel.self) private var app
 
@@ -678,14 +729,26 @@ private struct AdvancedView: View {
                 }
             }
 
-            Section("开源致谢") {
-                // 原项目许可要求注明作者并附仓库链接。
-                Link(destination: URL(string: "https://github.com/Innei/Yohaku")!) {
-                    LabeledContent("头像吸进灵动岛", value: "Innei / Yohaku")
+            Section {
+                Link(destination: LegalLinks.privacy) { Text("隐私政策") }
+                Link(destination: LegalLinks.terms) { Text("用户协议") }
+            }
+
+            Section {
+                ForEach(Acknowledgement.all) { item in
+                    Link(destination: item.url) {
+                        LabeledContent(item.what) {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(item.who)
+                                Text(item.license).font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
                 }
-                Link(destination: URL(string: "https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo")!) {
-                    LabeledContent("“我”页头部结构", value: "Konstantin Stolyarenko")
-                }
+            } header: {
+                Text("开源致谢")
+            } footer: {
+                Text("Beam 以 GPL-3.0 开源。完整声明见仓库里的 THIRD_PARTY_NOTICES.md。")
             }
         }
         .formStyle(.grouped)

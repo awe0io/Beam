@@ -156,6 +156,11 @@ struct SignInView: View {
                     .foregroundStyle(.red)
                     .transition(.opacity)
             }
+            // 注册的最后一步：提交前明确告诉用户同意哪些条款（App Store 1.2）。
+            if model.step == .invite {
+                LegalLinksText(prefix: "注册即表示同意", alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .animation(Motion.snappy(reduceMotion), value: model.error)
     }
