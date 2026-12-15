@@ -1,6 +1,7 @@
 name: Preview cleanup
 
-# PR 关掉时（合并了或没合）删掉它的预览包（apple.yml，「🚀 预览包」）：合进去的东西等下一个正式版。
+# PR 关掉时删掉它旧的单个预览包（预发布 pr-<编号>，改成合集预览包之前打的）。
+# 合集预览包本身由 preview-batch.yml 重打或删掉。
 on:
   pull_request:
     types: [closed]

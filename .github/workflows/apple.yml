@@ -1,27 +1,34 @@
 name: Apple
 
 # PR 上编译和测试：BeamKit 的 swift test，再用 XcodeGen 生成工程，给模拟器编译
-# iOS（连 UI 测试）、编译 macOS。PR 加了标签「🚀 预览包」就再打一个免签 IPA，
-# 发成预发布 pr-<编号>，链接贴在 PR 评论里，合并前先装到手机上试。
+# iOS（连 UI 测试）、编译 macOS。打了标签「🚀 预览包」的 PR 合在一起试：
+# preview-batch.yml 把它们都合到 main 上、推到分支 preview-batch，在那个分支上
+# 带 preview_batch 跑这个工作流，打一个免签 IPA，发成预发布 preview，正文是每个
+# PR 要试什么（scripts/preview-batch.sh）。
 # 发版攒着发，不是每合一个发一版：每天日本时间 21:00，main 上 App 自上一个
 # 正式版以来有改动才发；要马上出一版就手动：
 #
 #   gh workflow run apple.yml --ref main
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
     paths-ignore: ["**.md", "docs/**", "server/**", "scripts/dev-tuwunel.sh"]
   schedule:
     - cron: "0 12 * * *"
   workflow_dispatch:
+    inputs:
+      preview_batch:
+        description: 合集预览包（preview-batch.yml 在分支 preview-batch 上开的）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # PR 上加了别的标签什么都不跑（见各任务的 if），也不能取消这个分支上正在跑的那轮：单独一组。
-  group: apple-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != '🚀 预览包' && format('-{0}', github.run_id) || '' }}
-  # 同一分支推了新提交，取消还在跑的旧一轮，把 mac 腾出来。main 上一轮接一轮：每轮都可能发版。
+  group: apple-${{ github.ref }}
+  # 同一分支推了新提交，取消还在跑的旧一轮，把 mac 腾出来（preview-batch 也是：新的一包顶掉在打的）。
+  # main 上一轮接一轮：每轮都可能发版。
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -32,7 +39,6 @@ jobs:
   # 在 Linux 上决定这一轮干什么，没事干的那轮不去排 mac。
   plan:
     name: Plan
-    if: github.event.action != 'labeled' || github.event.label.name == '🚀 预览包'
     runs-on: ubuntu-latest
     outputs:
       # 编译和测试（每个 PR；有东西要发的发版轮）。
@@ -53,14 +59,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          # 别人 fork 来的 PR 不打：它的令牌发不了预发布。
-          PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, '🚀 预览包') }}
+          PREVIEW_BATCH: ${{ inputs.preview_batch == true }}
         run: |
           set -euo pipefail
           build=false ipa=false simulator=false release=false preview=false
           if [ "$EVENT" = pull_request ]; then
             build=true simulator=true
-            if [ "$PREVIEW" = true ]; then ipa=true preview=true; fi
+          elif [ "$PREVIEW_BATCH" = true ] && [ "$REF" = refs/heads/preview-batch ]; then
+            # 合集预览包：只打 IPA（各 PR 自己那轮已经编译测试过）。
+            build=true ipa=true preview=true
           elif [ "$REF" != refs/heads/main ]; then
             # 在别的分支上手动跑：只编译和测试。
             build=true simulator=true
@@ -123,6 +130,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: BeamKit tests
+        if: needs.plan.outputs.preview != 'true'
         run: swift test --package-path BeamKit
       # PR 上测试挂了也照样编译 App，一轮看全两边的错。
       - name: Install XcodeGen
@@ -178,9 +186,6 @@ jobs:
         if: needs.plan.outputs.ipa == 'true'
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
-          # 预览包的文件名写明是哪个 PR、哪个提交。
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           app="build/DerivedData/Build/Products/Release-iphoneos/Beam.app"
@@ -189,9 +194,7 @@ jobs:
           strings "$app/Beam" | grep "matrix-sdk" >/dev/null || { echo "::error::Matrix SDK 没链进 App"; exit 1; }
           mkdir -p build/ipa/Payload
           cp -R "$app" build/ipa/Payload/
-          name="Beam-$APP_VERSION"
-          if [ -n "$PR" ]; then name="Beam-pr$PR-${SHA:0:7}"; fi
-          (cd build/ipa && zip -qry "../../$name-unsigned.ipa" Payload)
+          (cd build/ipa && zip -qry "../../Beam-$APP_VERSION-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v7
         if: needs.plan.outputs.ipa == 'true'
         with:
@@ -241,59 +244,24 @@ jobs:
     if: needs.plan.outputs.preview == 'true'
     needs: [plan, build]
     runs-on: ubuntu-latest
-    # 和 preview-cleanup.yml 共用一组：发布和删除轮流来，后来的那个看得到前一个做了什么。
+    # 一次发一个；preview-batch.sh 只在分支还指着这次构建时才发。
     concurrency:
-      group: preview-${{ github.event.pull_request.number }}
+      group: preview-batch-publish
       cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
-      PR: ${{ github.event.pull_request.number }}
-      SHA: ${{ github.event.pull_request.head.sha }}
       VERSION: ${{ needs.build.outputs.version }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/preview-batch.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:
           name: beam-ipa
           path: preview
-      # 每个 PR 一个预发布，每次推送换成新的 IPA；PR 关掉时 preview-cleanup.yml 删掉。
-      - name: Publish the prerelease
-        run: |
-          set -euo pipefail
-          # 编译期间 PR 关掉了：清理已经跑过或在等这个任务，这时再发会留下删不掉的预览包。
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .state)" != open ]; then
-            echo "PR #$PR 已关闭，不发预览包"
-            echo "closed=true" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          tag="pr-$PR"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-          fi
-          gh release create "$tag" preview/*.ipa \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$SHA" \
-            --title "PR #$PR 预览包" \
-            --notes "#$PR 在 ${SHA:0:7} 上的预览包，版本号按下一版 $VERSION 写。不是正式版：合并后等晚上的发版。PR 关掉时这个预览包会删掉。" \
-            --prerelease \
-            --latest=false
-          url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[0].url')
-          echo "url=$url" >> "$GITHUB_ENV"
-      - name: Link it in the pull request
-        if: env.closed != 'true'
-        run: |
-          set -euo pipefail
-          marker='<!-- beam-preview -->'
-          body="$marker
-          📱 **预览包**（${SHA:0:7}）：$url
-
-          用 AltStore / SideStore 装上试；再推提交会换成新的。"
-          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
-          else
-            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
-          fi
+      - name: Publish the batch preview
+        run: scripts/preview-batch.sh publish preview/*.ipa "$VERSION"
