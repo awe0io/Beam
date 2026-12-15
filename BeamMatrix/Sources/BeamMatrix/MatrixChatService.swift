@@ -2249,6 +2249,7 @@ final class AccountFiles: Sendable {
     private let trimming = Mutex(false)
 
     /// 下载落盘后在后台按上限清一次；刚下好的那个先摸一下（改成最近用过），不会被清掉。
+    /// 一小时内打开过的也不删：预下载在后台完成时，用户可能正开着另一个大视频在看、在分享。
     func trimSoon(_ downloads: URL, keeping folder: URL) {
         AttachmentCache.touch(folder)
         let start = trimming.withLock { running -> Bool in
@@ -2258,7 +2259,7 @@ final class AccountFiles: Sendable {
         }
         guard start else { return }
         Task.detached(priority: .background) { [self] in
-            if open.withLock({ $0 }) { AttachmentCache.trim(downloads, keeping: folder) }
+            if open.withLock({ $0 }) { AttachmentCache.trim(downloads, keeping: folder, sparingRecent: 3600) }
             trimming.withLock { $0 = false }
         }
     }
