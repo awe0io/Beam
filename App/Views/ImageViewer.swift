@@ -40,10 +40,8 @@ struct ImageViewer: View {
                         .buttonBorderShape(.circle)
                         .controlSize(.large)
                     Spacer()
-                    ShareLink(item: file.url) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                            .labelStyle(.iconOnly)
-                    }
+                    Button("分享", systemImage: "square.and.arrow.up", action: share)
+                    .labelStyle(.iconOnly)
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
@@ -57,6 +55,18 @@ struct ImageViewer: View {
             let url = file.url
             let loaded = await Task.detached(priority: .userInitiated) { ImageViewer.load(url) }.value
             if let loaded { image = loaded } else { failed = true }
+        }
+    }
+
+    /// 等按钮按下后的回弹做完再弹分享面板：系统分享面板弹出时主线程会停约 140ms（2026-12-15 用户录屏逐帧量的），
+    /// 用 ShareLink 时正好停在按钮回弹的半路，看着一卡。
+    private func share() {
+        let url = file.url
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let presenter = UIApplication.shared.topViewController else { return }
+            let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            presenter.present(controller, animated: true)
         }
     }
 

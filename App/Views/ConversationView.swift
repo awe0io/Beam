@@ -1047,7 +1047,7 @@ private struct AttachmentSheet: View {
                 #endif
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("文件", systemImage: "folder") { isImportingFiles = true }
+                        Button("文件", systemImage: "folder", action: pickFiles)
                             .labelStyle(.titleAndIcon)
                     }
                     ToolbarItem(placement: .confirmationAction) {
@@ -1055,12 +1055,14 @@ private struct AttachmentSheet: View {
                             .disabled(count == 0)
                     }
                 }
+                #if os(macOS)
                 .fileImporter(isPresented: $isImportingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result, !urls.isEmpty {
                         onFiles(urls)
                         dismiss()
                     }
                 }
+                #endif
         }
         #if os(iOS)
         .photosPicker(
@@ -1101,6 +1103,18 @@ private struct AttachmentSheet: View {
         .photosPickerStyle(.inline)
         .photosPickerDisabledCapabilities(.selectionActions)
         .photosPickerAccessoryVisibility(.hidden, edges: .all)
+        #endif
+    }
+
+    /// iPhone 上用 UIKit 的选择器：SwiftUI 的 `.fileImporter` 在真机上选好点“打开”没反应（见 `DocumentPicker`）。
+    private func pickFiles() {
+        #if os(iOS)
+        DocumentPicker.present { urls in
+            onFiles(urls)
+            dismiss()
+        }
+        #else
+        isImportingFiles = true
         #endif
     }
 
