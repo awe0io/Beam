@@ -60,6 +60,12 @@ struct ImageViewer: View {
         }
     }
 
+    /// 动图（GIF、动态 PNG / HEIC 这类多帧的）：这里只画一帧，交给快速查看去播。
+    nonisolated static func isAnimated(_ url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
+        return CGImageSourceGetCount(source) > 1
+    }
+
     /// 读出来按方向转好；特别大的（几千万像素）缩到最长边 4096，放大看也够清楚，内存不会爆。
     nonisolated static func load(_ url: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
