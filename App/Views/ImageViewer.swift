@@ -60,10 +60,11 @@ struct ImageViewer: View {
         }
     }
 
-    /// 动图（GIF、动态 PNG / HEIC 这类多帧的）：这里只画一帧，交给快速查看去播。
-    nonisolated static func isAnimated(_ url: URL) -> Bool {
+    /// 这里能看的：ImageIO 读得出、只有一帧的静态图。动图（GIF、动态 PNG / HEIC，多帧）这里只画一帧，
+    /// SVG 这类 ImageIO 读不了的（0 帧），都交给快速查看。
+    nonisolated static func canShow(_ url: URL) -> Bool {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
-        return CGImageSourceGetCount(source) > 1
+        return CGImageSourceGetCount(source) == 1
     }
 
     /// 读出来按方向转好；特别大的（几千万像素）缩到最长边 4096，放大看也够清楚，内存不会爆。

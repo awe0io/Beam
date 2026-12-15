@@ -628,7 +628,7 @@ final class ConversationModel {
                 }
                 let url = try await room.download(attachment)
                 #if os(iOS)
-                if attachment.kind == .image, !ImageViewer.isAnimated(url) {
+                if attachment.kind == .image, ImageViewer.canShow(url) {
                     viewedImage = ViewedImage(url: url)
                     return
                 }
