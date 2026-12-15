@@ -2436,9 +2436,15 @@ struct StorePaths: Sendable {
 
 /// 删掉一个已经作废的账号留下的本机聊天库（数据库、下载过的附件），见 `AbandonedStores`。
 public enum MatrixStore {
-    public static func removeAbandoned(folder: String) {
-        guard !folder.isEmpty, folder != ".", folder != "..", !folder.contains("/") else { return }
-        StorePaths(folder: folder).remove()
+    /// - Returns: 删干净了（数据库目录和缓存目录都不在了）。没删干净就留着记录，下次启动再删。
+    @discardableResult
+    public static func removeAbandoned(folder: String) -> Bool {
+        guard !folder.isEmpty, folder != ".", folder != "..", !folder.contains("/") else { return true }
+        let paths = StorePaths(folder: folder)
+        paths.remove()
+        let fileManager = FileManager.default
+        return !fileManager.fileExists(atPath: paths.data.path(percentEncoded: false))
+            && !fileManager.fileExists(atPath: paths.cache.path(percentEncoded: false))
     }
 }
 

@@ -718,7 +718,14 @@ private func isolatedDefaults() -> UserDefaults {
             store: store, deviceName: "Beam iPhone", client: offline, defaults: try #require(UserDefaults(suiteName: suite)))
         #expect(reopened.restoredSession == SessionInfo(credentials))
         #expect(reopened.restoreProblem == nil)
-        #expect(UnsavedTokensMarker(defaults: try #require(UserDefaults(suiteName: suite))).matches(credentials))
+        let marker = UnsavedTokensMarker(defaults: try #require(UserDefaults(suiteName: suite)))
+        #expect(marker.matchesDevice(credentials))
+        // 重启后手上是旧令牌：回到前台的“重试存”不能把旧令牌存回去、清掉记录（Codex 审查）。
+        let restarted = CredentialVault(
+            store: SwitchableStore(credentials), current: credentials, defaults: try #require(UserDefaults(suiteName: suite)))
+        #expect(!restarted.hasUnsavedTokens)
+        #expect(restarted.retryPendingSave())
+        #expect(marker.matchesDevice(credentials))
 
         store.failsSave = false
         #expect(vault.retryPendingSave())

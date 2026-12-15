@@ -121,8 +121,7 @@ final class AppModel {
         OutgoingFiles.sweep()
         RecoveryKeyExport.cleanUp()
         // 凭据作废后留下的旧库（扫码登录的随机目录，里面有聊天库和解密过的附件）：删掉（#69）。
-        for folder in AbandonedStores.pending() {
-            MatrixStore.removeAbandoned(folder: folder)
+        for folder in AbandonedStores.pending() where MatrixStore.removeAbandoned(folder: folder) {
             AbandonedStores.removed(folder)
         }
         session = matrix.restoredSession

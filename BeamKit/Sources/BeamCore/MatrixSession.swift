@@ -172,7 +172,7 @@ public actor RESTMatrixSession: MatrixSession {
                 // 读不出来不等于没有：不能当没登录（重新登录会盖掉里面的数据库密钥），让用户重试或明确放弃。
                 problem = .keychainUnreadable
             }
-            if let stale = saved, stale.usesOAuth, marker.matches(stale) {
+            if let stale = saved, stale.usesOAuth, marker.matchesDevice(stale) {
                 // 新令牌没存上就被关掉了：钥匙串里的 refresh token 已经用过，再用服务器会删掉设备。
                 // 它的库目录（扫码登录是随机名字）记下来等着删，重新扫码会建新目录，旧的就没人管了（#69）。
                 AbandonedStores.record(stale.storeFolder, defaults: defaults)
@@ -198,7 +198,7 @@ public actor RESTMatrixSession: MatrixSession {
         guard let saved = loaded else { return nil }
         // 和启动时一样：没存上新令牌之前的旧凭据不能用（refresh token 已经用过）。
         let marker = UnsavedTokensMarker(defaults: defaults)
-        if saved.usesOAuth, marker.matches(saved) {
+        if saved.usesOAuth, marker.matchesDevice(saved) {
             AbandonedStores.record(saved.storeFolder, defaults: defaults)
             if (try? store.clear()) == nil { defaults.set(true, forKey: Self.pendingClearKey) }
             marker.clear()
@@ -252,7 +252,7 @@ public actor RESTMatrixSession: MatrixSession {
             guard current == checking else { return current == nil ? .signedOut : .valid }
             // 上次重新输密码换来的新令牌没存进钥匙串（现在手上是作废的旧令牌）：设备和本机的库都还在，
             // 再输一次密码就能接着用，不能当彻底失效把库删了（#69）。
-            if UnsavedTokensMarker(defaults: defaults).matches(checking) { return .softLoggedOut }
+            if UnsavedTokensMarker(defaults: defaults).matchesDevice(checking) { return .softLoggedOut }
             forget()
             return .invalid
         } catch MatrixAccountError.softLoggedOut {

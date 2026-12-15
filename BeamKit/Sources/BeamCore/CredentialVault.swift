@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Synchronization
 
@@ -109,14 +110,26 @@ public final class CredentialVault: Sendable {
     }
 }
 
-/// “这台设备的新令牌没存进钥匙串”的记录，存在钥匙串之外。只记账号和设备，不记令牌。
-/// UserDefaults 本身线程安全。
+/// “这台设备的新令牌没存进钥匙串”的记录，存在钥匙串之外。记账号、设备和新访问令牌的指纹（SHA-256 前 8 字节），
+/// 不记令牌本身。UserDefaults 本身线程安全。
+///
+/// 两种比法（#69 Codex 审查）：
+/// - `matches`：手上的就是没存上的那份新令牌（回到前台重试存它）。重启后手上是钥匙串里的旧令牌，不算，
+///   不然会把旧令牌“重试存进去”再清掉记录，失效时就认不出来、走删库。
+/// - `matchesDevice`：同一个账号的同一台设备有新令牌没存上（重启后判断钥匙串里的是不是作废的旧令牌）。
 struct UnsavedTokensMarker: @unchecked Sendable {
     let defaults: UserDefaults
     static let key = "credentials.unsavedTokens"
 
     func matches(_ credentials: MatrixCredentials) -> Bool {
         defaults.string(forKey: Self.key) == Self.value(credentials)
+    }
+
+    func matchesDevice(_ credentials: MatrixCredentials) -> Bool {
+        guard let saved = defaults.string(forKey: Self.key) else { return false }
+        let device = Self.device(credentials)
+        // 旧版本只记了账号和设备。
+        return saved == device || saved.hasPrefix(device + "|")
     }
 
     func set(_ credentials: MatrixCredentials) {
@@ -127,7 +140,12 @@ struct UnsavedTokensMarker: @unchecked Sendable {
         defaults.removeObject(forKey: Self.key)
     }
 
-    private static func value(_ credentials: MatrixCredentials) -> String {
+    private static func device(_ credentials: MatrixCredentials) -> String {
         "\(credentials.userID)|\(credentials.deviceID)"
+    }
+
+    private static func value(_ credentials: MatrixCredentials) -> String {
+        let digest = SHA256.hash(data: Data(credentials.accessToken.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return device(credentials) + "|" + digest
     }
 }
