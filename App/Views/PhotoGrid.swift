@@ -13,6 +13,7 @@ struct PhotoGrid: View {
     let useSystemPicker: () -> Void
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     @State private var width: CGFloat = 0
 
@@ -32,6 +33,10 @@ struct PhotoGrid: View {
             }
         }
         .task { await model.start() }
+        // 从“设置”里打开了权限再回来：重新看权限、读相册（start 会重新取，不会重复登记监听）。
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.start() } }
+        }
         .onDisappear { model.stop() }
     }
 
