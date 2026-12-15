@@ -500,16 +500,22 @@ public actor MatrixChatService: ChatService {
     /// 其他会话直接开（断网失败后 SDK 会把它们停住）。
     private func refreshSendQueues() async {
         guard myDevicesKnown, let client else { return }
+        // 这一轮新盯上的会话先不核对：收到新数据时 markFresh 会把所有会话核对一遍，
+        // 这里再核一次就是同一个会话启动时问两遍服务器（Gemini 审查第 15 条）。
+        var unchecked: [String] = []
         for room in client.rooms() where room.membership() == .joined {
             await room.prepareSendQueue()
             guard !tornDown, self.client === client else { return }
             if let limit = await memberLimit(of: room) {
-                gate.watch(room, limit: limit, me: credentials.userID, client: client)
+                if gate.watch(room, limit: limit, me: credentials.userID, client: client, checkNow: false) {
+                    unchecked.append(room.id())
+                }
             } else {
                 enableUnwatchedQueue(room)
             }
         }
-        if syncedSinceReconnect { gate.markFresh() }
+        // 中途断了（markStale）就不会有 markFresh：先按本机数据核对，给“发送前查”一个结果。
+        if syncedSinceReconnect { gate.markFresh() } else { gate.check(unchecked) }
     }
 
     public func open(roomID: String) async throws -> any ChatRoom {
@@ -1934,7 +1940,10 @@ final class MembershipGate: Sendable {
         return stream
     }
 
-    func watch(_ room: Room, limit: UInt64, me: String, client: Client) {
+    /// - Parameter checkNow: false 时只登记、停住队列，不核对，返回要不要补一次核对（调用方随后
+    ///   `markFresh` 或 `check`）。
+    @discardableResult
+    func watch(_ room: Room, limit: UInt64, me: String, client: Client, checkNow: Bool = true) -> Bool {
         let id = room.id()
         enum Registration { case new, tightened, unchanged }
         let registration = state.withLock { state -> Registration in
@@ -1948,18 +1957,30 @@ final class MembershipGate: Sendable {
             return .tightened
         }
         switch registration {
-        case .unchanged: return
+        case .unchanged: return false
         // 限制收紧了（#70）：上次按宽的限制核对的结果作废，先停队列重新核对。
-        case .tightened: verify(id); return
+        case .tightened:
+            guard checkNow else {
+                invalidate(id)
+                return true
+            }
+            verify(id)
+            return false
         case .new: break
         }
         // 核对完之前先停住队列（上次离线排着的也先别发）。
         room.enableSendQueue(enable: false)
-        verify(id)
+        if checkNow { verify(id) }
         let handle = room.subscribeToRoomInfoUpdates(listener: RoomInfoUpdates { [weak self] info in
             self?.infoChanged(id, fingerprint: Self.fingerprint(of: info))
         })
         state.withLock { $0.handles[id] = handle }
+        return !checkNow
+    }
+
+    /// 补核对 `watch(checkNow: false)` 登记下的会话。
+    func check(_ ids: [String]) {
+        for id in ids { verify(id) }
     }
 
     /// 这个会话盯着没有：盯过的会话即使后来不算私聊了，发送队列也照样交给这里开（不绕过核对）。
@@ -2043,7 +2064,14 @@ final class MembershipGate: Sendable {
 
     /// - Parameter attempt: 第几次重试“核对不清楚”（成员没拉到）。连着网也可能偶尔失败，隔一会儿自己再试几次。
     private func verify(_ id: String, attempt: Int = 0) {
-        let started = queueLock.withLock { _ -> (Watched, Int)? in
+        guard let started = invalidate(id) else { return }
+        runCheck(id, started.0, generation: started.1, attempt: attempt)
+    }
+
+    /// 上次核对的结果作废、停住队列，返回新一轮的编号（还没开始核对）。
+    @discardableResult
+    private func invalidate(_ id: String) -> (Watched, Int)? {
+        queueLock.withLock { _ -> (Watched, Int)? in
             guard let started = state.withLock({ state -> (Watched, Int)? in
                 guard var watched = state.watched[id] else { return nil }
                 watched.generation += 1
@@ -2055,8 +2083,6 @@ final class MembershipGate: Sendable {
             started.0.room.enableSendQueue(enable: false)
             return started
         }
-        guard let started else { return }
-        runCheck(id, started.0, generation: started.1, attempt: attempt)
     }
 
     /// 核对一轮（`generation` 已经在锁里登记好），回来时还是最新一轮才算数。
