@@ -49,6 +49,8 @@ final class AppModel {
     /// 自动开的恢复密码亮出来以后 App 被关了、没点“我已经存好了”：先问一句存好了没有。
     /// 用户可能已经拷进密码 App、存成文件了，不能悄悄换一个新的把那份作废。
     private(set) var asksIfRecoverySaved = false
+    /// 问的是哪个账号（哪台设备）的：换了账号再回答就不算数，免得把新账号的恢复密码换掉。
+    @ObservationIgnored private var recoveryQuestionSession: SessionInfo?
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
     /// 启动时钥匙串读不出来（不等于没登录）：盖一页让用户重试或明确放弃，不直接进登录页。
@@ -541,6 +543,8 @@ final class AppModel {
         unsavedRecoveryKeyCreated = nil
         isResettingIdentity = false
         presentsRecoverySetup = false
+        asksIfRecoverySaved = false
+        recoveryQuestionSession = nil
         if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
         if let session { UserDefaults.standard.removeObject(forKey: Self.pendingNameKey(session)) }
         pendingName = nil
@@ -747,6 +751,7 @@ final class AppModel {
         case .disabled:
             await autoChangeRecovery { try await $0.enableRecovery() }
         case .enabled:
+            recoveryQuestionSession = session
             asksIfRecoverySaved = true
         }
     }
@@ -754,7 +759,9 @@ final class AppModel {
     /// 回答“上次的恢复密码存好了吗”。
     func answerRecoverySaved(_ saved: Bool) async {
         asksIfRecoverySaved = false
-        guard let session else { return }
+        let asked = recoveryQuestionSession
+        recoveryQuestionSession = nil
+        guard let session, session == asked else { return }
         if saved {
             UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session))
         } else {
