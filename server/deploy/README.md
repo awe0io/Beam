@@ -11,8 +11,8 @@
 | 配置 | `/opt/beam/tuwunel/tuwunel.toml`（本目录 `tuwunel.toml`） |
 | 数据 | `/opt/beam/data`（RocksDB） |
 | 注册令牌 | `/opt/beam/tuwunel/registration_token`（只有 root 能读，不进仓库） |
-| 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`（`timing.log` 每个请求的耗时和收发字节数，查上传下载慢用，不记令牌） |
-| 数据库备份 | `/opt/beam/backup`（容器里 `/var/lib/tuwunel-backup`），RocksDB 增量热备份，留最近 7 份；`beam-backup.timer` 每天日本时间 04:00 给容器发 SIGUSR2，tuwunel 收到就执行 `server backup-database`（`admin_signal_execute`）。和数据同一块盘，防库坏、误删，不防整盘坏 |
+| 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`（`timing.log` 每个请求的耗时和收发字节数，查上传下载慢用；路径只记接口种类，不记令牌和设备、聊天、文件的 ID）。`/etc/logrotate.d/beam`（本目录 `logrotate-beam`）每天轮转、留 7 天 |
+| 数据库备份 | `/opt/beam/backup`（容器里 `/var/lib/tuwunel-backup`），RocksDB 增量热备份，留最近 7 份；`beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件）：给容器发 SIGUSR2，tuwunel 收到就执行 `server backup-database`（`admin_signal_execute`），脚本等新的一份出现，120 秒内没出现就让服务失败。和数据同一块盘，防库坏、误删，不防整盘坏 |
 | 限流 | 反向代理对登录、注册（含 v1 查邀请码）、改密码按 IP 每分钟 10 次、可一下子 20 次，超了回 429；扫码登录和同步不限。tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
 | 容器日志 | json-file，3 个 10 MB 轮转 |
 | 证书 | Let's Encrypt，webroot 方式，放在 `/opt/1panel/www/sites/beam/certbot`；`beam-cert-renew.timer` 每天两次检查续期，续完重载 OpenResty |
@@ -34,11 +34,12 @@ cd /opt/beam && sudo docker compose up -d --force-recreate
 sudo cp server/deploy/nginx-beam.awe0.com.conf /opt/1panel/www/conf.d/beam.awe0.com.conf
 sudo docker exec 1Panel-openresty-7LEH openresty -t && sudo docker exec 1Panel-openresty-7LEH openresty -s reload
 
-# 手动备份一次、看备份
-sudo systemctl start beam-backup.service
-sudo docker logs --since 1m beam-tuwunel 2>&1 | grep -i backup
+# 手动备份一次、看备份（失败时 systemctl 会报错）
+sudo systemctl start beam-backup.service && sudo journalctl -u beam-backup -n 3 --no-pager
 
-# 同步定时任务（证书续期、备份）
+# 同步定时任务（证书续期、备份）和日志轮转
+sudo install -m 755 server/deploy/beam-backup.sh /opt/beam/beam-backup.sh
+sudo cp server/deploy/logrotate-beam /etc/logrotate.d/beam && sudo logrotate -d /etc/logrotate.d/beam
 sudo cp server/deploy/beam-*.service server/deploy/beam-*.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer
 

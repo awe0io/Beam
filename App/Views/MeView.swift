@@ -720,6 +720,8 @@ private struct Acknowledgement: Identifiable {
     static let all = [
         Acknowledgement(what: "聊天和加密", who: "matrix-rust-sdk", license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-rust-sdk")!),
+        Acknowledgement(what: "matrix-rust-sdk 的 Swift 包", who: "matrix-rust-components-swift", license: "Apache-2.0",
+                        url: URL(string: "https://github.com/matrix-org/matrix-rust-components-swift")!),
         Acknowledgement(what: "验证表情的中文名", who: "Matrix 规范", license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-spec")!),
         Acknowledgement(what: "头像吸进灵动岛", who: "Innei / Yohaku", license: "参照 Telegram iOS",

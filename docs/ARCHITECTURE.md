@@ -16,7 +16,7 @@
 信令一律走 Matrix **to-device 加密消息**（只发给对方已验证的设备），不写进聊天时间线；票据 60 秒过期、用一次就作废；文件分块根哈希写在信令里防篡改。
 
 ## iOS 细节
-- 选照片用 PHPicker，`preferredAssetRepresentationMode = .current`，`loadFileRepresentation` 取原文件，不经 UIImage 重编码；iCloud 原件下载显示进度。Live Photo = 照片 + MOV 两份：发一条普通 `m.image`（别的客户端当静态照片），内容里加 `io.awe0.beam.live_photo` 字段带上加密的 MOV（EncryptedFile v2，自己用 AES-256-CTR 加密再 `uploadMedia`，SDK 的上传不加密；格式和测试见 `BeamCore/LivePhoto.swift`）。收到后用 `PHLivePhoto.request(withResourceFileURLs:)` 播放，用 PHAssetCreationRequest（`.photo` + `.pairedVideo`）存回相册。
+- 选照片：iPhone 上附件面板里是自己用 PhotoKit 画的相册网格（`PhotoGrid`；系统内嵌的 PhotosPicker 半屏 ↔ 全屏会卡，见 DESIGN.md 硬规则 24），原文件用 `PHAssetResourceManager.writeData` 拿（编辑过的拿 `.fullSizePhoto` / `.fullSizeVideo`，否则原片），不经 UIImage 重编码；没给相册权限时退回系统的 PhotosPicker（`preferredItemEncoding: .current`）。Mac 上用 PhotosPicker。iCloud 原件下载进度还没做。Live Photo = 照片 + MOV 两份：发一条普通 `m.image`（别的客户端当静态照片），内容里加 `io.awe0.beam.live_photo` 字段带上加密的 MOV（EncryptedFile v2，自己用 AES-256-CTR 加密再 `uploadMedia`，SDK 的上传不加密；格式和测试见 `BeamCore/LivePhoto.swift`）。收到后用 `PHLivePhoto.request(withResourceFileURLs:)` 播放，用 PHAssetCreationRequest（`.photo` + `.pairedVideo`）存回相册。
 - 发给"我的设备"保留全部 EXIF；发给别人时提示可去掉位置信息。HDR 缩略图做色调映射。
 - 局域网发现用 Network.framework（NWBrowser/NWListener + NSBonjourServices），不用原始 UDP 多播（要特殊权限）。mDNS 只广播一次性匿名标识。
 - 局域网直传要求停在前台（屏幕常亮）；切后台自动转成 URLSession 后台分块中转，Live Activity 显示进度。
@@ -47,7 +47,7 @@ M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X �
 2026-12-14 重排（用户决定开付费开发者账号、走 TestFlight、上架 App Store 全球除中国大陆、用通行密钥；Gemini 补漏，Claude 核实后定）：先把签名、推送、通行密钥和上架硬性要求做完，iOS 1.0 上架跑通日常聊天和 100 MiB 以内的原画质互传，再做大文件传输引擎和桌面端。
 
 已完成：
-- M0 仓库、AGENTS.md、DESIGN.md、云端工作流；服务器 tuwunel + Caddy，邀请码注册。
+- M0 仓库、AGENTS.md、DESIGN.md、云端工作流；服务器 tuwunel，反向代理用这台机器上 1Panel 的 OpenResty（原计划 Caddy，见 server/deploy/README.md），邀请码注册。
 - M1 注册登录、聊天列表、会话、E2EE 文本、小文件原画质收发、“我的设备”、密钥备份。
 - M2-1 OAuth 底座、M2-2 扫码登录电脑、M2-3 设备验证（方案见 [docs/M2.md](M2.md)）。
 

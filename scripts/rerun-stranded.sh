@@ -93,7 +93,17 @@ while :; do
 
     echo "run $run attempt $attempt: no machine for ${stranded[*]}, running it again"
     # 手动触发的那一轮自己的盯梢脚本可能已经重跑过了。
-    gh run rerun "$run" -R "$repo" --failed || echo "rerun of run $run not accepted; watching it"
+    # 重跑一直不被接受时 attempt 不会涨，上限就不起作用：自己数连续被拒的次数，超了就放弃（#71）。
+    if gh run rerun "$run" -R "$repo" --failed; then
+        refused=0
+    else
+        refused=$((${refused:-0} + 1))
+        echo "rerun of run $run not accepted ($refused in a row); watching it"
+        if [ "$refused" -ge "$max" ]; then
+            echo "run $run: rerun refused $refused times in a row, giving up"
+            exit 1
+        fi
+    fi
     # 等新的一次出现再盯。
     sleep 20
 done

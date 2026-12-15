@@ -1,5 +1,27 @@
 # 第三方代码声明
 
+## matrix-rust-sdk 和 matrix-rust-components-swift（The Matrix.org Foundation C.I.C.）
+
+聊天、端到端加密、同步、设备验证用 [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)，
+iOS 和 Mac 上通过官方预编译的 Swift 包 [matrix-rust-components-swift](https://github.com/matrix-org/matrix-rust-components-swift)
+（模块 `MatrixRustSDK`，静态链接进 App，版本见 `BeamMatrix/Package.swift`）使用，没有改动它们的代码。
+两者都以 Apache License 2.0 发布，版权归 The Matrix.org Foundation C.I.C. 及其贡献者；两个仓库都没有 NOTICE 文件。
+许可全文：<https://www.apache.org/licenses/LICENSE-2.0>。
+
+```
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
 ## Yohaku（Innei）
 
 “我”页头像被吸进灵动岛的效果（`App/Views/IslandAvatarView.swift`）移植自 Innei 的
@@ -37,7 +59,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.```
+SOFTWARE.
+```
 
 ## Element X iOS（Element Creations / New Vector）
 

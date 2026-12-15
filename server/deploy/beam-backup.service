@@ -1,7 +1,9 @@
 [Unit]
-Description=Back up the beam.awe0.com tuwunel database (hot backup via SIGUSR2)
+Description=Back up the beam.awe0.com tuwunel database (hot backup via SIGUSR2, verified)
 After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/docker kill --signal USR2 beam-tuwunel
+# 发信号后等新的一份备份出现，没出现就失败（只发信号的话备份失败 systemd 也报成功）。
+ExecStart=/opt/beam/beam-backup.sh
+TimeoutStartSec=180

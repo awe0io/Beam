@@ -15,6 +15,10 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 - **消息和文件的内容。** 消息、照片、视频、文件在你的设备上加密后才发出去，只有聊天里的设备能解开。我们的服务器只存加密后的数据，没有解开的钥匙。
 - **你的恢复密码。** 聊天记录钥匙的备份用你的恢复密码加密后存在服务器上，恢复密码本身只在你那里。
 
+例外：
+- **举报时你主动交给我们的内容。** 举报一条消息时，App 会把那条的内容随举报一起发给我们审核（见用户协议）。
+- **服务器管理房间。** 只有服务器管理员能看到的“服务器管理”会话按服务器的要求不加密，App 里会标明“这里不加密”。普通用户不会遇到。
+
 ### 我们的服务器存了什么
 
 为了让聊天能用，服务器需要存这些（Matrix 协议本身决定的）：
@@ -25,14 +29,14 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 设备：设备名、设备 ID、最近一次使用的时间和 IP 地址 | 在“已登录的设备”里给你看，发现陌生设备 |
 | 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
 | 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小 | 把消息送到对的人；这部分不是加密的 |
-| 访问日志：IP 地址、时间、请求的接口 | 排查故障、防止滥用（比如限制猜密码），定期轮转清理 |
+| 访问日志：IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID） | 排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天 |
 
 我们不要求手机号或邮箱，不收集通讯录。
 
 ### App 在你设备上做的
 
 - 聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。
-- 在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。照片带拍摄位置时会先问你要不要去掉。
+- 在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。发给别人的照片、视频带拍摄位置时会先问你要不要去掉（读不出来的按可能带位置处理）；发到只有你自己的“我的设备”不问。
 - 扫码登录电脑时用相机读二维码，画面不保存、不上传。
 - **没有**广告、统计分析、追踪，也没有任何第三方 SDK 收集你的数据。
 
@@ -63,6 +67,10 @@ Beam is an end-to-end encrypted messaging and file-transfer app built on the ope
 - **The content of your messages and files.** Messages, photos, videos and files are encrypted on your device before they are sent, and only the devices in the conversation can decrypt them. Our server stores only encrypted data and has no keys to decrypt it.
 - **Your recovery key.** The backup of your message keys is encrypted with your recovery key before it is stored on the server. The recovery key itself stays with you.
 
+Exceptions:
+- **Content you hand to us when reporting.** When you report a message, the app sends that message's content to us with the report for review (see the Terms).
+- **The server admin room.** The "server admin" conversation, visible only to server administrators, is unencrypted as the server requires, and the app labels it as not encrypted. Regular users never see it.
+
 ### What our server stores
 
 To make messaging work, the server has to store the following (as required by the Matrix protocol):
@@ -73,14 +81,14 @@ To make messaging work, the server has to store the following (as required by th
 | Devices: device name, device ID, last-seen time and IP address | Showing you your signed-in devices so you can spot unknown ones |
 | Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
 | Conversation metadata: which conversations you are in, their members, message times and sizes | Routing messages to the right people; this part is not encrypted |
-| Access logs: IP address, time, requested endpoint | Troubleshooting and preventing abuse (such as password guessing); rotated regularly |
+| Access logs: IP address, time, requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs) | Troubleshooting failures and slowness, preventing abuse (such as password guessing); rotated daily and kept for 7 days |
 
 We do not ask for a phone number or email address, and we do not collect your contacts.
 
 ### What the app does on your device
 
 - Your message history is stored on the device, encrypted with a key kept in the Keychain. Sign-in credentials are kept in the Keychain; your password is not stored.
-- Picking photos and videos in a chat uses photo library access (you can allow only selected photos, or decline and use the system photo picker instead). The library is read only on your phone to show what you can pick; only the items you choose to send are encrypted and sent. If a photo contains a location, the app asks whether to remove it before sending.
+- Picking photos and videos in a chat uses photo library access (you can allow only selected photos, or decline and use the system photo picker instead). The library is read only on your phone to show what you can pick; only the items you choose to send are encrypted and sent. If a photo or video you send to someone else contains a location, the app asks whether to remove it first (items whose metadata cannot be read are treated as possibly containing one); items sent to your own "My devices" are not asked about.
 - When signing in on a computer by QR code, the camera is used only to read the code; images are not saved or uploaded.
 - There are **no** ads, analytics or tracking, and no third-party SDKs collecting your data.
 

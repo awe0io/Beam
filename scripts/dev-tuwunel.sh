@@ -51,15 +51,24 @@ install_binary() {
   rm -rf "$tmp"
 }
 
+# PID 文件里的进程还是不是本脚本起的 tuwunel：PID 可能被系统复用给了别的进程，不是就别去杀它（#71）。
+ours() {
+  local pid="$1" exe
+  exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
+  [[ -n "$exe" && "$exe" == "$(readlink -f "$BIN")" ]]
+}
+
 running() {
-  [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+  [[ -f "$PID_FILE" ]] && ours "$(cat "$PID_FILE")"
 }
 
 stop() {
   if [[ -f "$PID_FILE" ]]; then
     local pid
     pid="$(cat "$PID_FILE")"
-    if kill -0 "$pid" 2>/dev/null; then
+    if kill -0 "$pid" 2>/dev/null && ! ours "$pid"; then
+      echo "PID $pid 已经不是本脚本起的 tuwunel 了，只清掉旧的 PID 文件" >&2
+    elif kill -0 "$pid" 2>/dev/null; then
       kill "$pid"
       for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
       kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
