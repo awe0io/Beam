@@ -1208,30 +1208,34 @@ final class MatrixChatRoom: ChatRoom {
         chat.handle.withLock { $0 = handle }
         chat.identityBroadcast.send([])
         // 身份订阅放到后台：消息先出来，不让订不上的重试拖住会话（#70）。没订上之前身份不对的消息 SDK 照样不发。
+        // 只弱引用会话：一直订不上时也不拖住它释放（释放时 close 会取消这个任务）。
         let subscription = Task { [weak chat] in
-            guard let chat else { return }
-            await chat.subscribeToIdentityChanges()
+            var attempt = 0
+            while !Task.isCancelled {
+                guard let current = chat else { return }
+                if await current.subscribeToIdentityChanges() { return }
+                try? await Task.sleep(for: .seconds(min(60, 2 << min(attempt, 5))))
+                attempt += 1
+            }
         }
         chat.identitySubscription.withLock { $0 = subscription }
         return chat
     }
 
-    /// 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。订不上隔一会儿再试（2、4、8…最长 60 秒，会话关了就停）：
-    /// 订不上顶上就不会有确认入口，卡住的消息就一直发不出去。
-    private func subscribeToIdentityChanges() async {
-        var attempt = 0
-        while !Task.isCancelled {
-            if let handle = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak self] changes in
-                self?.identityStatusChanged(changes)
-            }) {
-                // 等订阅回来时会话已经关了：别留着它。
-                if Task.isCancelled { handle.cancel(); return }
-                identityHandle.withLock { $0 = handle }
-                return
-            }
-            try? await Task.sleep(for: .seconds(min(60, 2 << min(attempt, 5))))
-            attempt += 1
+    /// 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。订不上由 `open` 里的任务隔一会儿再试
+    /// （2、4、8…最长 60 秒，会话关了就停）：订不上顶上就不会有确认入口，卡住的消息就一直发不出去。
+    /// - Returns: 不用再试了（订上了，或者会话已经关了）。
+    private func subscribeToIdentityChanges() async -> Bool {
+        guard let handle = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak self] changes in
+            self?.identityStatusChanged(changes)
+        }) else { return Task.isCancelled }
+        // 等订阅回来时会话已经关了：别留着它。
+        if Task.isCancelled {
+            handle.cancel()
+            return true
         }
+        identityHandle.withLock { $0 = handle }
+        return true
     }
 
     func identityChanges() -> AsyncStream<[IdentityChange]> {
