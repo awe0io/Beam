@@ -41,6 +41,9 @@ final class ScreenshotTests: XCTestCase {
         let app = launch(appearance, signedIn: false)
         let welcome = app.buttons["welcome-continue"]
         wait(for: welcome, "the welcome page", in: appearance)
+        // 出场动画播完按钮才能点（也才截得到完整的页面）。
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: welcome)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed, "welcome button never enabled (\(appearance))")
         capture("4-welcome", appearance)
         welcome.tap()
         wait(for: app.textFields["signin-server"], "the sign-in server step", in: appearance)
