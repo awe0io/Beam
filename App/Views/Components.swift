@@ -288,11 +288,11 @@ private struct TopNoticeModifier: ViewModifier {
 
     private func card(_ message: String) -> some View {
         Button { self.message = nil } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 Circle()
                     .fill(tone.color)
                     .frame(width: 8, height: 8)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    .padding(.top, 6)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.subheadline.weight(.semibold))
