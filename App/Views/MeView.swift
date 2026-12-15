@@ -610,16 +610,15 @@ private struct SettingsRowLabel: View {
     }
 }
 
-/// 改昵称：点“完成”或键盘上的“完成”才保存。有“取消”“完成”两颗按钮时，下滑关掉和“取消”一样不保存
-/// （系统的习惯；之前下滑也悄悄保存，和“取消”按钮对不上）。
+/// 改昵称：改了就保存（硬规则 10），“完成”、键盘上的“完成”、下滑关掉都保存；只有点“取消”（Mac 上按 Esc）不保存。
 private struct EditNameSheet: View {
     let original: String
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
-    /// 点了“完成”才保存；“取消”、Esc、下滑关掉都不保存。
-    @State private var confirmed = false
+    /// 点了“取消”（Mac 上按 Esc）就不保存；下滑关掉照样保存（硬规则 10：离开页面时补存）。
+    @State private var cancelled = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -629,7 +628,7 @@ private struct EditNameSheet: View {
                     TextField("昵称", text: $name)
                         .focused($focused)
                         .submitLabel(.done)
-                        .onSubmit(confirm)
+                        .onSubmit { dismiss() }
                         // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
                         // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
                         .onChange(of: name) { _, new in
@@ -645,11 +644,14 @@ private struct EditNameSheet: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .keyboardShortcut(.cancelAction)
+                    Button("取消") {
+                        cancelled = true
+                        dismiss()
+                    }
+                    .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成", action: confirm)
+                    Button("完成") { dismiss() }
                 }
             }
         }
@@ -667,14 +669,9 @@ private struct EditNameSheet: View {
 
     private static let maxLength = 64
 
-    private func confirm() {
-        confirmed = true
-        dismiss()
-    }
-
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard confirmed, !trimmed.isEmpty, trimmed != original, app.chat != nil else { return }
+        guard !cancelled, !trimmed.isEmpty, trimmed != original, app.chat != nil else { return }
         Task { await app.rename(trimmed) }
     }
 }
