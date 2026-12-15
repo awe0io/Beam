@@ -19,11 +19,15 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     /// 服务器的管理房间（tuwunel 的 `#admins:服务器`）：只有管理员在里面，服务器的通知（新用户注册等，英文）
     /// 发到这里，也在这里输管理命令。不是聊天，不放聊天列表，放“我 → 高级 → 服务器管理”。
     public var isServerConsole: Bool
+    /// 邀请我的人的完整 ID（`@amy:example.com`）。昵称谁都能改，接受前给人看真正的 ID，防冒充熟人。
+    public var inviterID: String?
 
     public init(
         id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
-        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false
+        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false,
+        inviterID: String? = nil
     ) {
+        self.inviterID = inviterID
         self.id = id
         self.name = name
         self.preview = preview
@@ -49,6 +53,21 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         case attachment(Attachment)
         /// 收到了但解不开（缺密钥）。
         case undecryptable
+        /// 撤回了的消息（自己或对方撤回）。
+        case redacted
+        /// Beam 还显示不了的消息（别的客户端发的贴纸、投票这类），参数是一句说明，比如“贴纸”。
+        case unsupported(String)
+    }
+
+    /// 这条消息回复的是哪条：发的人和那条的一行预览。
+    public struct Reply: Sendable, Equatable, Hashable {
+        public var senderName: String
+        public var preview: String
+
+        public init(senderName: String, preview: String) {
+            self.senderName = senderName
+            self.preview = preview
+        }
     }
 
     public enum AttachmentKind: Sendable, Equatable, Hashable {
@@ -71,11 +90,17 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public var kind: Kind
     public var date: Date
     public var sendState: SendState
+    /// 回复的那条（没有就是 nil）。
+    public var replyTo: Reply?
+    /// 已经到了服务器（有事件 ID）：才能回复、撤回、举报。
+    public var isOnServer: Bool
 
     public init(
         id: String, senderID: String, senderName: String, isOwn: Bool,
-        kind: Kind, date: Date, sendState: SendState = .sent
+        kind: Kind, date: Date, sendState: SendState = .sent, replyTo: Reply? = nil, isOnServer: Bool = true
     ) {
+        self.replyTo = replyTo
+        self.isOnServer = isOnServer
         self.id = id
         self.senderID = senderID
         self.senderName = senderName
@@ -98,6 +123,10 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             "\(attachment.kind.label) \(attachment.filename)"
         case .undecryptable:
             "无法解密的消息"
+        case .redacted:
+            "消息已撤回"
+        case .unsupported(let what):
+            "[\(what)]"
         }
     }
 }
@@ -318,6 +347,12 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 确认是本人换了设备（可以一次确认几个人）：记住新身份；都确认完了自动重发卡住的消息、重新打开发送。
     func acceptIdentityChanges(userIDs: [String]) async throws
     func send(text: String) async throws
+    /// 回复某条消息（`messageID` 是 `ChatMessage.id`）。
+    func send(text: String, replyingTo messageID: String) async throws
+    /// 撤回一条消息（自己的；对方看到“消息已撤回”）。
+    func redact(messageID: String) async throws
+    /// 举报一条消息。内容是端到端加密的，服务器看不到，所以把能给的明文（文字消息的内容）写进理由里。
+    func report(messageID: String, reason: String) async throws
     /// 服务器允许的单个文件上限（字节），问不到是 nil。
     func uploadLimit() async -> Int64?
     /// 发原文件（不压缩）。超过服务器上限时报错。
@@ -394,6 +429,19 @@ public protocol ChatService: AnyObject, Sendable {
     func attachmentCacheSize() async -> Int64
     /// 删掉下载过的附件原文件；聊天记录不动，再点开会重新下。
     func clearAttachmentCache() async
+    /// 会话详情：成员、私聊对方的完整 ID、是否加密。
+    func roomDetails(roomID: String) async throws -> RoomDetails
+    /// 退出会话并从列表里删掉（私聊对方那边还在）。
+    func leave(roomID: String) async throws
+    /// 拉黑：服务器不再把对方的消息和邀请发给我（Matrix 的忽略用户），已有的消息也看不到了。
+    func block(userID: String) async throws
+    func unblock(userID: String) async throws
+    /// 拉黑了的人。
+    func blockedUsers() async -> [String]
+    /// 举报一个人（发给服务器管理员）。
+    func report(userID: String, reason: String) async throws
+    /// 举报整个会话（群聊）。
+    func report(roomID: String, reason: String) async throws
 
     // 聊天恢复密码
 
@@ -473,6 +521,13 @@ public final class UnavailableChatService: ChatService {
     public func setAvatar(_ data: Data, mimeType: String) async throws { throw ChatServiceError.unavailable }
     public func attachmentCacheSize() async -> Int64 { 0 }
     public func clearAttachmentCache() async {}
+    public func roomDetails(roomID: String) async throws -> RoomDetails { throw ChatServiceError.unavailable }
+    public func leave(roomID: String) async throws { throw ChatServiceError.unavailable }
+    public func block(userID: String) async throws { throw ChatServiceError.unavailable }
+    public func unblock(userID: String) async throws { throw ChatServiceError.unavailable }
+    public func blockedUsers() async -> [String] { [] }
+    public func report(userID: String, reason: String) async throws { throw ChatServiceError.unavailable }
+    public func report(roomID: String, reason: String) async throws { throw ChatServiceError.unavailable }
 
     public func recoveryStatus() -> AsyncStream<RecoveryStatus> {
         AsyncStream { $0.finish() }
@@ -513,4 +568,35 @@ public final class UnavailableChatService: ChatService {
     public func confirmVerification(matches: Bool) async throws { throw ChatServiceError.unavailable }
     public func cancelVerification() async {}
     public func deviceRemovalURL(_ deviceID: String) async -> URL? { nil }
+}
+
+/// 会话详情页要的东西。
+public struct RoomDetails: Sendable, Equatable {
+    public struct Member: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+
+        public init(id: String, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public var id: String
+    public var name: String
+    public var isDirect: Bool
+    public var isEncrypted: Bool
+    /// 现在在会话里的人（含自己）。
+    public var members: [Member]
+    /// 私聊的对方（只有私聊有）。
+    public var otherUser: Member?
+
+    public init(id: String, name: String, isDirect: Bool, isEncrypted: Bool, members: [Member], otherUser: Member?) {
+        self.id = id
+        self.name = name
+        self.isDirect = isDirect
+        self.isEncrypted = isEncrypted
+        self.members = members
+        self.otherUser = otherUser
+    }
 }

@@ -53,6 +53,8 @@ import Testing
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "IMG_0001.HEIC", source: "{}"))) == "[图片] IMG_0001.HEIC")
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "合同.pdf", source: "{}"))) == "[文件] 合同.pdf")
         #expect(ChatMessage.preview(of: .undecryptable) == "无法解密的消息")
+        #expect(ChatMessage.preview(of: .redacted) == "消息已撤回")
+        #expect(ChatMessage.preview(of: .unsupported("贴纸")) == "[贴纸]")
     }
 }
 
