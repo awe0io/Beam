@@ -71,7 +71,7 @@ enum LocationPrivacy {
         return properties[kCGImagePropertyGPSDictionary] != nil ? .present : .none
     }
 
-    private static func videoLocation(_ url: URL, mimeType: String) async -> Check {
+    private static func videoLocation(_ url: URL, mimeType: String?) async -> Check {
         guard let items = try? await OutgoingFiles.asset(url, mimeType: mimeType).load(.metadata) else { return .unknown }
         let found = items.contains { item in
             item.identifier == .quickTimeMetadataLocationISO6709 || item.identifier == .commonIdentifierLocation
@@ -93,11 +93,11 @@ enum LocationPrivacy {
         return copied && imageLocation(destination) == .none
     }
 
-    private static func exportVideoWithoutLocation(from source: URL, mimeType: String, to destination: URL) async -> Bool {
+    private static func exportVideoWithoutLocation(from source: URL, mimeType: String?, to destination: URL) async -> Bool {
         let asset = OutgoingFiles.asset(source, mimeType: mimeType)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else { return false }
         session.metadataItemFilter = .forSharing()
-        let type: AVFileType = UTType(mimeType: mimeType)?.conforms(to: .mpeg4Movie) == true ? .mp4 : .mov
+        let type: AVFileType = mimeType.flatMap { UTType(mimeType: $0) }?.conforms(to: .mpeg4Movie) == true ? .mp4 : .mov
         do {
             try await session.export(to: destination, as: type)
         } catch {

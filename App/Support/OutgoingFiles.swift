@@ -94,9 +94,9 @@ enum OutgoingFiles {
     }
 
     /// 读视频：没扩展名时 AVFoundation 认不出格式，把认出来的类型告诉它。
-    static func asset(_ url: URL, mimeType: String) -> AVURLAsset {
+    static func asset(_ url: URL, mimeType: String?) -> AVURLAsset {
         guard url.pathExtension.isEmpty || UTType(filenameExtension: url.pathExtension)?.isDynamic != false,
-              mimeType != "application/octet-stream" else { return AVURLAsset(url: url) }
+              let mimeType, mimeType != "application/octet-stream" else { return AVURLAsset(url: url) }
         return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: mimeType])
     }
 
