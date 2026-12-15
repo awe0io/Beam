@@ -672,7 +672,10 @@ final class ConversationModel {
         guard let room else { return }
         if downloading.contains(messageID) {
             downloadTasks.removeValue(forKey: messageID)?.cancel()
+            // 在等的是提前下载：一起取消，不然界面说取消了、后台还在下。
+            prefetches.removeValue(forKey: messageID)?.cancel()
             downloading.remove(messageID)
+            downloadProgress[messageID] = nil
             return
         }
         if attachment.kind == .image { allowedImages.insert(attachment.source) }
@@ -695,11 +698,15 @@ final class ConversationModel {
                 }
                 // 已经在提前下的：等它下完，不再下第二份。
                 let url: URL
-                if let prefetch = prefetches[messageID], let done = try? await prefetch.value {
+                // 提前下好的文件可能已经被“清理附件缓存”删了：不在了就当没下过。
+                if let prefetch = prefetches[messageID], let done = try? await prefetch.value,
+                   FileManager.default.fileExists(atPath: done.path(percentEncoded: false)) {
                     url = done
                 } else {
-                    // 没提前下，或者提前下失败了：现在下。
+                    // 没提前下，或者提前下失败了：现在下，进度从头算。
+                    try Task.checkCancellation()
                     prefetches[messageID] = nil
+                    downloadProgress[messageID] = nil
                     url = try await room.download(attachment, progress: progressReporter(for: messageID))
                 }
                 guard !Task.isCancelled else { return }
