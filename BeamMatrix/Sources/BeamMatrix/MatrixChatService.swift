@@ -2434,6 +2434,14 @@ struct StorePaths: Sendable {
     }
 }
 
+/// 删掉一个已经作废的账号留下的本机聊天库（数据库、下载过的附件），见 `AbandonedStores`。
+public enum MatrixStore {
+    public static func removeAbandoned(folder: String) {
+        guard !folder.isEmpty, folder != ".", folder != "..", !folder.contains("/") else { return }
+        StorePaths(folder: folder).remove()
+    }
+}
+
 extension Room {
     /// 同步的 `enableSendQueue` 第一次碰到某个会话时，SDK 会建它的发送队列并 `tokio::spawn` 后台任务；
     /// 从 Swift 直接调用不在 tokio 运行时里，会 panic 闪退（关掉全局发送后 SDK 不会替我们先建）。

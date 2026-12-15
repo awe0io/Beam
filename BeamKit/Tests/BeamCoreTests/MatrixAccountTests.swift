@@ -611,6 +611,10 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(reopened.restoredSession == nil)
         #expect(reopened.restoreProblem == .tokensNotSaved)
         #expect(try store.load() == nil)
+        // 作废的库目录记下来等着删（#69）。
+        #expect(AbandonedStores.pending(defaults: defaults) == ["F00D"])
+        AbandonedStores.removed("F00D", defaults: defaults)
+        #expect(AbandonedStores.pending(defaults: defaults).isEmpty)
     }
 
     /// 回到前台重试存成功了：记录清掉，下次照常恢复新令牌。
@@ -690,6 +694,30 @@ private func isolatedDefaults() -> UserDefaults {
         store.failsSave = false
         let reopened = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
         #expect(reopened.restoredSession != nil)
+    }
+
+    /// 重新输密码换来的新令牌没存进钥匙串：记一笔、回到前台重试；没重试成就关掉，下次照样恢复（库不丢），
+    /// 记录留着，服务器说旧令牌失效时按软退出处理（#69）。
+    @Test func unsavedReauthenticatedTokensAreMarked() throws {
+        let defaults = makeDefaults()
+        let store = SwitchableStore(credentials)
+        let vault = CredentialVault(store: store, current: credentials, defaults: defaults)
+        var renewed = credentials
+        renewed.accessToken = "access-renewed"
+        store.failsSave = true
+        #expect(!vault.renew(renewed))
+        #expect(vault.hasUnsavedTokens)
+        #expect(vault.current?.accessToken == "access-renewed")
+
+        let reopened = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
+        #expect(reopened.restoredSession == SessionInfo(credentials))
+        #expect(reopened.restoreProblem == nil)
+        #expect(UnsavedTokensMarker(defaults: defaults).matches(credentials))
+
+        store.failsSave = false
+        #expect(vault.retryPendingSave())
+        #expect(!vault.hasUnsavedTokens)
+        #expect(try store.load()?.accessToken == "access-renewed")
     }
 
     /// 用户明确放弃：清掉钥匙串，接着能正常登录。

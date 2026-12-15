@@ -52,12 +52,19 @@ public final class CredentialVault: Sendable {
     }
 
     /// 换了令牌、但设备没变（重新输入密码）：存不进钥匙串也要用新的（旧令牌已经作废）。
+    /// 存不进去和刷新令牌一样记一笔，回到前台重试；一直没存上就被关掉，下次启动钥匙串里是作废的旧令牌，
+    /// 服务器说它失效时按软退出处理（再输一次密码），不当成彻底失效删库（#69）。
     /// - Returns: 钥匙串有没有存成功。
     @discardableResult
     public func renew(_ credentials: MatrixCredentials) -> Bool {
         state.withLock { current in
             current = credentials
-            return (try? store.save(credentials)) != nil
+            if (try? store.save(credentials)) != nil {
+                marker.clear()
+                return true
+            }
+            marker.set(credentials)
+            return false
         }
     }
 

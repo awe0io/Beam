@@ -120,6 +120,11 @@ final class AppModel {
         // 上次没发完的副本、旧版本的下载目录：这时还没有在发的东西，整个清掉。
         OutgoingFiles.sweep()
         RecoveryKeyExport.cleanUp()
+        // 凭据作废后留下的旧库（扫码登录的随机目录，里面有聊天库和解密过的附件）：删掉（#69）。
+        for folder in AbandonedStores.pending() {
+            MatrixStore.removeAbandoned(folder: folder)
+            AbandonedStores.removed(folder)
+        }
         session = matrix.restoredSession
         switch matrix.restoreProblem {
         case .keychainUnreadable:
@@ -717,7 +722,8 @@ final class AppModel {
     /// 开启或换恢复密码，拿到的恢复密码留在 unsavedRecoveryKey 里等用户存好。
     /// 自动设置和“聊天恢复密码”页的按钮都走这里，不会两边同时开、一边作废另一边刚给的。
     func changeRecovery(_ action: (any ChatService) async throws -> String) async throws {
-        guard let chat, !isSigningOut else { return }
+        guard let chat else { return }
+        guard !isSigningOut else { throw ChatServiceError.failed("正在退出登录，没有换") }
         guard !isChangingRecovery else { throw ChatServiceError.failed("正在处理，请稍等") }
         isChangingRecovery = true
         defer { isChangingRecovery = false }
@@ -800,17 +806,24 @@ final class AppModel {
     /// 退出前看会不会丢聊天记录（最后一台设备又没开恢复密码），界面据此决定要不要红字提醒。
     /// 依次看：恢复密码存好了没有 → 钥匙传完没有（最多等 15 秒）→ 是不是最后一台又没开恢复密码。
     func signOutRisk() async -> SignOutRisk {
-        if unsavedRecoveryKey != nil { return .unsavedRecoveryKey }
+        if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
         guard let chat else { return .none }
         // 不看界面上的 recovery（刚启动时可能还是 unknown）：服务按 SDK 的状态判断要不要等。
-        if !(await chat.finishBackupUpload(timeout: .seconds(15))) { return .backupNotUploaded }
-        return await chat.signOutRisk()
+        let uploaded = await chat.finishBackupUpload(timeout: .seconds(15))
+        // 等的时候（最多 15 秒）别处开始换恢复密码、或者新的恢复密码刚出来：再看一次（#69）。
+        if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
+        if !uploaded { return .backupNotUploaded }
+        let risk = await chat.signOutRisk()
+        if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
+        return risk
     }
 
     /// 先等还没传完的钥匙传上去（最多 15 秒），再让服务器作废令牌、清钥匙串；服务器连不上也照样退出，
     /// 登录页提醒去别的设备把这台删掉。
     func signOut() async {
-        guard session != nil, !isSigningOut else { return }
+        // 正在换恢复密码（可能在另一个窗口、另一页）：服务器换好后旧的就作废了，这时退出会把还没交给用户的
+        // 新恢复密码一起丢掉。等它换完（界面上退出按钮这时是禁用的）。#69
+        guard session != nil, !isSigningOut, !isChangingRecovery else { return }
         isSigningOut = true
         await chat?.stop()
         let removed = await matrix.signOut()
