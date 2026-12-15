@@ -1208,7 +1208,10 @@ final class MatrixChatRoom: ChatRoom {
         chat.handle.withLock { $0 = handle }
         chat.identityBroadcast.send([])
         // 身份订阅放到后台：消息先出来，不让订不上的重试拖住会话（#70）。没订上之前身份不对的消息 SDK 照样不发。
-        let subscription = Task { [weak chat] in await chat?.subscribeToIdentityChanges() }
+        let subscription = Task { [weak chat] in
+            guard let chat else { return }
+            await chat.subscribeToIdentityChanges()
+        }
         chat.identitySubscription.withLock { $0 = subscription }
         return chat
     }
