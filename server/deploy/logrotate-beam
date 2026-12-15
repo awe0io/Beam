@@ -1,0 +1,13 @@
+# beam.awe0.com 的 nginx 日志（1Panel 的 OpenResty 容器写在宿主机这个目录）：每天轮转，留 7 天，压缩。
+# 位置：/etc/logrotate.d/beam。日志里有访问者 IP，隐私政策写的是“定期轮转清理”。
+# copytruncate：不用给容器里的 nginx 发信号重开日志文件（轮转瞬间可能丢几行，能接受）。
+/opt/1panel/www/sites/beam/log/*.log {
+    daily
+    rotate 7
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su root root
+}

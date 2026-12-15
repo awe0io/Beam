@@ -11,7 +11,8 @@ admin_signal_execute = ["server backup-database"]
 [global.http]
 # 聊天里的小附件走 Matrix 媒体；大文件以后走 tusd，不走这里。
 max_request_size = "100 MiB"
-receive_timeout = 300
+# 和 nginx 的 proxy_read_timeout / proxy_send_timeout（600 秒）一致：弱网上传接近 100 MiB 的视频要好几分钟（#68）。
+receive_timeout = 600
 # 客户端地址取反向代理写的 X-Real-IP。不设的话反代在本机回环，tuwunel 自带的按地址密码限流
 #（/login 和扫码审批用的内置 OIDC 登录页都算）不起作用。设了以后没带这个头的密码登录会被拒，
 # 所以只经反向代理访问（nginx 每个 location 都写了 X-Real-IP）。

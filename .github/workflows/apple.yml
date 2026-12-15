@@ -224,9 +224,26 @@ jobs:
           set -euo pipefail
           (cd release && sha256sum -- *.ipa > SHA256SUMS.txt)
           tag="v$VERSION"
+          # 重跑旧的一轮（GitHub 重跑用当初的提交）：main 已经往前走了就不发，免得旧代码顶着更高的版本号发出去（#71）。
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main 已经到 $head，这一轮是 $GITHUB_SHA：不发。要发就在 main 最新提交上重新跑。"
+            exit 0
+          fi
           # 安装包跟着 create 一起传：gh 先建草稿、传完才发布，不会出现没有安装包的正式版
           # （那样下一轮定时会把它当成最新正式版、看没改动就不补了）。上次传到一半的就补传。
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # 只补传同一个提交没发完的草稿；已经发布的正式版不覆盖（#71）。
+            read -r draft target < <(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish \
+              -q '"\(.isDraft) \(.targetCommitish)"')
+            if [ "$draft" != true ]; then
+              echo "$tag 已经发布了，不覆盖。"
+              exit 1
+            fi
+            if [ "$target" != "$GITHUB_SHA" ]; then
+              echo "草稿 $tag 是 $target 的，不是这一轮的 $GITHUB_SHA：不动它。"
+              exit 1
+            fi
             gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
             # 上次可能停在草稿（建了还没发布就断了）：传完把它发布出来。
             gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"
