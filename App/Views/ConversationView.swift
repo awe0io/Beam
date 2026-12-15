@@ -64,6 +64,9 @@ struct ConversationView: View {
                 )
             }
             .quickLookPreview($model.previewURL)
+            #if os(iOS)
+            .fullScreenCover(item: $model.viewedImage) { ImageViewer(file: $0) }
+            #endif
             .sheet(item: $model.livePhoto) { files in
                 LivePhotoViewer(files: files)
             }
@@ -295,6 +298,10 @@ final class ConversationModel {
     }
     /// 下好的原文件，用系统的快速查看打开（能存相册、分享、用别的 App 打开）。
     var previewURL: URL?
+    #if os(iOS)
+    /// 点开的图片（自己的查看器，见 `ImageViewer`；别的文件用快速查看）。
+    var viewedImage: ViewedImage?
+    #endif
     /// 下好的实况照片（照片 + 视频），用实况照片查看器打开。
     var livePhoto: LivePhotoFiles?
 
@@ -605,7 +612,7 @@ final class ConversationModel {
         }
     }
 
-    /// 下载原文件，下好用快速查看打开。
+    /// 下载原文件，下好打开：图片用自己的查看器（iPhone），别的用快速查看。
     func open(_ attachment: Attachment, messageID: String) {
         guard let room, !downloading.contains(messageID) else { return }
         if attachment.kind == .image { allowedImages.insert(attachment.source) }
@@ -619,7 +626,14 @@ final class ConversationModel {
                     livePhoto = LivePhotoFiles(photo: try await photoURL, video: try await videoURL)
                     return
                 }
-                previewURL = try await room.download(attachment)
+                let url = try await room.download(attachment)
+                #if os(iOS)
+                if attachment.kind == .image {
+                    viewedImage = ViewedImage(url: url)
+                    return
+                }
+                #endif
+                previewURL = url
             } catch {
                 self.error = error.localizedDescription
             }
