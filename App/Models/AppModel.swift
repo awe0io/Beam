@@ -109,6 +109,8 @@ final class AppModel {
     private(set) var verificationIsIncoming = false
     /// 第几次发起验证：发请求期间关了页面、又开了新的一次时，分得清是哪一次。
     @ObservationIgnored private var verificationRound = 0
+    /// 用户关掉的是哪一轮（关掉时 `verificationRound` 也加一，旧一轮晚到的结果都作废）。
+    @ObservationIgnored private var closedVerificationRound = -1
     @ObservationIgnored private var verificationStatusTask: Task<Void, Never>?
     @ObservationIgnored private var verificationEventsTask: Task<Void, Never>?
 
@@ -357,10 +359,14 @@ final class AppModel {
         let round = verificationRound
         do {
             try await chat.requestVerification()
-            // 发请求的时候用户关掉了页面：那时 SDK 手上还没有这次请求，取消不掉，现在补上，免得另一台设备白弹。
-            if verificationRound == round, verification == nil { await chat.cancelVerification() }
+            // 发请求的时候用户关掉了页面（之后也没开新的一轮）：那时 SDK 手上还没有这次请求，取消不掉，
+            // 现在补上，免得另一台设备白弹。
+            if closedVerificationRound == round, verificationRound == round + 1, verification == nil {
+                await chat.cancelVerification()
+            }
         } catch {
-            guard self.chat === chat, verification == .waitingForOtherDevice else { return }
+            // 只认这一轮：上一轮晚到的失败不能把新的一轮标成失败（#70）。
+            guard self.chat === chat, verificationRound == round, verification == .waitingForOtherDevice else { return }
             verification = .failed(Self.message(error))
         }
     }
@@ -371,11 +377,13 @@ final class AppModel {
         incomingVerification = nil
         verificationIsIncoming = true
         verification = .preparing
+        verificationRound += 1
+        let round = verificationRound
         Task {
             do {
                 try await chat.acceptVerification(request)
             } catch {
-                guard self.chat === chat, verification == .preparing else { return }
+                guard self.chat === chat, verificationRound == round, verification == .preparing else { return }
                 verification = .failed(Self.message(error))
             }
         }
@@ -392,11 +400,13 @@ final class AppModel {
     func answerVerification(matches: Bool) async {
         guard let chat, case .comparing(let codes) = verification else { return }
         verification = .confirming
+        let round = verificationRound
         do {
             try await chat.confirmVerification(matches: matches)
+            guard self.chat === chat, verificationRound == round else { return }
             if !matches { verification = .failed(Self.mismatchText(codes)) }
         } catch {
-            guard self.chat === chat else { return }
+            guard self.chat === chat, verificationRound == round else { return }
             verification = .failed(Self.message(error))
         }
     }
@@ -405,6 +415,8 @@ final class AppModel {
     func closeVerification() {
         guard let step = verification else { return }
         verification = nil
+        closedVerificationRound = verificationRound
+        verificationRound += 1
         if !step.isOver, let chat { Task { await chat.cancelVerification() } }
     }
 
@@ -581,10 +593,15 @@ final class AppModel {
     }
 
     /// 令牌确定不能用了：清掉本机凭据和聊天数据，回到登录页，顶部说一句为什么。
+    /// 和 `signOut()` 一样先挂上 `isSigningOut`、停同步（#65）：吊销令牌在弱网下要等很久，
+    /// 期间回到前台、再次失效或用户点退出都不能和正在清理的会话撞上。
     private func expireSession(notice: String) async {
         guard session != nil, !isSigningOut else { return }
+        isSigningOut = true
+        await chat?.stop()
         await matrix.signOut()
         await tearDownChat()
+        isSigningOut = false
         session = nil
         signInNotice = notice
     }
@@ -612,6 +629,8 @@ final class AppModel {
         needsPassword = true
         cancelSubscriptions()
         chatProblem = nil
+        // 重置加密身份做到一半被踢出：重新输密码后是新的聊天服务，那次重置已经没了（#65）。
+        isResettingIdentity = false
         // 服务留着（已关）：用户选“退出这个账号”时还要用它删库。
         await chat?.close()
     }

@@ -16,6 +16,8 @@ struct ConversationView: View {
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
     @State private var isShowingDetails = false
+    /// 好几个人的加密身份都变了：列出每个人（名字和账号），一个个确认（#70）。
+    @State private var isListingIdentityChanges = false
     @Environment(\.dismiss) private var dismissPage
 
     private var title: String {
@@ -108,6 +110,9 @@ struct ConversationView: View {
             .sheet(item: $model.livePhoto) { files in
                 LivePhotoViewer(files: files)
             }
+            .sheet(isPresented: $isListingIdentityChanges) {
+                IdentityChangesSheet(model: model)
+            }
             // 发给别人的照片带拍摄位置（#20）：去掉位置不重新压缩，画质不变。
             .confirmationDialog(
                 locationTitle,
@@ -162,7 +167,14 @@ struct ConversationView: View {
                         if model.membershipWarning == nil, !model.identityChanges.isEmpty {
                             IdentityChangeBanner(
                                 changes: model.identityChanges, isWorking: model.isAcceptingIdentity,
-                                error: model.identityError, confirm: model.acceptIdentityChanges)
+                                error: model.identityError,
+                                confirm: {
+                                    if model.identityChanges.count > 1 {
+                                        isListingIdentityChanges = true
+                                    } else {
+                                        model.acceptIdentityChanges(userIDs: model.identityChanges.map(\.userID))
+                                    }
+                                })
                             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
                         }
                     }
@@ -386,6 +398,8 @@ final class ConversationModel {
         var file: OutgoingFile
         /// 实况照片的视频没读出来，只发了静态照片。
         var lostVideo: Bool
+        /// 问位置时查到的结果（带位置或读不出来的，选了“去掉位置”就一定去，不再查第二遍）。
+        var location: LocationPrivacy.Check = .none
     }
 
     struct LocationQuestion: Identifiable {
@@ -484,10 +498,12 @@ final class ConversationModel {
         }
     }
 
-    /// 用户确认是本人换了设备（横条上的人一起确认）：记住新身份，卡住的消息自动重发。
-    func acceptIdentityChanges() {
-        guard let room, !isAcceptingIdentity, !identityChanges.isEmpty else { return }
-        let userIDs = identityChanges.map(\.userID)
+    /// 用户确认是本人换了设备：记住新身份，都确认完了卡住的消息自动重发。
+    /// 一个人时横条上直接确认；好几个人时在列表里一个个确认，不一次认下没看到的人（#70）。
+    func acceptIdentityChanges(userIDs: [String]) {
+        let shown = Set(identityChanges.map(\.userID))
+        let userIDs = userIDs.filter(shown.contains)
+        guard let room, !isAcceptingIdentity, !userIDs.isEmpty else { return }
         isAcceptingIdentity = true
         identityError = nil
         Task {
@@ -520,7 +536,9 @@ final class ConversationModel {
                     try await room.send(text: text)
                 }
             } catch {
-                if draft.isEmpty { draft = text }
+                // 没进发送队列：原文放回输入框。已经在打下一条了就放在前面，两条都不丢（#70）。
+                let typing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                draft = typing.isEmpty ? text : text + "\n" + draft
                 if replyingTo == nil { replyingTo = reply }
                 self.error = error.userMessage
             }
@@ -621,13 +639,15 @@ final class ConversationModel {
     /// 发给别人的照片、视频带着拍摄位置：先问要不要去掉。相册和“文件”两个入口都走这里，
     /// 只有“我的设备”（只有自己）不问。
     private func sendAskingAboutLocation(_ prepared: [PreparedFile]) async {
+        var prepared = prepared
         if !isMyDevices {
             var withLocation = 0
             var livePhotos = 0
-            for item in prepared {
-                guard await LocationPrivacy.hasLocation(item.file) else { continue }
+            for index in prepared.indices {
+                prepared[index].location = await LocationPrivacy.check(prepared[index].file)
+                guard prepared[index].location.mayHaveLocation else { continue }
                 withLocation += 1
-                if item.file.livePhotoVideo != nil { livePhotos += 1 }
+                if prepared[index].file.livePhotoVideo != nil { livePhotos += 1 }
             }
             if withLocation > 0 {
                 ask(LocationQuestion(files: prepared, count: withLocation, livePhotos: livePhotos))
@@ -686,7 +706,8 @@ final class ConversationModel {
             defer { OutgoingFiles.discard(item.file) }
             do {
                 var file = item.file
-                if removingLocation, await LocationPrivacy.hasLocation(file) {
+                // 首轮查到带位置或读不出来的都去；去不掉 stripped 会报错，这一项不发。
+                if removingLocation, item.location.mayHaveLocation {
                     file = try await LocationPrivacy.stripped(file)
                 }
                 defer { if file != item.file { OutgoingFiles.discard(file) } }
@@ -1520,6 +1541,61 @@ private struct FloatingStatus: View {
 
 /// 会话顶上：有人的加密身份变了（docs/M2.md §2.3）。浮在消息上面，玻璃托底；
 /// 左边红字标题 + 一句说明（没成功时换成红字原因），右边一个小按钮确认。几个人一起变了就一起确认。
+/// 好几个人的加密身份变了：每人一行（名字 + 账号），分别确认。都确认完自己收起。
+private struct IdentityChangesSheet: View {
+    let model: ConversationModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(model.identityChanges) { change in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(change.name).font(.body.weight(.medium))
+                                Text(change.userID)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                            Button("确认") { model.acceptIdentityChanges(userIDs: [change.userID]) }
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                                .disabled(model.isAcceptingIdentity)
+                                .accessibilityLabel("确认 \(change.name) 的新身份")
+                        }
+                    }
+                } footer: {
+                    if let error = model.identityError {
+                        Text(error).foregroundStyle(StatusTone.danger.color)
+                    } else {
+                        Text("可能是换了手机或重装。拿不准是不是本人，就先问一句再确认。都确认完，没发出去的消息会自动重发。")
+                    }
+                }
+            }
+            .navigationTitle("加密身份变了")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .overlay {
+                if model.isAcceptingIdentity { ProgressView() }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .onChange(of: model.identityChanges.isEmpty) { _, empty in
+            if empty { dismiss() }
+        }
+    }
+}
+
 private struct IdentityChangeBanner: View {
     let changes: [IdentityChange]
     let isWorking: Bool
@@ -1552,7 +1628,7 @@ private struct IdentityChangeBanner: View {
             // 不用玻璃按钮：外面已经是玻璃了，不叠两层（硬规则 3）。
             Button(action: confirm) {
                 ZStack {
-                    Text(error == nil ? "确认继续" : "重试").opacity(isWorking ? 0 : 1)
+                    Text(changes.count > 1 ? "逐个确认" : error == nil ? "确认继续" : "重试").opacity(isWorking ? 0 : 1)
                     if isWorking { ProgressView().controlSize(.small) }
                 }
             }

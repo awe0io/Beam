@@ -506,7 +506,7 @@ public actor MatrixChatService: ChatService {
             if let limit = await memberLimit(of: room) {
                 gate.watch(room, limit: limit, me: credentials.userID, client: client)
             } else {
-                room.enableSendQueue(enable: true)
+                enableUnwatchedQueue(room)
             }
         }
         if syncedSinceReconnect { gate.markFresh() }
@@ -524,13 +524,22 @@ public actor MatrixChatService: ChatService {
                 gate.watch(room, limit: limit, me: credentials.userID, client: client)
             } else {
                 // 发送队列整体关着（见 bootstrap）：不用核对成员的会话打开时开它自己的。
-                room.enableSendQueue(enable: true)
+                enableUnwatchedQueue(room)
             }
             return chat
         } catch let error as ChatServiceError {
             throw error
         } catch {
             throw ChatServiceError.failed("打不开这个聊天，请稍后再试")
+        }
+    }
+
+    /// 现在不用核对成员的会话打开发送；以前核对过的（比如私聊标记被别的设备去掉了）还交给 gate，不直接放行（#70）。
+    private func enableUnwatchedQueue(_ room: Room) {
+        if gate.isWatching(room.id()) {
+            gate.enableIfAllowed(room)
+        } else {
+            room.enableSendQueue(enable: true)
         }
     }
 
@@ -541,7 +550,10 @@ public actor MatrixChatService: ChatService {
               RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: credentials.userID)
         else { throw ChatServiceError.roomNotFound }
         do {
+            // 同 open(roomID:)：同步的 enableSendQueue 第一次碰这个会话会起 tokio 任务，不先准备好会闪退（#65）。
+            await room.prepareSendQueue()
             let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
+            try checkAlive()
             // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
             room.enableSendQueue(enable: true)
             return chat
@@ -561,6 +573,10 @@ public actor MatrixChatService: ChatService {
             for room in rooms where room.membership() == .joined || room.membership() == .invited {
                 guard room.activeMembersCount() <= 2, await room.isEncrypted(),
                       await Self.onlyMembers([credentials.userID, userID], in: room) else { continue }
+                // 对方邀请过、自己还没接受的：先加入再用，不然打开后收发不了（#65）。
+                if room.membership() == .invited {
+                    do { try await room.join() } catch { throw ChatServiceError.failed("没能加入和对方的聊天，请稍后再试") }
+                }
                 return room.id()
             }
         }
@@ -1035,7 +1051,9 @@ public actor MatrixChatService: ChatService {
 
     public func acceptVerification(_ request: VerificationRequest) async throws {
         let controller = try await readyVerificationController()
-        verificationDelegate?.beginFlow()
+        // 轮次当场记下（#70）：后面两次 await 期间可能已经取消、开了新的一轮，延迟任务不能绑到新的那轮上。
+        let delegate = verificationDelegate
+        let round = delegate?.beginFlow()
         do {
             // 先认领这个请求，accept 才知道接的是哪个（不认领 accept 什么也不做）。
             try await controller.acknowledgeVerificationRequest(senderId: request.senderID, flowId: request.flowID)
@@ -1046,11 +1064,10 @@ public actor MatrixChatService: ChatService {
         // 发起的一方一般会自己开始比对（Beam 是自动的，有的客户端要用户点一下）；
         // 3 秒还没开始就由这边开始。对方已经开始了的话 SDK 什么也不做。
         // 只认这一轮：等的时候取消了、又开了新的一轮，就不去动新的那轮。
-        let delegate = verificationDelegate
-        let round = delegate?.currentRound
+        guard let delegate, delegate.currentRound == round else { return }
         Task {
             try? await Task.sleep(for: .seconds(3))
-            guard let delegate, delegate.currentRound == round, !delegate.hasStartedSas else { return }
+            guard delegate.currentRound == round, !delegate.hasStartedSas else { return }
             try? await controller.startSasVerification()
         }
     }
@@ -1134,6 +1151,8 @@ final class MatrixChatRoom: ChatRoom {
     private let state: TimelineState
     private let handle: Mutex<TaskHandle?> = Mutex(nil)
     private let identityHandle: Mutex<TaskHandle?> = Mutex(nil)
+    /// 后台订阅身份变化的任务（订不上会一直退避重试），关会话时取消。
+    private let identitySubscription: Mutex<Task<Void, Never>?> = Mutex(nil)
     /// 身份变了、还没确认的人。`round` 每次 SDK 报来变化加一：确认期间对方又变了一次，确认完不会把新的那次删掉。
     private struct Violation {
         var state: IdentityState
@@ -1188,21 +1207,27 @@ final class MatrixChatRoom: ChatRoom {
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
         chat.identityBroadcast.send([])
-        await chat.subscribeToIdentityChanges()
+        // 身份订阅放到后台：消息先出来，不让订不上的重试拖住会话（#70）。没订上之前身份不对的消息 SDK 照样不发。
+        let subscription = Task { [weak chat] in await chat?.subscribeToIdentityChanges() }
+        chat.identitySubscription.withLock { $0 = subscription }
         return chat
     }
 
-    /// 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。订不上隔一会儿再试几次：
+    /// 订阅时 SDK 先报一遍现在有身份问题的人，之后跟着变。订不上隔一会儿再试（2、4、8…最长 60 秒，会话关了就停）：
     /// 订不上顶上就不会有确认入口，卡住的消息就一直发不出去。
     private func subscribeToIdentityChanges() async {
-        for attempt in 0..<4 {
+        var attempt = 0
+        while !Task.isCancelled {
             if let handle = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak self] changes in
                 self?.identityStatusChanged(changes)
             }) {
+                // 等订阅回来时会话已经关了：别留着它。
+                if Task.isCancelled { handle.cancel(); return }
                 identityHandle.withLock { $0 = handle }
                 return
             }
-            try? await Task.sleep(for: .seconds(2 << attempt))
+            try? await Task.sleep(for: .seconds(min(60, 2 << min(attempt, 5))))
+            attempt += 1
         }
     }
 
@@ -1282,23 +1307,25 @@ final class MatrixChatRoom: ChatRoom {
     func acceptIdentityChanges(userIDs: [String]) async throws {
         for userID in userIDs {
             guard let violation = violations.withLock({ $0[userID] }) else { continue }
+            // 报来时没记上 key（异步读还没完或本地读失败）：先读本地现在存的那个，再去服务器拿最新的。
+            // 顺序不能反：去服务器拿会把本地库刷成最新的，再读本地就永远“一致”，挡不住确认期间又变了（#64）。
+            var shownKey = violation.masterKey
+            if shownKey == nil {
+                shownKey = (try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false))?.masterKey()
+            }
             let identity: UserIdentity?
             do {
                 identity = try await client.encryption().userIdentity(userId: userID, fallbackToServer: true)
             } catch {
                 throw ChatServiceError.failed("连不上服务器，连上网后再试")
             }
-            // 报来时没记上 key（本地读失败）：退一步用本地现在存的那个，下面的 round 核对照样挡住又变了的情况。
-            var shownKey = violation.masterKey
-            if shownKey == nil {
-                shownKey = (try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false))?.masterKey()
-            }
-            guard let identity, let shownKey else {
+            guard let identity else {
                 throw ChatServiceError.failed("暂时没法确认，请稍后再试")
             }
             // 用户看到提示后对方又换了身份：拿到的已经是新的，不能认。留着新的那次让用户再确认。
+            // 本地一直读不到当时的 key（shownKey 是 nil）也不认：记下现在这个，让用户再点一次确认的就是它。
             let current = violations.withLock { $0[userID]?.round }
-            guard identity.masterKey() == shownKey, current == violation.round else {
+            guard let shownKey, identity.masterKey() == shownKey, current == violation.round else {
                 // 已经在违规状态时对方又换了一次，SDK 不会再报（状态没变就不报）：自己记下新的一轮和新的 key，
                 // 用户看到提示再点一次，确认的就是现在这个身份。
                 let round = violationCounter.withLock { counter in
@@ -1312,7 +1339,7 @@ final class MatrixChatRoom: ChatRoom {
                     violations[userID]?.masterKey = latestKey
                 }
                 publishViolations()
-                throw ChatServiceError.failed("对方的身份刚刚又变了，请再确认一次")
+                throw ChatServiceError.failed(shownKey == nil ? "刚核对到对方现在的身份，请再确认一次" : "对方的身份刚刚又变了，请再确认一次")
             }
             do {
                 if violation.state == .verificationViolation {
@@ -1563,6 +1590,10 @@ final class MatrixChatRoom: ChatRoom {
         handle.withLock { handle in
             handle?.cancel()
             handle = nil
+        }
+        identitySubscription.withLock { task in
+            task?.cancel()
+            task = nil
         }
         identityHandle.withLock { handle in
             handle?.cancel()
@@ -1845,8 +1876,8 @@ private final class FirstResult<Value: Sendable>: @unchecked Sendable {
 final class MembershipGate: Sendable {
     private struct Watched {
         let room: Room
-        /// 最多几个人：“我的设备” 1，私聊 2。
-        let limit: UInt64
+        /// 最多几个人：“我的设备” 1，私聊 2。只收紧不放宽（先当私聊登记、后来认出是“我的设备”的要改成 1）。
+        var limit: UInt64
         let me: String
         let client: Client
         /// 上次核对时的人数（活跃、已加入、被邀请）和除自己以外的成员（服务器给的 heroes），变了才重新核对。
@@ -1898,12 +1929,23 @@ final class MembershipGate: Sendable {
 
     func watch(_ room: Room, limit: UInt64, me: String, client: Client) {
         let id = room.id()
-        let isNew = state.withLock { state -> Bool in
-            guard state.watched[id] == nil else { return false }
-            state.watched[id] = Watched(room: room, limit: limit, me: me, client: client)
-            return true
+        enum Registration { case new, tightened, unchanged }
+        let registration = state.withLock { state -> Registration in
+            guard var watched = state.watched[id] else {
+                state.watched[id] = Watched(room: room, limit: limit, me: me, client: client)
+                return .new
+            }
+            guard limit < watched.limit else { return .unchanged }
+            watched.limit = limit
+            state.watched[id] = watched
+            return .tightened
         }
-        guard isNew else { return }
+        switch registration {
+        case .unchanged: return
+        // 限制收紧了（#70）：上次按宽的限制核对的结果作废，先停队列重新核对。
+        case .tightened: verify(id); return
+        case .new: break
+        }
         // 核对完之前先停住队列（上次离线排着的也先别发）。
         room.enableSendQueue(enable: false)
         verify(id)
@@ -1911,6 +1953,11 @@ final class MembershipGate: Sendable {
             self?.infoChanged(id, fingerprint: Self.fingerprint(of: info))
         })
         state.withLock { $0.handles[id] = handle }
+    }
+
+    /// 这个会话盯着没有：盯过的会话即使后来不算私聊了，发送队列也照样交给这里开（不绕过核对）。
+    func isWatching(_ roomID: String) -> Bool {
+        state.withLock { $0.watched[roomID] != nil }
     }
 
     /// 断线、出错、退到后台：本机的成员列表可能要过时了，所有盯着的会话先停住队列。
