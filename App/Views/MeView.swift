@@ -613,14 +613,14 @@ private struct SettingsRowLabel: View {
     }
 }
 
-/// 改昵称：改了就保存（硬规则 10），关掉 Sheet 或按键盘上的“完成”时提交。
+/// 改昵称：改了就保存（硬规则 10），“完成”、键盘上的“完成”、下滑关掉都保存；只有点“取消”（Mac 上按 Esc）不保存。
 private struct EditNameSheet: View {
     let original: String
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
-    /// 点了“取消”（Mac 上按 Esc）就不保存；iPhone 下滑关掉照样保存。
+    /// 点了“取消”（Mac 上按 Esc）就不保存；下滑关掉照样保存（硬规则 10：离开页面时补存）。
     @State private var cancelled = false
     @FocusState private var focused: Bool
 
@@ -846,9 +846,7 @@ private struct BlockedUsersView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { users = await app.chat?.blockedUsers() ?? [] }
-        .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") {}
-        } message: { Text(error ?? "") }
+        .topNotice("没成功", message: $error)
     }
 
     private func unblock(_ user: String) {

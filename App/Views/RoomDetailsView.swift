@@ -42,12 +42,8 @@ struct RoomDetailsView: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 420)
         #endif
-        .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") {}
-        } message: { Text(error ?? "") }
-        .alert("已举报", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-            Button("好") {}
-        } message: { Text(notice ?? "") }
+        .topNotice("已举报", message: Binding(get: { error == nil ? notice : nil }, set: { if $0 == nil { notice = nil } }), tone: .success)
+        .topNotice("没成功", message: $error)
     }
 
     @ViewBuilder private func content(_ details: RoomDetails) -> some View {

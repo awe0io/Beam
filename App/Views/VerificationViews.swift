@@ -225,6 +225,17 @@ struct VerificationFlowView: View {
             } description: {
                 Text(message)
             } actions: {
+                // 自己发起的可以当场再发一次；另一台设备发来的只能等那边重新发起。
+                if !app.verificationIsIncoming {
+                    Button {
+                        Task { await app.startVerification() }
+                    } label: {
+                        ButtonLabel(title: "重试")
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("verification-retry")
+                }
                 Button {
                     app.closeVerification()
                     onFinish()
