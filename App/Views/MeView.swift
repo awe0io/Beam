@@ -464,18 +464,19 @@ struct MeView: View {
                     MeRow {
                         Text("退出登录").foregroundStyle(.red)
                     } trailing: {
-                        if app.isSigningOut || isCheckingSignOut { ProgressView() }
+                        if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { ProgressView() }
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(app.isSigningOut || isCheckingSignOut)
+                // 正在换恢复密码时不能退：服务器换好了旧的就作废，新的还没交到用户手上（#69）。
+                .disabled(app.isSigningOut || isCheckingSignOut || app.isChangingRecovery)
                 MeDivider()
                 // 上架要求 App 内能注销（#49）。放在退出登录下面，同样红字。
                 NavigationLink(value: MeRoute.deactivate) {
                     MeRow { Text("注销账号").foregroundStyle(.red) } trailing: { MeChevron() }
                 }
                 .buttonStyle(.plain)
-                .disabled(app.isSigningOut)
+                .disabled(app.isSigningOut || app.isChangingRecovery)
                 .accessibilityIdentifier("me-deactivate")
             }
         }

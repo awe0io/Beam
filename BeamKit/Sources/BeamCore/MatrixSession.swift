@@ -172,8 +172,10 @@ public actor RESTMatrixSession: MatrixSession {
                 // 读不出来不等于没有：不能当没登录（重新登录会盖掉里面的数据库密钥），让用户重试或明确放弃。
                 problem = .keychainUnreadable
             }
-            if let stale = saved, stale.usesOAuth, marker.matches(stale) {
+            if let stale = saved, stale.usesOAuth, marker.matchesDevice(stale) {
                 // 新令牌没存上就被关掉了：钥匙串里的 refresh token 已经用过，再用服务器会删掉设备。
+                // 它的库目录（扫码登录是随机名字）记下来等着删，重新扫码会建新目录，旧的就没人管了（#69）。
+                AbandonedStores.record(stale.storeFolder, defaults: defaults)
                 saved = nil
                 problem = .tokensNotSaved
                 if (try? store.clear()) == nil { defaults.set(true, forKey: Self.pendingClearKey) }
@@ -196,7 +198,8 @@ public actor RESTMatrixSession: MatrixSession {
         guard let saved = loaded else { return nil }
         // 和启动时一样：没存上新令牌之前的旧凭据不能用（refresh token 已经用过）。
         let marker = UnsavedTokensMarker(defaults: defaults)
-        if saved.usesOAuth, marker.matches(saved) {
+        if saved.usesOAuth, marker.matchesDevice(saved) {
+            AbandonedStores.record(saved.storeFolder, defaults: defaults)
             if (try? store.clear()) == nil { defaults.set(true, forKey: Self.pendingClearKey) }
             marker.clear()
             throw RestoreProblem.tokensNotSaved
@@ -247,6 +250,9 @@ public actor RESTMatrixSession: MatrixSession {
         } catch MatrixAccountError.invalidToken {
             // 核对期间凭据换了（退出再登录、重新输入密码换了令牌）：这个结果说的是旧令牌，不算数。
             guard current == checking else { return current == nil ? .signedOut : .valid }
+            // 上次重新输密码换来的新令牌没存进钥匙串（现在手上是作废的旧令牌）：设备和本机的库都还在，
+            // 再输一次密码就能接着用，不能当彻底失效把库删了（#69）。
+            if UnsavedTokensMarker(defaults: defaults).matchesDevice(checking) { return .softLoggedOut }
             forget()
             return .invalid
         } catch MatrixAccountError.softLoggedOut {
@@ -503,5 +509,32 @@ public actor PlaceholderMatrixSession: MatrixSession {
         let info = SessionInfo(userID: MatrixUserID(localpart: localpart, server: host), homeserver: homeserver)
         current = info
         return info
+    }
+}
+
+/// 凭据已经作废、再也打不开的本机聊天库目录（扫码登录的随机目录名）。记在钥匙串之外，App 启动时删，
+/// 删掉了再划掉；没删成下次再删。只记确认作废的（新令牌没存上），钥匙串读不出来的不算：那种还能恢复。
+public enum AbandonedStores {
+    static let key = "credentials.abandonedStoreFolders"
+
+    static func record(_ folder: String?, defaults: UserDefaults) {
+        guard let folder, isSafe(folder) else { return }
+        var folders = pending(defaults: defaults)
+        guard !folders.contains(folder) else { return }
+        folders.append(folder)
+        defaults.set(folders, forKey: key)
+    }
+
+    public static func pending(defaults: UserDefaults = .standard) -> [String] {
+        (defaults.stringArray(forKey: key) ?? []).filter(isSafe)
+    }
+
+    public static func removed(_ folder: String, defaults: UserDefaults = .standard) {
+        defaults.set(pending(defaults: defaults).filter { $0 != folder }, forKey: key)
+    }
+
+    /// 只认单层目录名，不会删到别处去。
+    static func isSafe(_ folder: String) -> Bool {
+        !folder.isEmpty && folder != "." && folder != ".." && !folder.contains("/")
     }
 }
