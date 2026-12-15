@@ -115,12 +115,15 @@ public struct Attachment: Sendable, Equatable, Hashable {
     public var source: String
     /// 实况照片配对的视频（只有 Beam 发的实况照片有，见 `LivePhotoContent`）。
     public var livePhotoVideo: LivePhotoVideo?
+    /// 预览小图的媒体来源（JSON），照片、视频才有；旧消息和别的客户端发的可能没有。
+    public var thumbnailSource: String?
 
     public init(
         kind: ChatMessage.AttachmentKind, filename: String, mimeType: String? = nil, size: Int64? = nil,
         width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, source: String,
-        livePhotoVideo: LivePhotoVideo? = nil
+        livePhotoVideo: LivePhotoVideo? = nil, thumbnailSource: String? = nil
     ) {
+        self.thumbnailSource = thumbnailSource
         self.kind = kind
         self.filename = filename
         self.mimeType = mimeType
@@ -325,7 +328,7 @@ public protocol ChatRoom: AnyObject, Sendable {
     func discardUnsent(messageID: String) async throws
     /// 下载附件的原文件到本机，返回文件地址（下过的直接用缓存）。
     func download(_ attachment: Attachment) async throws -> URL
-    /// 下载图片附件的数据，用来在气泡里显示。
+    /// 气泡里显示的图：有预览小图就下小图，没有（旧消息）才下原图。
     func imageData(for attachment: Attachment) async throws -> Data
     /// 往前加载更早的消息。返回 true 表示已经到最早了。
     func loadOlder() async throws -> Bool
@@ -381,6 +384,10 @@ public protocol ChatService: AnyObject, Sendable {
     func setDisplayName(_ name: String) async throws
     /// 上传新头像（已经缩好的 JPEG / PNG）。
     func setAvatar(_ data: Data, mimeType: String) async throws
+    /// 下载过的附件原文件占了多少字节（“我 → 清理附件缓存”）。
+    func attachmentCacheSize() async -> Int64
+    /// 删掉下载过的附件原文件；聊天记录不动，再点开会重新下。
+    func clearAttachmentCache() async
 
     // 聊天恢复密码
 
@@ -458,6 +465,8 @@ public final class UnavailableChatService: ChatService {
 
     public func setDisplayName(_ name: String) async throws { throw ChatServiceError.unavailable }
     public func setAvatar(_ data: Data, mimeType: String) async throws { throw ChatServiceError.unavailable }
+    public func attachmentCacheSize() async -> Int64 { 0 }
+    public func clearAttachmentCache() async {}
 
     public func recoveryStatus() -> AsyncStream<RecoveryStatus> {
         AsyncStream { $0.finish() }

@@ -41,6 +41,9 @@ struct MeView: View {
     @State private var signOutWarning: SignOutRisk?
     @State private var isExplainingStoreEncryption = false
     @State private var isScanningToSignIn = false
+    /// 下载过的附件占的空间；nil 是还没算出来。
+    @State private var attachmentCacheSize: Int64?
+    @State private var isConfirmingCacheClear = false
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
     /// 列表能看到的高度（去掉状态栏、底栏）。
@@ -107,6 +110,19 @@ struct MeView: View {
         } message: { risk in
             Text(Self.signOutMessage(risk))
         }
+        .confirmationDialog("清理附件缓存？", isPresented: $isConfirmingCacheClear, titleVisibility: .visible) {
+            Button("清理", role: .destructive) {
+                Task {
+                    await app.chat?.clearAttachmentCache()
+                    attachmentCacheSize = await app.chat?.attachmentCacheSize()
+                }
+            }
+        } message: {
+            Text("删掉下载过的原文件，聊天记录不受影响，再点开会重新下。")
+        }
+        // 每次回到“我”页重新算一次（看过的附件会变多）。
+        .task(id: app.chat == nil) { attachmentCacheSize = await app.chat?.attachmentCacheSize() }
+        .onAppear { Task { attachmentCacheSize = await app.chat?.attachmentCacheSize() } }
         .confirmationDialog("重新登录来加密本机数据？", isPresented: $isExplainingStoreEncryption, titleVisibility: .visible) {
             Button("退出并重新登录") { checkSignOut() }
         } message: {
@@ -382,6 +398,19 @@ struct MeView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                 }
+                MeDivider()
+                Button { isConfirmingCacheClear = true } label: {
+                    MeRow { SettingsRowLabel("附件缓存", systemImage: "internaldrive.fill", color: .gray) } trailing: {
+                        if let attachmentCacheSize {
+                            Text(attachmentCacheSize == 0 ? "空" : FileSize.string(bytes: attachmentCacheSize))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(app.chat == nil || attachmentCacheSize == 0)
+                .accessibilityHint("清理下载过的原文件")
                 MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
                     MeRow { SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }

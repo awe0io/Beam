@@ -156,6 +156,9 @@ public actor MatrixChatService: ChatService {
             client = try await buildClient()
         }
         try checkAlive()
+        // 下载过的附件超过上限的，从最久没用过的删起（后台做，不耽误启动）。
+        let downloads = downloadsFolder
+        Task.detached(priority: .background) { AttachmentCache.trim(downloads) }
         // 发文件时时间线里的本地回显带上传进度。
         client.enableSendQueueUploadProgress(enable: true)
         self.client = client
@@ -686,6 +689,20 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         do { try await client.uploadAvatar(mimeType: mimeType, data: data) } catch { throw ChatServiceError.failed("头像没传上去，请稍后再试") }
         await refreshProfile()
+    }
+
+    // MARK: 附件缓存
+
+    private var downloadsFolder: URL { paths.cache.appending(path: "Downloads", directoryHint: .isDirectory) }
+
+    public func attachmentCacheSize() async -> Int64 {
+        let folder = downloadsFolder
+        return await Task.detached(priority: .utility) { AttachmentCache.size(of: folder) }.value
+    }
+
+    public func clearAttachmentCache() async {
+        let folder = downloadsFolder
+        try? files.write { AttachmentCache.clear(folder) }
     }
 
     private func refreshProfile() async {
@@ -1324,17 +1341,24 @@ final class MatrixChatRoom: ChatRoom {
         let size = file.size.map { UInt64(max(0, $0)) }
         let width = file.width.map { UInt64(max(0, $0)) }
         let height = file.height.map { UInt64(max(0, $0)) }
+        // 预览小图：SDK 和原文件一起加密上传，写进消息的 thumbnail_file。做不出来就不带，照样发。
+        let thumbnail = await MediaThumbnail.make(for: file)
+        let thumbnailSource = thumbnail.map { UploadSource.data(bytes: $0.data, filename: "thumbnail.jpg") }
+        let thumbnailInfo = thumbnail.map {
+            ThumbnailInfo(height: UInt64($0.height), width: UInt64($0.width),
+                          mimetype: MediaThumbnail.mimeType, size: UInt64($0.data.count))
+        }
         do {
             let handle: SendAttachmentJoinHandle
             switch file.kind {
             case .image:
-                handle = try timeline.sendImage(params: params, thumbnailSource: nil, imageInfo: ImageInfo(
+                handle = try timeline.sendImage(params: params, thumbnailSource: thumbnailSource, imageInfo: ImageInfo(
                     height: height, width: width, mimetype: file.mimeType, size: size,
-                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil))
+                    thumbnailInfo: thumbnailInfo, thumbnailSource: nil, blurhash: nil, isAnimated: nil))
             case .video:
-                handle = try timeline.sendVideo(params: params, thumbnailSource: nil, videoInfo: VideoInfo(
+                handle = try timeline.sendVideo(params: params, thumbnailSource: thumbnailSource, videoInfo: VideoInfo(
                     duration: file.duration, height: height, width: width, mimetype: file.mimeType, size: size,
-                    thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, circle: false))
+                    thumbnailInfo: thumbnailInfo, thumbnailSource: nil, blurhash: nil, circle: false))
             case .audio:
                 handle = try timeline.sendAudio(params: params, audioInfo: AudioInfo(
                     duration: file.duration, size: size, mimetype: file.mimeType))
@@ -1376,14 +1400,18 @@ final class MatrixChatRoom: ChatRoom {
             .appending(path: "Downloads", directoryHint: .isDirectory)
             .appending(path: Self.digest(attachment.source), directoryHint: .isDirectory)
         let destination = folder.appending(path: Self.safeFilename(attachment.filename))
-        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) { return destination }
+        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
+            AttachmentCache.touch(folder)
+            return destination
+        }
         do {
             let source = try MediaSource.fromJson(json: attachment.source)
             try files.write { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
             let file = try await client.getMediaFile(
                 mediaSource: source, filename: attachment.filename,
                 mimeType: attachment.mimeType ?? "application/octet-stream",
-                useCache: true, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
+                // 不进 SDK 的媒体缓存：下好的文件就放在 Downloads 里，存两份白占空间。
+                useCache: false, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
             // 下载期间退出登录了：账号目录已经删了，不再建回来、不落明文（临时文件随 file 释放删掉）。
             try files.write {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1401,7 +1429,7 @@ final class MatrixChatRoom: ChatRoom {
 
     func imageData(for attachment: Attachment) async throws -> Data {
         do {
-            let source = try MediaSource.fromJson(json: attachment.source)
+            let source = try MediaSource.fromJson(json: attachment.thumbnailSource ?? attachment.source)
             return try await client.getMediaContent(mediaSource: source, progressWatcher: nil)
         } catch {
             throw ChatServiceError.failed("图片没加载出来")
@@ -1524,12 +1552,13 @@ enum MessageMapping {
             case .image(let image):
                 return .attachment(Attachment(
                     kind: .image, filename: image.filename, mimeType: image.info?.mimetype, size: int64(image.info?.size),
-                    width: int(image.info?.width), height: int(image.info?.height), source: image.source.toJson()))
+                    width: int(image.info?.width), height: int(image.info?.height), source: image.source.toJson(),
+                    thumbnailSource: image.info?.thumbnailSource?.toJson()))
             case .video(let video):
                 return .attachment(Attachment(
                     kind: .video, filename: video.filename, mimeType: video.info?.mimetype, size: int64(video.info?.size),
                     width: int(video.info?.width), height: int(video.info?.height), duration: video.info?.duration,
-                    source: video.source.toJson()))
+                    source: video.source.toJson(), thumbnailSource: video.info?.thumbnailSource?.toJson()))
             case .audio(let audio):
                 return .attachment(Attachment(
                     kind: .audio, filename: audio.filename, mimeType: audio.info?.mimetype, size: int64(audio.info?.size),
