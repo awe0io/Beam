@@ -2258,7 +2258,7 @@ final class AccountFiles: Sendable {
         }
         guard start else { return }
         Task.detached(priority: .background) { [self] in
-            if open.withLock({ $0 }) { AttachmentCache.trim(downloads) }
+            if open.withLock({ $0 }) { AttachmentCache.trim(downloads, keeping: folder) }
             trimming.withLock { $0 = false }
         }
     }

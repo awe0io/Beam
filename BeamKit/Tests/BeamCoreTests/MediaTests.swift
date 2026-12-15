@@ -69,6 +69,17 @@ import UniformTypeIdentifiers
         #expect(FileManager.default.fileExists(atPath: recent.path(percentEncoded: false)))
     }
 
+    /// 刚下好、自己就超过上限的附件不删（不然交给界面的文件马上就没了）；别的照删。
+    @Test func keepsTheFolderBeingOpened() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let other = try makeEntry(root, "other", bytes: 100_000, daysAgo: 3)
+        let huge = try makeEntry(root, "huge", bytes: 500_000, daysAgo: 0)
+        AttachmentCache.trim(root, limit: 200_000, keeping: huge)
+        #expect(FileManager.default.fileExists(atPath: huge.path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: other.path(percentEncoded: false)))
+    }
+
     @Test func underTheLimitNothingIsRemoved() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -818,7 +818,10 @@ final class ConversationModel {
                     async let photoURL = room.download(attachment)
                     async let videoURL = room.download(video)
                     let files = LivePhotoFiles(photo: try await photoURL, video: try await videoURL)
-                    if !Task.isCancelled { livePhoto = files }
+                    guard !Task.isCancelled else { return }
+                    await showDownloadedImage(attachment, at: files.photo)
+                    guard !Task.isCancelled else { return }
+                    livePhoto = files
                     return
                 }
                 // 已经在提前下的：等它下完，不再下第二份。
@@ -835,15 +838,9 @@ final class ConversationModel {
                     url = try await room.download(attachment, progress: progressReporter(for: messageID))
                 }
                 guard !Task.isCancelled else { return }
-                if attachment.kind == .image {
-                    // 没有预览小图的旧图片：气泡的小图直接拿下好的原文件做，不再另外拉一遍原图（#66）。
-                    if attachment.thumbnailSource == nil,
-                       thumbnails.object(forKey: attachment.source as NSString) == nil,
-                       let image = await Self.downsample(url: url) {
-                        thumbnails.setObject(image.image, forKey: attachment.source as NSString)
-                    }
-                    allowedImages.insert(attachment.source)
-                }
+                if attachment.kind == .image { await showDownloadedImage(attachment, at: url) }
+                // 解码小图期间又点了一下取消（或者页面关了）：不再弹出来。
+                guard !Task.isCancelled else { return }
                 #if os(iOS)
                 if attachment.kind == .image, ImageViewer.canShow(url) {
                     viewedImage = ViewedImage(url: url)
@@ -855,6 +852,17 @@ final class ConversationModel {
                 if !Task.isCancelled, !(error is CancellationError) { self.error = error.userMessage }
             }
         }
+    }
+
+    /// 点开下好了的图片（含实况照片的照片）：气泡里从此显示它。没有预览小图的旧图片，
+    /// 小图直接拿下好的原文件做，不再另外拉一遍原图（#66）。
+    private func showDownloadedImage(_ attachment: Attachment, at url: URL) async {
+        if attachment.thumbnailSource == nil,
+           thumbnails.object(forKey: attachment.source as NSString) == nil,
+           let image = await Self.downsample(url: url) {
+            thumbnails.setObject(image.image, forKey: attachment.source as NSString)
+        }
+        allowedImages.insert(attachment.source)
     }
 
     /// 进度回调：SDK 在别的线程报，转回主线程；每涨 1% 才更新一次界面。
