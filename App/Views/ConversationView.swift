@@ -957,8 +957,26 @@ private struct AttachmentSheet: View {
     @State private var fullSize: CGSize? = Self.currentFullSize()
     #endif
 
+    /// 诊断用（diag/sheet-stutter，不合并）：在面板顶上切换几种写法，分别录屏对比。
+    @AppStorage("diag.attachmentSheet") private var diagRaw = DiagSheetMode.fixedPicker.rawValue
+    private var diagMode: DiagSheetMode { DiagSheetMode(rawValue: diagRaw) ?? .fixedPicker }
+
     var body: some View {
         #if os(iOS)
+        if diagMode.isFixed {
+            fixedBody
+        } else {
+            content
+                .presentationDetents([.medium, .large])
+        }
+        #else
+        content
+            .frame(minWidth: 560, minHeight: 480)
+        #endif
+    }
+
+    #if os(iOS)
+    private var fixedBody: some View {
         content
             .frame(width: fullSize?.width, height: fullSize?.height)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -970,10 +988,36 @@ private struct AttachmentSheet: View {
                 if size != fullSize { fullSize = size }
             }
             .presentationDetents([.medium, .custom(FullSheetDetent.self)])
-        #else
-        content
-            .frame(minWidth: 560, minHeight: 480)
-        #endif
+    }
+    #endif
+
+    /// 不是系统相册，自己画的一格格色块（和相册网格差不多密），看面板本身拉动卡不卡。
+    private var plainGrid: some View {
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                ForEach(0..<150, id: \.self) { index in
+                    Rectangle()
+                        .fill(Color(hue: Double(index % 30) / 30, saturation: 0.5, brightness: 0.85))
+                        .aspectRatio(1, contentMode: .fill)
+                        .overlay { Text("\(index)").font(.caption).foregroundStyle(.white) }
+                }
+            }
+        }
+        .ignoresSafeArea(edges: .bottom)
+    }
+
+    private var picker: some View {
+        // 照片按原始格式取（HEIC、ProRes 原样），不让系统转成 JPEG / H.264。
+        PhotosPicker(
+            selection: $selection, maxSelectionCount: 20, selectionBehavior: .continuousAndOrdered,
+            matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+        ) {
+            Text("选择照片和视频")
+        }
+        .photosPickerStyle(.inline)
+        .photosPickerDisabledCapabilities(.selectionActions)
+        .photosPickerAccessoryVisibility(.hidden, edges: .all)
+        .ignoresSafeArea(edges: .bottom)
     }
 
     #if os(iOS)
@@ -993,22 +1037,23 @@ private struct AttachmentSheet: View {
 
     private var content: some View {
         NavigationStack {
-            // 照片按原始格式取（HEIC、ProRes 原样），不让系统转成 JPEG / H.264。
-            PhotosPicker(
-                selection: $selection, maxSelectionCount: 20, selectionBehavior: .continuousAndOrdered,
-                matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
-            ) {
-                Text("选择照片和视频")
+            Group {
+                if diagMode.isPlain { plainGrid } else { picker }
             }
-            .photosPickerStyle(.inline)
-            .photosPickerDisabledCapabilities(.selectionActions)
-            .photosPickerAccessoryVisibility(.hidden, edges: .all)
-            .ignoresSafeArea(edges: .bottom)
             .navigationTitle(selection.isEmpty ? "照片和视频" : "已选 \(selection.count) 项")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Menu {
+                        Picker("诊断", selection: $diagRaw) {
+                            ForEach(DiagSheetMode.allCases) { Text($0.title).tag($0.rawValue) }
+                        }
+                    } label: {
+                        Text(diagMode.title).font(.headline)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("文件", systemImage: "folder") { isImportingFiles = true }
                         .labelStyle(.titleAndIcon)
@@ -1027,6 +1072,22 @@ private struct AttachmentSheet: View {
                     dismiss()
                 }
             }
+        }
+    }
+}
+
+/// 诊断用的几种写法（diag/sheet-stutter，不合并）。
+private enum DiagSheetMode: String, CaseIterable, Identifiable {
+    case fixedPicker, followPicker, fixedPlain, followPlain
+    var id: String { rawValue }
+    var isFixed: Bool { self == .fixedPicker || self == .fixedPlain }
+    var isPlain: Bool { self == .fixedPlain || self == .followPlain }
+    var title: String {
+        switch self {
+        case .fixedPicker: "A 相册·固定尺寸"
+        case .followPicker: "B 相册·跟着面板"
+        case .fixedPlain: "C 色块·固定尺寸"
+        case .followPlain: "D 色块·跟着面板"
         }
     }
 }
