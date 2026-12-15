@@ -2,6 +2,8 @@ import BeamCore
 import PhotosUI
 import SwiftUI
 import BeamMatrix
+import ImageIO
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #endif
@@ -441,7 +443,8 @@ struct MeView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(app.chat == nil || attachmentCacheSize == 0)
+                // 还没算出来（nil）时也不让点，不先弹出“清理”确认框（#67）。
+                .disabled(app.chat == nil || (attachmentCacheSize ?? 0) == 0)
                 .accessibilityHint("清理下载过的原文件")
                 MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
@@ -482,7 +485,7 @@ struct MeView: View {
             do {
                 guard
                     let data = try await item.loadTransferable(type: Data.self),
-                    let jpeg = AvatarImage.jpeg(from: data)
+                    let jpeg = await AvatarImage.jpeg(from: data)
                 else {
                     avatarError = "这张图片读不出来，换一张试试"
                     return
@@ -678,17 +681,25 @@ private struct EditNameSheet: View {
 
 #if os(iOS)
 enum AvatarImage {
-    /// 读图片、缩到最长边 512、转 JPEG。读不出来返回 nil。
-    static func jpeg(from data: Data, maxSide: CGFloat = 512) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
-        let scale = min(1, maxSide / max(image.size.width, image.size.height))
-        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
-        return resized.jpegData(compressionQuality: 0.85)
+    /// 读图片、缩到最长边 512（按拍摄方向转好）、转 JPEG。读不出来、宽高是 0 的返回 nil。
+    /// 在后台线程用 ImageIO 直接解码成小图，不把整张原图（4800 万像素）解进内存，也不卡主线程（#67）。
+    nonisolated static func jpeg(from data: Data, maxSide: Int = 512) async -> Data? {
+        await Task.detached(priority: .userInitiated) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxSide,
+            ]
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  image.width > 0, image.height > 0 else { return nil }
+            let output = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
+                return nil
+            }
+            CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+            return CGImageDestinationFinalize(destination) ? output as Data : nil
+        }.value
     }
 }
 #endif

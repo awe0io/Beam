@@ -290,6 +290,12 @@ private struct AddFriendSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                #if os(macOS)
+                // Mac 的面板不能往下拉关：给一个“取消”（#67）。
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                #endif
                 ToolbarItem(placement: .confirmationAction) {
                     if isWorking {
                         ProgressView()

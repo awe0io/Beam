@@ -32,7 +32,11 @@ struct RecoveryKeyEntry: View {
 
     private func read(_ url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            // 选择器拷进临时目录的那份（里面是恢复密码）读完就删，不留在磁盘上（#66）。
+            OutgoingFiles.discardImported(url)
+        }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             error = "这个文件读不出来"
             return

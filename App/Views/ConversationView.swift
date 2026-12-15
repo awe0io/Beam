@@ -736,10 +736,14 @@ final class ConversationModel {
             let limit = await room.uploadLimit()
             var prepared: [PreparedFile] = []
             for url in urls {
-                if let membershipWarning { error = membershipWarning; break }
+                if let membershipWarning {
+                    error = membershipWarning
+                    break
+                }
                 do {
                     if let limit, let size = OutgoingFiles.size(ofImported: url), size > limit {
                         error = "“\(url.lastPathComponent)”有 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: limit)) 的上限。大文件直连传输下个阶段开放。"
+                        OutgoingFiles.discardImported(url)
                         continue
                     }
                     let staged = try await Task.detached(priority: .userInitiated) {
@@ -747,8 +751,13 @@ final class ConversationModel {
                     }.value
                     prepared.append(PreparedFile(file: await OutgoingFiles.describe(staged), lostVideo: false))
                 } catch {
+                    OutgoingFiles.discardImported(url)
                     self.error = error.userMessage
                 }
+            }
+            // 中途停下（有了不该有的人）：没轮到的临时副本也删掉。
+            for url in urls where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                OutgoingFiles.discardImported(url)
             }
             // 存在“文件”里的照片、视频一样可能带着位置（原来这条路不问，Codex 审查发现）。
             await sendAskingAboutLocation(prepared)
@@ -795,7 +804,6 @@ final class ConversationModel {
             downloadProgress[messageID] = nil
             return
         }
-        if attachment.kind == .image { allowedImages.insert(attachment.source) }
         downloading.insert(messageID)
         downloadTasks[messageID] = Task {
             defer {
@@ -827,6 +835,15 @@ final class ConversationModel {
                     url = try await room.download(attachment, progress: progressReporter(for: messageID))
                 }
                 guard !Task.isCancelled else { return }
+                if attachment.kind == .image {
+                    // 没有预览小图的旧图片：气泡的小图直接拿下好的原文件做，不再另外拉一遍原图（#66）。
+                    if attachment.thumbnailSource == nil,
+                       thumbnails.object(forKey: attachment.source as NSString) == nil,
+                       let image = await Self.downsample(url: url) {
+                        thumbnails.setObject(image.image, forKey: attachment.source as NSString)
+                    }
+                    allowedImages.insert(attachment.source)
+                }
                 #if os(iOS)
                 if attachment.kind == .image, ImageViewer.canShow(url) {
                     viewedImage = ViewedImage(url: url)
@@ -870,18 +887,37 @@ final class ConversationModel {
     /// 气泡里显示的图片：有预览小图下小图，没有（旧消息）下原图；缩到最长边 900 像素，按方向转好，记在内存里。
     func thumbnail(for attachment: Attachment) async -> CGImage? {
         if let cached = thumbnails.object(forKey: attachment.source as NSString) { return cached }
-        guard let room, let data = try? await room.imageData(for: attachment) else { return nil }
+        guard let room, let data = try? await room.imageData(for: attachment),
+              let image = await Self.downsample(data: data) else { return nil }
+        thumbnails.setObject(image.image, forKey: attachment.source as NSString)
+        return image.image
+    }
+
+    /// 解码好的小图，跨线程交回主线程（CGImage 本身不可变）。
+    struct DecodedImage: @unchecked Sendable {
+        let image: CGImage
+    }
+
+    /// 缩到最长边 900 像素、按方向转好。在后台线程解码，大图不卡主线程（#66）。
+    nonisolated static func downsample(data: Data) async -> DecodedImage? {
+        await Task.detached(priority: .userInitiated) {
+            CGImageSourceCreateWithData(data as CFData, nil).flatMap(thumbnail(from:))
+        }.value
+    }
+
+    nonisolated static func downsample(url: URL) async -> DecodedImage? {
+        await Task.detached(priority: .userInitiated) {
+            CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(thumbnail(from:))
+        }.value
+    }
+
+    private nonisolated static func thumbnail(from source: CGImageSource) -> DecodedImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 900,
         ]
-        guard
-            let source = CGImageSourceCreateWithData(data as CFData, nil),
-            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        else { return nil }
-        thumbnails.setObject(image, forKey: attachment.source as NSString)
-        return image
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(DecodedImage.init)
     }
 
     func loadOlder() {
@@ -1101,7 +1137,7 @@ private struct MessageBubble: View {
                                    downloadProgress: model.downloadProgress[message.id])
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .background(message.isOwn ? Color.accentColor : Color.beamSurface,
+                    .background(message.isOwn ? Color.ownBubble : Color.beamSurface,
                                 in: .beamMedium)
             }
             .buttonStyle(.plain)
@@ -1150,7 +1186,7 @@ private struct MessageBubble: View {
         .foregroundStyle(message.isOwn ? Color.white : Color.primary)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(message.isOwn ? Color.accentColor : Color.beamSurface,
+        .background(message.isOwn ? Color.ownBubble : Color.beamSurface,
                     in: .beamMedium)
     }
 
@@ -1419,10 +1455,21 @@ private struct AttachmentSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
+                    #if os(macOS)
+                    // Mac 的面板不能往下拉关：明确给一个“取消”，“文件”挪到旁边（#67）。
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("文件", systemImage: "folder", action: pickFiles)
+                            .labelStyle(.titleAndIcon)
+                    }
+                    #else
                     ToolbarItem(placement: .cancellationAction) {
                         Button("文件", systemImage: "folder", action: pickFiles)
                             .labelStyle(.titleAndIcon)
                     }
+                    #endif
                     ToolbarItem(placement: .confirmationAction) {
                         Button("发送", action: send)
                             .disabled(count == 0)

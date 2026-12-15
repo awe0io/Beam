@@ -35,6 +35,7 @@ enum LivePhotos {
             }
             return .video(destination)
         } catch {
+            try? FileManager.default.removeItem(at: folder)
             return .failed
         }
     }

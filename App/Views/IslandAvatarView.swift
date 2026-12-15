@@ -653,6 +653,11 @@ final class IslandAvatarView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// 显示链接强引用的是 compositorView，不是这里：视图释放前没从窗口上拿下来（没走 detach）时兜底停掉（#67）。
+    isolated deinit {
+        compensationDisplayLink?.invalidate()
+    }
+
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
         scheduleScrollViewAttachment()

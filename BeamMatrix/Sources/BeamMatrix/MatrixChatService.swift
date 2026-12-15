@@ -1509,12 +1509,29 @@ final class MatrixChatRoom: ChatRoom {
                 useCache: false, tempDir: temp.path(percentEncoded: false),
                 progressWatcher: progress.map { DownloadProgress(expectedSize: attachment.size, report: $0) })
             // 下载期间退出登录了：账号目录已经删了，不再建回来、不落明文（临时文件随 file 释放删掉）。
+            // 锁里只做建目录和改名（MediaTemp 和 Downloads 在同一个卷上，persist 是改名，很快）。
+            // 同一个附件两处同时下（提前下载和点开撞上、转发的同一个文件）：先落盘的算数，后到的直接用它（#66）。
+            let path = destination.path(percentEncoded: false)
+            var persisted = false
             try files.write {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                if !(try file.persist(path: destination.path(percentEncoded: false))) {
-                    try FileManager.default.copyItem(atPath: try file.path(), toPath: destination.path(percentEncoded: false))
+                if FileManager.default.fileExists(atPath: path) {
+                    persisted = true
+                } else {
+                    persisted = try file.persist(path: path)
                 }
             }
+            if !persisted {
+                // 改不了名（不在同一个卷上）才拷：拷大文件放在锁外，拷完再在锁里挪过去。目录被清掉时拷会失败，不会建回来。
+                let partial = folder.appending(path: ".\(UUID().uuidString).part")
+                defer { try? FileManager.default.removeItem(at: partial) }
+                try FileManager.default.copyItem(atPath: try file.path(), toPath: partial.path(percentEncoded: false))
+                try files.write {
+                    if !FileManager.default.fileExists(atPath: path) { try FileManager.default.moveItem(at: partial, to: destination) }
+                }
+            }
+            // 运行期间也按上限清（以前只在启动时清，一直不关 App 会越攒越多，#66）。
+            files.trimSoon(cache.appending(path: "Downloads", directoryHint: .isDirectory), keeping: folder)
             return destination
         } catch is CancellationError {
             throw CancellationError()
@@ -2228,6 +2245,23 @@ final class Broadcast<Value: Sendable>: Sendable {
 /// 账号目录能不能写。写和关在同一把锁里：关的时候正在写的那一个写完才关，关了以后谁也写不进去。
 final class AccountFiles: Sendable {
     private let open = Mutex(true)
+    /// 后台清理正在跑（下载很多时不重复起）。
+    private let trimming = Mutex(false)
+
+    /// 下载落盘后在后台按上限清一次；刚下好的那个先摸一下（改成最近用过），不会被清掉。
+    func trimSoon(_ downloads: URL, keeping folder: URL) {
+        AttachmentCache.touch(folder)
+        let start = trimming.withLock { running -> Bool in
+            guard !running else { return false }
+            running = true
+            return true
+        }
+        guard start else { return }
+        Task.detached(priority: .background) { [self] in
+            if open.withLock({ $0 }) { AttachmentCache.trim(downloads) }
+            trimming.withLock { $0 = false }
+        }
+    }
 
     func write(_ body: () throws -> Void) throws {
         try open.withLock { isOpen in
