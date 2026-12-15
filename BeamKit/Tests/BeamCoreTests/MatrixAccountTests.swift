@@ -598,7 +598,9 @@ private func isolatedDefaults() -> UserDefaults {
 
     /// 新令牌没存进钥匙串就被关掉：下次启动不拿钥匙串里已经用过的 refresh token 恢复，清掉，要求重新登录。
     @Test func unsavedRefreshedTokensAreNotRestored() throws {
-        let defaults = makeDefaults()
+        // 会话拿走的那个实例不再在这里用（Swift 6 的发送检查）：核对时按同一个名字另开一个。
+        let suite = "beam.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
         let store = SwitchableStore(oauthCredentials)
         let vault = CredentialVault(store: store, current: oauthCredentials, defaults: defaults)
         store.failsSave = true
@@ -612,9 +614,10 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(reopened.restoreProblem == .tokensNotSaved)
         #expect(try store.load() == nil)
         // 作废的库目录记下来等着删（#69）。
-        #expect(AbandonedStores.pending(defaults: defaults) == ["F00D"])
-        AbandonedStores.removed("F00D", defaults: defaults)
-        #expect(AbandonedStores.pending(defaults: defaults).isEmpty)
+        let check = try #require(UserDefaults(suiteName: suite))
+        #expect(AbandonedStores.pending(defaults: check) == ["F00D"])
+        AbandonedStores.removed("F00D", defaults: check)
+        #expect(AbandonedStores.pending(defaults: check).isEmpty)
     }
 
     /// 回到前台重试存成功了：记录清掉，下次照常恢复新令牌。
@@ -699,7 +702,8 @@ private func isolatedDefaults() -> UserDefaults {
     /// 重新输密码换来的新令牌没存进钥匙串：记一笔、回到前台重试；没重试成就关掉，下次照样恢复（库不丢），
     /// 记录留着，服务器说旧令牌失效时按软退出处理（#69）。
     @Test func unsavedReauthenticatedTokensAreMarked() throws {
-        let defaults = makeDefaults()
+        let suite = "beam.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
         let store = SwitchableStore(credentials)
         let vault = CredentialVault(store: store, current: credentials, defaults: defaults)
         var renewed = credentials
@@ -709,10 +713,12 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(vault.hasUnsavedTokens)
         #expect(vault.current?.accessToken == "access-renewed")
 
-        let reopened = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
+        // 会话用同一份设置的另一个实例：这里的 vault 之后还要用（Swift 6 不让把同一个实例交给 actor 后再用）。
+        let reopened = RESTMatrixSession(
+            store: store, deviceName: "Beam iPhone", client: offline, defaults: try #require(UserDefaults(suiteName: suite)))
         #expect(reopened.restoredSession == SessionInfo(credentials))
         #expect(reopened.restoreProblem == nil)
-        #expect(UnsavedTokensMarker(defaults: defaults).matches(credentials))
+        #expect(UnsavedTokensMarker(defaults: try #require(UserDefaults(suiteName: suite))).matches(credentials))
 
         store.failsSave = false
         #expect(vault.retryPendingSave())
