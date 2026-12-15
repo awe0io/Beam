@@ -4,15 +4,18 @@ import SwiftUI
 /// 大标题、三行功能、底部一句说明和“继续”。看过一次就不再出现（`hasSeenWelcome`），
 /// 退出登录后直接进登录页。
 ///
-/// 动画只表达出场、不循环：标题从下方 16pt 淡入上移，三行依次错开 80ms，按钮最后淡入；
-/// 减弱动态效果时只淡入，不位移。
+/// 动画只表达出场、不循环，节奏和版式照 welcome-login 规范（取自 WelcomeKit / UIOnboarding）：
+/// 停 0.12 秒 → 标题淡入上移 14pt → 三行间隔 0.1 秒依次上移 18pt → 按钮上移 16pt、从 94% 放大。
+/// 出场完之前按钮不能点（没看清就跳过）。减弱动态效果时同样的顺序只淡入。
 struct WelcomeView: View {
     static let seenKey = "hasSeenWelcome"
 
     let onContinue: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
+    @State private var isTitleVisible = false
+    @State private var visibleFeatureCount = 0
+    @State private var isActionVisible = false
     @State private var continued = 0
 
     private struct Feature: Identifiable {
@@ -30,38 +33,60 @@ struct WelcomeView: View {
 
     var body: some View {
         GeometryReader { proxy in
+            // 宽于 500（iPad、Mac）：内容最宽 520，顶部 64、左右 44；手机顶部 72、左右 42。
+            let isWide = proxy.size.width > 500
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // 标题放在可用空间的上三分之一处。
-                    Color.clear.frame(height: max(16, proxy.size.height * 0.12))
                     title
-                        .entrance(appeared, delay: 0, reduceMotion: reduceMotion)
-                    Color.clear.frame(height: 44)
-                    VStack(alignment: .leading, spacing: 28) {
+                        .reveal(isTitleVisible, rise: 14, reduceMotion: reduceMotion,
+                                animation: .easeOut(duration: 0.34))
+                    Color.clear.frame(height: 28)
+                    VStack(alignment: .leading, spacing: 20) {
                         ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
                             row(feature)
-                                .entrance(appeared, delay: 0.12 + 0.08 * Double(index), reduceMotion: reduceMotion)
+                                .reveal(index < visibleFeatureCount, rise: 18, reduceMotion: reduceMotion,
+                                        animation: .spring(response: 0.58, dampingFraction: 0.86))
                         }
                     }
                 }
-                .padding(.horizontal, 28)
+                .padding(.top, isWide ? 64 : 72)
+                .padding(.horizontal, isWide ? 44 : 42)
                 .frame(maxWidth: 520, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom) {
+                footer
+                    .padding(.horizontal, isWide ? 44 : 42)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
+                    .reveal(isActionVisible, rise: 16, scale: 0.94, reduceMotion: reduceMotion,
+                            animation: .spring(response: 0.56, dampingFraction: 0.84))
+            }
         }
         .background(Color.beamBackground.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom) {
-            footer
-                .padding(.horizontal, 28)
-                .padding(.bottom, 8)
-                .frame(maxWidth: 520)
-                .frame(maxWidth: .infinity)
-                .opacity(appeared ? 1 : 0)
-                .animation(Motion.standard(reduceMotion).delay(0.45), value: appeared)
-        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: isTitleVisible) { _, visible in visible }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: visibleFeatureCount) { old, new in new > old }
+        .sensoryFeedback(.success, trigger: isActionVisible) { _, visible in visible }
         .sensoryFeedback(.selection, trigger: continued)
-        .onAppear { appeared = true }
+        .task { await playEntrance() }
+    }
+
+    /// 按顺序推进出场的几个状态；离开页面时任务取消，停在哪就是哪。
+    private func playEntrance() async {
+        guard !isActionVisible else { return }
+        try? await Task.sleep(for: .seconds(0.12))
+        isTitleVisible = true
+        try? await Task.sleep(for: .seconds(0.34))
+        for count in 1...features.count {
+            guard !Task.isCancelled else { return }
+            visibleFeatureCount = count
+            try? await Task.sleep(for: .seconds(0.10))
+        }
+        try? await Task.sleep(for: .seconds(0.10))
+        guard !Task.isCancelled else { return }
+        isActionVisible = true
     }
 
     private var title: some View {
@@ -76,11 +101,11 @@ struct WelcomeView: View {
     }
 
     private func row(_ feature: Feature) -> some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: feature.systemImage)
                 .font(.title)
                 .foregroundStyle(Color.accentColor)
-                .frame(width: 40)
+                .frame(width: 42)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(feature.title)
@@ -113,16 +138,19 @@ struct WelcomeView: View {
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
+            // 出场完之前不能点，没看清就跳过（UIOnboarding 的做法）。
+            .disabled(!isActionVisible)
             .accessibilityIdentifier("welcome-continue")
         }
     }
 }
 
 private extension View {
-    /// 出场：从下方 16pt 淡入上移；减弱动态效果时只淡入。
-    func entrance(_ appeared: Bool, delay: Double, reduceMotion: Bool) -> some View {
-        opacity(appeared ? 1 : 0)
-            .offset(y: appeared || reduceMotion ? 0 : 16)
-            .animation(Motion.standard(reduceMotion).delay(delay), value: appeared)
+    /// 出场：从下方淡入上移（可带一点放大）；减弱动态效果时只淡入，不位移、不缩放。
+    func reveal(_ visible: Bool, rise: CGFloat, scale: CGFloat = 1, reduceMotion: Bool, animation: Animation) -> some View {
+        opacity(visible ? 1 : 0)
+            .offset(y: visible || reduceMotion ? 0 : rise)
+            .scaleEffect(visible || reduceMotion ? 1 : scale)
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : animation, value: visible)
     }
 }

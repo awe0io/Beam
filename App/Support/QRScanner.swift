@@ -213,6 +213,8 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
 private final class QRViewfinder: UIView {
     private let dim = CAShapeLayer()
     private let corners = CAShapeLayer()
+    /// 只露出四个角：白线描的是和镂空同一个连续曲率的圆角矩形，用遮罩留下每个角的一段。
+    private let cornersMask = CAShapeLayer()
     private var confirmed = false
 
     override init(frame: CGRect) {
@@ -225,6 +227,7 @@ private final class QRViewfinder: UIView {
         corners.lineWidth = 5
         corners.lineCap = .round
         corners.lineJoin = .round
+        corners.mask = cornersMask
         layer.addSublayer(dim)
         layer.addSublayer(corners)
     }
@@ -247,7 +250,10 @@ private final class QRViewfinder: UIView {
         dim.frame = bounds
         dim.path = path.cgPath
         corners.frame = bounds
-        corners.path = Self.cornerPath(square, radius: radius, arm: 40).cgPath
+        // 和镂空用同一条路径（UIBezierPath 的圆角矩形是连续曲率），四个角的白线不会和镂空错开。
+        corners.path = UIBezierPath(roundedRect: square, cornerRadius: radius).cgPath
+        cornersMask.frame = bounds
+        cornersMask.path = Self.cornerMask(square, arm: 40, lineWidth: corners.lineWidth).cgPath
     }
 
     func setConfirmed(_ confirmed: Bool) {
@@ -262,26 +268,15 @@ private final class QRViewfinder: UIView {
         corners.add(change, forKey: "confirm")
     }
 
-    /// 左上、右上、右下、左下：每个角两条短边加中间的圆角。
-    private static func cornerPath(_ square: CGRect, radius: CGFloat, arm: CGFloat) -> UIBezierPath {
+    /// 四个角各一块方形区域（从角往里 `arm`），描边只在这里面露出来。
+    private static func cornerMask(_ square: CGRect, arm: CGFloat, lineWidth: CGFloat) -> UIBezierPath {
         let path = UIBezierPath()
-        let (minX, minY, maxX, maxY) = (square.minX, square.minY, square.maxX, square.maxY)
-        path.move(to: CGPoint(x: minX, y: minY + arm))
-        path.addLine(to: CGPoint(x: minX, y: minY + radius))
-        path.addArc(withCenter: CGPoint(x: minX + radius, y: minY + radius), radius: radius, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
-        path.addLine(to: CGPoint(x: minX + arm, y: minY))
-        path.move(to: CGPoint(x: maxX - arm, y: minY))
-        path.addLine(to: CGPoint(x: maxX - radius, y: minY))
-        path.addArc(withCenter: CGPoint(x: maxX - radius, y: minY + radius), radius: radius, startAngle: .pi * 1.5, endAngle: 0, clockwise: true)
-        path.addLine(to: CGPoint(x: maxX, y: minY + arm))
-        path.move(to: CGPoint(x: maxX, y: maxY - arm))
-        path.addLine(to: CGPoint(x: maxX, y: maxY - radius))
-        path.addArc(withCenter: CGPoint(x: maxX - radius, y: maxY - radius), radius: radius, startAngle: 0, endAngle: .pi / 2, clockwise: true)
-        path.addLine(to: CGPoint(x: maxX - arm, y: maxY))
-        path.move(to: CGPoint(x: minX + arm, y: maxY))
-        path.addLine(to: CGPoint(x: minX + radius, y: maxY))
-        path.addArc(withCenter: CGPoint(x: minX + radius, y: maxY - radius), radius: radius, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
-        path.addLine(to: CGPoint(x: minX, y: maxY - arm))
+        let outset = lineWidth
+        let side = arm + outset
+        for (x, y) in [(square.minX - outset, square.minY - outset), (square.maxX - arm, square.minY - outset),
+                       (square.maxX - arm, square.maxY - arm), (square.minX - outset, square.maxY - arm)] {
+            path.append(UIBezierPath(rect: CGRect(x: x, y: y, width: side, height: side)))
+        }
         return path
     }
 }

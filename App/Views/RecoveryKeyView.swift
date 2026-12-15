@@ -87,7 +87,7 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private var disabled: some View {
         Section {
-            StatusValueRow(title: "状态", value: "还没开启", tone: .danger)
+            StatusValueRow(title: "状态", value: "未开启", tone: .danger)
         } footer: {
             Text("现在换手机、重装或退出登录后，以前的消息就看不到了。")
         }
@@ -112,7 +112,7 @@ struct RecoveryKeyView: View {
             }
             .disabled(isBusy || app.chat == nil)
         } footer: {
-            footer("弄丢了恢复密码时用：旧的作废，给你一个新的。")
+            footer("忘了恢复密码时用：旧的作废，给你一个新的。")
         }
     }
 
@@ -132,7 +132,7 @@ struct RecoveryKeyView: View {
         } header: {
             Text("你的聊天恢复密码")
         } footer: {
-            Text("只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它；弄丢了只能换一个新的。")
+            Text("只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它；忘了只能换一个新的。")
         }
         // 三个按钮一样高；放在同一个定宽容器里撑满，上面两个合起来和下面一个严格一样宽，大字号也不会截断。
         Section {
