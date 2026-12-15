@@ -35,18 +35,43 @@ enum OutgoingFiles {
     static func sweep() {
         let fileManager = FileManager.default
         try? fileManager.removeItem(at: outgoingRoot)
+        // 文件选择器（asCopy）拷进 tmp/<bundle>-Inbox 的副本也一起清（#66）。
+        let temporary = fileManager.temporaryDirectory
+        for folder in (try? fileManager.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? []
+        where folder.lastPathComponent.hasSuffix("-Inbox") {
+            try? fileManager.removeItem(at: folder)
+        }
         let legacyDownloads = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "Downloads", directoryHint: .isDirectory)
         try? fileManager.removeItem(at: legacyDownloads)
     }
 
-    /// 从“文件”选来的（带安全作用域）拷一份再发。
+    /// 从“文件”选来的（带安全作用域）拷一份再发。选择器已经拷进本 App 临时目录的副本（iOS 的 asCopy）
+    /// 直接挪过来，不再拷第二份，也不留在 Inbox 里（#66）。
     static func stageImported(_ url: URL) throws -> URL {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let destination = try stagingFolder().appending(path: url.lastPathComponent)
-        try FileManager.default.copyItem(at: url, to: destination)
+        if isTemporaryCopy(url) {
+            try FileManager.default.moveItem(at: url, to: destination)
+        } else {
+            try FileManager.default.copyItem(at: url, to: destination)
+        }
         return destination
+    }
+
+    /// 是不是选择器拷到本 App 临时目录里的副本（不是用户“文件”里的原件）。
+    static func isTemporaryCopy(_ url: URL) -> Bool {
+        let temporary = FileManager.default.temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        let root = temporary.hasSuffix("/") ? temporary : temporary + "/"
+        return path.hasPrefix(root) && !path.hasPrefix(outgoingRoot.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false))
+    }
+
+    /// 不发了（超限、读不出来）：选择器给的临时副本删掉；用户“文件”里的原件不动。
+    static func discardImported(_ url: URL) {
+        guard isTemporaryCopy(url) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// “文件”里选来的文件有多大（拷之前先看，超过上限就不拷了）。

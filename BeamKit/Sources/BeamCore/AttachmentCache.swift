@@ -18,14 +18,23 @@ public enum AttachmentCache {
     }
 
     /// 超过上限就从最久没用过的附件删起，删到上限以内。返回删掉的字节数。
+    /// - Parameters:
+    ///   - keeping: 不删的附件文件夹（刚下好、正要交给界面打开的那个，自己就超过上限时也不删）。
+    ///   - sparingRecent: 这么多秒内用过的都不删：可能还开着在看、正在分享（预下载完成时触发的清理不能把正在看的视频删掉）。
+    ///     宁可暂时超过上限，下次清理再删。
     @discardableResult
-    public static func trim(_ root: URL, limit: Int64 = defaultLimit) -> Int64 {
+    public static func trim(_ root: URL, limit: Int64 = defaultLimit, keeping: URL? = nil,
+                            sparingRecent: TimeInterval = 0, now: Date = Date()) -> Int64 {
+        let kept = keeping?.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        let recent = now.addingTimeInterval(-sparingRecent)
         var items = entries(in: root)
         var total = items.reduce(0) { $0 + $1.size }
         guard total > limit else { return 0 }
         items.sort { $0.date < $1.date }
         var removed: Int64 = 0
         for item in items where total > limit {
+            if let kept, item.url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false) == kept { continue }
+            if sparingRecent > 0, item.date > recent { continue }
             guard (try? FileManager.default.removeItem(at: item.url)) != nil else { continue }
             total -= item.size
             removed += item.size

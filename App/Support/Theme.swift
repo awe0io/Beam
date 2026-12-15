@@ -29,6 +29,9 @@ extension Color {
         #endif
     }
 
+    /// 自己发的消息气泡底色（浅 #0070E8 / 深 #0A6EE3）：比主题蓝深一点，白字对比度过 4.5:1（主题蓝只有 4.0 / 3.65，#67）。
+    static let ownBubble = Color("OwnBubble")
+
     /// 卡片、分组、输入框的纯色表面（浅 #FFFFFF / 深 #1C1C1E）。
     static var beamSurface: Color {
         #if os(iOS)

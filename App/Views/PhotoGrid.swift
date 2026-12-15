@@ -38,6 +38,11 @@ struct PhotoGrid: View {
             if phase == .active { Task { await model.start() } }
         }
         .onDisappear { model.stop() }
+        // 照片被删了、“部分照片”范围改小了：已选的里面不在了的去掉，不然“已选 N 项”虚高、发的时候报错（#67）。
+        .onChange(of: model.revision) {
+            let remaining = model.existing(selection)
+            if remaining != selection { selection = remaining }
+        }
     }
 
     private var side: CGFloat {
@@ -105,7 +110,7 @@ struct PhotoGrid: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("选更多照片") { model.manageLimitedSelection() }
                 .font(.footnote.weight(.semibold))
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
         }
@@ -125,9 +130,9 @@ struct PhotoGrid: View {
                 Button("去设置") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 Button("用系统选择器", action: useSystemPicker)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
             }
             .buttonBorderShape(.capsule)
             .controlSize(.small)
@@ -173,7 +178,8 @@ private struct PhotoCell: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .task(id: TaskKey(id: asset.localIdentifier, side: pixelSide)) {
+        // 带上修改时间：照片编辑、裁剪或复原后小图跟着换，和发出去的那份一致（#67）。
+        .task(id: TaskKey(id: asset.localIdentifier, modified: asset.modificationDate, side: pixelSide)) {
             guard pixelSide > 0 else { return }
             for await thumbnail in model.thumbnails(for: asset, side: pixelSide) {
                 image = thumbnail
@@ -186,6 +192,7 @@ private struct PhotoCell: View {
 
     private struct TaskKey: Hashable {
         let id: String
+        let modified: Date?
         let side: CGFloat
     }
 
@@ -224,6 +231,7 @@ private struct PhotoCell: View {
 /// 右上角的选择圆圈：没选是白圈，选了是蓝底白字的顺序号（蓝色表示选中，硬规则 21）。
 private struct SelectionMark: View {
     let order: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -240,7 +248,7 @@ private struct SelectionMark: View {
         }
         .frame(width: 24, height: 24)
         .shadow(color: .black.opacity(0.2), radius: 1)
-        .animation(.snappy(duration: 0.2), value: order)
+        .animation(Motion.snappy(reduceMotion), value: order)
     }
 }
 #endif

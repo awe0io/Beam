@@ -65,6 +65,7 @@
 | separator | `#E7E7E8` | `#38383A` | 分隔线 |
 | accent | `#007AFF` | `#0A84FF` | 选中、主要按钮、进度 |
 | accentSoft | `#E5F1FF` | `#0B1D33` | 选中的标签、浅色按钮底 |
+| ownBubble | `#0070E8` | `#0A6EE3` | 自己发的消息气泡底（白字对比度 4.7 / 4.8，accent 上白字只有 4.0 / 3.65） |
 | success | `#34C759` | `#30D158` | 完成、已连接、开关 |
 | warning | 同 accent | 同 accent | 未配置、提醒 |
 | danger | `#FF3B30` | `#FF453A` | 删除、逾期、错误 |

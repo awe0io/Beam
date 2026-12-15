@@ -26,12 +26,18 @@ final class PhotoGridModel {
     private(set) var assets: PHFetchResult<PHAsset>?
     @ObservationIgnored let imageManager = PHCachingImageManager()
     @ObservationIgnored private var relay: ChangeRelay?
+    /// 面板开着（start 之后、stop 之前）。等授权弹窗的时候面板关了，回来就不再登记监听（#67）。
+    @ObservationIgnored private var isActive = false
+    /// 每次重新取相册加一：网格据此剔掉已经不在了的已选项。
+    private(set) var revision = 0
 
     /// 打开面板时调用：没问过就问，有权限就读相册、开始盯相册的变化。
     func start() async {
+        isActive = true
         if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
             _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         }
+        guard isActive, !Task.isCancelled else { return }
         refresh()
         guard access == .full || access == .limited, relay == nil else { return }
         let relay = ChangeRelay { [weak self] in
@@ -43,6 +49,7 @@ final class PhotoGridModel {
     }
 
     func stop() {
+        isActive = false
         if let relay { PHPhotoLibrary.shared().unregisterChangeObserver(relay) }
         relay = nil
         imageManager.stopCachingImagesForAllAssets()
@@ -61,6 +68,20 @@ final class PhotoGridModel {
             format: "mediaType == %d || mediaType == %d",
             PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         assets = PHAsset.fetchAssets(with: options)
+        revision += 1
+    }
+
+    /// 已选的里面还在相册里（还看得到）的那些，顺序不变。
+    func existing(_ identifiers: [String]) -> [String] {
+        guard !identifiers.isEmpty else { return identifiers }
+        let found = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+        var present = Set<String>()
+        found.enumerateObjects { asset, _, _ in present.insert(asset.localIdentifier) }
+        return identifiers.filter(present.contains)
+    }
+
+    isolated deinit {
+        if let relay { PHPhotoLibrary.shared().unregisterChangeObserver(relay) }
     }
 
     private nonisolated static func currentAccess() -> Access {
@@ -151,13 +172,20 @@ enum PhotoOriginals {
     private static func write(_ resource: PHAssetResource, baseName: String) async throws -> URL {
         let ext = (resource.originalFilename as NSString).pathExtension
         let name = baseName.isEmpty ? resource.originalFilename : (ext.isEmpty ? baseName : "\(baseName).\(ext)")
-        let destination = try OutgoingFiles.stagingFolder().appending(path: name.isEmpty ? "Photo" : name)
+        let folder = try OutgoingFiles.stagingFolder()
+        let destination = folder.appending(path: name.isEmpty ? "Photo" : name)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            PHAssetResourceManager.default().writeData(for: resource, toFile: destination, options: options) { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                PHAssetResourceManager.default().writeData(for: resource, toFile: destination, options: options) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
             }
+        } catch {
+            // 写到一半失败（iCloud 下载断了、空间不够）：半截文件和暂存目录一起删，不留到下次启动（#66）。
+            try? FileManager.default.removeItem(at: folder)
+            throw error
         }
         return destination
     }
