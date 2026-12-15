@@ -1394,7 +1394,7 @@ final class MatrixChatRoom: ChatRoom {
 
     /// 下到 <账号缓存目录>/Downloads/<来源的哈希>/<文件名>，下过的直接用；退出登录时随库删掉。
     /// SDK 解密时的临时文件也放在账号目录下（MediaTemp），不落到系统的 tmp 里。
-    func download(_ attachment: Attachment) async throws -> URL {
+    func download(_ attachment: Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
         let folder = cache
             .appending(path: "Downloads", directoryHint: .isDirectory)
@@ -1411,7 +1411,8 @@ final class MatrixChatRoom: ChatRoom {
                 mediaSource: source, filename: attachment.filename,
                 mimeType: attachment.mimeType ?? "application/octet-stream",
                 // 不进 SDK 的媒体缓存：下好的文件就放在 Downloads 里，存两份白占空间。
-                useCache: false, tempDir: temp.path(percentEncoded: false), progressWatcher: nil)
+                useCache: false, tempDir: temp.path(percentEncoded: false),
+                progressWatcher: progress.map { DownloadProgress(expectedSize: attachment.size, report: $0) })
             // 下载期间退出登录了：账号目录已经删了，不再建回来、不落明文（临时文件随 file 释放删掉）。
             try files.write {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1656,6 +1657,23 @@ extension ListDiff where Element == TimelineItem {
 }
 
 // MARK: - 回调
+
+/// 下载进度转给界面：SDK 报的是字节数（总数可能是 0），总数不知道时用消息里写的大小。
+private final class DownloadProgress: ProgressWatcher {
+    let expectedSize: Int64?
+    let report: @Sendable (Double) -> Void
+
+    init(expectedSize: Int64?, report: @escaping @Sendable (Double) -> Void) {
+        self.expectedSize = expectedSize
+        self.report = report
+    }
+
+    func transmissionProgress(progress: TransmissionProgress) {
+        let total = progress.total > 0 ? Double(progress.total) : Double(expectedSize ?? 0)
+        guard total > 0 else { return }
+        report(min(Double(progress.current) / total, 1))
+    }
+}
 
 private final class RoomListListener: RoomListEntriesListener {
     private let continuation: AsyncStream<[RoomListEntriesUpdate]>.Continuation

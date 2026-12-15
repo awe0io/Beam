@@ -326,8 +326,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     func retrySend(messageID: String) async throws
     /// 删掉一条没发出去的消息（不再发）。
     func discardUnsent(messageID: String) async throws
-    /// 下载附件的原文件到本机，返回文件地址（下过的直接用缓存）。
-    func download(_ attachment: Attachment) async throws -> URL
+    /// 下载附件的原文件到本机，返回文件地址（下过的直接用缓存）。`progress` 报 0…1（下过的不报）。
+    func download(_ attachment: Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL
     /// 气泡里显示的图：有预览小图就下小图，没有（旧消息）才下原图。
     func imageData(for attachment: Attachment) async throws -> Data
     /// 往前加载更早的消息。返回 true 表示已经到最早了。
@@ -335,6 +335,12 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 把最新的消息标为已读。没发成（断网）返回 false，界面下次再发。
     func markAsRead() async -> Bool
     func close()
+}
+
+public extension ChatRoom {
+    func download(_ attachment: Attachment) async throws -> URL {
+        try await download(attachment, progress: nil)
+    }
 }
 
 /// 会话里有人的加密身份变了。

@@ -273,6 +273,10 @@ final class ConversationModel {
     private(set) var downloading: Set<String> = []
     /// 下载原文件的任务，再点一下取消。
     @ObservationIgnored private var downloadTasks: [String: Task<Void, Never>] = [:]
+    /// 下载进度（0…1），按消息 ID；点了在等的那条气泡上显示百分比。
+    private(set) var downloadProgress: [String: Double] = [:]
+    /// 无线局域网下提前下好的视频（看“自动下载文件”设置），点开就不用等。
+    @ObservationIgnored private var prefetches: [String: Task<URL, any Error>] = [:]
     /// 选好了、还排着没开始发的项数（正在传的那一项不算）。取消发送时问要不要连这些一起取消。
     private(set) var queuedCount = 0
     /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
@@ -294,6 +298,7 @@ final class ConversationModel {
 
     /// 会话页关了（准备照片的任务结束后模型才释放）：还在等回答的几批照片没人能答了，暂存的原文件删掉。
     isolated deinit {
+        prefetches.values.forEach { $0.cancel() }
         for question in [locationQuestion].compactMap({ $0 }) + queuedQuestions {
             question.files.forEach { OutgoingFiles.discard($0.file) }
         }
@@ -667,7 +672,10 @@ final class ConversationModel {
         guard let room else { return }
         if downloading.contains(messageID) {
             downloadTasks.removeValue(forKey: messageID)?.cancel()
+            // 在等的是提前下载：一起取消，不然界面说取消了、后台还在下。
+            prefetches.removeValue(forKey: messageID)?.cancel()
             downloading.remove(messageID)
+            downloadProgress[messageID] = nil
             return
         }
         if attachment.kind == .image { allowedImages.insert(attachment.source) }
@@ -677,6 +685,7 @@ final class ConversationModel {
                 if !Task.isCancelled {
                     downloading.remove(messageID)
                     downloadTasks[messageID] = nil
+                    downloadProgress[messageID] = nil
                 }
             }
             do {
@@ -687,7 +696,19 @@ final class ConversationModel {
                     if !Task.isCancelled { livePhoto = files }
                     return
                 }
-                let url = try await room.download(attachment)
+                // 已经在提前下的：等它下完，不再下第二份。
+                let url: URL
+                // 提前下好的文件可能已经被“清理附件缓存”删了：不在了就当没下过。
+                if let prefetch = prefetches[messageID], let done = try? await prefetch.value,
+                   FileManager.default.fileExists(atPath: done.path(percentEncoded: false)) {
+                    url = done
+                } else {
+                    // 没提前下，或者提前下失败了：现在下，进度从头算。
+                    try Task.checkCancellation()
+                    prefetches[messageID] = nil
+                    downloadProgress[messageID] = nil
+                    url = try await room.download(attachment, progress: progressReporter(for: messageID))
+                }
                 guard !Task.isCancelled else { return }
                 #if os(iOS)
                 if attachment.kind == .image, ImageViewer.canShow(url) {
@@ -699,6 +720,33 @@ final class ConversationModel {
             } catch {
                 if !Task.isCancelled, !(error is CancellationError) { self.error = error.userMessage }
             }
+        }
+    }
+
+    /// 进度回调：SDK 在别的线程报，转回主线程；每涨 1% 才更新一次界面。
+    private func progressReporter(for messageID: String) -> @Sendable (Double) -> Void {
+        { [weak self] value in
+            Task { @MainActor in
+                guard let self else { return }
+                let old = self.downloadProgress[messageID] ?? 0
+                if value - old >= 0.01 || value >= 1 { self.downloadProgress[messageID] = value }
+            }
+        }
+    }
+
+    /// 视频出现在屏幕上时：“自动下载文件”允许（总是，或者无线局域网下）就悄悄先下好原文件，点开不用等。
+    /// 只下一次；下载失败就算了，点的时候再下。
+    func prefetchIfAllowed(_ attachment: Attachment, messageID: String) {
+        guard let room, attachment.kind == .video, prefetches[messageID] == nil else { return }
+        let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
+        switch AutoDownload(rawValue: raw) ?? .wifi {
+        case .always: break
+        case .never: return
+        case .wifi: guard !NetworkStatus.shared.isExpensive else { return }
+        }
+        let reporter = progressReporter(for: messageID)
+        prefetches[messageID] = Task {
+            try await room.download(attachment, progress: reporter)
         }
     }
 
@@ -901,6 +949,15 @@ private struct MessageBubble: View {
     }
 
     @ViewBuilder private var bubble: some View {
+        bubbleContent
+            .onAppear {
+                if case .attachment(let attachment) = message.kind, !isSending {
+                    model.prefetchIfAllowed(attachment, messageID: message.id)
+                }
+            }
+    }
+
+    @ViewBuilder private var bubbleContent: some View {
         switch message.kind {
         // 视频有预览小图时也像照片一样显示画面，中间一个播放标记；没有小图的（旧消息）还是文件卡片。
         case .attachment(let attachment) where attachment.kind == .image || (attachment.kind == .video && attachment.thumbnailSource != nil):
@@ -909,6 +966,7 @@ private struct MessageBubble: View {
             } label: {
                 ImageAttachmentView(attachment: attachment, model: model, progress: uploadProgress,
                                     isDownloading: model.downloading.contains(message.id),
+                                    downloadProgress: model.downloadProgress[message.id],
                                     shouldLoad: model.shouldLoadImage(attachment, isSending: isSending))
             }
             .buttonStyle(.plain)
@@ -921,7 +979,8 @@ private struct MessageBubble: View {
                 tapAttachment(attachment)
             } label: {
                 FileAttachmentView(attachment: attachment, isOwn: message.isOwn, progress: uploadProgress,
-                                   isDownloading: model.downloading.contains(message.id))
+                                   isDownloading: model.downloading.contains(message.id),
+                                   downloadProgress: model.downloadProgress[message.id])
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(message.isOwn ? Color.accentColor : Color.beamSurface,
@@ -960,6 +1019,8 @@ private struct ImageAttachmentView: View {
     let model: ConversationModel
     let progress: Double?
     let isDownloading: Bool
+    /// 点了在等的下载进度（0…1），还不知道是 nil。
+    let downloadProgress: Double?
     /// 按“自动下载”设置现在能不能下；不能就显示下载图标和大小，点了再下。
     let shouldLoad: Bool
 
@@ -989,8 +1050,12 @@ private struct ImageAttachmentView: View {
                 } else if isDownloading {
                     ZStack {
                         Color.black.opacity(0.2)
-                        ProgressView().tint(.white)
-                        CancelMark()
+                        if let downloadProgress {
+                            DownloadRing(value: downloadProgress, color: .white)
+                        } else {
+                            ProgressView().tint(.white)
+                            CancelMark()
+                        }
                     }
                 } else if attachment.kind == .video {
                     // 视频：中间一个播放标记，右下角时长。
@@ -1036,6 +1101,40 @@ private struct ImageAttachmentView: View {
     }
 }
 
+/// 下载进度圈：一圈进度，中间百分比（小的只放取消的小叉）；再点一下能取消。
+private struct DownloadRing: View {
+    let value: Double
+    var color: Color = .white
+    var size: CGFloat = 48
+    var showsPercent = true
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(color.opacity(0.3), lineWidth: 3)
+            Circle()
+                .trim(from: 0, to: max(value, 0.02))
+                .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.2), value: value)
+            if showsPercent {
+                VStack(spacing: 1) {
+                    Text(value.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                    CancelMark(color: color)
+                }
+                .foregroundStyle(color)
+            } else {
+                CancelMark(color: color)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel("正在下载")
+        .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))
+    }
+}
+
 /// 进度圈中间的小叉：提示再点一下能取消。
 private struct CancelMark: View {
     var color: Color = .white
@@ -1054,6 +1153,7 @@ private struct FileAttachmentView: View {
     let isOwn: Bool
     let progress: Double?
     let isDownloading: Bool
+    let downloadProgress: Double?
 
     private var detail: String {
         var parts: [String] = []
@@ -1069,7 +1169,9 @@ private struct FileAttachmentView: View {
             ZStack {
                 Circle()
                     .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
-                if isDownloading {
+                if isDownloading, let downloadProgress {
+                    DownloadRing(value: downloadProgress, color: isOwn ? .white : .accentColor, size: 34, showsPercent: false)
+                } else if isDownloading {
                     ProgressView().tint(isOwn ? .white : .accentColor)
                         .overlay { CancelMark(color: isOwn ? .white : .accentColor) }
                 } else {
