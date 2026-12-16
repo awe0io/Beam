@@ -1520,14 +1520,7 @@ private struct MessageBubble: View {
                     reactionsRow
                 }
                 if showsTime || message.isEdited {
-                    HStack(spacing: 4) {
-                        if message.isEdited { Text("已编辑") }
-                        if showsTime && message.isEdited { Text("·") }
-                        if showsTime { Text(message.date, format: .dateTime.hour().minute()).monospacedDigit() }
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 12)
+                    footer
                 }
             }
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
@@ -1538,35 +1531,25 @@ private struct MessageBubble: View {
     }
 
     /// 气泡下面的表情回应：一个表情一颗小胶囊，带人数；自己点过的蓝底蓝边，点一下撤掉，别的点一下加上。
+    /// 气泡下面一行小字：“已编辑”、时间。
+    private var footer: some View {
+        HStack(spacing: 4) {
+            if message.isEdited { Text("已编辑") }
+            if showsTime && message.isEdited { Text("·") }
+            if showsTime { Text(message.date, format: .dateTime.hour().minute()).monospacedDigit() }
+        }
+        .font(.caption2)
+        .foregroundStyle(.tertiary)
+        .padding(.horizontal, 12)
+    }
+
     private var reactionsRow: some View {
         // 表情多了折到下一行，不撑出屏幕（别的客户端能点任意表情，不只这四个；Codex 审查）。
         ReactionFlow(alignment: message.isOwn ? .trailing : .leading, spacing: 4) {
             ForEach(message.reactions) { reaction in
-                Button {
+                ReactionCapsule(reaction: reaction, isEnabled: model.canReply) {
                     model.toggleReaction(reaction.key, on: message)
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(reaction.key)
-                        if reaction.count > 1 {
-                            Text("\(reaction.count)")
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(reaction.includesMe ? Color.accentColor : .secondary)
-                        }
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 28)
-                    .background(reaction.includesMe ? Color.accentColor.opacity(0.15) : Color.beamSurface, in: Capsule())
-                    .overlay {
-                        Capsule().strokeBorder(reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: 1)
-                    }
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.canReply)
-                .accessibilityLabel("\(reaction.key) \(reaction.count) 人\(reaction.includesMe ? "，包括你" : "")")
-                .accessibilityHint(reaction.includesMe ? "撤掉你的回应" : "也回应这个")
             }
         }
         .padding(.horizontal, 4)
@@ -2221,48 +2204,97 @@ private struct IdentityChangeBanner: View {
     }
 }
 
+/// 气泡下面的一颗表情胶囊：表情 + 人数（多于一人才写）；自己点过的蓝底蓝边。
+private struct ReactionCapsule: View {
+    let reaction: ChatMessage.Reaction
+    let isEnabled: Bool
+    let action: () -> Void
+
+    private var fill: Color { reaction.includesMe ? Color.accentColor.opacity(0.15) : Color.beamSurface }
+    private var border: Color { reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1) }
+    private var countColor: Color { reaction.includesMe ? Color.accentColor : Color.secondary }
+    private var label: String {
+        let mine = reaction.includesMe ? "，包括你" : ""
+        return "\(reaction.key) \(reaction.count) 人\(mine)"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Text(reaction.key)
+                if reaction.count > 1 {
+                    Text(String(reaction.count))
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(countColor)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 28)
+            .background(fill, in: Capsule())
+            .overlay { Capsule().strokeBorder(border, lineWidth: 1) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(label)
+        .accessibilityHint(reaction.includesMe ? "撤掉你的回应" : "也回应这个")
+    }
+}
+
 /// 表情回应的折行排布：一行放不下就换行，每行按 `alignment` 靠左或靠右（自己的消息靠右）。
 private struct ReactionFlow: Layout {
     var alignment: HorizontalAlignment
     var spacing: CGFloat
 
-    private func rows(_ subviews: Subviews, width: CGFloat) -> [[(index: Int, size: CGSize)]] {
-        var rows: [[(index: Int, size: CGSize)]] = [[]]
-        var x: CGFloat = 0
-        for (index, view) in subviews.enumerated() {
-            let size = view.sizeThatFits(.unspecified)
-            if !rows[rows.count - 1].isEmpty, x + spacing + size.width > width {
-                rows.append([])
-                x = 0
+    private struct Row {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(_ subviews: Subviews, maxWidth: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for index in subviews.indices {
+            let size: CGSize = subviews[index].sizeThatFits(.unspecified)
+            let gap: CGFloat = current.items.isEmpty ? 0 : spacing
+            if !current.items.isEmpty, current.width + gap + size.width > maxWidth {
+                rows.append(current)
+                current = Row()
             }
-            x += (rows[rows.count - 1].isEmpty ? 0 : spacing) + size.width
-            rows[rows.count - 1].append((index, size))
+            let added: CGFloat = current.items.isEmpty ? size.width : spacing + size.width
+            current.items.append((index, size))
+            current.width += added
+            current.height = max(current.height, size.height)
         }
+        if !current.items.isEmpty { rows.append(current) }
         return rows
     }
 
-    private func rowWidth(_ row: [(index: Int, size: CGSize)]) -> CGFloat {
-        row.reduce(0) { $0 + $1.size.width } + spacing * CGFloat(max(row.count - 1, 0))
-    }
-
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = rows(subviews, width: proposal.width ?? .infinity)
-        let width = rows.map(rowWidth).max() ?? 0
-        let height = rows.map { $0.map(\.size.height).max() ?? 0 }.reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        let all = rows(subviews, maxWidth: proposal.width ?? .infinity)
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+        for (i, row) in all.enumerated() {
+            width = max(width, row.width)
+            height += row.height
+            if i > 0 { height += spacing }
+        }
         return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for row in rows(subviews, width: bounds.width) {
-            let height = row.map(\.size.height).max() ?? 0
-            var x = alignment == .trailing ? bounds.maxX - rowWidth(row) : bounds.minX
-            for item in row {
-                subviews[item.index].place(at: CGPoint(x: x, y: y + (height - item.size.height) / 2),
-                                           proposal: ProposedViewSize(item.size))
+        var y: CGFloat = bounds.minY
+        for row in rows(subviews, maxWidth: bounds.width) {
+            var x: CGFloat = alignment == .trailing ? bounds.maxX - row.width : bounds.minX
+            for item in row.items {
+                let top: CGFloat = y + (row.height - item.size.height) / 2
+                subviews[item.index].place(at: CGPoint(x: x, y: top), proposal: ProposedViewSize(item.size))
                 x += item.size.width + spacing
             }
-            y += height + spacing
+            y += row.height + spacing
         }
     }
 }
