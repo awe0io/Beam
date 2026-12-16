@@ -1312,6 +1312,21 @@ extension MatrixAccountClientTests {
         #expect(!StubServer.shared.log.contains { $0.path.contains("room_keys") })
     }
 
+    /// 别的服务器没开放管理接口（反代回 404）：当不是管理员，照常删备份。
+    @Test func prepareDeactivationWithoutAdminAPI() async throws {
+        let client = makeClient { request in
+            switch (request.method, request.path) {
+            case ("POST", "/_matrix/client/v3/delete_devices"):
+                return request.json["auth"] == nil ? .json(401, Self.uia) : .json(200, "{}")
+            case ("GET", "/_matrix/client/v3/room_keys/version"):
+                return Self.noBackup
+            default:
+                return .json(404, "<html>not found</html>")
+            }
+        }
+        try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
+    }
+
     @Test func noBackupIsFine() async throws {
         let client = makeClient { request in
             request.path == "/_matrix/client/v3/room_keys/version" ? Self.noBackup : notFound

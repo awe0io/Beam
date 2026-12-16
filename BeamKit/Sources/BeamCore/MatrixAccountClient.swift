@@ -452,7 +452,9 @@ public struct MatrixAccountClient: Sendable {
     /// 之后再调 `deactivate`。上传的文件客户端删不了，由管理员的 App 定期清（`deleteUserMedia`）。
     public func prepareDeactivation(password: String, credentials: MatrixCredentials) async throws {
         try await verifyPassword(password, credentials: credentials)
-        if try await isServerAdmin(credentials) {
+        // 管理接口问不到（别的服务器的反代没开放 `/_synapse/admin`）就当不是管理员，照常注销（Codex 审查：
+        // 不然这种服务器上谁都注销不了）；真是唯一的管理员，服务器自己也会拒。
+        if (try? await isServerAdmin(credentials)) == true {
             let others = try await adminUsers(deactivated: false, credentials: credentials)
                 .filter { $0.admin && $0.name != credentials.userID }
             if others.isEmpty { throw MatrixAccountError.lastAdmin }
@@ -695,7 +697,8 @@ public struct MatrixAccountClient: Sendable {
             guard let next = page.nextToken, !page.users.isEmpty else { return users }
             from = next
         }
-        return users
+        // 一万个账号还没翻完：当失败，不拿半截列表当清完了（Codex 审查）。
+        throw MatrixAccountError.invalidResponse
     }
 
     /// `DELETE /_synapse/admin/v1/users/{userId}/media`：删掉这个人传过的所有文件（数据库和磁盘），返回删了几个。
