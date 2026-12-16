@@ -1244,6 +1244,8 @@ final class ConversationModel {
             return
         }
         downloading.insert(messageID)
+        // 点开了：自己下，排着等提前下的不用再等（Codex 审查）。
+        prefetchWaiting.removeAll { $0.messageID == messageID }
         downloadTasks[messageID] = Task {
             defer {
                 if !Task.isCancelled {
@@ -1320,14 +1322,8 @@ final class ConversationModel {
     /// 不提前下超过 `prefetchSizeLimit` 的，同时最多下 `prefetchConcurrency` 个，滚出屏幕就取消（`cancelPrefetch`）。
     func prefetchIfAllowed(_ attachment: Attachment, messageID: String) {
         guard room != nil, attachment.kind == .video, prefetches[messageID] == nil,
-              (attachment.size ?? 0) <= Self.prefetchSizeLimit
+              (attachment.size ?? 0) <= Self.prefetchSizeLimit, Self.autoDownloadAllowedNow
         else { return }
-        let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
-        switch AutoDownload(rawValue: raw) ?? .wifi {
-        case .always: break
-        case .never: return
-        case .wifi: guard !NetworkStatus.shared.isExpensive else { return }
-        }
         // 两个都在下：先排着，有空位了按出现的先后开始；滚出屏幕就从队里拿掉（Codex 审查）。
         guard prefetchRunning < Self.prefetchConcurrency else {
             if !prefetchWaiting.contains(where: { $0.messageID == messageID }) {
@@ -1359,8 +1355,23 @@ final class ConversationModel {
         }
     }
 
-    /// 空出位子了：开始排着的下一个（还在屏幕上的才会在队里）。
+    /// “自动下载文件”现在允不允许：总是，或者仅无线局域网且现在不是蜂窝 / 个人热点。
+    private static var autoDownloadAllowedNow: Bool {
+        let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
+        switch AutoDownload(rawValue: raw) ?? .wifi {
+        case .always: return true
+        case .never: return false
+        case .wifi: return !NetworkStatus.shared.isExpensive
+        }
+    }
+
+    /// 空出位子了：开始排着的下一个（还在屏幕上的才会在队里）。排着期间换到了蜂窝、或者改了设置：先不开，
+    /// 队列清掉，等它们再出现在屏幕上时重新判断（Codex 审查）。
     private func startWaitingPrefetch() {
+        guard Self.autoDownloadAllowedNow else {
+            prefetchWaiting.removeAll()
+            return
+        }
         while prefetchRunning < Self.prefetchConcurrency, !prefetchWaiting.isEmpty {
             let (messageID, attachment) = prefetchWaiting.removeFirst()
             guard prefetches[messageID] == nil else { continue }
