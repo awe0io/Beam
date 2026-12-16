@@ -312,6 +312,20 @@ class Suite:
         leaked = receipt_users(theirs, "m.read.private") | receipt_users(theirs, "m.read")
         check(self.uid("alice") not in leaked, f"bob 不该看到 alice 的已读：{theirs.get('ephemeral')}")
 
+    def t_room_name(self):
+        """群聊详情改群名：建群的人（权限 100）能改、改完读得回来；普通成员（private_chat 预设权限 0）改不了。"""
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                     {"preset": "private_chat", "name": "旧群名", "invite": [self.uid("bob")]},
+                                     "alice"), 200, what="alice 建群")["room_id"]
+        self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "bob"), 200, what="bob 加入")
+        path = f"/_matrix/client/v3/rooms/{q(room)}/state/m.room.name/"
+        self.expect(self.call("PUT", path, {"name": "新群名"}, "alice"), 200, what="alice 改群名")
+        name = self.expect(self.call("GET", path, user="bob"), 200, what="bob 读群名").get("name")
+        check(name == "新群名", f"改完读回来的群名应为“新群名”，实际 {name!r}")
+        self.expect(self.call("PUT", path, {"name": "bob 改的"}, "bob"), 403, "M_FORBIDDEN", what="普通成员改群名")
+        name = self.expect(self.call("GET", path, user="alice"), 200, what="再读群名").get("name")
+        check(name == "新群名", f"被拒之后群名不该变，实际 {name!r}")
+
     def t_moderation(self):
         """举报卡片的按钮：核对事件、删消息（管理房间命令）、锁定 / 解锁、看账号状态。"""
         ctx = f"/_synapse/admin/v1/rooms/{q(self.room)}/context/{q(self.bad_event)}?limit=0"
@@ -483,6 +497,7 @@ class Suite:
             ("动态邀请码", self.t_invite_tokens),
             ("举报送达和格式", self.t_reports),
             ("私有已读回执", self.t_private_receipt),
+            ("改群名和权限", self.t_room_name),
             ("举报处理按钮", self.t_moderation),
             ("帮人重置密码", self.t_reset_password),
             ("注销真删干净", self.t_deactivation),
