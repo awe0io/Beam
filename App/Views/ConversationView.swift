@@ -167,7 +167,7 @@ struct ConversationView: View {
             }
             .quickLookPreview($model.previewURL)
             #if os(iOS)
-            .fullScreenCover(item: $model.viewedImage) { ImageViewer(file: $0) }
+            .fullScreenCover(item: $model.viewedImage) { ImageViewer(gallery: $0) }
             #endif
             .sheet(item: $model.livePhoto) { files in
                 LivePhotoViewer(files: files)
@@ -596,8 +596,8 @@ final class ConversationModel {
     /// 下好的原文件，用系统的快速查看打开（能存相册、分享、用别的 App 打开）。
     var previewURL: URL?
     #if os(iOS)
-    /// 点开的图片（自己的查看器，见 `ImageViewer`；别的文件用快速查看）。
-    var viewedImage: ViewedImage?
+    /// 点开的图片和同一个聊天里的其他图片（自己的查看器，左右滑，见 `ImageViewer`；别的文件用快速查看）。
+    var viewedImage: ImageGallery?
     #endif
     /// 下好的实况照片（照片 + 视频），用实况照片查看器打开。
     var livePhoto: LivePhotoFiles?
@@ -1144,7 +1144,7 @@ final class ConversationModel {
                 guard !Task.isCancelled else { return }
                 #if os(iOS)
                 if attachment.kind == .image, ImageViewer.canShow(url) {
-                    viewedImage = ViewedImage(url: url)
+                    viewedImage = gallery(startingAt: messageID, attachment: attachment, url: url)
                     return
                 }
                 #endif
@@ -1154,6 +1154,31 @@ final class ConversationModel {
             }
         }
     }
+
+    #if os(iOS)
+    /// 看图页能左右滑到的：这个聊天里已经加载的全部图片（含实况照片的照片），按时间先后。
+    private func gallery(startingAt messageID: String, attachment: Attachment, url: URL) -> ImageGallery {
+        var pages = messages.compactMap { message -> ImageGallery.Page? in
+            guard case .attachment(let attachment) = message.kind, attachment.kind == .image else { return nil }
+            return ImageGallery.Page(id: message.id, attachment: attachment)
+        }
+        // 点的那条不在列表里（下载期间被撤回、时间线重排）：只看这一张。
+        if !pages.contains(where: { $0.id == messageID }) {
+            pages = [ImageGallery.Page(id: messageID, attachment: attachment)]
+        }
+        return ImageGallery(
+            pages: pages,
+            startID: messageID,
+            startURL: url,
+            file: { [weak self] attachment in
+                guard let self, let room = self.room else { throw ChatServiceError.unavailable }
+                let file = try await room.download(attachment)
+                await self.showDownloadedImage(attachment, at: file)
+                return file
+            },
+            thumbnail: { [weak self] attachment in await self?.thumbnail(for: attachment) })
+    }
+    #endif
 
     /// 点开下好了的图片（含实况照片的照片）：气泡里从此显示它。没有预览小图的旧图片，
     /// 小图直接拿下好的原文件做，不再另外拉一遍原图（#66）。

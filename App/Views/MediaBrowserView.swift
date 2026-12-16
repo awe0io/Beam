@@ -35,7 +35,7 @@ struct MediaBrowserView: View {
             .task(id: openAttempt) { await model.run(route, chat: app.chat) }
             .quickLookPreview($model.previewURL)
             #if os(iOS)
-            .fullScreenCover(item: $model.viewedImage) { ImageViewer(file: $0) }
+            .fullScreenCover(item: $model.viewedImage) { ImageViewer(gallery: $0) }
             #endif
             .sheet(item: $model.livePhoto) { LivePhotoViewer(files: $0) }
             .topNotice("没成功", message: $model.error)

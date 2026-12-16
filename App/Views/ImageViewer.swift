@@ -1,78 +1,126 @@
 #if os(iOS)
+import BeamCore
 import ImageIO
 import SwiftUI
 import UIKit
 
 /// 点开聊天里的图片：整张缩进一屏（和“照片”App 一样），双指放大、双击放大 / 还原，放大后拖着看，
-/// 没放大时往下拉关掉；点一下藏起 / 露出顶上的按钮。
+/// 没放大时往下拉关掉；点一下藏起 / 露出顶上的按钮。左右滑看同一个聊天里的其他图片（每页先显示气泡里的
+/// 小图，原图下好再换上）；右上角分享、存到相册（实况照片存进去还是实况照片）。
 ///
 /// 不用快速查看（QuickLook）看图片：它把和屏幕差不多比例的图（比如手机截图）按宽度铺满，
 /// 上下伸到顶栏、底栏下面，得上下滑才看得全（2026-12-15 用户录屏）。别的文件照旧用快速查看。
 struct ImageViewer: View {
-    let file: ViewedImage
+    let gallery: ImageGallery
 
     @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var failed = false
+    @State private var current: String?
+    /// 下好了原文件的页（分享、存相册用）。
+    @State private var files: [String: URL] = [:]
     @State private var showsChrome = true
     /// 等着弹分享面板的那一次（连点只弹一个；关掉查看器就取消，不会弹到底下的聊天页上，#67）。
     @State private var shareTask: Task<Void, Never>?
+    @State private var isSaving = false
+    @State private var saved: String?
+    @State private var saveError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(gallery: ImageGallery) {
+        self.gallery = gallery
+        _current = State(initialValue: gallery.startID)
+        _files = State(initialValue: gallery.startURL.map { [gallery.startID: $0] } ?? [:])
+    }
+
+    private var currentPage: ImageGallery.Page? {
+        gallery.pages.first { $0.id == current }
+    }
+
+    private var currentFile: URL? {
+        current.flatMap { files[$0] }
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let image {
-                ZoomableImage(image: image, onTap: { withAnimation(Motion.snappy(reduceMotion)) { showsChrome.toggle() } }, onDismiss: close)
-                    .ignoresSafeArea()
-                    .accessibilityLabel("图片 \(file.url.lastPathComponent)")
-            } else if failed {
-                ContentUnavailableView("打不开这张图片", systemImage: "photo", description: Text("可以点右上角分享，用别的 App 打开。"))
-                    .foregroundStyle(.white)
-            } else {
-                ProgressView().tint(.white)
-            }
+            pager.ignoresSafeArea()
         }
         .overlay(alignment: .top) {
             if showsChrome {
-                HStack {
+                HStack(spacing: 12) {
                     // 全屏、往下拉才能关，不是人人知道：留一个关闭（硬规则 14 的例外）。
-                    Button("关闭", systemImage: "xmark", action: close)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.large)
+                    chromeButton("关闭", systemImage: "xmark", action: close)
                     Spacer()
-                    Button("分享", systemImage: "square.and.arrow.up", action: share)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
+                    chromeButton("存到相册", systemImage: "square.and.arrow.down", action: save)
+                        .disabled(currentFile == nil || isSaving)
+                    chromeButton("分享", systemImage: "square.and.arrow.up", action: share)
+                        .disabled(currentFile == nil)
                 }
                 .padding(.horizontal, 16)
                 .transition(.opacity)
             }
         }
+        .topNotice("已存到相册", message: $saved, tone: .success)
+        .topNotice("没存进相册", message: $saveError)
         .statusBarHidden(!showsChrome)
         .onDisappear { shareTask?.cancel() }
-        .task {
-            let url = file.url
-            let loaded = await Task.detached(priority: .userInitiated) { ImageViewer.load(url) }.value
-            if let loaded { image = loaded } else { failed = true }
+    }
+
+    /// 一页一张，横着翻（没放大时横滑交给这里，放大了先在图里拖）。
+    private var pager: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(gallery.pages) { page in
+                    GalleryPageView(
+                        page: page, gallery: gallery, knownFile: files[page.id],
+                        onLoaded: { files[page.id] = $0 },
+                        onTap: { withAnimation(Motion.snappy(reduceMotion)) { showsChrome.toggle() } },
+                        onDismiss: close)
+                        .containerRelativeFrame([.horizontal, .vertical])
+                        .id(page.id)
+                }
+            }
+            .scrollTargetLayout()
         }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $current)
+        .scrollIndicators(.hidden)
+    }
+
+    private func chromeButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(title, systemImage: systemImage, action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
     }
 
     /// 等按钮按下后的回弹做完再弹分享面板：系统分享面板弹出时主线程会停约 140ms（2026-12-15 用户录屏逐帧量的），
     /// 用 ShareLink 时正好停在按钮回弹的半路，看着一卡。
     private func share() {
-        guard shareTask == nil else { return }
-        let url = file.url
+        guard shareTask == nil, let url = currentFile else { return }
         shareTask = Task { @MainActor in
             defer { shareTask = nil }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let presenter = UIApplication.shared.topViewController else { return }
             let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             presenter.present(controller, animated: true)
+        }
+    }
+
+    /// 原文件原样存进相册（不转码）；实况照片把视频一起下好、存成实况照片。
+    private func save() {
+        guard !isSaving, let page = currentPage, let photo = currentFile else { return }
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            do {
+                var video: URL?
+                if let paired = page.attachment.livePhotoVideoAttachment { video = try await gallery.file(paired) }
+                try await LivePhotos.save(photo: photo, video: video)
+                saved = video == nil ? "原图原样存进去了" : "存成了实况照片"
+            } catch {
+                saveError = error.userMessage
+            }
         }
     }
 
@@ -101,10 +149,82 @@ struct ImageViewer: View {
     }
 }
 
-/// 要全屏看的一张图（下载好的原文件）。
-struct ViewedImage: Identifiable, Equatable {
-    let url: URL
-    var id: URL { url }
+/// 要全屏看的一组图：同一个聊天里的图片，从点的那张开始。原文件和小图都由打开它的会话页去拿。
+struct ImageGallery: Identifiable {
+    struct Page: Identifiable {
+        /// 消息 ID。
+        let id: String
+        let attachment: Attachment
+    }
+
+    let pages: [Page]
+    let startID: String
+    /// 点的那张已经下好的原文件。
+    let startURL: URL?
+    /// 下原文件（下过的直接给本机的）。
+    let file: @MainActor (Attachment) async throws -> URL
+    /// 气泡里那张小图，原图下好之前先显示它。
+    let thumbnail: @MainActor (Attachment) async -> CGImage?
+
+    var id: String { startID }
+}
+
+/// 一页：先显示小图和转圈，原文件下好、解码好换成能缩放的大图。只在出现时才下（左右滑到了才下）。
+private struct GalleryPageView: View {
+    let page: ImageGallery.Page
+    let gallery: ImageGallery
+    let knownFile: URL?
+    let onLoaded: (URL) -> Void
+    let onTap: () -> Void
+    let onDismiss: () -> Void
+
+    @State private var image: UIImage?
+    @State private var placeholder: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            if let image {
+                ZoomableImage(image: image, onTap: onTap, onDismiss: onDismiss)
+                    .accessibilityLabel("图片 \(page.attachment.filename)")
+            } else {
+                // 还没出大图时点一下照样藏起 / 露出按钮（大图的点按由 ZoomableImage 自己认）。
+                Group {
+                    if failed {
+                        ContentUnavailableView("打不开这张图片", systemImage: "photo", description: Text("下载没成功，稍后再试。"))
+                            .foregroundStyle(.white)
+                    } else {
+                        ZStack {
+                            if let placeholder {
+                                Image(decorative: placeholder, scale: 1)
+                                    .resizable()
+                                    .scaledToFit()
+                            }
+                            ProgressView().tint(.white)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            if knownFile == nil { placeholder = await gallery.thumbnail(page.attachment) }
+            do {
+                let url: URL
+                if let knownFile { url = knownFile } else { url = try await gallery.file(page.attachment) }
+                guard !Task.isCancelled else { return }
+                onLoaded(url)
+                let loaded = await Task.detached(priority: .userInitiated) { ImageViewer.load(url) }.value
+                guard !Task.isCancelled else { return }
+                if let loaded { image = loaded } else { failed = true }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
 }
 
 /// UIScrollView 做缩放：双指缩放、放大后拖动、边缘回弹都是系统的，手感和“照片”一样。
@@ -124,6 +244,8 @@ private struct ZoomableImage: UIViewRepresentable {
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.alwaysBounceVertical = true
+        // 没放大时横着滑交给外面翻页。
+        scrollView.isDirectionalLockEnabled = true
         scrollView.backgroundColor = .clear
 
         let imageView = UIImageView(image: image)
