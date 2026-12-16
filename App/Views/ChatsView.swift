@@ -12,7 +12,7 @@ enum ChatRoute: Hashable {
 /// 聊天列表：顶部固定“我的设备”，下面是按最近活动排的聊天，右上角“+”系统菜单。
 struct ChatsView: View {
     @Environment(AppModel.self) private var app
-    @State private var placeholder: PlaceholderFeature?
+    @State private var isCreatingGroup = false
     @State private var isAddingFriend = false
     /// 新建私聊、接受邀请后直接进去。
     @Environment(\.openChat) private var openChat
@@ -94,7 +94,7 @@ struct ChatsView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
-                    Button("新建群聊", systemImage: PlaceholderFeature.newGroup.systemImage) { placeholder = .newGroup }
+                    Button("新建群聊", systemImage: "person.3") { isCreatingGroup = true }
                     #if os(iOS)
                     if app.supportsQRLogin {
                         Divider()
@@ -110,8 +110,10 @@ struct ChatsView: View {
         .navigationDestination(for: ChatRoute.self) { route in
             ConversationView(route: route)
         }
-        .sheet(item: $placeholder) { feature in
-            PlaceholderSheet(feature: feature)
+        .sheet(isPresented: $isCreatingGroup) {
+            NewGroupSheet { roomID, name in
+                openChat(.room(id: roomID, name: name, isDirect: false))
+            }
         }
         .sheet(isPresented: $isVerifyingDevice) {
             VerifyDeviceSheet(otherDevice: otherDeviceOnline)
