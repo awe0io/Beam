@@ -1180,6 +1180,8 @@ extension MatrixAccountClientTests {
         let token = RegistrationToken(token: "LviRYB25pCFQUQIe", usesAllowed: 1, expiry: Date(timeIntervalSince1970: 1_798_017_526))
         let text = InviteShareText.text(for: token, calendar: calendar, now: now)
         #expect(text == "来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：\n\nLviRYB25pCFQUQIe\n\n12月23日 18:18前有效，只能用一次。")
+        let other = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now)
+        #expect(other.contains("\n\nLviRYB25pCFQUQIe\n\n注册时先把服务器改成 matrix.example.com。\n12月23日"))
         let group = RegistrationToken(token: "X", usesAllowed: 5, expiry: nil)
         #expect(InviteShareText.text(for: group, calendar: calendar, now: now).hasSuffix("\n\nX\n\n最多 5 个人用。"))
     }

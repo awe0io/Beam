@@ -18,6 +18,14 @@ struct ServerAdminSheet: View {
     @State private var error: String?
     @State private var notice: String?
     @State private var loadFailed = false
+    /// 发码、收回各加一：读列表期间有过改动，读回来的是改动前的样子，作废重读（Codex 审查）。
+    @State private var mutations = 0
+
+    /// 不是 App 默认的服务器时，分享的话里写明服务器。
+    private var serverForShare: String? {
+        guard let server = app.session?.userID.server, server != SignInModel.defaultServer else { return nil }
+        return server
+    }
 
     var body: some View {
         NavigationStack {
@@ -129,7 +137,7 @@ struct ServerAdminSheet: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(activeTokens) { token in
-                    TokenRow(token: token, isNew: token.token == justIssued, isRevoking: revoking.contains(token.token),
+                    TokenRow(token: token, server: serverForShare, isNew: token.token == justIssued, isRevoking: revoking.contains(token.token),
                              copy: { copy(token) }, revoke: { revoke(token) })
                 }
             }
@@ -157,7 +165,10 @@ struct ServerAdminSheet: View {
     private func load() async {
         loadFailed = false
         do {
-            tokens = try await app.registrationTokens()
+            let started = mutations
+            let fresh = try await app.registrationTokens()
+            guard mutations == started else { return await load() }
+            tokens = fresh
         } catch {
             if tokens == nil { loadFailed = true }
             self.error = error.userMessage
@@ -171,9 +182,10 @@ struct ServerAdminSheet: View {
             defer { issuing = nil }
             do {
                 let token = try await app.issueRegistrationToken(kind)
+                mutations += 1
                 tokens = (tokens ?? []).filter { $0.token != token.token } + [token]
                 justIssued = token.token
-                Clipboard.copy(InviteShareText.text(for: token))
+                Clipboard.copy(InviteShareText.text(for: token, server: serverForShare))
                 notice = "邀请码 \(token.token) 和说明已经拷贝好，粘贴给对方就行。"
             } catch {
                 self.error = error.userMessage
@@ -182,7 +194,7 @@ struct ServerAdminSheet: View {
     }
 
     private func copy(_ token: RegistrationToken) {
-        Clipboard.copy(InviteShareText.text(for: token))
+        Clipboard.copy(InviteShareText.text(for: token, server: serverForShare))
         notice = "邀请码 \(token.token) 和说明已经拷贝好。"
     }
 
@@ -194,6 +206,7 @@ struct ServerAdminSheet: View {
             defer { revoking.remove(token.token) }
             do {
                 try await app.revokeRegistrationToken(token.token)
+                mutations += 1
                 tokens?.removeAll { $0.token == token.token }
                 if justIssued == token.token { justIssued = nil }
             } catch {
@@ -206,12 +219,14 @@ struct ServerAdminSheet: View {
 /// 一个邀请码：码（等宽）、用了几次、到什么时候；行尾分享，左滑收回，长按拷贝 / 分享 / 收回。
 private struct TokenRow: View {
     let token: RegistrationToken
+    /// 不是默认服务器时写进分享的话里。
+    let server: String?
     let isNew: Bool
     let isRevoking: Bool
     let copy: () -> Void
     let revoke: () -> Void
 
-    private var shareText: String { InviteShareText.text(for: token) }
+    private var shareText: String { InviteShareText.text(for: token, server: server) }
 
     private var usage: String {
         var parts: [String] = []

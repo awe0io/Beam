@@ -84,8 +84,11 @@ public enum InviteKind: String, Sendable, CaseIterable, Identifiable {
 
 /// 发给朋友的那段话：邀请码单独占一行，方便对方长按拷贝。
 public enum InviteShareText {
-    public static func text(for token: RegistrationToken, calendar: Calendar = .current, now: Date = .now) -> String {
+    /// `server`：不是 App 默认的服务器时传进来（比如 `matrix.example.com`），写明注册时先换服务器，
+    /// 不然对方照着默认服务器注册，邀请码对不上（Codex 审查）。
+    public static func text(for token: RegistrationToken, server: String? = nil, calendar: Calendar = .current, now: Date = .now) -> String {
         var lines = ["来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：", "", token.token, ""]
+        if let server { lines.append("注册时先把服务器改成 \(server)。") }
         var limits: [String] = []
         if let expiry = token.expiry { limits.append("\(deadline(expiry, calendar: calendar, now: now))前有效") }
         if let uses = token.usesAllowed { limits.append(uses == 1 ? "只能用一次" : "最多 \(uses) 个人用") }
