@@ -389,6 +389,8 @@ final class ConversationModel {
     private(set) var reachedStart = false
     /// 上一次加载更早的消息失败了（等用户点重试）。
     private(set) var olderFailed = false
+    /// 往前翻完一页加一（不管翻到了几条）。“照片和文件”页靠它接着翻：只看附件时一页可能一条都没有，条数不变。
+    private(set) var olderPages = 0
     /// 正在下载原文件的消息。
     private(set) var downloading: Set<String> = []
     /// 下载原文件的任务，再点一下取消。
@@ -421,6 +423,8 @@ final class ConversationModel {
     @ObservationIgnored private var queuedQuestions: [LocationQuestion] = []
     /// “我的设备”只有自己：照片原样发，不问位置。
     @ObservationIgnored private var isMyDevices = false
+    /// “照片和文件”页用：只打开这个会话里的附件（只读），见 `ChatService.openMedia`。
+    @ObservationIgnored var mediaOnly = false
 
     /// 会话页关了（准备照片的任务结束后模型才释放）：还在等回答的几批照片没人能答了，暂存的原文件删掉。
     isolated deinit {
@@ -500,7 +504,9 @@ final class ConversationModel {
                 case .myDevices: try await chat.myDevicesRoom()
                 case .room(let id, _, _), .serverConsole(let id): id
                 }
-                if case .serverConsole = route {
+                if mediaOnly {
+                    room = try await chat.openMedia(roomID: roomID)
+                } else if case .serverConsole = route {
                     room = try await chat.openServerConsole(roomID: roomID)
                 } else {
                     room = try await chat.open(roomID: roomID)
@@ -1044,7 +1050,7 @@ final class ConversationModel {
         isLoadingOlder = true
         olderFailed = false
         Task {
-            defer { isLoadingOlder = false }
+            defer { isLoadingOlder = false; olderPages += 1 }
             do {
                 reachedStart = try await room.loadOlder()
             } catch {

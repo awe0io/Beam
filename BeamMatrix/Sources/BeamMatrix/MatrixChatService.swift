@@ -540,6 +540,21 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    public func openMedia(roomID: String) async throws -> any ChatRoom {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do {
+            let chat = try await MatrixChatRoom.open(
+                room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false, mediaOnly: true)
+            try checkAlive()
+            return chat
+        } catch let error as ChatServiceError {
+            throw error
+        } catch {
+            throw ChatServiceError.failed("没打开这个聊天的照片和文件，请稍后再试")
+        }
+    }
+
     /// 现在不用核对成员的会话打开发送；以前核对过的（比如私聊标记被别的设备去掉了）还交给 gate，不直接放行（#70）。
     private func enableUnwatchedQueue(_ room: Room) {
         if gate.isWatching(room.id()) {
@@ -1194,9 +1209,26 @@ final class MatrixChatRoom: ChatRoom {
 
     /// 只在加密的会话里收发（产品要求全部端到端加密）：没加密的先开启加密，没权限开就不让打开。
     /// 唯一的例外是服务器管理房间（`requiresEncryption: false`）：tuwunel 禁止它加密。
+    /// - Parameter mediaOnly: 只看照片、视频、文件和语音（“照片和文件”页）：时间线只留这几种消息、不跟已读、
+    ///   不报解不开的；只读，不开启加密、不订身份变化。
     static func open(
-        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles, requiresEncryption: Bool = true
+        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles, requiresEncryption: Bool = true,
+        mediaOnly: Bool = false
     ) async throws -> MatrixChatRoom {
+        if mediaOnly {
+            let timeline = try await room.timelineWithConfiguration(configuration: TimelineConfiguration(
+                focus: .live(hideThreadedEvents: false),
+                filter: .onlyMessage(types: [.image, .video, .file, .audio]),
+                internalIdPrefix: "media",
+                dateDividerMode: .daily,
+                trackReadReceipts: .disabled,
+                reportUtds: false))
+            let chat = MatrixChatRoom(room: room, client: client, timeline: timeline, cache: cache, gate: gate, files: files)
+            let handle = await chat.timeline.addListener(listener: chat.state)
+            chat.handle.withLock { $0 = handle }
+            chat.identityBroadcast.send([])
+            return chat
+        }
         var state = (try? await room.latestEncryptionState()) ?? .unknown
         if state == .unknown {
             state = await room.isEncrypted() ? .encrypted : .notEncrypted
