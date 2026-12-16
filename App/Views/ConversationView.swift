@@ -36,7 +36,7 @@ struct ConversationView: View {
     }
 
     private var locationMessage: String {
-        let base = "对方能从照片里看到拍摄地点。去掉位置只删这一项信息，画质不变。"
+        let base = "对方能从照片里看到拍摄地点。去掉位置不影响画质。"
         guard let livePhotos = model.locationQuestion?.livePhotos, livePhotos > 0 else { return base }
         return base + (livePhotos == 1 ? "这张实况照片" : "其中 \(livePhotos) 张实况照片") + "去掉位置后只发静态照片（视频里也有位置）。"
     }
@@ -113,27 +113,6 @@ struct ConversationView: View {
             }
             .sheet(isPresented: $isListingIdentityChanges) {
                 IdentityChangesSheet(model: model)
-            }
-            // 发给别人的照片带拍摄位置（#20）：去掉位置不重新压缩，画质不变。
-            .confirmationDialog(
-                locationTitle,
-                // 点了按钮也会走到这里（先于还是后于按钮不一定）：放到下一轮，按钮先处理完，这里就什么也不做；
-                // 只有点空白处关掉时才当作取消。
-                isPresented: Binding(
-                    get: { model.locationQuestion != nil },
-                    // 只取消当时弹着的那一个：排着的下一个可能已经接着弹出来了。
-                    set: { presented in
-                        guard !presented, let id = model.locationQuestion?.id else { return }
-                        Task { @MainActor in model.answerLocation(removing: nil, only: id) }
-                    }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button("去掉位置再发") { model.answerLocation(removing: true) }
-                Button("照原样发") { model.answerLocation(removing: false) }
-                Button("取消", role: .cancel) { model.answerLocation(removing: nil) }
-            } message: {
-                Text(locationMessage)
             }
             .topNotice("只发了静态照片", message: Binding(
                 get: { model.error == nil ? model.notice : nil },
@@ -282,6 +261,12 @@ struct ConversationView: View {
                 .accessibilityElement(children: .combine)
                 .transition(.opacity)
             }
+            // 发给别人的照片带拍摄位置（#20）：输入栏上方一条提示，不弹框打断（docs/DESIGN.md“原画质”；#39）。
+            // 去掉位置不重新压缩，画质不变。叉掉就是这一批不发了。
+            if let question = model.locationQuestion {
+                locationStrip(question)
+                    .transition(.opacity)
+            }
             if let reply = model.replyingTo {
                 HStack(spacing: 10) {
                     Rectangle()
@@ -320,6 +305,53 @@ struct ConversationView: View {
         }
         .animation(Motion.snappy(reduceMotion), value: model.replyingTo?.id)
         .animation(Motion.snappy(reduceMotion), value: model.preparingCount > 0)
+        .animation(Motion.snappy(reduceMotion), value: model.locationQuestion?.id)
+    }
+
+    private func locationStrip(_ question: ConversationModel.LocationQuestion) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "location.fill")
+                    .font(.footnote)
+                    .foregroundStyle(StatusTone.progress.color)
+                    .accessibilityHidden(true)
+                Text(locationTitle)
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Button {
+                    model.answerLocation(removing: nil, only: question.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -10)
+                .accessibilityLabel("这一批不发了")
+            }
+            .frame(height: 28)
+            Text(locationMessage)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("去掉位置再发") { model.answerLocation(removing: true, only: question.id) }
+                    .buttonStyle(.glassProminent)
+                Button("照原样发") { model.answerLocation(removing: false, only: question.id) }
+                    .buttonStyle(.glass)
+            }
+            .controlSize(.small)
+            .buttonBorderShape(.capsule)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .glassEffect(.regular, in: .beamCard)
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("location-strip")
     }
 
     private var inputRow: some View {
@@ -748,12 +780,9 @@ final class ConversationModel {
     func answerLocation(removing: Bool?, only id: UUID? = nil) {
         guard let question = locationQuestion, id == nil || question.id == id else { return }
         locationQuestion = nil
+        // 排着的下一批接着在提示条里问。
         if !queuedQuestions.isEmpty {
-            // 等这个对话框收起来，再弹下一个。
-            Task { @MainActor in
-                guard self.locationQuestion == nil, !self.queuedQuestions.isEmpty else { return }
-                self.locationQuestion = self.queuedQuestions.removeFirst()
-            }
+            locationQuestion = queuedQuestions.removeFirst()
         }
         guard let removing else {
             question.files.forEach { OutgoingFiles.discard($0.file) }
