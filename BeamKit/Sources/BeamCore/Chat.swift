@@ -448,7 +448,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 界面顶上说明，用户确认后继续（docs/M2.md §2.3）。
     func identityChanges() -> AsyncStream<[IdentityChange]>
     /// 确认是本人换了设备（可以一次确认几个人）：记住新身份；都确认完了自动重发卡住的消息、重新打开发送。
-    func acceptIdentityChanges(userIDs: [String]) async throws
+    /// 传界面上显示的那几条（带 `round`）：之后对方又变了（round 不一样）就不认，让用户再确认一次。
+    func acceptIdentityChanges(_ changes: [IdentityChange]) async throws
     func send(text: String) async throws
     /// 回复某条消息（`messageID` 是 `ChatMessage.id`）。
     func send(text: String, replyingTo messageID: String) async throws
@@ -491,11 +492,14 @@ public struct IdentityChange: Sendable, Equatable, Identifiable {
     public let userID: String
     /// 显示名，没有就是用户 ID。
     public let name: String
+    /// 第几次变化（服务内部编号）。确认时带回去，核对是不是用户看到的那一次（#118）。
+    public let round: Int
     public var id: String { userID }
 
-    public init(userID: String, name: String) {
+    public init(userID: String, name: String, round: Int = 0) {
         self.userID = userID
         self.name = name
+        self.round = round
     }
 }
 
