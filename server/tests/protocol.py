@@ -421,15 +421,20 @@ class Suite:
         if not (self.args.signal_cmd and self.args.backup_dir):
             print("    跳过：没给 --signal-cmd / --backup-dir")
             return
-        before = set(os.listdir(self.args.backup_dir)) if os.path.isdir(self.args.backup_dir) else set()
+        # 和 beam-backup.sh 一样：备份完成的标志是 meta/ 里多出一个数字编号的文件（只建了目录不算，Codex 审查）。
+        meta = os.path.join(self.args.backup_dir, "meta")
+
+        def ids():
+            return {n for n in os.listdir(meta) if n.isdigit()} if os.path.isdir(meta) else set()
+
+        before = ids()
         subprocess.run(self.args.signal_cmd, shell=True, check=True)
         deadline = time.time() + 60
         while time.time() < deadline:
-            now = set(os.listdir(self.args.backup_dir)) if os.path.isdir(self.args.backup_dir) else set()
-            if now - before:
+            if ids() - before:
                 return
             time.sleep(1)
-        raise Failure(f"发了 SIGUSR2，60 秒内 {self.args.backup_dir} 里没出现新的备份")
+        raise Failure(f"发了 SIGUSR2，60 秒内 {meta} 里没出现新的备份编号")
 
     # ---------- 跑 ----------
 

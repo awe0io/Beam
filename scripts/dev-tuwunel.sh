@@ -55,10 +55,12 @@ install_binary() {
 }
 
 # PID 文件里的进程还是不是本脚本起的 tuwunel：PID 可能被系统复用给了别的进程，不是就别去杀它（#71）。
+# 认本脚本下载过的任何版本（$ROOT/bin/<版本>/tuwunel）：默认版本跟着正式服变了，旧版本起的也要能停（Codex 审查）。
 ours() {
-  local pid="$1" exe
+  local pid="$1" exe bin_dir
   exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
-  [[ -n "$exe" && "$exe" == "$(readlink -f "$BIN")" ]]
+  bin_dir="$(readlink -f "$ROOT/bin" 2>/dev/null || true)"
+  [[ -n "$exe" && -n "$bin_dir" && "$exe" == "$bin_dir"/*/tuwunel ]]
 }
 
 running() {
