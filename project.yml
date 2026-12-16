@@ -74,6 +74,10 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: io.awe0.beam.send-to-my-devices
+            UIApplicationShortcutItemTitle: 发给我的设备
+            UIApplicationShortcutItemIconSymbolName: laptopcomputer.and.iphone
   BeamMac:
     type: application
     platform: macOS

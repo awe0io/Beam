@@ -163,6 +163,7 @@ struct ConversationView: View {
             // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
             .sheet(isPresented: $isAttaching) {
                 AttachmentSheet(
+                    onPaste: { model.sendFromClipboard() },
                     onPhotos: { model.send(photos: $0) },
                     onLibraryPhotos: { model.send(libraryPhotos: $0) },
                     onFiles: { model.send(files: $0) }
@@ -342,6 +343,9 @@ struct ConversationView: View {
             if let question = model.locationQuestion {
                 locationStrip(question)
                     .transition(.opacity)
+            }
+            ClipboardImageBanner(isEnabled: !isServerConsole && model.canReply) {
+                model.sendFromClipboard()
             }
             if let editing = model.editing {
                 composerBanner(title: "编辑消息", preview: editing.preview, closeLabel: "不改了") { model.cancelEditing() }
@@ -971,6 +975,52 @@ final class ConversationModel {
             await sendAskingAboutLocation(prepared)
         })
         #endif
+    }
+
+    /// 发送剪贴板里的原图（输入栏上方“发送”或附件面板里的“发送剪贴板里的图片”）。
+    func sendFromClipboard() {
+        guard room != nil else { return }
+        if let membershipWarning { error = membershipWarning; return }
+        let payloads = ClipboardImages.readPayloads()
+        guard !payloads.isEmpty else {
+            error = "剪贴板里没有可发送的图片"
+            return
+        }
+        preparingCount += payloads.count
+        trackPreparing(Task {
+            var preparing = payloads.count
+            defer { preparingCount -= preparing }
+            do {
+                let urls = try await Task.detached(priority: .userInitiated) {
+                    try ClipboardImages.stage(payloads)
+                }.value
+                let limit = await room?.uploadLimit()
+                var prepared: [PreparedFile] = []
+                var oversized: [(filename: String, size: Int64)] = []
+                for url in urls {
+                    if Task.isCancelled {
+                        let placeholder = OutgoingFile(
+                            url: url, kind: .image, filename: url.lastPathComponent,
+                            mimeType: "application/octet-stream", size: nil)
+                        OutgoingFiles.discard(placeholder)
+                        continue
+                    }
+                    defer { preparing -= 1; preparingCount -= 1 }
+                    let file = await OutgoingFiles.describe(url)
+                    if let size = Self.oversize(file, limit: limit) {
+                        oversized.append((file.filename, size))
+                        OutgoingFiles.discard(file)
+                        continue
+                    }
+                    prepared.append(PreparedFile(file: file, lostVideo: false))
+                }
+                if Self.discardIfCancelled(prepared) { return }
+                reportOversized(oversized, limit: limit)
+                await sendAskingAboutLocation(prepared)
+            } catch {
+                if !Task.isCancelled { self.error = error.userMessage }
+            }
+        })
     }
 
     /// 超过服务器上传上限的大小（照片和配对的实况视频分开传，哪个超了都算）；没超、不知道上限时是 nil。
@@ -2032,6 +2082,7 @@ private extension ChatMessage.AttachmentKind {
 /// （2026-12-15 诊断包 #59 对比证实）。没给相册权限时改用系统的照片选择器（全屏弹出）。
 /// Mac 上没有这个问题，照旧用系统的内嵌相册。照片都按原始格式取（HEIC、ProRes 原样），不转码。
 private struct AttachmentSheet: View {
+    let onPaste: () -> Void
     /// 系统选择器选的（Mac 的内嵌相册、iPhone 没权限时的全屏选择器）。
     let onPhotos: ([PhotosPickerItem]) -> Void
     /// 自己画的网格选的（相册里的 localIdentifier，按选的顺序）。
@@ -2041,6 +2092,7 @@ private struct AttachmentSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selection: [PhotosPickerItem] = []
     @State private var isImportingFiles = false
+    @State private var hasClipboardImage = false
     #if os(iOS)
     @State private var library = PhotoGridModel()
     @State private var picked: [String] = []
@@ -2113,19 +2165,44 @@ private struct AttachmentSheet: View {
     }
 
     @ViewBuilder private var photos: some View {
-        #if os(iOS)
-        PhotoGrid(model: library, selection: $picked, limit: Self.limit) { isUsingSystemPicker = true }
-        #else
-        PhotosPicker(
-            selection: $selection, maxSelectionCount: Self.limit, selectionBehavior: .continuousAndOrdered,
-            matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
-        ) {
-            Text("选择照片和视频")
+        VStack(spacing: 0) {
+            if hasClipboardImage {
+                Button {
+                    onPaste()
+                    dismiss()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.on.clipboard")
+                        Text("发送剪贴板里的图片")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title3)
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("attachment-paste-image")
+                HairlineDivider(leading: 16)
+            }
+            #if os(iOS)
+            PhotoGrid(model: library, selection: $picked, limit: Self.limit) { isUsingSystemPicker = true }
+            #else
+            PhotosPicker(
+                selection: $selection, maxSelectionCount: Self.limit, selectionBehavior: .continuousAndOrdered,
+                matching: .any(of: [.images, .videos]), preferredItemEncoding: .current
+            ) {
+                Text("选择照片和视频")
+            }
+            .photosPickerStyle(.inline)
+            .photosPickerDisabledCapabilities(.selectionActions)
+            .photosPickerAccessoryVisibility(.hidden, edges: .all)
+            #endif
         }
-        .photosPickerStyle(.inline)
-        .photosPickerDisabledCapabilities(.selectionActions)
-        .photosPickerAccessoryVisibility(.hidden, edges: .all)
-        #endif
+        .onAppear { hasClipboardImage = ClipboardImages.hasImage }
     }
 
     /// iPhone 上用 UIKit 的选择器：SwiftUI 的 `.fileImporter` 在真机上选好点“打开”没反应（见 `DocumentPicker`）。

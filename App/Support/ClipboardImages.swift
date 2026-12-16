@@ -1,0 +1,234 @@
+import Foundation
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+/// 从系统剪贴板直接取原图发送（“我的设备”和普通加密会话都能一键把刚截的图、拷贝的照片发出去）。
+///
+/// - 检测有没有图片只看剪贴板元信息（iOS 的 `hasImages` / `changeCount`），不读内容，不会在用户没点之前弹出系统的“允许粘贴”提示。
+/// - 取图优先拿剪贴板里的原始字节（HEIC、JPEG、GIF、PNG、WebP 原样落盘，不重压）；只有剪贴板只给了未压缩位图（如 macOS 截图的 TIFF）时才无损写成 PNG。
+enum ClipboardImages {
+    private static let ignoredKey = "ignoredClipboardImageChangeCount"
+
+    /// 优先保留原字节的图片类型。
+    private static let rawImageTypes: [UTType] = [.heic, .heif, .gif, .png, .jpeg, .webP]
+
+    struct Payload: Sendable {
+        let data: Data
+        let filename: String
+    }
+
+    @MainActor
+    static var changeCount: Int {
+        #if os(iOS)
+        UIPasteboard.general.changeCount
+        #else
+        NSPasteboard.general.changeCount
+        #endif
+    }
+
+    /// 剪贴板里现在有没有图片（只看类型元信息，不触发 iOS 粘贴横幅）。
+    @MainActor
+    static var hasImage: Bool {
+        #if os(iOS)
+        return UIPasteboard.general.hasImages
+        #else
+        guard let items = NSPasteboard.general.pasteboardItems else { return false }
+        return items.contains { item in
+            // 富文本拷贝常附带 RTF，不算单独拷贝的图片。
+            if item.types.contains(.rtf) || item.types.contains(.rtfd) { return false }
+            return item.types.contains { UTType($0.rawValue)?.conforms(to: .image) == true }
+        }
+        #endif
+    }
+
+    /// 有没有还没处理过（没发过、也没点叉关掉过）的剪贴板图片。
+    @MainActor
+    static var hasUnhandledImage: Bool {
+        guard hasImage else { return false }
+        let ignored = UserDefaults.standard.object(forKey: ignoredKey) as? Int
+        return changeCount != ignored
+    }
+
+    @MainActor
+    static func markCurrentHandled() {
+        UserDefaults.standard.set(changeCount, forKey: ignoredKey)
+    }
+
+    /// 用户明确点“发送 / 粘贴图片”时才调：从剪贴板读出图片原始字节。
+    @MainActor
+    static func readPayloads() -> [Payload] {
+        markCurrentHandled()
+        #if os(iOS)
+        return readIOSPayloads()
+        #else
+        return readMacPayloads()
+        #endif
+    }
+
+    /// 把读出的图片字节写进临时发送目录（后台线程调）。
+    static func stage(_ payloads: [Payload]) throws -> [URL] {
+        var urls: [URL] = []
+        for payload in payloads {
+            let destination = try OutgoingFiles.stagingFolder().appending(path: payload.filename)
+            try payload.data.write(to: destination, options: .atomic)
+            urls.append(destination)
+        }
+        return urls
+    }
+
+    #if os(iOS)
+    @MainActor
+    private static func readIOSPayloads() -> [Payload] {
+        let pasteboard = UIPasteboard.general
+        let count = pasteboard.numberOfItems
+        guard count > 0 else { return [] }
+        var payloads: [Payload] = []
+        for index in 0..<count {
+            let itemSet = IndexSet(integer: index)
+            let typeIDs = pasteboard.types(forItemSet: itemSet)?.first ?? []
+            if let matched = bestImageType(in: typeIDs),
+               let raw = pasteboard.data(forPasteboardType: matched.identifier, inItemSet: itemSet)?.first,
+               let payload = makePayload(data: raw, type: matched, index: payloads.count) {
+                payloads.append(payload)
+            }
+        }
+        if payloads.isEmpty, let images = pasteboard.images {
+            for (index, image) in images.enumerated() {
+                if let png = image.pngData() {
+                    payloads.append(Payload(data: png, filename: filename(index: index, ext: "png")))
+                }
+            }
+        }
+        return payloads
+    }
+    #else
+    @MainActor
+    private static func readMacPayloads() -> [Payload] {
+        guard let items = NSPasteboard.general.pasteboardItems else { return [] }
+        var payloads: [Payload] = []
+        for item in items {
+            if item.types.contains(.rtf) || item.types.contains(.rtfd) { continue }
+            let typeIDs = item.types.map(\.rawValue)
+            guard let matched = bestImageType(in: typeIDs),
+                  let raw = item.data(forType: NSPasteboard.PasteboardType(matched.identifier)),
+                  let payload = makePayload(data: raw, type: matched, index: payloads.count) else { continue }
+            payloads.append(payload)
+        }
+        return payloads
+    }
+    #endif
+
+    private static func bestImageType(in identifiers: [String]) -> UTType? {
+        for preferred in rawImageTypes where identifiers.contains(preferred.identifier) {
+            return preferred
+        }
+        for id in identifiers {
+            if let type = UTType(id), type.conforms(to: .image) {
+                return type
+            }
+        }
+        return nil
+    }
+
+    private static func makePayload(data: Data, type: UTType, index: Int) -> Payload? {
+        guard !data.isEmpty else { return nil }
+        // TIFF（常见于 macOS 截图缓存）体积几十 MB 且部分客户端不直接内联预览，无损转成 PNG。
+        if type.conforms(to: .tiff), let png = losslessPNG(from: data) {
+            return Payload(data: png, filename: filename(index: index, ext: "png"))
+        }
+        let ext = type.preferredFilenameExtension ?? "png"
+        return Payload(data: data, filename: filename(index: index, ext: ext))
+    }
+
+    private static func filename(index: Int, ext: String) -> String {
+        index == 0 ? "粘贴的图片.\(ext)" : "粘贴的图片-\(index + 1).\(ext)"
+    }
+
+    private static func losslessPNG(from data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
+        CGImageDestinationAddImage(destination, cgImage, properties)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return out as Data
+    }
+}
+
+/// 输入栏上方的一条快捷提示：剪贴板里有刚截的图或拷贝的照片时，点一下“发送”就原样发出；点叉忽略这一张。
+struct ClipboardImageBanner: View {
+    let isEnabled: Bool
+    let onSend: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAvailable = false
+
+    var body: some View {
+        Group {
+            if isEnabled, isAvailable {
+                HStack(spacing: 10) {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.footnote)
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Text("剪贴板里有图片")
+                        .font(.footnote.weight(.medium))
+                    Spacer(minLength: 0)
+                    Button("发送") {
+                        isAvailable = false
+                        onSend()
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("clipboard-image-send")
+                    Button {
+                        ClipboardImages.markCurrentHandled()
+                        isAvailable = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("忽略剪贴板里的图片")
+                }
+                .padding(.leading, 14)
+                .frame(minHeight: 44)
+                .glassEffect(.regular, in: .beamCard)
+                .padding(.horizontal, 12)
+                .transition(.opacity)
+            }
+        }
+        .animation(Motion.snappy(reduceMotion), value: isAvailable && isEnabled)
+        .onAppear(perform: refresh)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh() }
+        }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            refresh()
+        }
+        #else
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
+        #endif
+    }
+
+    private func refresh() {
+        isAvailable = ClipboardImages.hasUnhandledImage
+    }
+}

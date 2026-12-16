@@ -34,6 +34,8 @@ struct MainView: View {
     @State private var tab: AppSection = .chats
     /// “我”那一格用自己的头像（选中、没选中各一张），没画好之前用系统图标。
     @State private var meIcons: (normal: UIImage, selected: UIImage)?
+    @State private var quickActions = QuickActionCenter.shared
+    @State private var openMyDevicesTrigger = 0
     #else
     @State private var selection: AppSection? = .chats
     #endif
@@ -51,13 +53,19 @@ struct MainView: View {
         TabView(selection: $tab) {
             ForEach(AppSection.allCases) { section in
                 Tab(value: section) {
-                    SectionStack(section: section)
+                    SectionStack(section: section, openMyDevicesTrigger: section == .chats ? openMyDevicesTrigger : 0)
                 } label: {
                     tabLabel(section)
                 }
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .onChange(of: quickActions.token, initial: true) {
+            if quickActions.consumeRecent() == .sendToMyDevices {
+                tab = .chats
+                openMyDevicesTrigger += 1
+            }
+        }
         .background {
             TabIconPlayer(selection: tab)
                 .frame(width: 0, height: 0)
@@ -201,6 +209,7 @@ private final class TabIconPlayerView: UIView {
 /// 和点列表进去的走同一个 `navigationDestination(for:)`，不再混用 `(item:)`（混用时两条路叠在一起，返回会乱）。
 private struct SectionStack: View {
     let section: AppSection
+    var openMyDevicesTrigger = 0
     @State private var path = NavigationPath()
 
     var body: some View {
@@ -209,6 +218,10 @@ private struct SectionStack: View {
         }
         .environment(\.openChat) { route in path.append(route) }
         .environment(\.openMedia) { route in path.append(route) }
+        .onChange(of: openMyDevicesTrigger, initial: true) { _, trigger in
+            guard trigger > 0 else { return }
+            path = NavigationPath([ChatRoute.myDevices])
+        }
     }
 }
 
