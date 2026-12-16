@@ -386,7 +386,9 @@ struct IncomingVerificationPrompt: ViewModifier {
                 Button("是我，接受") { app.acceptIncomingVerification() }
                 Button("不是我", role: .cancel) { app.declineIncomingVerification() }
             } message: {
-                Text("接受后两边会显示 7 个表情，比对一样就验证好了。不是你本人的设备就点“不是我”。")
+                // 设备 ID 一起给：两台同名（“Beam iPhone”）时，可以到那台的“我 → 已登录的设备”里核对是哪一台（#39）。
+                let deviceID = app.incomingVerification.map { "设备 ID：\($0.deviceID)。" } ?? ""
+                Text("\(deviceID)接受后两边会显示 7 个表情，比对一样就验证好了。不是你本人的设备就点“不是我”。")
             }
             .sheet(isPresented: Binding(
                 get: { app.verification != nil && app.verificationIsIncoming },

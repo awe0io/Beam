@@ -1087,4 +1087,14 @@ extension MatrixAccountClientTests {
     @Test func blankNameFallsBackToID() {
         #expect(AccountDevice(id: "XYZ", name: "  ").displayName == "XYZ")
     }
+
+    @Test func duplicateNamesGetDeviceID() {
+        let names = AccountDevice.distinctNames([
+            AccountDevice(id: "AAA", name: "Beam iPhone"),
+            AccountDevice(id: "BBB", name: "Beam iPhone "),
+            AccountDevice(id: "CCC", name: "Beam Mac"),
+            AccountDevice(id: "DDD", name: nil),
+        ])
+        #expect(names == ["AAA": "Beam iPhone（AAA）", "BBB": "Beam iPhone（BBB）", "CCC": "Beam Mac", "DDD": "DDD"])
+    }
 }

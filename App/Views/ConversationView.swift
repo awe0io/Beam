@@ -18,6 +18,8 @@ struct ConversationView: View {
     @State private var isShowingDetails = false
     /// 好几个人的加密身份都变了：列出每个人（名字和账号），一个个确认（#70）。
     @State private var isListingIdentityChanges = false
+    /// 打开失败后点“重试”加一，`run` 重新跑。
+    @State private var openAttempt = 0
     @Environment(\.dismiss) private var dismissPage
 
     private var title: String {
@@ -89,7 +91,7 @@ struct ConversationView: View {
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
-            .task { await model.run(route, chat: app.chat) }
+            .task(id: openAttempt) { await model.run(route, chat: app.chat) }
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
             .onAppear { model.setOnScreen(true) }
             .onDisappear { model.setOnScreen(false) }
@@ -138,6 +140,7 @@ struct ConversationView: View {
                 set: { if $0 == nil { model.notice = nil } }
             ), tone: .progress)
             .topNotice("没成功", message: $model.error)
+            .modifier(UndecryptableHelp(model: model))
     }
 
     @ViewBuilder private var content: some View {
@@ -146,7 +149,11 @@ struct ConversationView: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
-            EmptyState(title: "打不开这个聊天", systemImage: "exclamationmark.bubble", message: message)
+            // 多半是还没连上服务器、网络断了：给个重试，不用退出去再进来（#39）。
+            EmptyState(title: "打不开这个聊天", systemImage: "exclamationmark.bubble", message: message) {
+                model.prepareRetry()
+                openAttempt += 1
+            }
         case .ready:
             messages
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -549,6 +556,15 @@ final class ConversationModel {
     private static func text(_ error: ChatServiceError) -> String {
         if case .failed(let message) = error { return message }
         return "没确认成，请稍后再试"
+    }
+
+    /// 点了“无法解密这条消息”：页面看这台设备的状态决定去验证、输恢复密码还是说明一下。
+    var undecryptableTapped = false
+    func explainUndecryptable() { undecryptableTapped = true }
+
+    /// 打开失败后点“重试”：回到转圈，页面重新跑一遍 `run`。
+    func prepareRetry() {
+        if case .failed = phase { phase = .loading }
     }
 
     func send() {
@@ -1071,6 +1087,34 @@ final class ConversationModel {
     }
 }
 
+/// 点了“无法解密这条消息”：先把这台设备能做的做了（验证、输恢复密码），都做了才说是对方的事（#39）。
+private struct UndecryptableHelp: ViewModifier {
+    let model: ConversationModel
+    @Environment(AppModel.self) private var app
+    @State private var isVerifyingDevice = false
+    @State private var isShowingRecovery = false
+    @State private var hint: String?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.undecryptableTapped) { _, tapped in
+                guard tapped else { return }
+                model.undecryptableTapped = false
+                if app.deviceVerification == .unverified {
+                    isVerifyingDevice = true
+                } else if app.recovery == .needsRecoveryKey {
+                    isShowingRecovery = true
+                } else {
+                    let base = "发消息的设备还没把钥匙给这台设备，对方上线后一般会自动补上；一直解不开就请对方再发一次。"
+                    hint = app.recovery == .disabled ? base + "开启聊天恢复密码后，换设备也能找回以前的消息。" : base
+                }
+            }
+            .topNotice("解不开这条消息", message: $hint, tone: .progress)
+            .sheet(isPresented: $isVerifyingDevice) { VerifyDeviceSheet() }
+            .sheet(isPresented: $isShowingRecovery) { RecoveryKeySheet(isPresented: $isShowingRecovery) }
+    }
+}
+
 // MARK: - 消息行
 
 /// 会话里的一行：日期分隔或一条消息（带“要不要写发送人”“和上一条是不是同一人”）。
@@ -1082,10 +1126,13 @@ struct MessageRow: Identifiable {
 
     let id: String
     let content: Content
+    /// 一段连着发的消息（同一人、5 分钟内）的最后一条：气泡下面写时间（#39）。
+    var showsTime = false
 
     static func rows(for messages: [ChatMessage], showsSenderNames: Bool, calendar: Calendar = .current) -> [MessageRow] {
         var rows: [MessageRow] = []
         var previous: ChatMessage?
+        var lastMessageIndex: Int?
         for message in messages {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             if newDay {
@@ -1094,9 +1141,13 @@ struct MessageRow: Identifiable {
             let sameSender = !newDay && previous?.senderID == message.senderID
                 && message.date.timeIntervalSince(previous?.date ?? .distantPast) < 300
             let name = showsSenderNames && !message.isOwn && !sameSender ? message.senderName : nil
+            // 这条另起一段：上一段的最后一条写时间。
+            if !sameSender, let last = lastMessageIndex { rows[last].showsTime = true }
             rows.append(MessageRow(id: message.id, content: .message(message, senderName: name, joinsPrevious: sameSender)))
+            lastMessageIndex = rows.count - 1
             previous = message
         }
+        if let last = lastMessageIndex { rows[last].showsTime = true }
         return rows
     }
 }
@@ -1115,7 +1166,7 @@ private struct MessageRowView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         case .message(let message, let senderName, let joinsPrevious):
-            MessageBubble(message: message, senderName: senderName, model: model)
+            MessageBubble(message: message, senderName: senderName, showsTime: row.showsTime, model: model)
                 .padding(.top, joinsPrevious ? 2 : 8)
         }
     }
@@ -1126,6 +1177,7 @@ private struct MessageRowView: View {
 private struct MessageBubble: View {
     let message: ChatMessage
     let senderName: String?
+    let showsTime: Bool
     let model: ConversationModel
 
     private var isSending: Bool {
@@ -1197,6 +1249,13 @@ private struct MessageBubble: View {
                         Button("继续发送", role: .cancel) {}
                     }
                     .contextMenu { messageMenu }
+                if showsTime {
+                    Text(message.date, format: .dateTime.hour().minute())
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                        .padding(.horizontal, 12)
+                }
             }
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
             .accessibilityElement(children: .combine)
@@ -1253,7 +1312,12 @@ private struct MessageBubble: View {
         case .text(let body):
             textBubble(Text(body).textSelection(.enabled))
         case .undecryptable:
-            textBubble(Label("无法解密这条消息", systemImage: "lock.trianglebadge.exclamationmark").italic())
+            // 点了看为什么、怎么办：这台设备没验证就去验证，没输恢复密码就去输，都好了就是对方还没把钥匙给过来（#39）。
+            Button { model.explainUndecryptable() } label: {
+                textBubble(Label("无法解密这条消息", systemImage: "lock.trianglebadge.exclamationmark").italic())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("看看怎么解开")
         case .redacted:
             hintBubble(Label("消息已撤回", systemImage: "arrow.uturn.backward"))
         case .unsupported(let what):

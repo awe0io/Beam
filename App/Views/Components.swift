@@ -10,13 +10,25 @@ struct EmptyState: View {
     let title: String
     let systemImage: String
     let message: String
+    /// 有就在说明下面放一个小号玻璃胶囊“重试”（规范第 11 条：小一号的系统按钮）。
+    var retry: (() -> Void)? = nil
 
     var body: some View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                     .frame(height: proxy.size.height * 0.12)
-                ContentUnavailableView(title, systemImage: systemImage, description: Text(message))
+                ContentUnavailableView {
+                    Label(title, systemImage: systemImage)
+                } description: {
+                    Text(message)
+                } actions: {
+                    if let retry {
+                        Button("重试", action: retry)
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.capsule)
+                    }
+                }
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
