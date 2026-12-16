@@ -673,10 +673,11 @@ final class ConversationModel {
     }
 
     /// 服务器管理房间也能回复；人数不对时不让发，也就不给回复。
-    var canReply: Bool { room != nil && membershipWarning == nil }
+    /// 有人换了加密身份还没确认也不给（#118：SDK 不拦，确认前发的会分钥匙给新身份）。
+    var canReply: Bool { room != nil && membershipWarning == nil && identityChanges.isEmpty }
 
     var canSend: Bool {
-        room != nil && membershipWarning == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canReply && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
@@ -2322,7 +2323,7 @@ private struct IdentityChangeBanner: View {
                     if let error {
                         Text(error).foregroundStyle(StatusTone.danger.color)
                     } else {
-                        Text("可能是换了手机或重装。拿不准就先问一句再确认。").foregroundStyle(.secondary)
+                        Text("可能是换了手机或重装。确认前这里先不发，拿不准就当面或打电话问一句。").foregroundStyle(.secondary)
                     }
                 }
                 .font(.footnote)
