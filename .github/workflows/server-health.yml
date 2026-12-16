@@ -1,0 +1,30 @@
+name: 正式服巡检
+
+# 每 15 分钟从外面看一眼 beam.awe0.com：接口通不通、证书、tuwunel 容器、磁盘、备份。
+# 不对就失败，GitHub 给仓库主人发失败邮件（定时任务的通知发给最后改 cron 的人）。
+# 检查内容和阈值见 server/monitor/check.sh。手动跑：gh workflow run server-health.yml
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-health
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: 巡检
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: server/monitor
+      - name: 检查正式服
+        env:
+          BEAM_HEALTH_TOKEN: ${{ secrets.BEAM_HEALTH_TOKEN }}
+        run: server/monitor/check.sh

@@ -12,7 +12,7 @@ name: Apple
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    paths-ignore: ["**.md", "docs/**", "server/**", "scripts/dev-tuwunel.sh"]
+    paths-ignore: ["**.md", "docs/**", "server/**", "scripts/dev-tuwunel.sh", ".github/workflows/server-health.yml"]
   schedule:
     - cron: "0 12 * * *"
   workflow_dispatch:

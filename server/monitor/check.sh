@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# 从外面巡检正式服 beam.awe0.com（.github/workflows/server-health.yml 每 15 分钟跑；本机也能跑）。
+# 有一项不对就以非零退出：GitHub 定时任务失败会给仓库主人发邮件，这就是告警。
+# 服务器整台挂了，第 1 项就失败，所以不需要另外的“心跳”。
+#
+#   BEAM_HEALTH_TOKEN=<令牌> server/monitor/check.sh
+#
+# 阈值：
+#   - 证书剩不到 14 天（续期定时任务每天两次，正常时总有 60 天以上）
+#   - 健康数据超过 20 分钟没更新（beam-health.timer 每 5 分钟写一次）
+#   - 磁盘用了 85% 以上
+#   - 备份超过 26 小时没成功（每天日本时间 04:00 跑）
+#   - 配了异地备份的话，异地超过 26 小时没成功；没配只提醒不报错
+set -uo pipefail
+
+HOST=${BEAM_HOST:-beam.awe0.com}
+TOKEN=${BEAM_HEALTH_TOKEN:-}
+errors=()
+warnings=()
+lines=()
+
+fail() { errors+=("$1"); echo "::error::$1"; }
+warn() { warnings+=("$1"); echo "::warning::$1"; }
+ok() { lines+=("$1"); echo "OK  $1"; }
+
+age_seconds() { # ISO 时间离现在多少秒；空或解析不了给一个很大的数
+    local t
+    # 空串 date 会当成今天零点，必须先挡掉。
+    case "$1" in ""|null) echo 999999999; return ;; esac
+    t=$(date -u -d "$1" +%s 2>/dev/null) || { echo 999999999; return; }
+    echo $(( $(date -u +%s) - t ))
+}
+
+# 1. Matrix 接口通不通（重试 3 次，防偶尔抖一下）
+code=000
+for i in 1 2 3; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://$HOST/_matrix/client/versions") || true
+    [ "$code" = 200 ] && break
+    sleep 10
+done
+if [ "$code" = 200 ]; then ok "Matrix 接口正常"; else fail "Matrix 接口不通：https://$HOST/_matrix/client/versions 返回 $code（连试 3 次）"; fi
+
+# 2. 证书
+end=$(echo | openssl s_client -servername "$HOST" -connect "$HOST:443" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+if [ -z "$end" ]; then
+    fail "读不到 $HOST 的证书"
+else
+    days=$(( ($(date -u -d "$end" +%s) - $(date -u +%s)) / 86400 ))
+    if [ "$days" -lt 14 ]; then fail "证书还剩 $days 天就过期（$end），自动续期可能坏了"; else ok "证书还剩 $days 天"; fi
+fi
+
+# 3. 服务器自己报的状态
+if [ -z "$TOKEN" ]; then
+    fail "没有 BEAM_HEALTH_TOKEN，看不到备份和磁盘状态（仓库 Secrets 里配）"
+else
+    health=$(curl -sf --max-time 15 -H "Authorization: Bearer $TOKEN" "https://$HOST/_beam/health") || health=""
+    if [ -z "$health" ]; then
+        fail "读不到健康状态 https://$HOST/_beam/health（令牌不对，或反代配置丢了）"
+    else
+        gen_age=$(age_seconds "$(jq -r '.generated' <<<"$health")")
+        if [ "$gen_age" -gt 1200 ]; then fail "健康状态 $((gen_age / 60)) 分钟没更新（beam-health.timer 停了？）"; else ok "健康状态 $((gen_age / 60)) 分钟前更新"; fi
+
+        if [ "$(jq -r '.tuwunel_running' <<<"$health")" = true ]; then ok "tuwunel 容器在跑"; else fail "tuwunel 容器没在跑"; fi
+
+        disk=$(jq -r '.disk.used_pct' <<<"$health")
+        avail_gb=$(( $(jq -r '.disk.avail_bytes' <<<"$health") / 1073741824 ))
+        if [ "$disk" -ge 85 ]; then fail "磁盘用了 ${disk}%（还剩 ${avail_gb} GB）"; else ok "磁盘用了 ${disk}%（还剩 ${avail_gb} GB）"; fi
+
+        media_mb=$(( $(jq -r '.media.bytes' <<<"$health") / 1048576 ))
+        ok "媒体 ${media_mb} MB，$(jq -r '.media.files' <<<"$health") 个文件"
+
+        b_age=$(age_seconds "$(jq -r '.backup.last_ok' <<<"$health")")
+        if [ "$b_age" -gt 93600 ]; then
+            fail "备份超过 26 小时没成功（上次成功：$(jq -r '.backup.last_ok // "从没有"' <<<"$health")；上次运行：$(jq -c '.backup.last_run' <<<"$health")）"
+        else
+            ok "备份 $((b_age / 3600)) 小时前成功"
+        fi
+
+        if [ "$(jq -r '.backup.offsite_configured' <<<"$health")" = true ]; then
+            o_age=$(age_seconds "$(jq -r '.backup.offsite_last_ok' <<<"$health")")
+            if [ "$o_age" -gt 93600 ]; then
+                fail "异地备份超过 26 小时没成功：$(jq -r '.backup.last_run.offsite.error // ""' <<<"$health")"
+            else
+                ok "异地备份 $((o_age / 3600)) 小时前成功"
+            fi
+        else
+            warn "异地备份还没配（服务器上没有 /opt/beam/restic.env），坏盘会丢数据"
+        fi
+    fi
+fi
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+        echo "## 正式服巡检 $(date -u '+%F %T') UTC"
+        for e in "${errors[@]}"; do echo "- ❌ $e"; done
+        for w in "${warnings[@]}"; do echo "- ⚠️ $w"; done
+        for l in "${lines[@]}"; do echo "- ✅ $l"; done
+    } >> "$GITHUB_STEP_SUMMARY"
+fi
+
+[ "${#errors[@]}" -eq 0 ]
