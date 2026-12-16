@@ -151,7 +151,10 @@ struct ConversationView: View {
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
                 if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
             }
-            .onChange(of: model.draft) { _, text in app.setDraft(text, for: route.draftKey) }
+            // 改消息时输入框里是那条的原文，不算草稿。
+            .onChange(of: model.draft) { _, text in if model.editing == nil { app.setDraft(text, for: route.draftKey) } }
+            // 选了“编辑”：键盘直接起来。
+            .onChange(of: model.editing?.id) { _, id in if id != nil { inputFocused = true } }
             .onDisappear { model.setOnScreen(false) }
             .sheet(isPresented: $isAdministering) {
                 ServerAdminSheet(record: model.record)
@@ -340,43 +343,16 @@ struct ConversationView: View {
                 locationStrip(question)
                     .transition(.opacity)
             }
-            if let reply = model.replyingTo {
-                HStack(spacing: 10) {
-                    Rectangle()
-                        .fill(Color.accentColor)
-                        .frame(width: 3)
-                        .clipShape(Capsule())
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("回复 \(reply.isOwn ? "自己" : reply.senderName)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                        Text(reply.preview)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Button {
-                        model.replyingTo = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("不回复了")
-                }
-                .frame(height: 44)
-                .padding(.leading, 14)
-                .glassEffect(.regular, in: .beamCard)
-                .padding(.horizontal, 12)
-                .transition(.opacity)
+            if let editing = model.editing {
+                composerBanner(title: "编辑消息", preview: editing.preview, closeLabel: "不改了") { model.cancelEditing() }
+            } else if let reply = model.replyingTo {
+                composerBanner(title: "回复 \(reply.isOwn ? "自己" : reply.senderName)", preview: reply.preview,
+                               closeLabel: "不回复了") { model.replyingTo = nil }
             }
             inputRow
         }
         .animation(Motion.snappy(reduceMotion), value: model.replyingTo?.id)
+        .animation(Motion.snappy(reduceMotion), value: model.editing?.id)
         .animation(Motion.snappy(reduceMotion), value: model.preparingCount > 0)
         .animation(Motion.snappy(reduceMotion), value: model.locationQuestion?.id)
     }
@@ -425,6 +401,40 @@ struct ConversationView: View {
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("location-strip")
+    }
+
+    /// 输入栏上面那一条：正在回复谁、正在改哪条。左边一道蓝线，右边叉掉。
+    private func composerBanner(title: String, preview: String, closeLabel: String, onClose: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(width: 3)
+                .clipShape(Capsule())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(preview)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(closeLabel)
+        }
+        .frame(height: 44)
+        .padding(.leading, 14)
+        .glassEffect(.regular, in: .beamCard)
+        .padding(.horizontal, 12)
+        .transition(.opacity)
     }
 
     private var inputRow: some View {
@@ -476,7 +486,7 @@ struct ConversationView: View {
                     .glassEffect(.regular.interactive(), in: .beamCard)
                     .accessibilityIdentifier("conversation-input")
                 Button(action: model.send) {
-                    Image(systemName: "arrow.up")
+                    Image(systemName: model.editing == nil ? "arrow.up" : "checkmark")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(model.canSend ? .white : .secondary)
                         .frame(width: 44, height: 44)
@@ -485,7 +495,7 @@ struct ConversationView: View {
                 .buttonStyle(.plain)
                 .glassEffect(model.canSend ? .regular.tint(.accentColor).interactive() : .regular, in: Circle())
                 .disabled(!model.canSend)
-                .accessibilityLabel("发送")
+                .accessibilityLabel(model.editing == nil ? "发送" : "保存修改")
                 .accessibilityIdentifier("conversation-send")
             }
         }
@@ -551,6 +561,10 @@ final class ConversationModel {
     var draft = ""
     /// 正在回复的那条（输入栏上面显示）。
     var replyingTo: ChatMessage?
+    /// 正在改的那条（输入栏上面显示“编辑消息”，输入框里是原文，发送就是改它）。
+    private(set) var editing: ChatMessage?
+    /// 开始改之前输入框里打了一半的字：改完、不改了都放回去。
+    @ObservationIgnored private var draftBeforeEdit = ""
     /// 长按选了“举报”的那条，等选原因。
     var reporting: ChatMessage?
     /// 群聊里长按选了“拉黑”的那条（拉黑发它的人），等确认。
@@ -740,7 +754,55 @@ final class ConversationModel {
         if case .failed = phase { phase = .loading }
     }
 
+    /// 长按“编辑”：原文放进输入框改。
+    func startEditing(_ message: ChatMessage) {
+        guard message.canEdit, case .text(let body) = message.kind else { return }
+        if editing == nil { draftBeforeEdit = draft }
+        replyingTo = nil
+        editing = message
+        draft = body
+    }
+
+    func cancelEditing() {
+        guard editing != nil else { return }
+        editing = nil
+        draft = draftBeforeEdit
+        draftBeforeEdit = ""
+    }
+
+    private func saveEdit(_ message: ChatMessage) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let room, !text.isEmpty else { return }
+        // 没改就当不改了。
+        guard case .text(let old) = message.kind, text != old.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return cancelEditing()
+        }
+        cancelEditing()
+        Task {
+            do {
+                try await room.edit(messageID: message.id, text: text)
+            } catch {
+                // 没改成：改好的字放回去接着改（这时又在打别的就不动，只报错）。
+                if editing == nil, draft.isEmpty {
+                    draftBeforeEdit = ""
+                    editing = message
+                    draft = text
+                }
+                self.error = error.userMessage
+            }
+        }
+    }
+
+    /// 点表情：没点过加上，点过撤掉。
+    func toggleReaction(_ key: String, on message: ChatMessage) {
+        guard let room else { return }
+        Task {
+            do { try await room.toggleReaction(key, messageID: message.id) } catch { self.error = error.userMessage }
+        }
+    }
+
     func send() {
+        if let editing { return saveEdit(editing) }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let room, !text.isEmpty, membershipWarning == nil else { return }
         draft = ""
@@ -1440,12 +1502,18 @@ private struct MessageBubble: View {
                         Button("继续发送", role: .cancel) {}
                     }
                     .contextMenu { messageMenu }
-                if showsTime {
-                    Text(message.date, format: .dateTime.hour().minute())
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                        .padding(.horizontal, 12)
+                if !message.reactions.isEmpty {
+                    reactionsRow
+                }
+                if showsTime || message.isEdited {
+                    HStack(spacing: 4) {
+                        if message.isEdited { Text("已编辑") }
+                        if showsTime && message.isEdited { Text("·") }
+                        if showsTime { Text(message.date, format: .dateTime.hour().minute()).monospacedDigit() }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 12)
                 }
             }
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
@@ -1453,6 +1521,40 @@ private struct MessageBubble: View {
             if !message.isOwn { Spacer(minLength: 56) }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    /// 气泡下面的表情回应：一个表情一颗小胶囊，带人数；自己点过的蓝底蓝边，点一下撤掉，别的点一下加上。
+    private var reactionsRow: some View {
+        HStack(spacing: 4) {
+            ForEach(message.reactions) { reaction in
+                Button {
+                    model.toggleReaction(reaction.key, on: message)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(reaction.key)
+                        if reaction.count > 1 {
+                            Text("\(reaction.count)")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(reaction.includesMe ? Color.accentColor : .secondary)
+                        }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 28)
+                    .background(reaction.includesMe ? Color.accentColor.opacity(0.15) : Color.beamSurface, in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: 1)
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canReply)
+                .accessibilityLabel("\(reaction.key) \(reaction.count) 人\(reaction.includesMe ? "，包括你" : "")")
+                .accessibilityHint(reaction.includesMe ? "撤掉你的回应" : "也回应这个")
+            }
+        }
+        .padding(.horizontal, 4)
     }
 
     @ViewBuilder private var bubble: some View {
@@ -1602,12 +1704,25 @@ private struct MessageBubble: View {
 
     /// 长按菜单：拷贝、回复、撤回（自己的）、举报（别人的）、拉黑（群聊里别人的）。还在发、发失败的、已撤回的只给能做的。
     @ViewBuilder private var messageMenu: some View {
-        if case .text(let body) = message.kind {
-            Button("拷贝", systemImage: "doc.on.doc") { Clipboard.copy(body) }
-        }
         let canAct: Bool = switch message.kind {
         case .redacted, .undecryptable: false
         default: message.isOnServer
+        }
+        // 最上面一排常用表情（系统菜单的调色板样式），点了就回应，再点一次撤掉。
+        if canAct, model.canReply {
+            ControlGroup {
+                ForEach(ChatMessage.quickReactions, id: \.self) { key in
+                    Button { model.toggleReaction(key, on: message) } label: { Text(key) }
+                        .accessibilityLabel("回应 \(key)")
+                }
+            }
+            .controlGroupStyle(.palette)
+        }
+        if case .text(let body) = message.kind {
+            Button("拷贝", systemImage: "doc.on.doc") { Clipboard.copy(body) }
+        }
+        if canAct, message.canEdit, model.canReply {
+            Button("编辑", systemImage: "pencil") { model.startEditing(message) }
         }
         if canAct, model.canReply {
             Button("回复", systemImage: "arrowshape.turn.up.left") { model.replyingTo = message }

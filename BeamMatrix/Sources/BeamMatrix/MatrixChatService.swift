@@ -1304,7 +1304,7 @@ final class MatrixChatRoom: ChatRoom {
         self.cache = cache
         self.gate = gate
         self.files = files
-        state = TimelineState()
+        state = TimelineState(ownUserID: (try? client.userId()) ?? "")
     }
 
     func membershipWarning() -> AsyncStream<String?> {
@@ -1539,6 +1539,25 @@ final class MatrixChatRoom: ChatRoom {
             _ = try await timeline.sendReply(msg: content, eventId: eventID)
         } catch {
             throw ChatServiceError.failed("没发出去，请稍后再试")
+        }
+    }
+
+    func edit(messageID: String, text: String) async throws {
+        guard let id = state.sendID(for: messageID) else { return }
+        do {
+            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
+            try await timeline.edit(eventOrTransactionId: id, newContent: .roomMessage(content: content))
+        } catch {
+            throw ChatServiceError.failed("没改成，请稍后再试")
+        }
+    }
+
+    func toggleReaction(_ key: String, messageID: String) async throws {
+        guard let id = state.sendID(for: messageID) else { return }
+        do {
+            _ = try await timeline.toggleReaction(itemId: id, key: key)
+        } catch {
+            throw ChatServiceError.failed("没点上，请稍后再试")
         }
     }
 
@@ -1777,6 +1796,12 @@ final class MatrixChatRoom: ChatRoom {
 /// 时间线的增量回调：在 SDK 的线程上按顺序来，记下整份条目，换算成消息推出去。
 private final class TimelineState: TimelineListener {
     let broadcast = Broadcast<[ChatMessage]>()
+    /// 自己的用户 ID：认出哪些表情回应是自己点的。
+    let ownUserID: String
+
+    init(ownUserID: String) {
+        self.ownUserID = ownUserID
+    }
 
     /// SDK 的条目和换算好的消息，下标一一对应（日期分隔这类不是消息的条目在 `messages` 里是 nil）。
     private struct Snapshot {
@@ -1791,7 +1816,7 @@ private final class TimelineState: TimelineListener {
         let messages = snapshot.withLock { snapshot in
             let diffs = diff.map { ListDiff<TimelineItem>($0) }
             snapshot.items.apply(diffs)
-            snapshot.messages.apply(diffs.map { $0.map(MessageMapping.message(from:)) })
+            snapshot.messages.apply(diffs.map { $0.map { MessageMapping.message(from: $0, ownUserID: ownUserID) } })
             return snapshot.messages.compactMap { $0 }
         }
         broadcast.send(messages)
@@ -1823,7 +1848,7 @@ enum MessageMapping {
         Date(timeIntervalSince1970: Double(timestamp) / 1000)
     }
 
-    static func message(from item: TimelineItem) -> ChatMessage? {
+    static func message(from item: TimelineItem, ownUserID: String) -> ChatMessage? {
         guard let event = item.asEvent(), var kind = kind(of: event.content) else { return nil }
         // 图片消息看看是不是实况照片（自己刚发、还没回到服务器的本地回显读不到原始 JSON，先当静态图）。
         if case .attachment(var attachment) = kind, attachment.kind == .image,
@@ -1838,7 +1863,7 @@ enum MessageMapping {
         }
         var isOnServer = false
         if case .eventId = event.eventOrTransactionId { isOnServer = true }
-        return ChatMessage(
+        var message = ChatMessage(
             id: item.uniqueId().id,
             senderID: event.sender,
             senderName: name(of: event.sender, profile: event.senderProfile),
@@ -1849,6 +1874,17 @@ enum MessageMapping {
             replyTo: reply(of: event.content),
             isOnServer: isOnServer
         )
+        if case .msgLike(let like) = event.content, case .message(let content) = like.kind {
+            message.isEdited = content.isEdited
+            // 只改文字（附件的说明 Beam 还不发）。
+            if case .text = content.msgType { message.canEdit = event.isOwn && event.isEditable }
+        }
+        message.reactions = event.reactions.compactMap { reaction in
+            guard !reaction.senders.isEmpty else { return nil }
+            return ChatMessage.Reaction(key: reaction.key, count: reaction.senders.count,
+                                        includesMe: reaction.senders.contains { $0.senderId == ownUserID })
+        }
+        return message
     }
 
     /// 回复的那条：发的人和一行预览；原消息还没加载出来时先写“原消息”。

@@ -101,6 +101,29 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public var replyTo: Reply?
     /// 已经到了服务器（有事件 ID）：才能回复、撤回、举报。
     public var isOnServer: Bool
+    /// 改过（气泡下面写“已编辑”）。
+    public var isEdited = false
+    /// 自己发的文字、SDK 说还能改：长按菜单里有“编辑”。
+    public var canEdit = false
+    /// 表情回应，按第一次出现的先后。
+    public var reactions: [Reaction] = []
+
+    /// 一种表情回应：表情、几个人点了、有没有自己（自己点过的再点一下就撤掉）。
+    public struct Reaction: Sendable, Equatable, Hashable, Identifiable {
+        public var key: String
+        public var count: Int
+        public var includesMe: Bool
+        public var id: String { key }
+
+        public init(key: String, count: Int, includesMe: Bool) {
+            self.key = key
+            self.count = count
+            self.includesMe = includesMe
+        }
+    }
+
+    /// 长按菜单里那一排常用表情。
+    public static let quickReactions = ["👍", "❤️", "😂", "🙏"]
 
     public init(
         id: String, senderID: String, senderName: String, isOwn: Bool,
@@ -422,6 +445,10 @@ public protocol ChatRoom: AnyObject, Sendable {
     func send(text: String) async throws
     /// 回复某条消息（`messageID` 是 `ChatMessage.id`）。
     func send(text: String, replyingTo messageID: String) async throws
+    /// 改自己发的一条文字（`ChatMessage.canEdit`）。
+    func edit(messageID: String, text: String) async throws
+    /// 点一个表情回应：没点过就加上，点过就撤掉。
+    func toggleReaction(_ key: String, messageID: String) async throws
     /// 撤回一条消息（自己的；对方看到“消息已撤回”）。
     func redact(messageID: String) async throws
     /// 举报一条消息。内容是端到端加密的，服务器看不到，所以把能给的明文（文字消息的内容）写进理由里。
