@@ -279,7 +279,7 @@ final class AppModel {
                         await self.pushPendingName()
                     case .offline:
                         self.roomsSettled = true
-                        self.chatProblem = "暂时连不上服务器，聊天记录稍后同步"
+                        self.chatProblem = "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试"
                     case .connecting:
                         break
                     }
@@ -307,7 +307,21 @@ final class AppModel {
             chatProblem = nil
             await pushPendingName()
         } catch {
-            chatProblem = "暂时连不上服务器，聊天记录稍后同步"
+            chatProblem = "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试"
+        }
+    }
+
+    /// 聊天列表下拉：马上重连，连上了（或者等了 8 秒还没连上）才收起转圈。已经连着就直接收起。
+    func reconnectNow() async {
+        guard session != nil else { return }
+        guard let chat else {
+            await startChat()
+            return
+        }
+        await chat.reconnect()
+        let deadline = ContinuousClock.now + .seconds(8)
+        while syncStatus != .online, chat === self.chat, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
         }
     }
 

@@ -347,6 +347,21 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    /// 聊天列表下拉：排着的那次退避重试取消掉，间隔从头算，马上再连一次。
+    /// 已经在同步的 `SyncService.start()` 什么也不做；离线、出错停下的会重新开始。
+    public func reconnect() async {
+        guard wantsSync, !authFailed, !tornDown else { return }
+        retryTask?.cancel()
+        retryTask = nil
+        retryDelay = .seconds(2)
+        if let syncService {
+            await syncService.start()
+        } else {
+            // 还没启动起来过（刚登录就断网）：整个再启动一次，失败了 start 里会再排下一次。
+            try? await start()
+        }
+    }
+
     public func stop() async {
         wantsSync = false
         retryTask?.cancel()
