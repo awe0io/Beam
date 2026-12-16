@@ -140,6 +140,8 @@ struct ConversationView: View {
                 Text("\(message.senderID) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
             }
             .topNotice("已拉黑", message: $blockedNotice, tone: .success)
+            // 消息里的网址在应用内浏览器里打开，看完点“完成”回到聊天。
+            .opensWebLinksInApp()
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task(id: openAttempt) {
                 if case .serverConsole = route { model.consoleServer = app.session?.userID.server }
