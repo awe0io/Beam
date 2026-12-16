@@ -24,9 +24,9 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 2. **邀请码按人发、能收回**：做完（2026-12-16）。用 tuwunel 自带的动态令牌，走管理接口 `/_synapse/admin/v1/registration_tokens`（不在不加密的管理员房间里发 `!admin token ...`：`token list` 会把固定令牌明文留在房间历史里），用法写在 `server/deploy/README.md`“发邀请码”；App 的“服务器管理”接着做成按钮。配置文件里的固定令牌留作保底、不外发。
 3. **注销真删干净**：删媒体、删服务端密钥备份，再改隐私政策（现在写的和实际做的对不上）。
 4. **协议测试 + 升级 tuwunel**：做完（2026-12-16）。`server/tests/`（`run.sh` 用正式配置在 Docker 里起 tuwunel，`protocol.py` 逐条核对），CI `server-protocol.yml`；正式服升到 v2.1.1。
-5. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。要付费开发者账号的 APNs 钥匙，账号下来就做；服务器这边先把配置写好。
-6. **通行密钥要的 `apple-app-site-association`**：跟 M4 客户端一起。
-7. 运维收尾：部署脚本、R2 桶锁定。
+5. 运维收尾：部署脚本、R2 桶锁定。
+6. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。用户定的（2026-12-16）：**放到最后做**，付费开发者账号还没开；没有 APNs 钥匙（.p8、Key ID、Team ID）服务器发不出推送，通知扩展和 App Group 也要正式签名才生效，所以服务器和 App 两边都等账号下来一起做。注意 Sygnal 已从 matrix-org（Apache-2.0，已归档）搬到 element-hq，新版本是 AGPL-3.0：原样部署不改代码没问题，改了要公开改动。
+7. **通行密钥要的 `apple-app-site-association`**：要账号的 Team ID，跟推送一起等账号。
 
 不做（附加功能，聊天上架以后再说）：tusd 离线中转、iroh 中转、`.well-known` 下发中转地址。
 
