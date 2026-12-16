@@ -326,6 +326,15 @@ class Suite:
         name = self.expect(self.call("GET", path, user="alice"), 200, what="再读群名").get("name")
         check(name == "新群名", f"被拒之后群名不该变，实际 {name!r}")
 
+    def t_account_data(self):
+        """“我的设备”建之前直接问服务器账号数据：没写过是 404（App 据此才新建），写过读得回原样的 room_id。"""
+        path = f"/_matrix/client/v3/user/{q(self.uid('alice'))}/account_data/{q('io.awe0.beam.my_devices.test')}"
+        self.expect(self.call("GET", path, user="alice"), 404, "M_NOT_FOUND", what="没写过的账号数据")
+        self.expect(self.call("PUT", path, {"room_id": "!abc:" + SERVER}, "alice"), 200, what="写账号数据")
+        got = self.expect(self.call("GET", path, user="alice"), 200, what="读回账号数据")
+        check(got == {"room_id": "!abc:" + SERVER}, f"读回来的不对：{got}")
+        self.expect(self.call("GET", path, user="bob"), 403, what="别人读 alice 的账号数据")
+
     def t_moderation(self):
         """举报卡片的按钮：核对事件、删消息（管理房间命令）、锁定 / 解锁、看账号状态。"""
         ctx = f"/_synapse/admin/v1/rooms/{q(self.room)}/context/{q(self.bad_event)}?limit=0"
@@ -512,6 +521,7 @@ class Suite:
             ("私有已读回执", self.t_private_receipt),
             ("改群名和权限", self.t_room_name),
             ("设备活跃 IP 和改名", self.t_devices),
+            ("账号数据读写", self.t_account_data),
             ("举报处理按钮", self.t_moderation),
             ("帮人重置密码", self.t_reset_password),
             ("注销真删干净", self.t_deactivation),

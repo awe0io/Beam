@@ -39,6 +39,8 @@ public actor MatrixChatService: ChatService {
 
     /// 已经读到“我的设备”是哪个会话（没有也算读到了）。之前不开任何发送队列。
     private var myDevicesKnown = false
+    /// 正在找 / 建“我的设备”：两个窗口同时第一次打开时等同一个，不各建一个（#118）。
+    private var myDevicesLookup: Task<String, Error>?
     private var client: Client?
     private var syncService: SyncService?
     private var roomListEntries: RoomListEntriesWithDynamicAdaptersResult?
@@ -734,9 +736,20 @@ public actor MatrixChatService: ChatService {
     /// 两台设备同时第一次打开、各建了一个时，账号数据最后留下的那个就是大家共用的。
     /// 账号数据还没同步过来但本机已经在一个“我的设备”会话里（别的设备建的）时直接用它。
     public func myDevicesRoom() async throws -> String {
+        if let lookup = myDevicesLookup { return try await lookup.value }
+        let lookup = Task { try await findOrCreateMyDevicesRoom() }
+        myDevicesLookup = lookup
+        defer { myDevicesLookup = nil }
+        return try await lookup.value
+    }
+
+    private func findOrCreateMyDevicesRoom() async throws -> String {
         let client = try await readyClient()
         var found = await loadMyDevicesRoomID(client)
         if found == nil { found = await existingMyDevicesRoom(client) }
+        // 本机没有：可能只是第一次同步还没把账号数据带过来。建新的之前直接问服务器（#118），
+        // 问不到就不建，免得每台新设备都各建一个。
+        if found == nil { found = try await serverMyDevicesRoom(client) }
         if let id = found {
             if id != myDevicesRoomID {
                 myDevicesRoomID = id
@@ -759,10 +772,11 @@ public actor MatrixChatService: ChatService {
         }
     }
 
-    /// 本机已加入、加密、只有自己一个人、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
-    /// 查全部房间，不只聊天列表已经加载的那一页。
+    /// 本机已加入、加密、只有自己一个人、自己建的、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
+    /// 查全部房间，不只聊天列表已经加载的那一页。不是自己建的不认：别人建了同名的、人走光了，不能当成自己的。
     private func existingMyDevicesRoom(_ client: Client) async -> String? {
         for room in client.rooms() where room.membership() == .joined && room.rawName() == "我的设备" {
+            guard let creators = (try? await room.roomInfo())?.creators, creators == [credentials.userID] else { continue }
             // 人数还没同步到（0）也要问清楚，不然会把别的设备建好的那个跳过、又新建一个。
             // 核对不清（问不到服务器）的也跳过：宁可新建一个，也不往可能有别人的会话里发。
             guard await room.isEncrypted(), await Self.onlyMe(in: room, userID: credentials.userID) == true else { continue }
@@ -795,6 +809,38 @@ public actor MatrixChatService: ChatService {
             }
         }
         return !others
+    }
+
+    /// 直接问服务器账号数据里记的“我的设备”（SDK 的 `accountData` 只读本机）。
+    /// 服务器说没有（404）返回 nil，可以建；连不上、出错就抛，不建。记着的会话本机还没同步到时先加入一下
+    /// （本来就在里面，服务器当成已加入），再按“只有自己”核对。
+    private func serverMyDevicesRoom(_ client: Client) async throws -> String? {
+        let unreachable = ChatServiceError.failed("暂时连不上服务器，请稍后再试")
+        guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { throw unreachable }
+        // 用户 ID、事件类型各当一段整体转义（和 BeamCore 的接口、server/tests 的 q() 一样）。
+        var request = URLRequest(url: base.appending(path: "_matrix/client/v3/user")
+            .appending(component: session.userId).appending(path: "account_data").appending(component: Self.myDevicesEventType))
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let status = (response as? HTTPURLResponse)?.statusCode
+        else { throw unreachable }
+        if status == 404 { return nil }
+        guard status == 200,
+              let object = try? JSONDecoder().decode([String: String].self, from: data),
+              let id = object["room_id"]
+        else { throw unreachable }
+        let room: Room
+        if let local = try? client.getRoom(roomId: id), local.membership() == .joined {
+            room = local
+        } else {
+            // 加不进去（已经退出了、房间没了）：当成没有，建新的。
+            guard let joined = try? await client.joinRoomById(roomId: id) else { return nil }
+            room = joined
+        }
+        rememberMyDevices(id)
+        guard await Self.onlyMe(in: room, userID: credentials.userID) != false else { return nil }
+        return id
     }
 
     /// 账号数据里记的“我的设备”会话，本机还在里面才算。
@@ -2214,13 +2260,13 @@ final class MembershipGate: Sendable {
         }
     }
 
+    /// 新订阅的只给自己补一个当前值，不 `send`：拿到 current 和推出去之间核对回来了新结果的话，
+    /// `send(current)` 会拿旧的盖掉新的、推给所有窗口（#118）。
     func warnings(for roomID: String) -> AsyncStream<String?> {
         let (broadcast, current) = state.withLock { state -> (Broadcast<String?>, String?) in
             (Self.broadcast(for: roomID, in: &state), state.warnings[roomID])
         }
-        let stream = broadcast.subscribe()
-        broadcast.send(current)
-        return stream
+        return broadcast.subscribe(initial: current)
     }
 
     /// - Parameter checkNow: false 时只登记、停住队列，不核对，返回要不要补一次核对（调用方随后
@@ -2563,7 +2609,8 @@ final class Broadcast<Value: Sendable>: Sendable {
 
     /// 登记和补发最新值在同一把锁里，`send` 也在锁里推，保证订阅者拿到的顺序和发出的顺序一致
     /// （`yield` 不会阻塞，放在锁里没问题）。
-    func subscribe() -> AsyncStream<Value> {
+    /// - Parameter initial: 还没推过值时只给这个订阅者的初值（推过就补最新的那个，它更新）。
+    func subscribe(initial: Value? = nil) -> AsyncStream<Value> {
         let (stream, continuation) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
         continuation.onTermination = { [weak self] _ in
@@ -2571,7 +2618,7 @@ final class Broadcast<Value: Sendable>: Sendable {
         }
         state.withLock { state in
             state.subscribers[id] = continuation
-            if let latest = state.latest { continuation.yield(latest) }
+            if let value = state.latest ?? initial { continuation.yield(value) }
         }
         return stream
     }
