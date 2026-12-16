@@ -15,6 +15,8 @@ struct ConversationView: View {
     @State private var model = ConversationModel()
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
+    /// 管理房间里点了“管理”：弹出发邀请码的面板。
+    @State private var isAdministering = false
     @State private var isShowingDetails = false
     /// 好几个人的加密身份都变了：列出每个人（名字和账号），一个个确认（#70）。
     @State private var isListingIdentityChanges = false
@@ -112,6 +114,9 @@ struct ConversationView: View {
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
             .onAppear { model.setOnScreen(true) }
             .onDisappear { model.setOnScreen(false) }
+            .sheet(isPresented: $isAdministering) {
+                ServerAdminSheet()
+            }
             // 点“+”从底部弹出附件面板（像 Telegram）：相册网格直接嵌在里面，右上角“发送”。
             // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
             .sheet(isPresented: $isAttaching) {
@@ -158,7 +163,7 @@ struct ConversationView: View {
                         if let warning = model.membershipWarning {
                             FloatingStatus(tone: .danger, title: "先别发", detail: warning)
                         } else if case .serverConsole = route {
-                            FloatingStatus(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容。只用来看服务器通知、输入管理命令，别在这里聊天。")
+                            FloatingStatus(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容，别在这里聊天。发邀请码点输入栏左边的按钮。")
                         }
                         // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
                         if model.membershipWarning == nil, !model.identityChanges.isEmpty {
@@ -242,7 +247,7 @@ struct ConversationView: View {
             ContentUnavailableView(
                 "还没有通知",
                 systemImage: "server.rack",
-                description: Text("新用户注册这类服务器通知会发到这里。")
+                description: Text("新用户注册、举报这类服务器通知会发到这里。发邀请码点输入栏左边的按钮。")
             )
         } else {
             ContentUnavailableView(
@@ -392,6 +397,22 @@ struct ConversationView: View {
                     .glassEffect(.regular.interactive(), in: Circle())
                     .accessibilityLabel("发送照片或文件")
                     .accessibilityIdentifier("conversation-attach")
+                } else {
+                    // 管理房间不发文件：同一个位置放“管理”，弹出底部面板发邀请码、收回（硬规则 24：不用贴着输入栏的菜单）。
+                    Button {
+                        inputFocused = false
+                        isAdministering = true
+                    } label: {
+                        Image(systemName: "square.grid.2x2")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Circle())
+                    .accessibilityLabel("管理：发邀请码")
+                    .accessibilityIdentifier("conversation-admin")
                 }
                 TextField("消息", text: $model.draft, axis: .vertical)
                     // Mac 默认的带框样式会在玻璃里再画一圈框。

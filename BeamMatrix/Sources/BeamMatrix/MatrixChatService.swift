@@ -564,11 +564,20 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    public func serverConsoleRoomID() async -> String? {
+        guard let client = try? await readyClient(),
+              let alias = RoomSummary.serverConsoleAlias(userID: credentials.userID),
+              let resolved = try? await client.resolveRoomAlias(roomAlias: alias),
+              let room = try? client.getRoom(roomId: resolved.roomId),
+              let info = try? await room.roomInfo(), info.membership == .joined
+        else { return nil }
+        return resolved.roomId
+    }
+
     public func openServerConsole(roomID: String) async throws -> any ChatRoom {
         let client = try await readyClient()
-        guard let room = try? client.getRoom(roomId: roomID),
-              let info = try? await room.roomInfo(),
-              RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: credentials.userID)
+        // 以服务器解析的别名为准（Codex / Gemini 审查：房间自己写的别名谁都能伪造，伪造的会被当成不加密的管理房间打开）。
+        guard await serverConsoleRoomID() == roomID, let room = try? client.getRoom(roomId: roomID)
         else { throw ChatServiceError.roomNotFound }
         do {
             // 同 open(roomID:)：同步的 enableSendQueue 第一次碰这个会话会起 tokio 任务，不先准备好会闪退（#65）。

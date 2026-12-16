@@ -150,5 +150,7 @@ import Testing
         #expect(!RoomSummary.isServerConsoleAlias("#admins:matrix.org", userID: "@awe0:beam.awe0.com"))
         #expect(!RoomSummary.isServerConsoleAlias("#friends:beam.awe0.com", userID: "@awe0:beam.awe0.com"))
         #expect(!RoomSummary.isServerConsoleAlias(nil, userID: "@awe0:beam.awe0.com"))
+        #expect(RoomSummary.serverConsoleAlias(userID: "@a:localhost:8448") == "#admins:localhost:8448")
+        #expect(RoomSummary.serverConsoleAlias(userID: "nonsense") == nil)
     }
 }

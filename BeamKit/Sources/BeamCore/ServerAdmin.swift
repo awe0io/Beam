@@ -1,0 +1,108 @@
+import Foundation
+
+/// 服务器管理员发的注册邀请码（tuwunel 的管理接口 `/_synapse/admin/v1/registration_tokens`，格式同 Synapse）。
+///
+/// 不在管理员房间里发 `!admin token ...`：那个房间不加密、历史一直留着，`token list` 的回复会把
+/// 配置文件里的固定码和所有邀请码明文留在里面（Codex 审查实测）。接口的结果只回到发请求的这台设备。
+public struct RegistrationToken: Sendable, Equatable, Identifiable {
+    public var token: String
+    /// 最多能用几次；nil 是不限。
+    public var usesAllowed: Int?
+    /// 正在注册、还没完成的次数（也占名额）。
+    public var pending: Int
+    /// 已经用掉的次数。
+    public var completed: Int
+    /// 到什么时候失效；nil 是不过期。
+    public var expiry: Date?
+
+    public var id: String { token }
+
+    public init(token: String, usesAllowed: Int?, pending: Int = 0, completed: Int = 0, expiry: Date?) {
+        self.token = token
+        self.usesAllowed = usesAllowed
+        self.pending = pending
+        self.completed = completed
+        self.expiry = expiry
+    }
+
+    public enum Status: Sendable, Equatable {
+        case active, usedUp, expired
+    }
+
+    public func status(now: Date = .now) -> Status {
+        if let expiry, expiry <= now { return .expired }
+        if let usesAllowed, completed + pending >= usesAllowed { return .usedUp }
+        return .active
+    }
+
+    /// 不限次数也不过期。配置文件里的固定码在接口里就是这个样子，和这种动态码分不出来（Codex 实测），
+    /// 所以界面上不列出来，只说“另有几个”；Beam 自己发的码都带次数和期限。
+    public var isUnlimited: Bool { usesAllowed == nil && expiry == nil }
+}
+
+extension RegistrationToken: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case token, pending, completed
+        case usesAllowed = "uses_allowed"
+        case expiry = "expiry_time"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        token = try container.decode(String.self, forKey: .token)
+        usesAllowed = try container.decodeIfPresent(Int.self, forKey: .usesAllowed)
+        pending = try container.decodeIfPresent(Int.self, forKey: .pending) ?? 0
+        completed = try container.decodeIfPresent(Int.self, forKey: .completed) ?? 0
+        // 毫秒时间戳。
+        expiry = try container.decodeIfPresent(Int64.self, forKey: .expiry).map { Date(timeIntervalSince1970: Double($0) / 1000) }
+    }
+}
+
+/// 管理面板里“发邀请码”的两种。
+public enum InviteKind: String, Sendable, CaseIterable, Identifiable {
+    /// 给一个人：只能用一次，7 天内有效。
+    case single
+    /// 给一群人（比如 TestFlight 测试的朋友）：最多 5 个人，30 天内有效。
+    case group
+
+    public var id: String { rawValue }
+
+    public var usesAllowed: Int {
+        switch self {
+        case .single: 1
+        case .group: 5
+        }
+    }
+
+    public var validDays: Int {
+        switch self {
+        case .single: 7
+        case .group: 30
+        }
+    }
+}
+
+/// 发给朋友的那段话：邀请码单独占一行，方便对方长按拷贝。
+public enum InviteShareText {
+    /// `server`：不是 App 默认的服务器时传进来（比如 `matrix.example.com`），写明注册时先换服务器，
+    /// 不然对方照着默认服务器注册，邀请码对不上（Codex 审查）。
+    public static func text(for token: RegistrationToken, server: String? = nil, calendar: Calendar = .current, now: Date = .now) -> String {
+        var lines = ["来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：", "", token.token, ""]
+        if let server { lines.append("注册时先把服务器改成 \(server)。") }
+        var limits: [String] = []
+        if let expiry = token.expiry { limits.append("\(deadline(expiry, calendar: calendar, now: now))前有效") }
+        if let uses = token.usesAllowed { limits.append(uses == 1 ? "只能用一次" : "最多 \(uses) 个人用") }
+        if !limits.isEmpty { lines.append(limits.joined(separator: "，") + "。") }
+        while lines.last == "" { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    /// “12月23日 21:30”；今年以外的带上年份。
+    public static func deadline(_ date: Date, calendar: Calendar = .current, now: Date = .now) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        let sameYear = calendar.component(.year, from: now) == parts.year
+        let day = "\(parts.month ?? 0)月\(parts.day ?? 0)日"
+        let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        return (sameYear ? "" : "\(parts.year ?? 0)年") + day + " " + time
+    }
+}

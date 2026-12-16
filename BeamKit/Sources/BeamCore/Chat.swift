@@ -38,10 +38,17 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
         self.isServerConsole = isServerConsole
     }
 
-    /// tuwunel 管理房间的别名：`#admins:` + 服务器名。
+    /// tuwunel 管理房间的别名：`#admins:` + 服务器名（带端口的话连端口）。
+    public static func serverConsoleAlias(userID: String) -> String? {
+        guard userID.contains(":"), let server = userID.split(separator: ":", maxSplits: 1).last, !server.isEmpty else { return nil }
+        return "#admins:\(server)"
+    }
+
+    /// 房间自己写的别名像管理房间（聊天列表里藏起来用）。任何房间都能把自己的别名写成这个，
+    /// 所以真要当管理房间用（不加密、发管理命令）以 `ChatService.serverConsoleRoomID()` 问服务器的为准。
     public static func isServerConsoleAlias(_ alias: String?, userID: String) -> Bool {
-        guard let alias, let server = userID.split(separator: ":", maxSplits: 1).last, userID.contains(":") else { return false }
-        return alias == "#admins:\(server)"
+        guard let alias, let expected = serverConsoleAlias(userID: userID) else { return false }
+        return alias == expected
     }
 }
 
@@ -412,8 +419,11 @@ public protocol ChatService: AnyObject, Sendable {
     func loadMoreRooms() async
     func open(roomID: String) async throws -> any ChatRoom
     /// 打开服务器的管理房间：不开启加密（tuwunel 禁止管理房间加密，管理命令也只认明文）。
-    /// 只认别名是 `#admins:自己的服务器` 的房间，别的房间照样走 `open`（必须加密）。
+    /// 只认 `serverConsoleRoomID()` 问出来的那个房间，别的房间照样走 `open`（必须加密）。
     func openServerConsole(roomID: String) async throws -> any ChatRoom
+    /// 管理房间的真实 ID：问服务器 `#admins:自己的服务器` 指向哪个房间（只有服务器自己能设这个别名），
+    /// 而且自己已经加入。不是管理员、问不到（断网）都是 nil。不能只信房间自己写的别名，谁都能写成这个。
+    func serverConsoleRoomID() async -> String?
     /// 只看这个会话里的照片、视频、文件和语音（“照片和文件”页用）：只读，不改加密、不碰发送队列。
     func openMedia(roomID: String) async throws -> any ChatRoom
     /// 和某人的私聊：已有就用那个，没有就建一个加密的并邀请对方。返回会话 ID。
@@ -516,6 +526,7 @@ public final class UnavailableChatService: ChatService {
 
     public func open(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
     public func openServerConsole(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
+    public func serverConsoleRoomID() async -> String? { nil }
     public func openMedia(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
     public func directChat(with user: MatrixUserID) async throws -> String { throw ChatServiceError.unavailable }
     public func myDevicesRoom() async throws -> String { throw ChatServiceError.unavailable }

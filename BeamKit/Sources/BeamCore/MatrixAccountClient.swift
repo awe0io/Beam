@@ -93,6 +93,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case deactivationUnsupported
     /// 这个账号是服务器唯一的管理员，服务器不让注销（tuwunel：Cannot deactivate the last admin）。
     case lastAdmin
+    /// 调管理接口，但这个账号不是服务器管理员（403 M_FORBIDDEN）。
+    case notServerAdmin
 
     public var message: String {
         switch self {
@@ -119,6 +121,7 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .keychainFailed: "登录信息没存进钥匙串，请再试一次"
         case .deactivationUnsupported: "这个服务器不能在 App 里注销账号，请联系服务器管理员"
         case .lastAdmin: "这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员"
+        case .notServerAdmin: "这个账号不是服务器管理员"
         }
     }
 
@@ -501,6 +504,70 @@ public struct MatrixAccountClient: Sendable {
             .data(using: .utf8) ?? Data()
     }
 
+    // MARK: 服务器管理（tuwunel 的管理接口，格式同 Synapse；只有管理员能调，别人 403）
+
+    /// `GET /_synapse/admin/v1/users/{userId}/admin`：自己是不是服务器管理员。不是的话服务器回 403，这里返回 false。
+    public func isServerAdmin(_ credentials: MatrixCredentials) async throws -> Bool {
+        let url = credentials.homeserver.appending(path: "_synapse/admin/v1/users")
+            .appending(component: credentials.userID).appending(component: "admin")
+        let (data, response) = try await send("GET", url, token: credentials.accessToken)
+        switch response.statusCode {
+        case 200:
+            guard let body = try? JSONDecoder().decode(AdminFlag.self, from: data) else { throw MatrixAccountError.invalidResponse }
+            return body.admin
+        case 403 where Self.errcode(in: data) == "M_FORBIDDEN":
+            return false
+        default:
+            throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+        }
+    }
+
+    /// `GET /_synapse/admin/v1/registration_tokens`：所有邀请码（含用完、过期的，也含配置文件里的固定码）。
+    public func registrationTokens(_ credentials: MatrixCredentials) async throws -> [RegistrationToken] {
+        let (data, response) = try await send("GET", Self.tokensURL(credentials), token: credentials.accessToken)
+        guard response.statusCode == 200 else { throw Self.adminError(from: data, status: response.statusCode) }
+        guard let body = try? JSONDecoder().decode(TokensResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
+        return body.registrationTokens
+    }
+
+    /// `POST /_synapse/admin/v1/registration_tokens/new`：发一个新码，服务器随机生成。
+    public func issueRegistrationToken(
+        usesAllowed: Int, validFor: TimeInterval, now: Date = .now, credentials: MatrixCredentials
+    ) async throws -> RegistrationToken {
+        let expiry = Int64(((now.timeIntervalSince1970 + validFor) * 1000).rounded())
+        let (data, response) = try await send(
+            "POST", Self.tokensURL(credentials).appending(component: "new"),
+            body: NewTokenBody(usesAllowed: usesAllowed, expiryTime: expiry), token: credentials.accessToken)
+        guard response.statusCode == 200 else { throw Self.adminError(from: data, status: response.statusCode) }
+        guard let token = try? JSONDecoder().decode(RegistrationToken.self, from: data) else { throw MatrixAccountError.invalidResponse }
+        return token
+    }
+
+    /// `DELETE /_synapse/admin/v1/registration_tokens/{token}`：收回。已经不在了（404）也算收回了。
+    public func revokeRegistrationToken(_ token: String, credentials: MatrixCredentials) async throws {
+        let (data, response) = try await send(
+            "DELETE", Self.tokensURL(credentials).appending(component: token), token: credentials.accessToken)
+        switch response.statusCode {
+        case 200: return
+        case 404 where Self.errcode(in: data) == "M_NOT_FOUND": return
+        default: throw Self.adminError(from: data, status: response.statusCode)
+        }
+    }
+
+    private static func tokensURL(_ credentials: MatrixCredentials) -> URL {
+        credentials.homeserver.appending(path: "_synapse/admin/v1/registration_tokens")
+    }
+
+    private static func errcode(in data: Data) -> String? {
+        (try? JSONDecoder().decode(ErrorBody.self, from: data))?.errcode
+    }
+
+    /// 管理接口的 403 是“不是管理员”（配置文件里的固定码不让收回也是 403，界面上不会去收回它）。
+    private static func adminError(from data: Data, status: Int) -> MatrixAccountError {
+        if status == 403, errcode(in: data) == "M_FORBIDDEN" { return .notServerAdmin }
+        return error(from: data, status: status, during: .authenticated)
+    }
+
     // MARK: 收发
 
     private func send(_ method: String, _ url: URL, body: (any Encodable)? = nil, token: String? = nil) async throws -> (Data, HTTPURLResponse) {
@@ -568,6 +635,24 @@ extension MatrixAccountClient {
         }
         var homeserver: Homeserver?
         enum CodingKeys: String, CodingKey { case homeserver = "m.homeserver" }
+    }
+
+    private struct AdminFlag: Decodable {
+        var admin: Bool
+    }
+
+    private struct TokensResponse: Decodable {
+        var registrationTokens: [RegistrationToken]
+        enum CodingKeys: String, CodingKey { case registrationTokens = "registration_tokens" }
+    }
+
+    private struct NewTokenBody: Encodable {
+        var usesAllowed: Int
+        var expiryTime: Int64
+        enum CodingKeys: String, CodingKey {
+            case usesAllowed = "uses_allowed"
+            case expiryTime = "expiry_time"
+        }
     }
 
     private struct VersionsResponse: Decodable {

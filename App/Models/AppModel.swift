@@ -67,7 +67,15 @@ final class AppModel {
     /// 之前列表是空的只是还没载入，不能说“还没有聊天”（冷启动会先闪一下）。
     private(set) var roomsSettled = false
     /// 服务器的管理房间（只有管理员有），不在聊天列表里，放“我 → 高级”。
+    /// 要服务器确认过：别名 `#admins:服务器` 确实指向它、自己确实是管理员（`checkServerConsole`）。
     private(set) var serverConsole: RoomSummary?
+    /// 服务器确认过的管理房间 ID；没确认（不是管理员、还没问、问不到）是 nil。
+    private var verifiedConsoleID: String?
+    /// 上次问服务器的时间：问不到（断网）时过一会儿再问，不每次列表一变就问。
+    private var consoleCheckedAt: ContinuousClock.Instant?
+    private var isCheckingConsole = false
+    /// 冷却期内被跳过、或者没问成时排的一次补问（同一时间只排一个）。
+    @ObservationIgnored private var consoleRetry: Task<Void, Never>?
     /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
     private(set) var chatProblem: String?
     /// 自己的昵称和头像（“我”页顶部）。
@@ -230,11 +238,16 @@ final class AppModel {
             chat = service
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
-                    // 只把已加入的管理房间挪走；邀请（比如被提升为管理员）留在列表里，接受后再挪到“高级”。
-                    let console = rooms.first { $0.isServerConsole && $0.membership == .joined }
-                    if !rooms.isEmpty { self?.roomsSettled = true }
-                    self?.rooms = rooms.filter { $0.id != console?.id }
-                    self?.serverConsole = console
+                    // 别名像管理房间、已加入的都不放进聊天列表；邀请（比如被提升为管理员）留在列表里，接受后再挪走。
+                    // 能不能当管理房间打开（“我 → 高级 → 服务器管理”）要服务器确认过（checkServerConsole）。
+                    guard let self else { return }
+                    if !rooms.isEmpty { self.roomsSettled = true }
+                    self.rooms = rooms.filter { !($0.isServerConsole && $0.membership == .joined) }
+                    self.allRooms = rooms
+                    self.updateServerConsole()
+                    if rooms.contains(where: { $0.isServerConsole && $0.membership == .joined }), self.verifiedConsoleID == nil {
+                        Task { await self.checkServerConsole() }
+                    }
                 }
             }
             profileTask = Task { [weak self] in
@@ -302,6 +315,73 @@ final class AppModel {
     func refreshQRLoginSupport() async {
         guard session != nil else { return }
         supportsQRLogin = await matrix.supportsQRLogin()
+    }
+
+    // MARK: 服务器管理
+
+    /// 聊天服务给的全部会话（含管理房间），挑管理房间用。
+    private var allRooms: [RoomSummary] = []
+
+    private func updateServerConsole() {
+        serverConsole = verifiedConsoleID.flatMap { id in allRooms.first { $0.id == id && $0.membership == .joined } }
+    }
+
+    /// 问服务器：管理房间是哪个、自己是不是管理员。两样都确认了才显示“服务器管理”。
+    /// 问不到（断网）的 30 秒内不再问，下次列表变化或回到前台再问。
+    func checkServerConsole() async {
+        guard let chat, !isCheckingConsole else { return }
+        if let last = consoleCheckedAt, ContinuousClock.now - last < Self.consoleCooldown {
+            // 冷却期内跳过的不能就这么丢了：期满补问一次（Codex 审查）。
+            scheduleConsoleRetry(after: Self.consoleCooldown - (ContinuousClock.now - last))
+            return
+        }
+        isCheckingConsole = true
+        defer { isCheckingConsole = false }
+        consoleCheckedAt = .now
+        let generation = sessionGeneration
+        let roomID = await chat.serverConsoleRoomID()
+        let isAdmin = roomID == nil ? false : ((try? await matrix.isServerAdmin()) ?? false)
+        guard sessionGeneration == generation, self.chat === chat else { return }
+        verifiedConsoleID = isAdmin ? roomID : nil
+        updateServerConsole()
+        // 有像管理房间的却没确认成（多半是断网），过一会儿再问；真不是管理员的，冷却期满问一次就不再排。
+        if verifiedConsoleID == nil, roomID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
+            scheduleConsoleRetry(after: Self.consoleCooldown)
+        }
+    }
+
+    private static let consoleCooldown = Duration.seconds(30)
+
+    private func scheduleConsoleRetry(after delay: Duration) {
+        guard consoleRetry == nil else { return }
+        consoleRetry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.consoleRetry = nil
+            await self?.checkServerConsole()
+        }
+    }
+
+    func registrationTokens() async throws -> [RegistrationToken] {
+        try await adminCall { try await self.matrix.registrationTokens() }
+    }
+
+    func issueRegistrationToken(_ kind: InviteKind) async throws -> RegistrationToken {
+        try await adminCall { try await self.matrix.issueRegistrationToken(kind) }
+    }
+
+    func revokeRegistrationToken(_ token: String) async throws {
+        try await adminCall { try await self.matrix.revokeRegistrationToken(token) }
+    }
+
+    /// 令牌被作废了顺手核对一次登录状态（同 devices()）。
+    private func adminCall<T>(_ call: () async throws -> T) async throws -> T {
+        do {
+            return try await call()
+        } catch let error as MatrixAccountError where error == .invalidToken || error == .softLoggedOut {
+            Task { await validateSession() }
+            throw error
+        }
     }
 
     // MARK: 已登录的设备
@@ -570,7 +650,12 @@ final class AppModel {
         let chat = self.chat
         self.chat = nil
         rooms = []
+        allRooms = []
         serverConsole = nil
+        verifiedConsoleID = nil
+        consoleCheckedAt = nil
+        consoleRetry?.cancel()
+        consoleRetry = nil
         chatProblem = nil
         await chat?.wipe()
         OutgoingFiles.sweep()
@@ -665,6 +750,10 @@ final class AppModel {
         // 核对期间又退到后台了：不开同步（sceneWentAway 已经停过了）。
         guard !activeScenes.isEmpty else { return }
         await startChat()
+        // 之前断网没确认成管理房间的，回到前台再问（Codex 审查：不然“服务器管理”可能一直不出来）。
+        if verifiedConsoleID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
+            Task { await checkServerConsole() }
+        }
     }
 
     /// 钥匙串上次读不出来：再读一次。
