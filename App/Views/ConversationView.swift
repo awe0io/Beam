@@ -1176,7 +1176,15 @@ final class ConversationModel {
                 await self.showDownloadedImage(attachment, at: file)
                 return file
             },
-            thumbnail: { [weak self] attachment in await self?.thumbnail(for: attachment) })
+            thumbnail: { [weak self] attachment in
+                guard let self else { return nil }
+                // 没有预览小图的旧图片：拿“小图”就是下整张原图，接着又要下一遍原图（Codex 审查）。
+                // 只用已经在内存里的；原图下好后 showDownloadedImage 会顺手做一张。
+                guard attachment.thumbnailSource != nil else {
+                    return self.thumbnails.object(forKey: attachment.source as NSString)
+                }
+                return await self.thumbnail(for: attachment)
+            })
     }
     #endif
 
