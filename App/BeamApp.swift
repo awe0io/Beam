@@ -24,6 +24,10 @@ struct BeamApp: App {
         .defaultSize(width: 960, height: 640)
         #endif
     }
+
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(QuickActionAppDelegate.self) private var quickActionDelegate
+    #endif
 }
 
 /// 第一次打开先看欢迎页，没登录时走分步登录，登录后进主界面。钥匙串里有令牌就直接进主界面，
