@@ -49,6 +49,10 @@ public actor MatrixChatService: ChatService {
     private var roomUpdatesTask: Task<Void, Never>?
     private var starting: Task<Void, Error>?
     private var roomEntries: [Room] = []
+    /// 和 `roomEntries` 下标一一对应的列表摘要（退出了的、读不到的是 nil）：只给新来、被替换的房间重算。
+    private var roomSummaries: [RoomSummary?] = []
+    /// 聊天列表清空（退出、拆掉服务）一次加一：清空前还在算的那批摘要作废，不往新列表里套。
+    private var roomListGeneration = 0
     private var myDevicesRoomID: String? {
         didSet { if let myDevicesRoomID { rememberMyDevices(myDevicesRoomID) } }
     }
@@ -217,7 +221,7 @@ public actor MatrixChatService: ChatService {
         // 知道哪个是“我的设备”之后才开发送队列，不然它会被当成普通会话直接打开。
         myDevicesKnown = true
         await refreshSendQueues()
-        await publishRooms()
+        publishRooms()
 
         if let handle = try? client.subscribeToOwnProfile(listener: ProfileUpdates { [weak self] profile in
             Task { await self?.apply(profile) }
@@ -400,6 +404,8 @@ public actor MatrixChatService: ChatService {
         syncService = nil
         client = nil
         roomEntries = []
+        roomSummaries = []
+        roomListGeneration += 1
         roomsBroadcast.send([])
         recoveryBroadcast.send(.unknown)
         verificationSetupTask?.cancel()
@@ -426,17 +432,26 @@ public actor MatrixChatService: ChatService {
         roomListEntries.controller().addOnePage()
     }
 
+    /// 只给这批增量带来的房间（新出现的、信息变了被 SDK 换掉的）算摘要，别的沿用。原来每来一批都把所有
+    /// 已加载的房间挨个重读一遍（每个两三次 SDK 调用，200 个房间一条消息就是几百次，Codex 优化审查）。
+    /// 先算完再一起套到两份列表上，中间不会有半截的状态；等的时候列表被清空了（退出）就整批作废。
     private func applyRoomUpdates(_ batch: [RoomListEntriesUpdate]) async {
-        roomEntries.apply(batch.map { ListDiff<Room>($0) })
-        await publishRooms()
+        let generation = roomListGeneration
+        let userID = credentials.userID
+        let diffs = batch.map { ListDiff<Room>($0) }
+        var summaryDiffs: [ListDiff<RoomSummary?>] = []
+        for diff in diffs {
+            summaryDiffs.append(await diff.asyncMap { await Self.summary(of: $0, userID: userID) })
+        }
+        guard generation == roomListGeneration else { return }
+        roomEntries.apply(diffs)
+        roomSummaries.apply(summaryDiffs)
+        publishRooms()
     }
 
-    private func publishRooms() async {
-        var summaries: [RoomSummary] = []
-        for room in roomEntries where room.id() != myDevicesRoomID {
-            if let summary = await Self.summary(of: room, userID: credentials.userID) { summaries.append(summary) }
-        }
-        roomsBroadcast.send(summaries)
+    /// 推给界面：“我的设备”不在列表里（它固定在顶上）。只用算好的摘要，不碰 SDK。
+    private func publishRooms() {
+        roomsBroadcast.send(roomSummaries.compactMap { $0 }.filter { $0.id != myDevicesRoomID })
     }
 
     private static func summary(of room: Room, userID: String) async -> RoomSummary? {
@@ -700,7 +715,7 @@ public actor MatrixChatService: ChatService {
         if let id = found {
             if id != myDevicesRoomID {
                 myDevicesRoomID = id
-                await publishRooms()
+                publishRooms()
             }
             return id
         }
@@ -712,7 +727,7 @@ public actor MatrixChatService: ChatService {
             let content = try JSONEncoder().encode(["room_id": id])
             try await client.setAccountData(eventType: Self.myDevicesEventType, content: String(decoding: content, as: UTF8.self))
             myDevicesRoomID = id
-            await publishRooms()
+            publishRooms()
             return id
         } catch {
             throw ChatServiceError.failed("没能建立“我的设备”，请稍后再试")
