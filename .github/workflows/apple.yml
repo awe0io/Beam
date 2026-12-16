@@ -12,7 +12,16 @@ name: Apple
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    paths-ignore: ["**.md", "docs/**", "server/**", "scripts/dev-tuwunel.sh", ".github/workflows/server-health.yml"]
+    # 只列 App 编译用得到的路径（白名单）：只改服务器、文档、别的工作流的 PR 不占 mac。
+    # App 编译新依赖了别处的文件，记得加进来。
+    paths:
+      - "App/**"
+      - "BeamKit/**"
+      - "BeamMatrix/**"
+      - "BeamUITests/**"
+      - "project.yml"
+      - "VERSION"
+      - ".github/workflows/apple.yml"
   schedule:
     - cron: "0 12 * * *"
   workflow_dispatch:

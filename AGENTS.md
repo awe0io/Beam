@@ -67,6 +67,7 @@
 - 这台 Linux 跑不了 Xcode 和 Swift。本地能做的：Rust（`engine/`、`desktop/` 的后端）`cargo test`、前端 lint/tsc、起本地 tuwunel 用 `curl` 核实协议。
 - Swift 全在 GitHub Actions 的 macOS runner 上跑（`.github/workflows/apple.yml`），做法照 Keel：
   - 先有一个 Linux 上的 Plan 任务决定这一轮干什么，没事干就不占 mac。
+  - PR 只在改了 App 编译用得到的路径时才跑（`apple.yml` 顶上的 `paths` 白名单，App 编译新依赖了别处的文件要加进去）；只改服务器、文档、别的工作流的不占 mac。
   - PR 上只占一台 mac：`BeamKit` 的 `swift test`，再用 XcodeGen 生成工程给模拟器编译 iOS 和 macOS。同一分支推了新提交自动取消旧的那轮。
   - 预览包（用户定的，2026-12-15 起合集打）：PR 加标签 `🚀 预览包`。所有带这个标签的 PR 合成**一个**合集预览包：`preview-batch.yml` 在 main 最新提交上按编号依次合进它们（叠在下面没打标签的 PR 会一起带上；冲突的、改了 `.github/workflows/` 的跳过并在 PR 下说明），推到分支 `preview-batch`，在那个分支上跑 `apple.yml`（带 `preview_batch`）打一个免签 IPA，发成预发布 `preview`（固定链接 `releases/tag/preview`，不算正式版、不占版本号），正文是每个 PR 的“要试”清单（摘自 PR 描述里的 `## 要试` 一节）。带标签的 PR 推新提交、关掉、去标签都会重打；PR 自己的 CI 不再打包。脚本是 `scripts/preview-batch.sh`，四个项目（Keel、Tempo、komari-ios、Beam）同一份，改了一起改。手动：`gh workflow run preview-batch.yml [-f force=true] [-f exclude="68"]`。
     - 动效、手感这类截图看不出的改动：PR 描述写好 `## 要试`（在哪个页面、做什么操作、应该看到什么），打上标签；包好了把链接和清单一起发给用户，用户回“#71 行、#68 不行”，行的再合并。旧的单个预览包 `pr-<编号>` 由 `preview-cleanup.yml` 在 PR 关掉时删掉。
