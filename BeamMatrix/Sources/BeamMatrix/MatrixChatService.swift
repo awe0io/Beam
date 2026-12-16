@@ -2214,13 +2214,13 @@ final class MembershipGate: Sendable {
         }
     }
 
+    /// 新订阅的只给自己补一个当前值，不 `send`：拿到 current 和推出去之间核对回来了新结果的话，
+    /// `send(current)` 会拿旧的盖掉新的、推给所有窗口（#118）。
     func warnings(for roomID: String) -> AsyncStream<String?> {
         let (broadcast, current) = state.withLock { state -> (Broadcast<String?>, String?) in
             (Self.broadcast(for: roomID, in: &state), state.warnings[roomID])
         }
-        let stream = broadcast.subscribe()
-        broadcast.send(current)
-        return stream
+        return broadcast.subscribe(initial: current)
     }
 
     /// - Parameter checkNow: false 时只登记、停住队列，不核对，返回要不要补一次核对（调用方随后
@@ -2563,7 +2563,8 @@ final class Broadcast<Value: Sendable>: Sendable {
 
     /// 登记和补发最新值在同一把锁里，`send` 也在锁里推，保证订阅者拿到的顺序和发出的顺序一致
     /// （`yield` 不会阻塞，放在锁里没问题）。
-    func subscribe() -> AsyncStream<Value> {
+    /// - Parameter initial: 还没推过值时只给这个订阅者的初值（推过就补最新的那个，它更新）。
+    func subscribe(initial: Value? = nil) -> AsyncStream<Value> {
         let (stream, continuation) = AsyncStream<Value>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
         continuation.onTermination = { [weak self] _ in
@@ -2571,7 +2572,7 @@ final class Broadcast<Value: Sendable>: Sendable {
         }
         state.withLock { state in
             state.subscribers[id] = continuation
-            if let latest = state.latest { continuation.yield(latest) }
+            if let value = state.latest ?? initial { continuation.yield(value) }
         }
         return stream
     }

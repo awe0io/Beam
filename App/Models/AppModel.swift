@@ -317,9 +317,16 @@ final class AppModel {
                 }
             }
         }
-        guard let chat else { return }
+        // 建服务、等凭据期间最后一个窗口退到后台了：sceneWentAway 那时还没有服务可停，这里别再开同步（#118）。
+        // 回到前台 sceneBecameActive 会再叫一次。
+        guard let chat, hasActiveScene else { return }
         do {
             try await chat.start()
+            // start 期间退到后台：那边的 stop 可能比这边先到，补停一次。
+            guard hasActiveScene else {
+                await chat.stop()
+                return
+            }
             chatProblem = nil
             await pushPendingName()
         } catch {
