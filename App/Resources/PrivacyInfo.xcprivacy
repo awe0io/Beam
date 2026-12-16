@@ -4,7 +4,7 @@
   隐私清单（App Store 上传要求，缺了会被 ITMS-91053 退回）。和 docs/PRIVACY.md、App Store Connect 的“App 隐私”要一致，改功能时顺手核对。
   - 用到的“需要说明原因”的接口：UserDefaults（App 自己的设置）；文件时间戳（AttachmentCache 按修改时间清理 App 自己缓存目录里的附件）。
   - 收集的数据：只算默认服务器 beam.awe0.com 上我们能看到的。端到端加密的消息、文件、钥匙备份我们解不开，按 Apple 的定义不算收集。
-    账号（用户名）、昵称、头像（Matrix 的头像不加密）、举报时随附的消息内容；都和账号关联，只为让 App 能用，不追踪。
+    账号（用户名）、设备 ID（“已登录的设备”）、昵称、头像（Matrix 的头像不加密）、举报时随附的消息内容；都和账号关联，只为让 App 能用，不追踪。
 -->
 <plist version="1.0">
 <dict>
@@ -36,6 +36,18 @@
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeUserID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
