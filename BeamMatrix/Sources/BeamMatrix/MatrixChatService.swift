@@ -2383,7 +2383,9 @@ final class MembershipGate: Sendable {
                     let othersOpen = entries.keys.contains { $0 != Self.closedInstance }
                     if wasBlocked, !othersOpen { entries[Self.closedInstance] = .blocked }
                     state.identity[id] = entries.isEmpty ? nil : entries
-                    return nil
+                    // 别的窗口还开着：关掉的这个可能是最后一个挡着的（那边已经确认完了），按剩下的重新算一次
+                    // （Codex 审查）。没有别的窗口就不动队列（退出登录时关窗口不该把队列打开）。
+                    return othersOpen ? Self.allowed(id, in: state) : nil
                 case .clear?:
                     entries[instance] = .clear
                     // 有窗口订上了、确实没人有问题：关掉的窗口留下的记录也作废。
