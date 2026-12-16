@@ -58,7 +58,7 @@ private struct SafariView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 
-    @MainActor final class Coordinator: NSObject, SFSafariViewControllerDelegate {
+    @MainActor final class Coordinator: NSObject, @preconcurrency SFSafariViewControllerDelegate {
         let onFinish: () -> Void
         init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
 
