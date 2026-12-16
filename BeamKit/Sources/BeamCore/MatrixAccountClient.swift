@@ -104,7 +104,7 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .invalidUsername: "用户名只能有小写字母、数字和 . _ = - / +"
         case .usernameReserved: "这个用户名不能用，换一个"
         case .weakPassword: "密码太简单了，换个长一点的"
-        case .invalidRegistrationToken: "邀请码不对，再核对一下"
+        case .invalidRegistrationToken: "邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的"
         case .registrationTokenRequired: "这个服务器注册要邀请码"
         case .registrationClosed: "这个服务器现在不开放注册"
         case .passwordChangeUnsupported: "这个服务器不能在 App 里改密码"

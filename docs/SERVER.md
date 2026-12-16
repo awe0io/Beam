@@ -21,7 +21,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 
 按顺序：
 1. **举报能送到人**（上架硬要求）：做完（2026-12-16）。举报发到管理员房间（tuwunel 默认，不另配 `report_room`），新举报由外部巡检发邮件提醒；举报理由不再写进容器日志；App 把太长的举报理由截到 2000 字节（服务器上限，超了整条被拒）。
-2. **邀请码按人发、能收回**：TestFlight 和审核员要用，换成 tuwunel 自带的动态令牌。
+2. **邀请码按人发、能收回**：做完（2026-12-16）。用 tuwunel 自带的动态令牌，在管理员房间发 `!admin token issue/list/revoke`（本机核实过，见 `server/README.md`），用法写在 `server/deploy/README.md`“发邀请码”；配置文件里的固定令牌留作保底、不外发。
 3. **注销真删干净**：删媒体、删服务端密钥备份，再改隐私政策（现在写的和实际做的对不上）。
 4. **协议测试 + 升级 tuwunel**：v2.1.1 已经出了（2026-12-15）；先在 CI 里起同版本跑协议测试，过了再升正式服。
 5. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。要付费开发者账号的 APNs 钥匙，账号下来就做；服务器这边先把配置写好。
@@ -56,7 +56,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 | 里程碑 | 做什么 | 要点 |
 |---|---|---|
 | M3 | `apple-app-site-association` | tuwunel 不提供，由 OpenResty 静态返回 `application/json`，不跳转、不限流 |
-| M3 | 动态邀请码 | 不自己写：`!admin token issue --max-uses N --max-age 7d`，能列出、能撤销。配置文件里的令牌留一个当保底（撤销不了，妥善保管）。TestFlight 和审核员各发一个。管理员账号先于演示账号建好 |
+| 已做 | 动态邀请码 | 不自己写：`!admin token issue --max-uses N --max-age 7d`，能列出、能撤销。配置文件里的令牌留一个当保底（撤销不了，妥善保管）。TestFlight 和审核员各发一个。管理员账号先于演示账号建好 |
 | M3 | 注销真删干净 | 客户端注销前先删服务端密钥备份（`DELETE /room_keys/version/{v}`）；服务端每天跑一次，给已停用账号执行 `!admin media delete-all-from-user`。做完再按实际改 `PRIVACY.md`，写清异地备份最多再留 4 周 |
 | M4 | Sygnal + APNs | `.p8` 认证（钥匙放进离线钥匙清单），pusher 用 `format: event_id_only`。隐私政策写清推送仍带房间 ID 和未读数 |
 | 已做 | 举报处理 | 举报发到管理员房间（tuwunel 默认；第一个注册的账号自动在里面，带 @room 提醒），不另配 `report_room`（建专门的房间要用管理员账号，收益不大）；管理员用 tuwunel 自带的管理命令封号、删媒体。**不做持 admin 令牌的常驻机器人**（攻击面大，转发举报文本还可能被拿来注入 `!admin` 命令）。新举报用 A3 的带外渠道提醒（反代单独记 `reports.log`，只有时间和状态码；`beam-health.sh` 数成功的，`check.sh` 见到新的就失败一次发邮件），保证 24 小时内处理（`TERMS.md` 的承诺）。处置记录（时间、动作，不含内容）还没做 |
