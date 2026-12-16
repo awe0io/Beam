@@ -7,6 +7,14 @@ enum ChatRoute: Hashable {
     case room(id: String, name: String, isDirect: Bool)
     /// 服务器的管理房间（“我 → 高级 → 服务器管理”）：tuwunel 不许它加密，只收发文字。
     case serverConsole(id: String)
+
+    /// 草稿按这个记（`AppModel.drafts`）：会话就是它的 ID，“我的设备”打开前不知道 ID，用固定的名字。
+    var draftKey: String {
+        switch self {
+        case .myDevices: "myDevices"
+        case .room(let id, _, _), .serverConsole(let id): id
+        }
+    }
 }
 
 /// 聊天列表：顶部固定“我的设备”，下面是按最近活动排的聊天，右上角“+”系统菜单。
@@ -186,6 +194,7 @@ private struct MyDevicesRow: View {
 /// 聊天列表的一行：头像（名字首字）、名字、最后一条、时间、未读数（蓝色）。
 private struct RoomRow: View {
     let room: RoomSummary
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         HStack(spacing: 12) {
@@ -204,10 +213,18 @@ private struct RoomRow: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline) {
-                    Text(room.membership == .invited ? "邀请你聊天，点一下接受" : (room.preview ?? " "))
-                        .font(.subheadline)
-                        .foregroundStyle(room.membership == .invited ? Color.accentColor : .secondary)
-                        .lineLimit(1)
+                    // 有没发出去的字：先写蓝色“草稿：”，再写草稿（像 Telegram），离开会话也看得出来。
+                    if room.membership == .joined, let draft = app.drafts[room.id] {
+                        Text("\(Text("草稿：").foregroundStyle(Color.accentColor))\(draft.replacingOccurrences(of: "\n", with: " "))")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(room.membership == .invited ? "邀请你聊天，点一下接受" : (room.preview ?? " "))
+                            .font(.subheadline)
+                            .foregroundStyle(room.membership == .invited ? Color.accentColor : .secondary)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 8)
                     if room.unreadCount > 0 {
                         Text(room.unreadCount > 99 ? "99+" : "\(room.unreadCount)")
