@@ -456,6 +456,19 @@ class Suite:
         body = self.expect(got, 403, "M_FORBIDDEN", what="唯一的管理员注销")
         check("admin" in body.get("error", "").lower(), f"错误信息里应提到 admin（App 靠它认出）：{body}")
 
+    def t_devices(self):
+        """设备列表返回最后活跃 IP，改设备名不用 UIAA（DevicesView）。"""
+        listed = self.expect(self.call("GET", "/_matrix/client/v3/devices", user="alice"), 200, what="列设备")["devices"]
+        check(len(listed) >= 1, f"alice 至少应有 1 台设备：{listed}")
+        dev = listed[0]
+        dev_id = dev["device_id"]
+        check(dev.get("last_seen_ip") == "127.0.0.1", f"last_seen_ip 应记录 X-Real-IP（127.0.0.1），实际：{dev}")
+        self.expect(self.call("PUT", f"/_matrix/client/v3/devices/{q(dev_id)}", {"display_name": "主力 iPhone"}, "alice"),
+                    200, what="改设备名")
+        after = self.expect(self.call("GET", "/_matrix/client/v3/devices", user="alice"), 200, what="改名后列设备")["devices"]
+        updated = next((d for d in after if d["device_id"] == dev_id), None)
+        check(updated and updated.get("display_name") == "主力 iPhone", f"改名后 display_name 不对：{updated}")
+
     def t_admin_deactivate(self):
         """举报卡片的“停用账号”（erase: false）。"""
         path = f"/_synapse/admin/v1/deactivate/{q(self.uid('bob'))}"
@@ -498,6 +511,7 @@ class Suite:
             ("举报送达和格式", self.t_reports),
             ("私有已读回执", self.t_private_receipt),
             ("改群名和权限", self.t_room_name),
+            ("设备活跃 IP 和改名", self.t_devices),
             ("举报处理按钮", self.t_moderation),
             ("帮人重置密码", self.t_reset_password),
             ("注销真删干净", self.t_deactivation),

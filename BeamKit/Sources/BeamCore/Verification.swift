@@ -11,21 +11,44 @@ public enum DeviceVerification: Sendable, Equatable {
     case unverified
 }
 
-/// 自己的另一台设备发来的验证请求。
+/// 好友（另一个账号）的加密身份有没有当面或语音比对过。
+public enum PeerVerification: Sendable, Equatable {
+    /// 还没比对过（按第一次见到的身份记住）。
+    case unverified
+    /// 已比对过 7 个表情，确认是本人。
+    case verified
+    /// 以前验证过，但对方重置了加密身份，需要重新验证。
+    case violation
+}
+
+/// 另一台设备或好友发来的验证请求。
 public struct VerificationRequest: Sendable, Equatable, Identifiable {
     public let flowID: String
     public let senderID: String
+    /// 发请求的人的昵称（好友验证时显示）。
+    public let senderName: String?
     public let deviceID: String
     /// 对方设备的名字（“Beam Mac”），没有就是 nil。
     public let deviceName: String?
+    /// true：自己账号的另一台设备；false：好友发来的身份核对请求。
+    public let isOwnDevice: Bool
 
     public var id: String { flowID }
 
-    public init(flowID: String, senderID: String, deviceID: String, deviceName: String?) {
+    public init(
+        flowID: String,
+        senderID: String,
+        senderName: String? = nil,
+        deviceID: String,
+        deviceName: String?,
+        isOwnDevice: Bool = true
+    ) {
         self.flowID = flowID
         self.senderID = senderID
+        self.senderName = senderName
         self.deviceID = deviceID
         self.deviceName = deviceName
+        self.isOwnDevice = isOwnDevice
     }
 }
 

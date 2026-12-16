@@ -6,6 +6,12 @@ import BeamMatrix
 import UIKit
 #endif
 
+/// 这次验证的对象：自己账号的另一台设备，还是聊天里的好友。
+enum VerificationTarget: Equatable {
+    case ownDevice
+    case peer(userID: String, name: String)
+}
+
 /// 一次设备验证走到哪了。
 enum VerificationStep: Equatable {
     /// 这边发起了，等另一台设备点“接受”。
@@ -123,6 +129,8 @@ final class AppModel {
     private(set) var incomingVerification: VerificationRequest?
     /// 正在进行的验证，nil 是没有。
     private(set) var verification: VerificationStep?
+    /// 正在验证的是自己的另一台设备还是好友。
+    private(set) var verificationTarget: VerificationTarget = .ownDevice
     /// 这次验证是另一台设备发起、这边接受的（主界面弹 Sheet）；这边发起的在“验证这台设备”的 Sheet 里走。
     private(set) var verificationIsIncoming = false
     /// 第几次发起验证：发请求期间关了页面、又开了新的一次时，分得清是哪一次。
@@ -461,6 +469,16 @@ final class AppModel {
         }
     }
 
+    /// 改一台已登录设备的名字（本机或其他设备）。
+    func renameDevice(_ deviceID: String, to name: String) async throws {
+        do {
+            try await matrix.renameDevice(deviceID, to: name)
+        } catch let error as MatrixAccountError where error == .invalidToken || error == .softLoggedOut {
+            Task { await validateSession() }
+            throw error
+        }
+    }
+
     /// 让另一台设备退出。要密码时抛 `DeviceRemovalError.needsPassword`，带上密码再调一次。
     func removeDevice(_ deviceID: String, password: String? = nil) async throws {
         do {
@@ -502,6 +520,7 @@ final class AppModel {
     func startVerification() async {
         guard let chat, verification == nil || verification?.isOver == true else { return }
         incomingVerification = nil
+        verificationTarget = .ownDevice
         verificationIsIncoming = false
         verification = .waitingForOtherDevice
         verificationRound += 1
@@ -520,10 +539,36 @@ final class AppModel {
         }
     }
 
-    /// 另一台设备的请求：是本人的，接受。状态当场改（弹窗的收起回调晚一拍才到，看到已经答过就不再当成拒绝）。
+    /// 向好友发起身份验证（比对 7 个表情）。
+    func startUserVerification(userID: String, name: String) async {
+        guard let chat, verification == nil || verification?.isOver == true else { return }
+        incomingVerification = nil
+        verificationTarget = .peer(userID: userID, name: name)
+        verificationIsIncoming = false
+        verification = .waitingForOtherDevice
+        verificationRound += 1
+        let round = verificationRound
+        do {
+            try await chat.requestUserVerification(userID: userID)
+            if closedVerificationRound == round, verificationRound == round + 1, verification == nil {
+                await chat.cancelVerification()
+            }
+        } catch {
+            guard self.chat === chat, verificationRound == round, verification == .waitingForOtherDevice else { return }
+            verification = .failed(Self.message(error))
+        }
+    }
+
+    /// 另一台设备或好友的请求：接受。状态当场改（弹窗的收起回调晚一拍才到，看到已经答过就不再当成拒绝）。
     func acceptIncomingVerification() {
         guard let chat, let request = incomingVerification else { return }
         incomingVerification = nil
+        if request.isOwnDevice {
+            verificationTarget = .ownDevice
+        } else {
+            let fallback = MatrixUserID(request.senderID)?.localpart ?? request.senderID
+            verificationTarget = .peer(userID: request.senderID, name: request.senderName ?? fallback)
+        }
         verificationIsIncoming = true
         verification = .preparing
         verificationRound += 1
@@ -553,7 +598,7 @@ final class AppModel {
         do {
             try await chat.confirmVerification(matches: matches)
             guard self.chat === chat, verificationRound == round else { return }
-            if !matches { verification = .failed(Self.mismatchText(codes)) }
+            if !matches { verification = .failed(mismatchText(codes)) }
         } catch {
             guard self.chat === chat, verificationRound == round else { return }
             verification = .failed(Self.message(error))
@@ -570,8 +615,14 @@ final class AppModel {
     }
 
     /// 不知道比的是什么（对方说不一样）时只说“显示的”。
-    private static func mismatchText(_ codes: VerificationCodes? = nil) -> String {
-        "两边\(codes.map { "的\($0.noun)" } ?? "显示的")不一样，已停止验证。可能有人冒充，先别信任那台设备。"
+    private func mismatchText(_ codes: VerificationCodes? = nil) -> String {
+        let what = codes.map { "的\($0.noun)" } ?? "显示的"
+        switch verificationTarget {
+        case .ownDevice:
+            return "两边\(what)不一样，已停止验证。可能有人冒充，先别信任那台设备。"
+        case .peer(_, let name):
+            return "两边\(what)不一样，已停止验证。可能有人冒充 \(name)，先别轻信。"
+        }
     }
 
     private func handle(_ event: VerificationEvent) {
@@ -600,11 +651,21 @@ final class AppModel {
             case .acceptedElsewhere, .byUs:
                 verification = nil
             case .timedOut:
-                verification = .failed("超时了，另一台设备没有回应。再试一次")
+                switch verificationTarget {
+                case .ownDevice:
+                    verification = .failed("超时了，另一台设备没有回应。再试一次")
+                case .peer(_, let name):
+                    verification = .failed("超时了，\(name) 没有回应。再试一次")
+                }
             case .mismatch:
-                verification = .failed(Self.mismatchText())
+                verification = .failed(mismatchText())
             case .other:
-                verification = .failed("另一台设备取消了验证")
+                switch verificationTarget {
+                case .ownDevice:
+                    verification = .failed("另一台设备取消了验证")
+                case .peer(_, let name):
+                    verification = .failed("\(name) 取消了验证")
+                }
             }
         case .failed:
             guard verification != nil, verification?.isOver == false else { return }

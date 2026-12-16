@@ -114,6 +114,8 @@ public protocol MatrixSession: Sendable {
     func supportsQRLogin() async -> Bool
     /// 这个账号登录着的所有设备（含本机）。
     func devices() async throws -> [AccountDevice]
+    /// 改一台设备的显示名（本机或其他已登录设备）。
+    func renameDevice(_ deviceID: String, to name: String) async throws
     /// 让另一台设备退出。服务器要确认是本人时抛 `DeviceRemovalError`：要密码就带上 `password` 再调一次。
     func removeDevice(_ deviceID: String, password: String?) async throws
     /// 改密码（要当前密码确认）；`signOutOtherDevices` 让别的设备都退出，这台不受影响。
@@ -381,6 +383,12 @@ public actor RESTMatrixSession: MatrixSession {
         try await authorized { try await self.client.devices($0) }
     }
 
+    public func renameDevice(_ deviceID: String, to name: String) async throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw MatrixSessionError.invalidRequest }
+        try await authorized { try await self.client.renameDevice(deviceID, to: trimmed, credentials: $0) }
+    }
+
     public func removeDevice(_ deviceID: String, password: String?) async throws {
         // 本机不从这里退出（那要清本机数据，走 signOut）。
         guard deviceID != current?.deviceID else { throw MatrixSessionError.invalidRequest }
@@ -564,6 +572,10 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func devices() async throws -> [AccountDevice] {
         guard let current else { throw MatrixAccountError.invalidToken }
         return [AccountDevice(id: current.deviceID ?? "DEMO", name: "Beam iPhone", lastSeen: .now)]
+    }
+
+    public func renameDevice(_ deviceID: String, to name: String) async throws {
+        guard current != nil else { throw MatrixAccountError.invalidToken }
     }
 
     public func removeDevice(_ deviceID: String, password: String?) async throws {}

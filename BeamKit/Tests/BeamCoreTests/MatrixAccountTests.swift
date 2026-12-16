@@ -919,9 +919,21 @@ extension MatrixAccountClientTests {
         let devices = try await client.devices(credentials)
         #expect(devices.map(\.id) == ["DEV1", "MAC9", "OLD2"])
         #expect(devices[0].name == "Beam iPhone")
+        #expect(devices[0].lastSeenIP == "1.2.3.4")
         #expect(devices[0].lastSeen == Date(timeIntervalSince1970: 1_765_700_000))
         #expect(devices[1].displayName == "MAC9")
+        #expect(devices[1].lastSeenIP == nil)
         #expect(devices[2].lastSeen == nil)
+        #expect(StubServer.shared.log.first?.authorization == "Bearer token-1")
+    }
+
+    @Test func renamesDeviceWithoutUIAA() async throws {
+        let client = makeClient { request in
+            guard request.method == "PUT", request.path == "/_matrix/client/v3/devices/DEV1" else { return notFound }
+            #expect(request.json["display_name"] as? String == "主用手机")
+            return .json(200, "{}")
+        }
+        try await client.renameDevice("DEV1", to: "  主用手机 ", credentials: credentials)
         #expect(StubServer.shared.log.first?.authorization == "Bearer token-1")
     }
 
@@ -1129,6 +1141,20 @@ extension MatrixAccountClientTests {
             AccountDevice(id: "DDD", name: nil),
         ])
         #expect(names == ["AAA": "Beam iPhone（AAA）", "BBB": "Beam iPhone（BBB）", "CCC": "Beam Mac", "DDD": "DDD"])
+    }
+
+    @Test func activityTextIncludesLastSeenAndIP() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 15)))
+        let seen = now.addingTimeInterval(-5 * 60)
+        #expect(AccountDevice(id: "A", name: "Beam iPhone", lastSeen: seen, lastSeenIP: "198.51.100.8")
+            .activityText(now: now, calendar: calendar) == "最后活跃 5 分钟前 · 198.51.100.8")
+        #expect(AccountDevice(id: "B", name: "Beam Mac", lastSeen: nil, lastSeenIP: "203.0.113.9")
+            .activityText(now: now, calendar: calendar) == "IP 203.0.113.9")
+        #expect(AccountDevice(id: "C", name: "iPad").systemImage == "ipad")
+        #expect(AccountDevice(id: "D", name: "Beam Mac").systemImage == "laptopcomputer")
+        #expect(AccountDevice(id: "E", name: "Beam iPhone").systemImage == "iphone")
     }
 }
 

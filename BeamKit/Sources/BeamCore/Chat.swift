@@ -598,6 +598,8 @@ public protocol ChatService: AnyObject, Sendable {
     func canVerifyWithOtherDevice() async -> Bool?
     /// 请自己的其他设备来验证这台。
     func requestVerification() async throws
+    /// 向好友发起身份验证（比对 7 个表情）。这台设备自己必须先已验证。
+    func requestUserVerification(userID: String) async throws
     /// 接受另一台设备发来的请求，开始比对。
     func acceptVerification(_ request: VerificationRequest) async throws
     /// 拒绝另一台设备发来的请求（不是本人的设备），对方马上知道。
@@ -693,6 +695,7 @@ public final class UnavailableChatService: ChatService {
     }
     public func canVerifyWithOtherDevice() async -> Bool? { false }
     public func requestVerification() async throws { throw ChatServiceError.unavailable }
+    public func requestUserVerification(userID: String) async throws { throw ChatServiceError.unavailable }
     public func acceptVerification(_ request: VerificationRequest) async throws { throw ChatServiceError.unavailable }
     public func declineVerification(_ request: VerificationRequest) async {}
     public func confirmVerification(matches: Bool) async throws { throw ChatServiceError.unavailable }
@@ -720,11 +723,14 @@ public struct RoomDetails: Sendable, Equatable {
     public var members: [Member]
     /// 私聊的对方（只有私聊有）。
     public var otherUser: Member?
+    /// 私聊对方的加密身份验证状态。
+    public var peerVerification: PeerVerification
     /// 自己有没有权限改群名（群主、管理员才有）。
     public var canRename: Bool
 
     public init(id: String, name: String, isDirect: Bool, isEncrypted: Bool, members: [Member], otherUser: Member?,
-                canRename: Bool = false) {
+                peerVerification: PeerVerification = .unverified, canRename: Bool = false) {
+        self.peerVerification = peerVerification
         self.canRename = canRename
         self.id = id
         self.name = name

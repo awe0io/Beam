@@ -207,16 +207,29 @@ struct VerificationFlowView: View {
         .sensoryFeedback(.success, trigger: app.verification) { _, new in new == .done }
     }
 
+    private var peerName: String? {
+        if case .peer(_, let name) = app.verificationTarget { return name }
+        return nil
+    }
+
     @ViewBuilder private var content: some View {
         switch app.verification {
         case .waitingForOtherDevice:
-            progress("在另一台设备上点“接受”", detail: "打开 Beam 的那台手机或电脑会弹出验证请求。")
+            if let peerName {
+                progress("等 \(peerName) 点“接受”", detail: "请对方打开 Beam，在弹窗里点“接受”。")
+            } else {
+                progress("在另一台设备上点“接受”", detail: "打开 Beam 的那台手机或电脑会弹出验证请求。")
+            }
         case .preparing, nil:
-            progress("正在准备比对…", detail: "两台设备正在交换钥匙。")
+            progress("正在准备比对…", detail: peerName.map { "正在和 \($0) 交换加密信息。" } ?? "两台设备正在交换钥匙。")
         case .comparing(let codes):
             comparing(codes)
         case .confirming:
-            progress("等另一台设备确认…", detail: "在另一台设备上也点“一样”。")
+            if let peerName {
+                progress("等 \(peerName) 确认…", detail: "让对方也点“一样”。")
+            } else {
+                progress("等另一台设备确认…", detail: "在另一台设备上也点“一样”。")
+            }
         case .done:
             done
         case .failed(let message):
@@ -225,10 +238,17 @@ struct VerificationFlowView: View {
             } description: {
                 Text(message)
             } actions: {
-                // 自己发起的可以当场再发一次；另一台设备发来的只能等那边重新发起。
+                // 自己发起的可以当场再发一次；另一边发来的只能等那边重新发起。
                 if !app.verificationIsIncoming {
                     Button {
-                        Task { await app.startVerification() }
+                        Task {
+                            switch app.verificationTarget {
+                            case .ownDevice:
+                                await app.startVerification()
+                            case .peer(let userID, let name):
+                                await app.startUserVerification(userID: userID, name: name)
+                            }
+                        }
                     } label: {
                         ButtonLabel(title: "重试")
                     }
@@ -275,7 +295,7 @@ struct VerificationFlowView: View {
             VStack(spacing: 6) {
                 Text("两边的\(codes.noun)一样吗？")
                     .font(.title2.bold())
-                Text("看另一台设备上显示的，顺序也要一样。")
+                Text(peerName.map { "当面或语音核对 \($0) 屏幕上显示的，顺序也要一样。" } ?? "看另一台设备上显示的，顺序也要一样。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -343,9 +363,11 @@ struct VerificationFlowView: View {
                 .font(.system(size: 56))
                 .foregroundStyle(StatusTone.success.color)
                 .accessibilityHidden(true)
-            Text("验证好了")
+            Text(peerName.map { "已确认是 \($0) 本人" } ?? "验证好了")
                 .font(.title2.bold())
-            Text("两台设备互相信任了，以前的消息会陆续出现。")
+            Text(peerName != nil
+                 ? "以后如果对方的加密身份变了，聊天顶部会立刻提醒你。"
+                 : "两台设备互相信任了，以前的消息会陆续出现。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button {
@@ -383,12 +405,16 @@ struct IncomingVerificationPrompt: ViewModifier {
                     }
                 )
             ) {
-                Button("是我，接受") { app.acceptIncomingVerification() }
-                Button("不是我", role: .cancel) { app.declineIncomingVerification() }
+                Button(isOwnDeviceRequest ? "是我，接受" : "接受") { app.acceptIncomingVerification() }
+                Button(isOwnDeviceRequest ? "不是我" : "拒绝", role: .cancel) { app.declineIncomingVerification() }
             } message: {
-                // 设备 ID 一起给：两台同名（“Beam iPhone”）时，可以到那台的“我 → 已登录的设备”里核对是哪一台（#39）。
-                let deviceID = app.incomingVerification.map { "设备 ID：\($0.deviceID)。" } ?? ""
-                Text("\(deviceID)接受后两边会显示 7 个表情，比对一样就验证好了。不是你本人的设备就点“不是我”。")
+                if let request = app.incomingVerification, !request.isOwnDevice {
+                    Text("对方账号：\(request.senderID)。接受后两边会显示同一组 7 个表情，当面或语音核对一致就能确认是本人。")
+                } else {
+                    // 设备 ID 一起给：两台同名（“Beam iPhone”）时，可以到那台的“我 → 已登录的设备”里核对是哪一台（#39）。
+                    let deviceID = app.incomingVerification.map { "设备 ID：\($0.deviceID)。" } ?? ""
+                    Text("\(deviceID)接受后两边会显示 7 个表情，比对一样就验证好了。不是你本人的设备就点“不是我”。")
+                }
             }
             .sheet(isPresented: Binding(
                 get: { app.verification != nil && app.verificationIsIncoming },
@@ -396,7 +422,7 @@ struct IncomingVerificationPrompt: ViewModifier {
             )) {
                 NavigationStack {
                     VerificationFlowView(onFinish: {})
-                        .navigationTitle("验证设备")
+                        .navigationTitle(incomingSheetTitle)
                         #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
                         #else
@@ -413,9 +439,54 @@ struct IncomingVerificationPrompt: ViewModifier {
             }
     }
 
+    private var isOwnDeviceRequest: Bool {
+        app.incomingVerification?.isOwnDevice ?? true
+    }
+
+    private var incomingSheetTitle: String {
+        if case .peer = app.verificationTarget { return "验证身份" }
+        return "验证设备"
+    }
+
     private var title: String {
+        if let request = app.incomingVerification, !request.isOwnDevice {
+            let fallback = MatrixUserID(request.senderID)?.localpart ?? request.senderID
+            return "“\(request.senderName ?? fallback)”想和你核对身份"
+        }
         let name = app.incomingVerification?.deviceName ?? "你的另一台设备"
         return "“\(name)”想验证身份"
+    }
+}
+
+/// 私聊详情里点“验证对方身份”弹出的比对面板。
+struct VerifyPeerSheet: View {
+    let userID: String
+    let name: String
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VerificationFlowView(onFinish: { dismiss() })
+                .navigationTitle("验证身份")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #else
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                    }
+                }
+                #endif
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 460)
+        #endif
+        .task { await app.startUserVerification(userID: userID, name: name) }
+        .onDisappear {
+            if !app.verificationIsIncoming { app.closeVerification() }
+        }
     }
 }
 

@@ -342,7 +342,23 @@ public struct MatrixAccountClient: Sendable {
         guard response.statusCode == 200 else { throw Self.error(from: data, status: response.statusCode, during: .authenticated) }
         guard let body = try? JSONDecoder().decode(DevicesResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
         return body.devices.map {
-            AccountDevice(id: $0.deviceID, name: $0.displayName, lastSeen: $0.lastSeenTS.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+            let ip = $0.lastSeenIP?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AccountDevice(
+                id: $0.deviceID,
+                name: $0.displayName,
+                lastSeen: $0.lastSeenTS.map { Date(timeIntervalSince1970: Double($0) / 1000) },
+                lastSeenIP: ip?.isEmpty == true ? nil : ip
+            )
+        }
+    }
+
+    /// `PUT /_matrix/client/v3/devices/{deviceId}`：给本机或账号下的其他设备改显示名（不用输密码确认）。
+    public func renameDevice(_ deviceID: String, to displayName: String, credentials: MatrixCredentials) async throws {
+        let url = credentials.homeserver.appending(path: "_matrix/client/v3/devices").appending(component: deviceID)
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (data, response) = try await send("PUT", url, body: RenameDeviceBody(displayName: trimmed), token: credentials.accessToken)
+        guard response.statusCode == 200 else {
+            throw Self.error(from: data, status: response.statusCode, during: .authenticated)
         }
     }
 
@@ -971,14 +987,23 @@ extension MatrixAccountClient {
         struct Device: Decodable {
             var deviceID: String
             var displayName: String?
+            var lastSeenIP: String?
             var lastSeenTS: Int64?
             enum CodingKeys: String, CodingKey {
                 case deviceID = "device_id"
                 case displayName = "display_name"
+                case lastSeenIP = "last_seen_ip"
                 case lastSeenTS = "last_seen_ts"
             }
         }
         var devices: [Device]
+    }
+
+    private struct RenameDeviceBody: Encodable {
+        var displayName: String
+        enum CodingKeys: String, CodingKey {
+            case displayName = "display_name"
+        }
     }
 
     private struct PasswordAuthBody: Encodable {

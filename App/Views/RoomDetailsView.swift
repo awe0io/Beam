@@ -24,6 +24,7 @@ struct RoomDetailsView: View {
     @State private var noticeTitle = "已举报"
     @State private var isRenaming = false
     @State private var newName = ""
+    @State private var verifyingPeer: RoomDetails.Member?
 
     var body: some View {
         NavigationStack {
@@ -56,6 +57,9 @@ struct RoomDetailsView: View {
                     noticeTitle = "已邀请"
                     notice = "邀请发出去了，对方接受后就会出现在成员里。"
                 }
+            }
+            .sheet(item: $verifyingPeer, onDismiss: { Task { await load() } }) { peer in
+                VerifyPeerSheet(userID: peer.id, name: peer.name)
             }
         }
         .task { await load() }
@@ -169,8 +173,55 @@ struct RoomDetailsView: View {
             Label(details.isEncrypted ? "端到端加密" : "没有加密",
                   systemImage: details.isEncrypted ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(details.isEncrypted ? StatusTone.success.color : StatusTone.danger.color)
+            if details.isEncrypted, let other = details.otherUser {
+                switch details.peerVerification {
+                case .verified:
+                    StatusValueRow(title: "对方身份", value: "已验证", tone: .success)
+                case .violation:
+                    StatusValueRow(title: "对方身份", value: "身份已变化", tone: .danger)
+                    Button {
+                        verifyingPeer = other
+                    } label: {
+                        HStack {
+                            Text("重新验证对方身份")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .accessibilityIdentifier("room-verify-peer")
+                case .unverified:
+                    Button {
+                        verifyingPeer = other
+                    } label: {
+                        HStack {
+                            Text("验证对方身份")
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            Text("未验证")
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("room-verify-peer")
+                }
+            }
         } footer: {
-            Text(details.isEncrypted ? "消息和文件只有这个聊天里的人能看到，服务器也看不到。" : "服务器能看到这里的内容。")
+            if !details.isEncrypted {
+                Text("服务器能看到这里的内容。")
+            } else if let other = details.otherUser {
+                Text(details.peerVerification == .verified
+                     ? "消息和文件只有你们能看到。你们已核对过表情，以后对方的加密身份要是变了会立刻提醒你。"
+                     : "消息和文件只有你们能看到。当面或语音比对一次 7 个表情，就能确认对面是 \(other.name) 本人。")
+            } else {
+                Text("消息和文件只有这个聊天里的人能看到，服务器也看不到。")
+            }
         }
 
         Section {

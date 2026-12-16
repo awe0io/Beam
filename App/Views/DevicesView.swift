@@ -12,6 +12,9 @@ struct DevicesView: View {
     @State private var devices: [AccountDevice]?
     @State private var loadError: String?
     @State private var confirming: AccountDevice?
+    @State private var renaming: AccountDevice?
+    @State private var renamedText = ""
+    @State private var isSavingName = false
     @State private var askingPassword: AccountDevice?
     @State private var removingID: String?
     @State private var error: String?
@@ -42,14 +45,32 @@ struct DevicesView: View {
             if phase == .active { Task { await load(explicit: false) } }
         }
         .confirmationDialog(
-            "让“\(confirming.map(name(of:)) ?? "")”退出登录？",
+            confirming.map(name(of:)) ?? "",
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible,
             presenting: confirming
         ) { device in
-            Button("退出登录", role: .destructive) { remove(device) }
+            Button("修改设备名") { startRenaming(device) }
+            Button("让它退出登录", role: .destructive) { remove(device) }
         } message: { _ in
-            Text("那台设备上的 Beam 会退出，不能再收发消息。不认识的设备，退出后最好再改一下密码。")
+            Text("退出后那台设备上的 Beam 不能再收发消息。看到不认识的设备或陌生 IP，让它退出后最好再改一下密码。")
+        }
+        .alert(
+            "修改设备名",
+            isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+            presenting: renaming
+        ) { device in
+            TextField("设备名", text: $renamedText)
+                .onChange(of: renamedText) { _, new in
+                    if new.count > Self.maxNameLength {
+                        renamedText = String(new.prefix(Self.maxNameLength))
+                    }
+                }
+            Button("取消", role: .cancel) {}
+            Button("保存") { saveDeviceName(device) }
+                .disabled(renamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: { _ in
+            Text("方便在设备列表和互传里认出是哪一台。")
         }
         .sheet(item: $askingPassword) { device in
             RemoveDevicePasswordSheet(device: device, name: name(of: device)) { removed(device.id) }
@@ -106,28 +127,73 @@ struct DevicesView: View {
                 ForEach(others) { device in
                     Button { confirming = device } label: { row(device) }
                         .buttonStyle(.plain)
-                        .disabled(removingID != nil)
-                        .accessibilityHint("让这台设备退出登录")
+                        .disabled(removingID != nil || isSavingName)
+                        .contextMenu {
+                            Button("修改设备名", systemImage: "pencil") { startRenaming(device) }
+                            Button("让它退出登录", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                                remove(device)
+                            }
+                        }
+                        .accessibilityHint("修改设备名或让这台设备退出登录")
                 }
             }
         } header: {
             Text("其他设备")
         } footer: {
             if !others.isEmpty {
-                Text("点一台设备可以让它退出登录。看到不认识的，马上让它退出。")
+                Text("点一台设备可以改名或让它退出登录。看到不认识的设备或陌生 IP，马上让它退出。")
             }
         }
     }
 
-    /// 本机：名字 + 验证状态。没验证时整行可点，去验证。
+    private static let maxNameLength = 64
+
+    /// 本机：名字（点了可改名）+ 最后活跃 IP + 验证状态（没验证时点验证状态那一行去验证）。
     @ViewBuilder private func thisDevice(_ device: AccountDevice?) -> some View {
-        let name = device.map(name(of:)) ?? app.session?.deviceID ?? "这台设备"
+        let currentID = app.session?.deviceID ?? ""
+        let target = device ?? AccountDevice(id: currentID, name: nil)
+        let title = device.map(name(of:)) ?? (currentID.isEmpty ? "这台设备" : currentID)
+        Button {
+            guard !currentID.isEmpty else { return }
+            startRenaming(target)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: target.systemImage)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundStyle(.primary)
+                    if let ip = target.lastSeenIP, !ip.isEmpty {
+                        Text("IP \(ip)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "pencil")
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 2)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(currentID.isEmpty || isSavingName)
+        .accessibilityHint("修改这台设备的名字")
+        .accessibilityIdentifier("this-device-rename")
+
         if app.deviceVerification == .unverified {
             Button { isVerifying = true } label: {
                 HStack {
-                    // 状态说法和别处一致（已验证 / 未验证）；整行带 › 可点，不用再写“点一下”。
-                    deviceLabel(name, detail: "未验证", tone: .progress)
+                    Text("验证状态")
+                        .foregroundStyle(.primary)
                     Spacer(minLength: 8)
+                    Text("未验证")
+                        .foregroundStyle(Color.accentColor)
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.tertiary)
@@ -136,28 +202,12 @@ struct DevicesView: View {
             }
             .buttonStyle(.plain)
         } else {
-            deviceLabel(
-                name,
-                detail: app.deviceVerification == .verified ? "已验证" : "正在检查验证状态…",
+            StatusValueRow(
+                title: "验证状态",
+                value: app.deviceVerification == .verified ? "已验证" : "正在检查…",
                 tone: app.deviceVerification == .verified ? .success : .neutral
             )
         }
-    }
-
-    private func deviceLabel(_ name: String, detail: String, tone: StatusTone) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name)
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(tone.color)
-                    .frame(width: 7, height: 7)
-                Text(detail)
-                    .foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
-            }
-            .font(.subheadline)
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
     }
 
     /// 列表里的名字：重名的带上设备 ID（#39）。
@@ -166,11 +216,16 @@ struct DevicesView: View {
     }
 
     private func row(_ device: AccountDevice) -> some View {
-        HStack {
+        HStack(spacing: 12) {
+            Image(systemName: device.systemImage)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name(of: device))
                     .foregroundStyle(.primary)
-                Text(device.lastSeen.map { "最后活跃 \(AccountDevice.lastSeenText($0))" } ?? "没有活跃记录")
+                Text(device.activityText())
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -204,6 +259,32 @@ struct DevicesView: View {
                 loadError = message
             } else if explicit {
                 self.error = message
+            }
+        }
+    }
+
+    private func startRenaming(_ device: AccountDevice) {
+        renamedText = device.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        renaming = device
+    }
+
+    private func saveDeviceName(_ device: AccountDevice) {
+        let trimmed = renamedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != device.name else { return }
+        isSavingName = true
+        Task {
+            defer { isSavingName = false }
+            do {
+                try await app.renameDevice(device.id, to: trimmed)
+                if let index = devices?.firstIndex(where: { $0.id == device.id }) {
+                    devices?[index].name = trimmed
+                } else {
+                    await load(explicit: false)
+                }
+            } catch let failure as MatrixAccountError {
+                error = failure.message
+            } catch {
+                self.error = "没改成设备名，稍后再试"
             }
         }
     }

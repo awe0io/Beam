@@ -844,13 +844,24 @@ public actor MatrixChatService: ChatService {
             }
         }
         let isDirect = info.isDirect && info.activeMembersCount <= 2
+        let otherUser = isDirect ? members.first { $0.id != credentials.userID } : nil
+        var peerVerification: PeerVerification = .unverified
+        if let otherUser,
+           let identity = try? await client.encryption().userIdentity(userId: otherUser.id, fallbackToServer: false) {
+            if identity.isVerified() {
+                peerVerification = .verified
+            } else if identity.hasVerificationViolation() {
+                peerVerification = .violation
+            }
+        }
         return RoomDetails(
             id: roomID,
             name: info.displayName ?? room.displayName() ?? "未命名的聊天",
             isDirect: isDirect,
             isEncrypted: await room.isEncrypted(),
             members: members,
-            otherUser: isDirect ? members.first { $0.id != credentials.userID } : nil,
+            otherUser: otherUser,
+            peerVerification: peerVerification,
             canRename: !isDirect && info.powerLevels?.canOwnUserSendState(stateEvent: .roomName) == true
         )
     }
@@ -1200,6 +1211,26 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    public func requestUserVerification(userID: String) async throws {
+        let client = try await readyClient()
+        guard client.encryption().verificationState() == .verified else {
+            throw ChatServiceError.failed("先验证你自己的这台设备（或输入聊天恢复密码），才能验证好友身份")
+        }
+        guard let identity = try? await client.encryption().userIdentity(userId: userID, fallbackToServer: true) else {
+            throw ChatServiceError.failed("还没拿到对方的加密身份，等对方登录发过消息后再试")
+        }
+        if identity.isVerified() {
+            throw ChatServiceError.failed("对方的身份已经验证过了")
+        }
+        let controller = try await readyVerificationController()
+        verificationDelegate?.beginFlow()
+        do {
+            try await controller.requestUserVerification(userId: userID)
+        } catch {
+            throw ChatServiceError.failed("没发出验证请求，稍后再试")
+        }
+    }
+
     public func acceptVerification(_ request: VerificationRequest) async throws {
         let controller = try await readyVerificationController()
         // 轮次当场记下（#70）：后面两次 await 期间可能已经取消、开了新的一轮，延迟任务不能绑到新的那轮上。
@@ -1210,7 +1241,8 @@ public actor MatrixChatService: ChatService {
             try await controller.acknowledgeVerificationRequest(senderId: request.senderID, flowId: request.flowID)
             try await controller.acceptVerificationRequest()
         } catch {
-            throw ChatServiceError.failed("没接上这次验证，可能已经过期了。在另一台设备上重新发起")
+            let hint = request.isOwnDevice ? "在另一台设备上重新发起" : "请对方重新发起"
+            throw ChatServiceError.failed("没接上这次验证，可能已经过期了。\(hint)")
         }
         // 发起的一方一般会自己开始比对（Beam 是自动的，有的客户端要用户点一下）；
         // 3 秒还没开始就由这边开始。对方已经开始了的话 SDK 什么也不做。
@@ -1267,10 +1299,32 @@ public actor MatrixChatService: ChatService {
         guard verificationController == nil, !tornDown, let client else { return }
         guard let controller = try? await client.getSessionVerificationController(),
               verificationController == nil, !tornDown, self.client === client else { return }
-        let delegate = VerificationDelegate(ownUserID: credentials.userID, relay: verificationRelay, controller: controller)
+        let delegate = VerificationDelegate(
+            ownUserID: credentials.userID,
+            relay: verificationRelay,
+            controller: controller,
+            canAcceptPeer: { [weak self] senderID in
+                await self?.sharesJoinedEncryptedRoom(with: senderID) ?? false
+            }
+        )
         controller.setDelegate(delegate: delegate)
         verificationController = controller
         verificationDelegate = delegate
+    }
+
+    /// 只接未拉黑、且和自己同在一个已加入加密聊天里的人发来的身份验证请求，挡住陌生人的骚扰弹窗。
+    private func sharesJoinedEncryptedRoom(with senderID: String) async -> Bool {
+        guard let client, !tornDown else { return false }
+        if ((try? await client.ignoredUsers()) ?? []).contains(senderID) { return false }
+        for room in client.rooms() where room.membership() == .joined {
+            guard await room.isEncrypted(), let iterator = try? await room.membersNoSync() else { continue }
+            while let chunk = iterator.nextChunk(chunkSize: 100) {
+                if chunk.contains(where: { $0.userId == senderID && $0.membership == .join }) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func readyVerificationController() async throws -> SessionVerificationController {
