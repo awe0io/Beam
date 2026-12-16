@@ -41,16 +41,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+        # 手动输入和上游的 tag_name 都不直接拼进 shell（#118）：走环境变量，并且只认 v1.2.3 这种格式，
+        # 不然一个奇怪的版本号就能往 $GITHUB_OUTPUT 里写别的东西、或者拉到意料之外的镜像。
         run: |
           pinned=$(sed -n 's#^ *image: ghcr.io/matrix-construct/tuwunel:\(v[0-9.]*\)$#\1#p' server/deploy/docker-compose.yml)
           if [ -n "$INPUT" ]; then
             version=$INPUT
-          elif [ "${{ github.event_name }}" = schedule ]; then
+          elif [ "$EVENT" = schedule ]; then
             version=$(gh api repos/matrix-construct/tuwunel/releases/latest --jq .tag_name)
           else
             version=$pinned
           fi
+          # 用 bash 的 =~ 而不是 grep：grep 按行匹配，带换行的值有一行对就算过。
+          if ! [[ $version =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]]; then
+            echo "::error::版本号格式不对（要 v1.2.3 这样的）"
+            exit 1
+          fi
           echo "正式服 $pinned，这次测 $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: 跑
-        run: server/tests/run.sh "${{ steps.version.outputs.version }}"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: server/tests/run.sh "$VERSION"
