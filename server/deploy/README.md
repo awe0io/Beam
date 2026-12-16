@@ -87,16 +87,19 @@ sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
 
 ## 发邀请码
 
-注册要邀请码。一个人发一个，用管理员账号在 Beam 里的管理员房间（Admin Room）发：
+注册要邀请码，一个人发一个，用完、过期、收回的都会被拒（App 里提示“邀请码不对，或者已经用完、过期了”）。
 
-```
-!admin token issue --once --max-age 7d     # 一次性、7 天内有效（发给一个人）
-!admin token issue --max-uses 5 --max-age 30d   # 比如给 TestFlight 测试的一批人
-!admin token list                          # 看还有哪些、用了几次
-!admin token revoke <邀请码>                # 发错了、泄露了就收回
+**别在管理员房间里发 `!admin token ...` 命令**：房间不加密、历史一直留着，`token list` 的回复会把配置文件里的固定码和所有邀请码明文写进去（Codex 审查实测）。用 tuwunel 的管理接口（只有管理员能调，结果不进房间）：
+
+```bash
+# 管理员令牌：App 里登录的那个账号的访问令牌（App 的“服务器管理”会直接调这些接口，见下面）
+curl -X POST https://beam.awe0.com/_synapse/admin/v1/registration_tokens/new \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"uses_allowed\":1,\"expiry_time\":$(( ($(date +%s) + 7*86400) * 1000 ))}"
+curl https://beam.awe0.com/_synapse/admin/v1/registration_tokens -H "Authorization: Bearer $TOKEN"
+curl -X DELETE https://beam.awe0.com/_synapse/admin/v1/registration_tokens/<邀请码> -H "Authorization: Bearer $TOKEN"
 ```
 
-回复里反引号中那串 16 位字母数字就是邀请码，长按消息拷贝。用完、过期、收回的都会被拒，App 里提示“邀请码不对，或者已经用完、过期了”。
+App 的“我 → 服务器管理”会做成按钮（发码、列表、收回，结果只显示在本机），做好以后就不用上面的命令。
 
 配置文件里还有一个固定的（`/opt/beam/tuwunel/registration_token`，`token_file`），撤销不了、不过期，只当保底：别发给别人，泄露了就换掉文件内容再重启容器。
 

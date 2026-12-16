@@ -51,6 +51,7 @@ curl -s -X POST $B/_matrix/client/v3/register -H 'Content-Type: application/json
 - `token revoke <令牌>`、过了 `--max-age` 的，都和用完的一样被拒。
 - `token list` 列出配置文件里的令牌（标 `Token defined in config file`，撤销不了）和动态令牌的已用次数、上限。
 - 配置文件里的令牌（`token_file`）和动态令牌同时有效。
+- `token list` 的回复把配置文件里的固定令牌也明文列出来，管理员房间不加密、历史一直留着，所以平时不在房间里发这些命令，改用管理接口 `/_synapse/admin/v1/registration_tokens`（`new` / 列表 / `DELETE`，只有管理员能调；非管理员 403）。列表接口同样返回固定令牌，它和“无限次、不过期”的动态令牌字段一样，分不出来。
 
 ## 线上部署
 
