@@ -359,6 +359,8 @@ public enum ChatServiceError: Error, Sendable, Equatable {
     case roomNotFound
     /// 输入的聊天恢复密码不对。
     case wrongRecoveryKey
+    /// 要取消的消息已经发出去了（取消晚了一步）。
+    case alreadySent
     /// 服务器或 SDK 的错误，已经是能给人看的话。
     case failed(String)
 }
@@ -371,6 +373,7 @@ extension ChatServiceError: LocalizedError {
         case .cannotChatWithSelf: "这是你自己，自己的设备之间用“我的设备”互传"
         case .roomNotFound: "找不到这个聊天"
         case .wrongRecoveryKey: "没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次"
+        case .alreadySent: "已经发出去了，没能取消"
         case .failed(let message): message
         }
     }
@@ -467,7 +470,7 @@ public protocol ChatRoom: AnyObject, Sendable {
     func send(file: OutgoingFile) async throws
     /// 重发一条没发出去的消息（同时重新打开这个会话的发送，断网失败后 SDK 会把它停掉）。
     func retrySend(messageID: String) async throws
-    /// 删掉一条没发出去的消息（不再发）。
+    /// 删掉一条没发出去的消息（不再发）。已经发出去了（取消晚了）抛 `.alreadySent`。
     func discardUnsent(messageID: String) async throws
     /// 下载附件的原文件到本机，返回文件地址（下过的直接用缓存）。`progress` 报 0…1（下过的不报）。
     func download(_ attachment: Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL
