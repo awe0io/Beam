@@ -11,6 +11,8 @@
 #   - 磁盘用了 85% 以上
 #   - 备份超过 26 小时没成功（每天日本时间 04:00 跑）
 #   - 配了异地备份的话，异地超过 26 小时没成功；没配只提醒不报错
+#   - 恢复演练超过 35 天没成功（每月 2 号跑）
+#   - 媒体 24 小时涨了 5 GB 以上（有人刷上传）；磁盘到 92% 服务器自己暂停上传，也报
 set -uo pipefail
 
 HOST=${BEAM_HOST:-beam.awe0.com}
@@ -67,7 +69,30 @@ else
         if [ "$disk" -ge 85 ]; then fail "磁盘用了 ${disk}%（还剩 ${avail_gb} GB）"; else ok "磁盘用了 ${disk}%（还剩 ${avail_gb} GB）"; fi
 
         media_mb=$(( $(jq -r '.media.bytes' <<<"$health") / 1048576 ))
-        ok "媒体 ${media_mb} MB，$(jq -r '.media.files' <<<"$health") 个文件"
+        growth=$(jq -r '.media.growth_24h // empty' <<<"$health")
+        if [ -z "$growth" ]; then
+            ok "媒体 ${media_mb} MB，$(jq -r '.media.files' <<<"$health") 个文件（24 小时增量还没攒够数据）"
+        elif [ "$growth" -gt 5368709120 ]; then
+            fail "媒体 24 小时涨了 $((growth / 1048576)) MB（超过 5 GB），可能有人在刷上传；用 tuwunel 管理命令查谁占的（server/deploy/README.md）"
+        else
+            ok "媒体 ${media_mb} MB，$(jq -r '.media.files' <<<"$health") 个文件，24 小时涨了 $((growth / 1048576)) MB"
+        fi
+
+        if [ "$(jq -r '.uploads_paused' <<<"$health")" = true ]; then
+            fail "磁盘到了 92%，服务器已经暂停上传（降到 90% 以下自动恢复）"
+        fi
+
+        # 演练要从异地备份取回：没配异地时演练不会跑，只提醒（上面异地那条也会提醒），不误报。
+        if [ "$(jq -r '.backup.offsite_configured' <<<"$health")" = true ]; then
+            d_age=$(age_seconds "$(jq -r '.drill.last_ok' <<<"$health")")
+            if [ "$d_age" -gt 3024000 ]; then
+                fail "恢复演练超过 35 天没成功：$(jq -c '.drill.last_run' <<<"$health")"
+            else
+                ok "恢复演练 $((d_age / 86400)) 天前成功"
+            fi
+        else
+            warn "异地备份没配，恢复演练跑不了"
+        fi
 
         b_age=$(age_seconds "$(jq -r '.backup.last_ok' <<<"$health")")
         if [ "$b_age" -gt 93600 ]; then

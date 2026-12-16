@@ -14,7 +14,7 @@
 | 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`，只有 `timing.log`（来源 IP、时间、接口种类、状态码、耗时和收发字节数；路径只记接口种类，不记令牌和设备、聊天、文件的 ID）。2026-12-16 起不再写 `access.log`（它记完整路径，和隐私政策对不上）。`/etc/logrotate.d/beam`（本目录 `logrotate-beam`）每天轮转、留 7 天 |
 | 备份 | `beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件），三步：① 给容器发 SIGUSR2 让 tuwunel 做 RocksDB 增量热备份到 `/opt/beam/backup`，留 7 份，等新的一份出现才算成功；② 媒体（`/opt/beam/data/media`，数据库备份不含它）用硬链接拍快照到 `/opt/beam/media-snapshots/<日期>`，留 7 份，几乎不占空间，防误删；③ 有 `/opt/beam/restic.env`（照 `restic.env.example`）才用 restic 推到 Cloudflare R2 桶 `beam-backup`，留 7 天 + 4 周。结果写 `/opt/beam/status/backup.json`。①② 和数据同盘，防误删不防坏盘，坏盘靠 ③ |
 | 巡检、告警 | `beam-health.timer` 每 5 分钟跑 `/opt/beam/beam-health.sh`，把容器状态、磁盘、媒体量、备份结果写成 `/opt/1panel/www/sites/beam/health/health.json`，反代在 `/_beam/health` 返回（要带令牌，没带 404；令牌在 `/opt/beam/health-token` 和仓库 Secret `BEAM_HEALTH_TOKEN`，nginx 用的在 `/opt/1panel/www/sites/beam/health-token.map`）。GitHub Actions `server-health.yml` 每 15 分钟从外面跑 `server/monitor/check.sh`，有一项不对就失败，GitHub 给仓库主人发邮件 |
-| 限流 | 反向代理对登录、注册（含 v1 查邀请码）、改密码按 IP 每分钟 10 次、可一下子 20 次，超了回 429；扫码登录和同步不限。tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
+| 限流 | 反代按来源 IP 限，超了回 429：登录、注册（含 v1 查邀请码）、改密码每分钟 10 次、一下子 20 次；上传每分钟 60 个、一下子 300 个（发整个相册够用）；举报每分钟 5 次、一下子 10 次；内置 OIDC（`/_tuwunel/oidc/`，扫码登录会轮询 token）每分钟 30 次、一下子 40 次；同步不限。磁盘到 92% 时 `beam-health.sh` 放一个 `health/uploads-paused`，反代对上传直接回 507（`M_RESOURCE_LIMIT_EXCEEDED`），降到 90% 以下自动恢复；tuwunel 自己在剩余空间不到 1 GiB 时也会拒绝上传（`upload_min_free_space` 默认值），是最后一道。 tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
 | 容器日志 | json-file，3 个 10 MB 轮转 |
 | 证书 | Let's Encrypt，webroot 方式，放在 `/opt/1panel/www/sites/beam/certbot`；`beam-cert-renew.timer` 每天两次检查续期，续完重载 OpenResty |
 
@@ -46,9 +46,10 @@ BEAM_HEALTH_TOKEN=$(sudo cat /opt/beam/health-token) server/monitor/check.sh
 # 同步定时任务（证书续期、备份）和日志轮转
 sudo install -m 755 server/deploy/beam-backup.sh /opt/beam/beam-backup.sh
 sudo install -m 755 server/deploy/beam-health.sh /opt/beam/beam-health.sh
+sudo install -m 755 server/deploy/beam-restore-drill.sh /opt/beam/beam-restore-drill.sh
 sudo cp server/deploy/logrotate-beam /etc/logrotate.d/beam && sudo logrotate -d /etc/logrotate.d/beam
 sudo cp server/deploy/beam-*.service server/deploy/beam-*.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer beam-health.timer
+sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer beam-health.timer beam-restore-drill.timer
 
 # 自检
 curl -s https://beam.awe0.com/.well-known/matrix/client
@@ -63,7 +64,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/ve
 ## 还没做
 
 - R2 桶锁定（防主机失陷后连异地备份一起删），要和 restic 每周的 prune 错开，还没配。
-- 每月自动恢复演练（见 docs/SERVER.md A2）。
 - tusd（大文件离线中转，M6）。
 - Sygnal 推送网关（M4）。
 
@@ -77,6 +77,24 @@ sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
 ```
 
 2026-12-16 演练过一次：抽一个媒体文件从 R2 还原，哈希和原文件一致。
+
+## 恢复演练
+
+`beam-restore-drill.timer` 每月 2 号日本时间 05:00 跑 `/opt/beam/beam-restore-drill.sh`：从 R2 把最新一份整份取回到 `/opt/beam/drill`（先确认磁盘够 2.5 倍），媒体逐个和正式服的同名文件比哈希，再起一个断网（`--network none`）的临时 tuwunel 容器照官方步骤恢复数据库、清一次性密钥、数账号，最后删掉演练目录。结果在 `/opt/beam/status/drill.json`（只有数字），外部巡检看最近一次成功是否在 35 天内。手动跑：`sudo systemctl start beam-restore-drill.service`。
+
+2026-12-16 第一次：取回 84 MiB，媒体 10 个全部一致，数据库从备份 7 恢复、打开正常，35 秒。
+
+## 谁在占空间
+
+外部巡检看媒体 24 小时增量，超过 5 GB 报警。查是谁：在管理员账号的管理房间里发
+
+```
+!admin users list-users
+!admin media delete-all-from-user <用户名>     # 确认是滥用后再删
+!admin users deactivate @<用户名>:beam.awe0.com
+```
+
+按用户统计媒体占用要用管理员令牌调 `GET /_synapse/admin/v1/statistics/users/media?order_by=media_length&dir=b`（Synapse 兼容接口）。
 
 ## 从备份恢复
 
