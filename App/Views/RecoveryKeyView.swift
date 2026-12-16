@@ -26,6 +26,9 @@ struct RecoveryKeyView: View {
     @State private var error: String?
     @State private var isConfirmingReset = false
     @State private var copied = false
+    /// 恢复密码展示页上核对过（点过）的组。
+    @State private var checkedGroups: Set<Int> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -121,18 +124,40 @@ struct RecoveryKeyView: View {
             // 每 4 个一组排成 3 行，方便逐组核对、抄写（照 Apple 账号恢复密钥的样子）。
             // 无障碍大字号时 4 列放不下，切 2 列。
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4), spacing: 10) {
-                ForEach(Array(key.split(separator: " ").enumerated()), id: \.offset) { _, group in
-                    Text(group)
-                        .font(.body.monospaced().weight(.medium))
+                ForEach(Array(key.split(separator: " ").enumerated()), id: \.offset) { index, group in
+                    // 抄写、核对时点一组打一个勾（变绿），不容易漏组（#39）。
+                    let checked = checkedGroups.contains(index)
+                    Button {
+                        if checked { checkedGroups.remove(index) } else { checkedGroups.insert(index) }
+                    } label: {
+                        Text(group)
+                            .font(.body.monospaced().weight(.medium))
+                            .foregroundStyle(checked ? StatusTone.success.color : .primary)
+                            .overlay(alignment: .topTrailing) {
+                                if checked {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(StatusTone.success.color)
+                                        .offset(x: 9, y: -3)
+                                        .transition(.scale.combined(with: .opacity))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.vertical, 8)
+            .animation(Motion.snappy(reduceMotion), value: checkedGroups)
+            .sensoryFeedback(.selection, trigger: checkedGroups)
+            .onChange(of: key) { checkedGroups = [] }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("恢复密码 \(key)")
         } header: {
             Text("你的聊天恢复密码")
         } footer: {
-            Text("只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它。忘了的话，在还登录着的设备上换一个新的；设备都退出了又忘了它，以前的消息就找不回了。")
+            Text("抄写或核对时点一组打一个勾。只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它。忘了的话，在还登录着的设备上换一个新的；设备都退出了又忘了它，以前的消息就找不回了。")
         }
         // 三个按钮一样高；放在同一个定宽容器里撑满，上面两个合起来和下面一个严格一样宽，大字号也不会截断。
         Section {

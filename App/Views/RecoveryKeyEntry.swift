@@ -103,6 +103,21 @@ struct RecoveryKeyEntry: View {
                     .strokeBorder(Color.red, lineWidth: 1)
                     .opacity(error == nil && invalid.isEmpty ? 0 : 1)
             }
+            // 底部一条细进度线：输了多少（满 48 位变绿），不用盯着数字看（#39）。
+            .overlay(alignment: .bottom) {
+                GeometryReader { proxy in
+                    let fraction = min(Double(RecoveryKeyFormat.count(input)) / Double(RecoveryKeyFormat.length), 1)
+                    Capsule()
+                        .fill(RecoveryKeyFormat.isComplete(input) ? StatusTone.success.color : Color.accentColor)
+                        .frame(width: proxy.size.width * fraction, height: 2)
+                        .animation(Motion.snappy(reduceMotion), value: fraction)
+                }
+                .frame(height: 2)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 6)
+                .opacity(succeeded || input.isEmpty ? 0 : 1)
+                .accessibilityHidden(true)
+            }
             .modifier(Shake(trigger: reduceMotion ? 0 : rejections))
             .accessibilityIdentifier("recovery-key-input")
     }
@@ -118,7 +133,7 @@ struct RecoveryKeyEntry: View {
                     Text(error)
                         .foregroundStyle(.red)
                 } else if !invalid.isEmpty {
-                    Text("恢复密码里没有“\(String(invalid))”，看看是不是看错了")
+                    Text(invalidMessage)
                         .foregroundStyle(.red)
                 } else if RecoveryKeyFormat.isComplete(input) {
                     Label("位数对了", systemImage: "checkmark.circle.fill")
@@ -168,6 +183,17 @@ struct RecoveryKeyEntry: View {
     }
 
     private var invalid: [Character] { RecoveryKeyFormat.invalidCharacters(input) }
+
+    /// 输错的字符具体说可能是哪个（0 → 小写 o，I / l → 1 或 i），别的字符只说没有（#39）。
+    private var invalidMessage: String {
+        let hints = invalid.compactMap { character in
+            RecoveryKeyFormat.suggestion(for: character).map { "“\(character)”可能是\($0)" }
+        }
+        guard hints.count == invalid.count else {
+            return "恢复密码里没有“\(String(invalid))”，看看是不是看错了"
+        }
+        return "恢复密码里没有容易看混的字符：" + hints.joined(separator: "，")
+    }
 
     /// 不强求 48 位才让点：万一 SDK 换了格式也不会把人卡死，对不对交给服务器上的备份判断。
     private var canSubmit: Bool {

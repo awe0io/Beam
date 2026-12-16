@@ -20,6 +20,8 @@ struct ConversationView: View {
     @State private var isListingIdentityChanges = false
     /// 打开失败后点“重试”加一，`run` 重新跑。
     @State private var openAttempt = 0
+    /// “我的设备”副标题用的设备列表；读不到就不写副标题。
+    @State private var myDevices: [AccountDevice]?
     @Environment(\.dismiss) private var dismissPage
 
     private var title: String {
@@ -28,6 +30,16 @@ struct ConversationView: View {
         case .room(_, let name, _): name
         case .serverConsole: "服务器管理"
         }
+    }
+
+    /// “我的设备”的副标题：“2 台设备 · iPhone、Mac”，正在传时“加密传送中 · 68%”（#39）。
+    private var subtitle: String {
+        guard case .myDevices = route else { return "" }
+        let uploading = model.messages.lazy.compactMap { message -> Double? in
+            if message.isOwn, case .sending(let progress?) = message.sendState { return progress }
+            return nil
+        }.first
+        return MyDevicesSubtitle.text(devices: myDevices, uploadProgress: uploading) ?? ""
     }
 
     private var locationTitle: String {
@@ -56,6 +68,11 @@ struct ConversationView: View {
         content
             .background(Color.beamBackground)
             .navigationTitle(title)
+            .navigationSubtitle(subtitle)
+            .task(id: route) {
+                guard case .myDevices = route else { return }
+                myDevices = try? await app.devices()
+            }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -1519,6 +1536,21 @@ private struct ImageAttachmentView: View {
                         }
                     }
                     .foregroundStyle(.secondary)
+                }
+            }
+            // 右上角原画质规格（“HEIC · 2.4 MB”“MOV · 4K · 1.2 GB”）：一眼看出发的是原文件（#39）。
+            // 传输中盖着进度时不放，免得挤；左上角留给实况照片标记。
+            .overlay(alignment: .topTrailing) {
+                if progress == nil, !isDownloading, let spec = attachment.specLabel {
+                    Text(spec)
+                        .font(.caption2.weight(.medium).monospaced())
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.4), in: Capsule())
+                        .padding(8)
+                        .accessibilityHidden(true)
                 }
             }
             .clipShape(shape)
