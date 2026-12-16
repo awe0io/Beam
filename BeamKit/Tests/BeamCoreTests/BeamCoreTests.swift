@@ -52,6 +52,14 @@ import Testing
         #expect(RelativeDay.title(for: date(2026, 12, 9), now: date(2026, 12, 20), calendar: calendar) == "12月9日 周三")
     }
 
+    @Test func otherYearsShowTheYear() {
+        let now = date(2026, 12, 10)
+        #expect(RelativeDay.title(for: date(2025, 12, 9), now: now, calendar: calendar) == "2025年12月9日 周二")
+        #expect(RelativeDay.title(for: date(2027, 1, 5), now: now, calendar: calendar) == "2027年1月5日 周二")
+        // 跨年的昨天、明天照样写字，不带年份。
+        #expect(RelativeDay.title(for: date(2026, 12, 31), now: date(2027, 1, 1), calendar: calendar) == "昨天")
+    }
+
     @Test func acrossMonthAndYearEnds() {
         #expect(RelativeDay.title(for: date(2026, 12, 31), now: date(2027, 1, 1), calendar: calendar) == "昨天")
         #expect(RelativeDay.title(for: date(2027, 1, 1), now: date(2026, 12, 31), calendar: calendar) == "明天")

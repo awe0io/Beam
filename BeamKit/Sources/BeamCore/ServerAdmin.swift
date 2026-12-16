@@ -160,6 +160,6 @@ public enum TemporaryPassword {
 
     /// 转交给对方的那段话：密码单独占一行。
     public static func shareText(_ password: String) -> String {
-        "你的 Beam 密码重置好了，新密码：\n\n\(password)\n\n登录后在“我 → 修改密码”换一个自己的。"
+        "你的 Beam 密码重置好了，新密码：\n\n\(password)\n\n登录后在“我 → 登录密码”换一个自己的。"
     }
 }

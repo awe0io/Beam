@@ -303,7 +303,13 @@ struct RoomDetailsView: View {
             defer { isWorking = false }
             do {
                 try await chat.block(userID: userID)
-                try? await chat.leave(roomID: roomID)
+                // 拉黑成了、退出没成：不当全部成功（#118），留在这里说清楚，可以再点一次。
+                do {
+                    try await chat.leave(roomID: roomID)
+                } catch {
+                    self.error = "已拉黑对方，但没能删掉这个聊天：\(error.userMessage)"
+                    return
+                }
                 dismiss()
                 onLeft()
             } catch {

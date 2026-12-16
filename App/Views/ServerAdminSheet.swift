@@ -190,8 +190,8 @@ struct ServerAdminSheet: View {
                 record(.issuedInvite(kind))
                 tokens = (tokens ?? []).filter { $0.token != token.token } + [token]
                 justIssued = token.token
-                Clipboard.copy(InviteShareText.text(for: token, server: serverForShare))
-                notice = "邀请码 \(token.token) 和说明已经拷贝好，粘贴给对方就行。"
+                Clipboard.copySecret(InviteShareText.text(for: token, server: serverForShare), lifetime: .seconds(600))
+                notice = "邀请码 \(token.token) 和说明已经拷贝好，10 分钟内粘贴给对方。"
             } catch {
                 self.error = error.userMessage
             }
@@ -199,8 +199,8 @@ struct ServerAdminSheet: View {
     }
 
     private func copy(_ token: RegistrationToken) {
-        Clipboard.copy(InviteShareText.text(for: token, server: serverForShare))
-        notice = "邀请码 \(token.token) 和说明已经拷贝好。"
+        Clipboard.copySecret(InviteShareText.text(for: token, server: serverForShare), lifetime: .seconds(600))
+        notice = "邀请码 \(token.token) 和说明已经拷贝好，10 分钟内有效。"
     }
 
     /// 收回不用确认（规范：撤销代替确认；收错了再发一个就是）。
@@ -313,8 +313,8 @@ private struct ResetPasswordSection: View {
                     }
                     Spacer(minLength: 8)
                     Button {
-                        Clipboard.copy(TemporaryPassword.shareText(result.password))
-                        onCopied("新密码和说明已经拷贝好，转交给他。")
+                        Clipboard.copySecret(TemporaryPassword.shareText(result.password), lifetime: .seconds(600))
+                        onCopied("新密码和说明已经拷贝好，10 分钟内转交给他。")
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 15, weight: .semibold))
@@ -355,7 +355,7 @@ private struct ResetPasswordSection: View {
         } header: {
             Text("帮人重置密码")
         } footer: {
-            Text("生成一个新密码，只显示在这台设备上，不经过管理房间。转交给他，让他登录后在“我 → 修改密码”换掉。")
+            Text("生成一个新密码，只显示在这台设备上，不经过管理房间。转交给他，让他登录后在“我 → 登录密码”换掉。")
         }
         .confirmationDialog(
             "重置 \(confirming?.name ?? "") 的密码？", isPresented: Binding(
@@ -375,7 +375,7 @@ private struct ResetPasswordSection: View {
         guard let user = MatrixUserID.contact(fromInput: username, defaultServer: me.server) else {
             return onError("用户名不对，只能有小写字母、数字和 . _ = - / +")
         }
-        guard user != me else { return onError("自己的密码在“我 → 修改密码”里改") }
+        guard user != me else { return onError("自己的密码在“我 → 登录密码”里改") }
         guard user.server == me.server else { return onError("只能重置这台服务器上的账号") }
         isWorking = true
         Task {
