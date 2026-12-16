@@ -670,7 +670,6 @@ final class AppModel {
         syncTask?.cancel()
         syncTask = nil
         syncStatus = nil
-        drafts = [:]
         verificationStatusTask?.cancel()
         verificationStatusTask = nil
         verificationEventsTask?.cancel()
@@ -690,6 +689,8 @@ final class AppModel {
 
     private func tearDownChat() async {
         cancelSubscriptions()
+        // 只在真退出、账号作废时清；软退出重输密码还接着用。
+        drafts = [:]
         storeUnencrypted = false
         roomsSettled = false
         needsPassword = false

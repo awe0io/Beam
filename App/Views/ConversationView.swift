@@ -890,6 +890,8 @@ final class ConversationModel {
                 withLocation += 1
                 if prepared[index].file.livePhotoVideo != nil { livePhotos += 1 }
             }
+            // 查位置时另一批还在准备、点了叉：这一批也不问不发。
+            if Self.discardIfCancelled(prepared) { return }
             if withLocation > 0 {
                 ask(LocationQuestion(files: prepared, count: withLocation, livePhotos: livePhotos))
                 return
