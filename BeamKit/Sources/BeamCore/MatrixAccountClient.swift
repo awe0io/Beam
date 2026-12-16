@@ -491,11 +491,12 @@ public struct MatrixAccountClient: Sendable {
     }
 
     /// 删掉服务器上自己的所有密钥备份版本。没有备份（404 M_NOT_FOUND）就是删完了。
-    /// 删过的版本再删服务器也回 200，所以拿到同一个版本号两次就停，免得死循环。
+    /// 删过的版本再删服务器也回 200，所以拿到同一个版本号两次就抛错，免得死循环。
+    /// 不按固定次数截断（Codex 审查：截在中途会落到“备份删了一半、账号没注销”）；1000 只是防服务器出毛病的兜底。
     func deleteKeyBackups(_ credentials: MatrixCredentials) async throws {
         let base = credentials.homeserver.appending(path: "_matrix/client/v3/room_keys/version")
         var deleted: Set<String> = []
-        for _ in 0..<20 {
+        for _ in 0...1000 {
             let (data, response) = try await send("GET", base, token: credentials.accessToken)
             switch response.statusCode {
             case 200:

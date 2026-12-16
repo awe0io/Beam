@@ -793,6 +793,9 @@ final class AppModel {
         // 之前断网没确认成管理房间的，回到前台再问（Codex 审查：不然“服务器管理”可能一直不出来）。
         if verifiedConsoleID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
             Task { await checkServerConsole() }
+        } else if verifiedConsoleID != nil {
+            // 已确认的管理员 App 一直没被杀掉也要接着定期清（Codex 审查：不然只在第一次确认时清一次）。
+            purgeDeactivatedMediaIfDue()
         }
     }
 
