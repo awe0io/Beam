@@ -96,7 +96,9 @@ if ! docker run --rm --network none --name beam-restore-drill \
     "$IMAGE" --restore-backup --maintenance \
     --execute "users clear-one-time-keys" --execute "users list-users" --execute "server shutdown" \
     > "$DRILL/tuwunel.log" 2>&1; then
-    fail "临时 tuwunel 退出码不为 0：$(sed 's/\x1b\[[0-9;]*m//g' "$DRILL/tuwunel.log" | grep -E 'ERROR|panicked' | tail -n 2 | cut -c1-300)"
+    # 日志原文只打到 journal：drill.json 会被巡检读，巡检日志在公开仓库的 Actions 里。
+    sed 's/\x1b\[[0-9;]*m//g' "$DRILL/tuwunel.log" | grep -E 'ERROR|panicked' | tail -n 2 | cut -c1-300 >&2 || true
+    fail "临时 tuwunel 退出码不为 0（报错看 journalctl -u beam-restore-drill）"
 fi
 out=$(sed 's/\x1b\[[0-9;]*m//g' "$DRILL/tuwunel.log")
 db_backup_id=$(printf '%s' "$out" | sed -n 's/.*Restored database backup backup_id=\([0-9]*\).*/\1/p' | tail -n 1)

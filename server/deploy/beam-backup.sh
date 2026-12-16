@@ -11,6 +11,8 @@
 #
 # 每一步的结果写进 /opt/beam/status/backup.json，beam-health.sh 汇总给外部巡检
 # （.github/workflows/server-health.yml），失败、太久没成功都会发邮件。
+# 巡检日志在公开仓库的 Actions 里：backup.json 只记失败在哪一步（固定的几个词），
+# restic 的原始报错只打到 journal（journalctl -u beam-backup）。
 set -eu
 
 BACKUP=/opt/beam/backup
@@ -105,23 +107,31 @@ set -a
 . "$RESTIC_ENV"
 set +a
 # 这个函数在 if 条件里调，set -e 不管用：每一步都要自己判断失败并返回。
+# 返回码表示失败在哪一步：2 连仓库（init），3 推备份，4 清旧的。
 run_offsite() {
-    restic cat config >/dev/null 2>&1 || restic init || return 1
+    restic cat config >/dev/null 2>&1 || restic init || return 2
     restic backup --quiet --tag daily \
         --exclude /opt/beam/tuwunel/registration_token \
-        "$BACKUP" "$MEDIA" /opt/beam/tuwunel /opt/beam/docker-compose.yml || return 1
+        "$BACKUP" "$MEDIA" /opt/beam/tuwunel /opt/beam/docker-compose.yml || return 3
     # 每周日清一次旧的（prune 要读写不少对象，没必要天天跑）。
     if [ "$(date -u +%u)" = 7 ]; then
-        restic forget --quiet --keep-daily 7 --keep-weekly 4 --prune || return 1
+        restic forget --quiet --keep-daily 7 --keep-weekly 4 --prune || return 4
     fi
     return 0
 }
-if out=$(run_offsite 2>&1); then
+rc=0
+out=$(run_offsite 2>&1) || rc=$?
+if [ "$rc" = 0 ]; then
     offsite_status=ok
     echo "异地备份完成。"
 else
-    offsite_error=$(printf '%s' "$out" | tail -n 3 | cut -c1-300)
-    echo "异地备份失败：$out" >&2
+    case "$rc" in
+        2) offsite_error=repository ;;
+        3) offsite_error=backup ;;
+        4) offsite_error=prune ;;
+        *) offsite_error=unknown ;;
+    esac
+    echo "异地备份失败（$offsite_error）：$out" >&2
 fi
 offsite_seconds=$(( $(date +%s) - o0 ))
 [ "$offsite_status" = ok ] || exit 1
