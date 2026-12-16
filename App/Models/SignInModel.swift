@@ -75,6 +75,8 @@ final class SignInModel {
     private(set) var localpart: String?
     private(set) var serverCheck: ServerCheck = .idle
     private(set) var error: String?
+    /// 粘贴的邀请文字说要换服务器、和现在的不一样：邀请码那一步下面蓝字提醒怎么换（不是出错）。
+    private(set) var inviteServerHint: String?
     /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮就地转圈。
     private(set) var isWorking = false
     /// 每次校验没过加一，界面跟着晃一下、给警告触感。
@@ -100,7 +102,7 @@ final class SignInModel {
         case .mode: Self.modeHint
         case .username: mode == .register ? "小写字母、数字和 . _ = - / +，注册后不能改" : "不用带 @ 和服务器，例如 lin"
         case .password: mode == .register ? "至少 8 位，只发给你的服务器" : "密码只发给你的服务器"
-        case .invite: "邀请你的人会给你一串邀请码"
+        case .invite: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行"
         }
     }
 
@@ -164,6 +166,16 @@ final class SignInModel {
     /// 改了输入，上一次的错误提示就不再算数。
     func inputChanged() {
         error = nil
+    }
+
+    /// 邀请码框里粘了整段邀请文字：只留下邀请码；文字里写了别的服务器就提醒先换（#19 优化清单）。
+    func inviteCodeChanged() {
+        guard let parsed = InviteShareText.parse(inviteCode) else { return }
+        inviteCode = parsed.token
+        inviteServerHint = nil
+        guard let wanted = parsed.server, let wantedURL = HomeserverAddress.normalize(wanted),
+              wantedURL.host() != server?.host(), wantedURL.host() != HomeserverAddress.normalize(serverText)?.host() else { return }
+        inviteServerHint = "这个邀请码是 \(wanted) 上的：点上面的“方式”回到开头，选“用自己的服务器”填 \(wanted)，再注册。"
     }
 
     /// 服务器地址变了：停下来 0.5 秒就在后台找一次。
@@ -343,6 +355,7 @@ final class SignInModel {
 
     private func advance(to next: Step) {
         error = nil
+        inviteServerHint = nil
         confirmations += 1
         step = next
     }
