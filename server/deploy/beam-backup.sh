@@ -104,15 +104,17 @@ set -a
 # shellcheck disable=SC1090
 . "$RESTIC_ENV"
 set +a
+# 这个函数在 if 条件里调，set -e 不管用：每一步都要自己判断失败并返回。
 run_offsite() {
-    restic cat config >/dev/null 2>&1 || restic init
+    restic cat config >/dev/null 2>&1 || restic init || return 1
     restic backup --quiet --tag daily \
         --exclude /opt/beam/tuwunel/registration_token \
-        "$BACKUP" "$MEDIA" /opt/beam/tuwunel /opt/beam/docker-compose.yml
+        "$BACKUP" "$MEDIA" /opt/beam/tuwunel /opt/beam/docker-compose.yml || return 1
     # 每周日清一次旧的（prune 要读写不少对象，没必要天天跑）。
     if [ "$(date -u +%u)" = 7 ]; then
-        restic forget --quiet --keep-daily 7 --keep-weekly 4 --prune
+        restic forget --quiet --keep-daily 7 --keep-weekly 4 --prune || return 1
     fi
+    return 0
 }
 if out=$(run_offsite 2>&1); then
     offsite_status=ok
