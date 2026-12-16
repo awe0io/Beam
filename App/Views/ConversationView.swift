@@ -536,6 +536,13 @@ final class ConversationModel {
     private(set) var downloadProgress: [String: Double] = [:]
     /// 无线局域网下提前下好的视频（看“自动下载文件”设置），点开就不用等。
     @ObservationIgnored private var prefetches: [String: Task<URL, any Error>] = [:]
+    /// 正在提前下的个数：最多同时下两个，划过一屏视频不一下子全开（#118）。
+    @ObservationIgnored private var prefetchRunning = 0
+    /// 出现在屏幕上、等空位的视频（按出现的先后）。
+    @ObservationIgnored private var prefetchWaiting: [(messageID: String, attachment: Attachment)] = []
+    private static let prefetchConcurrency = 2
+    /// 超过这么大的视频不提前下，点了再下：提前下的都算“最近用过”，一个小时内清缓存不删，大的会把上限撑破。
+    private static let prefetchSizeLimit: Int64 = 50 * 1024 * 1024
     /// 选好了、还排着没开始发的项数（正在传的那一项不算）。取消发送时问要不要连这些一起取消。
     private(set) var queuedCount = 0
     /// 正在取原文件的项数（iCloud 上的要先下载、大视频要拷一份，可能要好一会儿）：输入栏上方显示“正在准备”（#39）。
@@ -1269,6 +1276,8 @@ final class ConversationModel {
             return
         }
         downloading.insert(messageID)
+        // 点开了：自己下，排着等提前下的不用再等（Codex 审查）。
+        prefetchWaiting.removeAll { $0.messageID == messageID }
         downloadTasks[messageID] = Task {
             defer {
                 if !Task.isCancelled {
@@ -1342,26 +1351,89 @@ final class ConversationModel {
 
     /// 视频出现在屏幕上时：“自动下载文件”允许（总是，或者无线局域网下）就悄悄先下好原文件，点开不用等。
     /// 只下一次；下载失败就算了，点的时候再下。
+    /// 不提前下超过 `prefetchSizeLimit` 的，同时最多下 `prefetchConcurrency` 个，滚出屏幕就取消（`cancelPrefetch`）。
     func prefetchIfAllowed(_ attachment: Attachment, messageID: String) {
-        guard let room, attachment.kind == .video, prefetches[messageID] == nil else { return }
-        let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
-        switch AutoDownload(rawValue: raw) ?? .wifi {
-        case .always: break
-        case .never: return
-        case .wifi: guard !NetworkStatus.shared.isExpensive else { return }
+        guard room != nil, attachment.kind == .video, prefetches[messageID] == nil,
+              (attachment.size ?? 0) <= Self.prefetchSizeLimit, Self.autoDownloadAllowedNow
+        else { return }
+        // 两个都在下：先排着，有空位了按出现的先后开始；滚出屏幕就从队里拿掉（Codex 审查）。
+        guard prefetchRunning < Self.prefetchConcurrency else {
+            if !prefetchWaiting.contains(where: { $0.messageID == messageID }) {
+                prefetchWaiting.append((messageID, attachment))
+            }
+            return
         }
+        startPrefetch(attachment, messageID: messageID)
+    }
+
+    private func startPrefetch(_ attachment: Attachment, messageID: String) {
+        guard let room else { return }
         let reporter = progressReporter(for: messageID)
-        prefetches[messageID] = Task {
+        let task = Task {
             try await room.download(attachment, progress: reporter)
+        }
+        prefetches[messageID] = task
+        prefetchRunning += 1
+        Task { [weak self] in
+            let result = await task.result
+            guard let self else { return }
+            prefetchRunning -= 1
+            // 没下成（取消了、断网）：忘掉它，下次出现在屏幕上再试；下好的留着，点开直接用。
+            if case .failure = result, prefetches[messageID] == task {
+                prefetches[messageID] = nil
+                if !downloading.contains(messageID) { downloadProgress[messageID] = nil }
+            }
+            startWaitingPrefetch()
         }
     }
 
-    /// 气泡里显示的图片：有预览小图下小图，没有（旧消息）下原图；缩到最长边 900 像素，按方向转好，记在内存里。
+    /// “自动下载文件”现在允不允许：总是，或者仅无线局域网且现在不是蜂窝 / 个人热点。
+    private static var autoDownloadAllowedNow: Bool {
+        let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
+        switch AutoDownload(rawValue: raw) ?? .wifi {
+        case .always: return true
+        case .never: return false
+        case .wifi: return !NetworkStatus.shared.isExpensive
+        }
+    }
+
+    /// 空出位子了：开始排着的下一个（还在屏幕上的才会在队里）。排着期间换到了蜂窝、或者改了设置：先不开，
+    /// 队列清掉，等它们再出现在屏幕上时重新判断（Codex 审查）。
+    private func startWaitingPrefetch() {
+        guard Self.autoDownloadAllowedNow else {
+            prefetchWaiting.removeAll()
+            return
+        }
+        while prefetchRunning < Self.prefetchConcurrency, !prefetchWaiting.isEmpty {
+            let (messageID, attachment) = prefetchWaiting.removeFirst()
+            guard prefetches[messageID] == nil else { continue }
+            startPrefetch(attachment, messageID: messageID)
+        }
+    }
+
+    /// 视频滚出屏幕：还在提前下的取消（用户点了、正在等它的不取消），排着的拿掉。
+    func cancelPrefetch(_ messageID: String) {
+        prefetchWaiting.removeAll { $0.messageID == messageID }
+        guard !downloading.contains(messageID), let task = prefetches[messageID] else { return }
+        task.cancel()
+    }
+
+    /// 气泡里显示的图片：有预览小图下小图，没有（旧消息、别的客户端发的）下原图；缩到最长边 900 像素，按方向转好，记在内存里。
     func thumbnail(for attachment: Attachment) async -> CGImage? {
         if let cached = thumbnails.object(forKey: attachment.source as NSString) { return cached }
         // 没有预览小图的视频不能当图片下：那样会把整个原视频拉下来（Codex 优化审查）。
-        guard attachment.hasImagePreview, let room, let data = try? await room.imageData(for: attachment),
-              let image = await Self.downsample(data: data) else { return nil }
+        guard attachment.hasImagePreview, let room else { return nil }
+        let image: DecodedImage?
+        if attachment.kind == .image, attachment.thumbnailSource == nil {
+            // 只有原图（最大 100 MiB）：下到磁盘（和点开看原图是同一份，受附件缓存上限管），再从文件缩。
+            // 不整张读进内存，滚出去再滚回来也不用重下（#118）。
+            guard let url = try? await room.download(attachment) else { return nil }
+            image = await Self.downsample(url: url)
+        } else {
+            guard let data = try? await room.imageData(for: attachment) else { return nil }
+            image = await Self.downsample(data: data)
+        }
+        guard let image else { return nil }
         thumbnails.setObject(image.image, forKey: attachment.source as NSString)
         return image.image
     }
@@ -1673,6 +1745,7 @@ private struct MessageBubble: View {
                     model.prefetchIfAllowed(attachment, messageID: message.id)
                 }
             }
+            .onDisappear { model.cancelPrefetch(message.id) }
     }
 
     @ViewBuilder private var bubbleContent: some View {
