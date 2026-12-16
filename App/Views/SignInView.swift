@@ -95,7 +95,8 @@ struct SignInView: View {
         reduceMotion
             ? .opacity
             : .asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity),
+                // 往前从右边进来，往回从左边进来（像导航的推入和返回）。
+                insertion: .move(edge: model.movedBack ? .leading : .trailing).combined(with: .opacity),
                 removal: .opacity)
     }
 

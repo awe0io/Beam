@@ -54,7 +54,11 @@ final class SignInModel {
         }
     }
 
-    var step: Step = .server
+    var step: Step = .server {
+        didSet { if step != oldValue { movedBack = step < oldValue } }
+    }
+    /// 最近一次换步骤是往回（点做完的小条改、服务器说用户名被占又退回去）：新的一步从左边进来（#39）。
+    private(set) var movedBack = false
     var serverText = SignInModel.defaultServer
     var usernameText = ""
     var password = ""
