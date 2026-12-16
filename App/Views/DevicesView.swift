@@ -42,7 +42,7 @@ struct DevicesView: View {
             if phase == .active { Task { await load(explicit: false) } }
         }
         .confirmationDialog(
-            "让“\(confirming?.displayName ?? "")”退出登录？",
+            "让“\(confirming.map(name(of:)) ?? "")”退出登录？",
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible,
             presenting: confirming
@@ -52,7 +52,7 @@ struct DevicesView: View {
             Text("那台设备上的 Beam 会退出，不能再收发消息。不认识的设备，退出后最好再改一下密码。")
         }
         .sheet(item: $askingPassword) { device in
-            RemoveDevicePasswordSheet(device: device) { removed(device.id) }
+            RemoveDevicePasswordSheet(device: device, name: name(of: device)) { removed(device.id) }
         }
         .sheet(isPresented: $isVerifying) {
             VerifyDeviceSheet()
@@ -87,8 +87,16 @@ struct DevicesView: View {
     @ViewBuilder private func list(_ devices: [AccountDevice]) -> some View {
         let currentID = app.session?.deviceID
         let others = devices.filter { $0.id != currentID }
-        Section("这台设备") {
+        Section {
             thisDevice(devices.first { $0.id == currentID })
+        } header: {
+            Text("这台设备")
+        } footer: {
+            // 别的设备发来验证请求时会写对方的设备 ID，在这里对得上是哪一台（同名设备也分得清）。
+            if let currentID {
+                Text("设备 ID：\(currentID)")
+                    .textSelection(.enabled)
+            }
         }
         Section {
             if others.isEmpty {
@@ -113,7 +121,7 @@ struct DevicesView: View {
 
     /// 本机：名字 + 验证状态。没验证时整行可点，去验证。
     @ViewBuilder private func thisDevice(_ device: AccountDevice?) -> some View {
-        let name = device?.displayName ?? app.session?.deviceID ?? "这台设备"
+        let name = device.map(name(of:)) ?? app.session?.deviceID ?? "这台设备"
         if app.deviceVerification == .unverified {
             Button { isVerifying = true } label: {
                 HStack {
@@ -152,10 +160,15 @@ struct DevicesView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// 列表里的名字：重名的带上设备 ID（#39）。
+    private func name(of device: AccountDevice) -> String {
+        AccountDevice.distinctNames(devices ?? [device])[device.id] ?? device.displayName
+    }
+
     private func row(_ device: AccountDevice) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(device.displayName)
+                Text(name(of: device))
                     .foregroundStyle(.primary)
                 Text(device.lastSeen.map { "最后活跃 \(AccountDevice.lastSeenText($0))" } ?? "没有活跃记录")
                     .font(.subheadline)
@@ -229,6 +242,8 @@ struct DevicesView: View {
 /// 让别的设备退出前，服务器要输登录密码确认是本人。
 private struct RemoveDevicePasswordSheet: View {
     let device: AccountDevice
+    /// 列表里的名字（重名的带设备 ID）。
+    let name: String
     let onRemoved: () -> Void
 
     @Environment(AppModel.self) private var app
@@ -242,7 +257,7 @@ private struct RemoveDevicePasswordSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("设备", value: device.displayName)
+                    LabeledContent("设备", value: name)
                     SecureField("登录密码", text: $password)
                         .textContentType(.password)
                         .focused($focused)

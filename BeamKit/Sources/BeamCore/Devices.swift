@@ -21,6 +21,18 @@ public struct AccountDevice: Sendable, Equatable, Identifiable {
         return name
     }
 
+    /// 名字分不清的设备：两台都叫“Beam iPhone”（同一台手机重装、扫码登录了两次）时，名字后面带上设备 ID（#39）。
+    /// - Returns: 设备 ID → 列表里显示的名字。不重名的就是 `displayName`。
+    public static func distinctNames(_ devices: [AccountDevice]) -> [String: String] {
+        let counts = Dictionary(devices.map { ($0.displayName, 1) }, uniquingKeysWith: +)
+        return Dictionary(devices.map { device in
+            let name = device.displayName
+            // 没起名的显示的本来就是 ID，不用再带一遍。
+            let ambiguous = (counts[name] ?? 0) > 1 && name != device.id
+            return (device.id, ambiguous ? "\(name)（\(device.id)）" : name)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// 本机放最前，其余按最后活跃从近到远，没有时间的放最后，再按名字排（列表不乱跳）。
     public static func sorted(_ devices: [AccountDevice], current: String?) -> [AccountDevice] {
         devices.sorted { a, b in
