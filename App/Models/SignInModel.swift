@@ -4,8 +4,9 @@ import Observation
 
 /// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
 ///
-/// 服务器 →（登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码。服务器一步默认填好 beam.awe0.com，
-/// 输入停下来就在后台找服务器（`.well-known` + versions），找到了框里出绿勾，回车即过。
+/// （登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，默认用 Beam 的服务器 beam.awe0.com，不提服务器。
+/// 选“用自己的服务器”才多一步填域名：输入停下来就在后台找服务器（`.well-known` + versions），
+/// 找到了框里出绿勾，回车即过；做完收成顶部的“服务器”小条。
 @MainActor
 @Observable
 final class SignInModel {
@@ -56,7 +57,7 @@ final class SignInModel {
         }
     }
 
-    /// 默认服务器直接收成顶部做完的小条，首屏就是“登录还是注册”；要换服务器点小条回去改（#39）。
+    /// 首屏就是“登录还是注册”，默认用 Beam 的服务器（#39）；自己搭的从“用自己的服务器”进服务器一步。
     var step: Step = .mode {
         didSet { if step != oldValue { movedBack = step < oldValue } }
     }
@@ -69,6 +70,8 @@ final class SignInModel {
 
     private(set) var mode: Mode?
     private(set) var server: URL? = SignInModel.defaultServerURL
+    /// 选了“用自己的服务器”：多一步填域名，顶部显示“服务器”小条。默认（Beam 的服务器）都不提。
+    private(set) var usesOwnServer = false
     private(set) var localpart: String?
     private(set) var serverCheck: ServerCheck = .idle
     private(set) var error: String?
@@ -93,7 +96,7 @@ final class SignInModel {
 
     var hint: String {
         switch step {
-        case .server: "用 Beam 的服务器就直接继续；自己搭的填你的域名"
+        case .server: "填你自己搭的 Matrix 服务器的域名"
         case .mode: Self.modeHint
         case .username: mode == .register ? "小写字母、数字和 . _ = - / +，注册后不能改" : "不用带 @ 和服务器，例如 lin"
         case .password: mode == .register ? "至少 8 位，只发给你的服务器" : "密码只发给你的服务器"
@@ -131,7 +134,7 @@ final class SignInModel {
     /// 已经做完、收在顶部的步骤和它们的值。
     var completed: [CompletedStep] {
         var items: [CompletedStep] = []
-        if step > .server, let server {
+        if usesOwnServer, step > .server, let server {
             items.append(CompletedStep(step: .server, value: Self.display(server)))
         }
         if step > .mode, let mode {
@@ -192,7 +195,31 @@ final class SignInModel {
         step = target
     }
 
-    /// 第二步：选登录还是注册。
+    /// 不用 Beam 的服务器，自己填一个：进服务器一步，框里先空着。
+    func useOwnServer() {
+        guard step == .mode, !isWorking else { return }
+        usesOwnServer = true
+        if serverText == Self.defaultServer { serverText = "" }
+        error = nil
+        step = .server
+        movedBack = false
+    }
+
+    /// 改回 Beam 的服务器：收起服务器一步，回到刚才那一步。
+    func useBeamServer() {
+        guard step == .server, !isWorking else { return }
+        usesOwnServer = false
+        serverText = Self.defaultServer
+        if let url = Self.defaultServerURL {
+            serverCheck = .found(url)
+            adopt(url)
+        }
+        error = nil
+        step = mode == nil ? .mode : .username
+        movedBack = true
+    }
+
+    /// 选登录还是注册。
     func choose(_ mode: Mode) {
         guard step == .mode, !isWorking else { return }
         self.mode = mode
