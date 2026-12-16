@@ -52,6 +52,7 @@ M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X �
 - M2-1 OAuth 底座、M2-2 扫码登录电脑、M2-3 设备验证（方案见 [docs/M2.md](M2.md)）。
 
 接下来（后面的依赖前面的）：
+- **服务端底座（和 M2 收尾并行，M3 前完成）**：备份补上媒体并异地加密、恢复演练、带外告警、防爆盘限流、部署脚本、服务器协议测试。服务端各组件的做法统一见 [docs/SERVER.md](SERVER.md)。
 - **M2 收尾**：合并 #35、#30、#33（已登录的设备页、忘了恢复密码重置身份）、#37；做 M2-5“对方身份变了”（#33 能重置身份后，好友那边不处理就会卡住发不出去，不能拖）；修 #34 里的高危项（refresh token 没存上会重放删设备、钥匙串读失败当成没登录、退出时没取消下载、验证控制器建得太晚和并发请求覆盖）。
 - **M3 签名和底座**（等付费账号）：GitHub Actions 上用 App Store Connect API 钥匙自动签名、传 TestFlight（版本号单调递增）；定 App Group 和钥匙串共享组，聊天数据库、缓存挪进共享容器并排除 iCloud 备份（推送扩展要用）；`PrivacyInfo.xcprivacy`、出口合规键；服务器加通行密钥要的 `apple-app-site-association` 和数据库定时异地备份、磁盘告警；隐私政策和支持页。从免签包换到 TestFlight 是另一个 App，本机数据不带过去：换之前先存好恢复密码或留一台登录着的设备。
 - **M4 推送和通行密钥**：部署 Sygnal + APNs；客户端注册只带事件 ID 的 pusher（服务器和网关看不到内容），退出时删掉；通知服务扩展用 SDK 的 NotificationClient 在本机解密显示（扩展内存只有约 24 MB，不能跑完整同步），主程序和扩展切 `.multiProcess` 跨进程锁。通行密钥（WebAuthn PRF）加密恢复密码存账号数据，新设备刷一次 Face ID 就找回；恢复密码只作备用，用过一次就换新并重新加密写回。
