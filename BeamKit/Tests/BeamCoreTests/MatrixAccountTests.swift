@@ -1253,6 +1253,128 @@ extension MatrixAccountClientTests {
     }
 }
 
+/// 注销真删干净：响应照本机 tuwunel v2.1.0 实测抄的（2026-12-16）。
+extension MatrixAccountClientTests {
+    private static let uia = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
+    private static let noBackup = StubReply.json(404, #"{"errcode":"M_NOT_FOUND","error":"M_NOT_FOUND: Key backup does not exist."}"#)
+
+    /// 先核对密码（空列表删设备），不是管理员就删光所有备份版本（删了新的，旧的露出来）。
+    @Test func prepareDeactivationDeletesEveryBackupVersion() async throws {
+        let versions = Locked(["101", "103"])
+        let client = makeClient { request in
+            switch (request.method, request.path) {
+            case ("POST", "/_matrix/client/v3/delete_devices"):
+                guard let auth = request.json["auth"] as? [String: Any] else { return .json(401, Self.uia) }
+                #expect((request.json["devices"] as? [Any])?.isEmpty == true)
+                return auth["password"] as? String == "pw-1" ? .json(200, "{}")
+                    : .json(401, #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-2","errcode":"M_FORBIDDEN","error":"Invalid username or password."}"#)
+            case ("GET", let path) where path.hasSuffix("/admin"):
+                return .json(403, #"{"errcode":"M_FORBIDDEN","error":"M_FORBIDDEN: Only server administrators can use this endpoint"}"#)
+            case ("GET", "/_matrix/client/v3/room_keys/version"):
+                guard let latest = versions.withLock({ $0.last }) else { return Self.noBackup }
+                return .json(200, #"{"algorithm":"m.megolm_backup.v1.curve25519-aes-sha2","auth_data":{"public_key":"b"},"count":0,"etag":"104","version":"\#(latest)"}"#)
+            case ("DELETE", let path) where path.hasPrefix("/_matrix/client/v3/room_keys/version/"):
+                let version = String(path.split(separator: "/").last ?? "")
+                versions.withLock { $0.removeAll { $0 == version } }
+                return .json(200, "{}")
+            default:
+                return notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.wrongCredentials) {
+            try await client.prepareDeactivation(password: "nope", credentials: credentials)
+        }
+        #expect(versions.withLock { $0.count } == 2)
+        try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
+        #expect(versions.withLock { $0.isEmpty })
+        let deletes = StubServer.shared.log.filter { $0.method == "DELETE" }.map(\.path)
+        #expect(deletes == ["/_matrix/client/v3/room_keys/version/103", "/_matrix/client/v3/room_keys/version/101"])
+    }
+
+    /// 唯一的管理员：服务器不让注销，备份一个都不能先删。
+    @Test func lastAdminKeepsBackup() async throws {
+        let client = makeClient { request in
+            switch (request.method, request.path.removingPercentEncoding ?? "") {
+            case ("POST", "/_matrix/client/v3/delete_devices"):
+                return request.json["auth"] == nil ? .json(401, Self.uia) : .json(200, "{}")
+            case ("GET", "/_synapse/admin/v1/users/@lin:beam.example.com/admin"):
+                return .json(200, #"{"admin":true}"#)
+            case ("GET", "/_synapse/admin/v3/users"):
+                #expect(request.query?.contains("deactivated=false") == true)
+                return .json(200, #"{"users":[{"name":"@lin:beam.example.com","is_guest":false,"admin":true,"deactivated":false,"shadow_banned":false,"displayname":"lin","creation_ts":0,"erased":false,"last_seen_ts":1,"locked":false},{"name":"@bob:beam.example.com","admin":false,"deactivated":false}],"next_token":null,"total":2}"#)
+            default:
+                return notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.lastAdmin) {
+            try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
+        }
+        #expect(!StubServer.shared.log.contains { $0.path.contains("room_keys") })
+    }
+
+    @Test func noBackupIsFine() async throws {
+        let client = makeClient { request in
+            request.path == "/_matrix/client/v3/room_keys/version" ? Self.noBackup : notFound
+        }
+        try await client.deleteKeyBackups(credentials)
+    }
+
+    /// v3 的用户列表按 next_token 翻页。
+    @Test func listsDeactivatedUsersAcrossPages() async throws {
+        let client = makeClient { request in
+            guard request.path == "/_synapse/admin/v3/users" else { return notFound }
+            if request.query?.contains("from=1") == true {
+                return .json(200, #"{"users":[{"name":"@conduit:beam.example.com","is_guest":false,"admin":true,"deactivated":true}],"next_token":null,"total":2}"#)
+            }
+            #expect(request.query?.contains("deactivated=true") == true)
+            return .json(200, #"{"users":[{"name":"@alice:beam.example.com","is_guest":false,"admin":false,"deactivated":true,"shadow_banned":false,"displayname":null,"creation_ts":0,"erased":true,"last_seen_ts":null,"locked":false}],"next_token":"1","total":2}"#)
+        }
+        let users = try await client.adminUsers(deactivated: true, credentials: credentials)
+        #expect(users.map(\.name) == ["@alice:beam.example.com", "@conduit:beam.example.com"])
+        #expect(DeactivatedMediaCleanup.targets(users, server: "beam.example.com") == ["@alice:beam.example.com"])
+    }
+
+    /// 一次删一页，删到删不出来为止。
+    @Test func deletesUserMediaPageByPage() async throws {
+        let remaining = Locked(3)
+        let client = makeClient { request in
+            guard request.method == "DELETE",
+                  request.path.removingPercentEncoding == "/_synapse/admin/v1/users/@alice:beam.example.com/media"
+            else { return .json(404, #"{"errcode":"M_NOT_FOUND","error":"M_NOT_FOUND: User not found"}"#) }
+            let batch = remaining.withLock { left in
+                let n = min(left, 2)
+                left -= n
+                return n
+            }
+            let ids = (0..<batch).map { #""m\#($0)""# }.joined(separator: ",")
+            return .json(200, #"{"deleted_media":[\#(ids)],"total":\#(batch)}"#)
+        }
+        #expect(try await client.deleteUserMedia("@alice:beam.example.com", credentials: credentials) == 3)
+        #expect(try await client.deleteUserMedia("@nobody:beam.example.com", credentials: credentials) == 0)
+    }
+}
+
+/// 桩里跨请求记状态用（Mutex 不能被逃逸闭包捕获）。
+private final class Locked<Value: Sendable>: Sendable {
+    private let mutex: Mutex<Value>
+    init(_ value: Value) { mutex = Mutex(value) }
+    func withLock<T: Sendable>(_ body: (inout sending Value) -> sending T) -> T { mutex.withLock(body) }
+}
+
+/// 已注销账号的文件该清谁。
+@Suite struct DeactivatedMediaCleanupTests {
+    @Test func skipsBotActiveAndRemoteUsers() {
+        let users = [
+            AdminUserEntry(name: "@alice:beam.test", deactivated: true),
+            AdminUserEntry(name: "@conduit:beam.test", admin: true, deactivated: true),
+            AdminUserEntry(name: "@bob:beam.test"),
+            AdminUserEntry(name: "@eve:elsewhere.test", deactivated: true),
+            AdminUserEntry(name: "not-an-id", deactivated: true),
+        ]
+        #expect(DeactivatedMediaCleanup.targets(users, server: "beam.test") == ["@alice:beam.test"])
+    }
+}
+
 @Suite struct TemporaryPasswordTests {
     @Test func formatAndAlphabet() {
         let password = TemporaryPassword.make()

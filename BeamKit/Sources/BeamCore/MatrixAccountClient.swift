@@ -444,6 +444,79 @@ public struct MatrixAccountClient: Sendable {
         throw MatrixAccountError.invalidResponse
     }
 
+    /// 注销前把 `erase` 管不到的先删掉：服务器上的密钥备份（tuwunel 2.1.0 停用账号不删它，源码和本机实测核实过）。
+    /// 顺序要紧，中途失败也不能落到“备份没了、账号还在”：
+    /// 1. 先核对密码（`POST /delete_devices` 带空列表，交互式认证；密码对了什么也不删），密码不对抛 `.wrongCredentials`；
+    /// 2. 自己是管理员、又没有别的管理员，服务器不让注销（抛 `.lastAdmin`），这时什么都不动；
+    /// 3. 删密钥备份：`GET /room_keys/version` 只给最新一版，删了它旧的那版就露出来，一直删到 404。
+    /// 之后再调 `deactivate`。上传的文件客户端删不了，由管理员的 App 定期清（`deleteUserMedia`）。
+    public func prepareDeactivation(password: String, credentials: MatrixCredentials) async throws {
+        try await verifyPassword(password, credentials: credentials)
+        if try await isServerAdmin(credentials) {
+            let others = try await adminUsers(deactivated: false, credentials: credentials)
+                .filter { $0.admin && $0.name != credentials.userID }
+            if others.isEmpty { throw MatrixAccountError.lastAdmin }
+        }
+        try await deleteKeyBackups(credentials)
+    }
+
+    /// 只核对密码：`POST /delete_devices`，设备列表为空，第一轮拿 session，第二轮带密码。本机 tuwunel 实测：
+    /// 密码不对 401 + M_FORBIDDEN，对了 200 `{}`，设备一个没少。
+    func verifyPassword(_ password: String, credentials: MatrixCredentials) async throws {
+        let url = credentials.homeserver.appending(path: "_matrix/client/v3/delete_devices")
+        var auth: PasswordAuthBody?
+        for _ in 0..<2 {
+            let (data, response) = try await send(
+                "POST", url, body: DeleteDevicesBody(devices: [], auth: auth), token: credentials.accessToken)
+            switch response.statusCode {
+            case 200:
+                return
+            case 401:
+                guard let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),
+                      let flows = challenge.flows
+                else { throw Self.error(from: data, status: 401, during: .authenticated) }
+                if auth != nil {
+                    if challenge.errcode == "M_FORBIDDEN" { throw MatrixAccountError.wrongCredentials }
+                    throw Self.error(from: data, status: 401, during: .authenticated)
+                }
+                guard flows.contains(where: { $0.stages == [Self.passwordStage] }) else {
+                    throw MatrixAccountError.deactivationUnsupported
+                }
+                auth = PasswordAuthBody(identifier: .init(user: credentials.userID), password: password, session: challenge.session)
+            default:
+                throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+            }
+        }
+        throw MatrixAccountError.invalidResponse
+    }
+
+    /// 删掉服务器上自己的所有密钥备份版本。没有备份（404 M_NOT_FOUND）就是删完了。
+    /// 删过的版本再删服务器也回 200，所以拿到同一个版本号两次就停，免得死循环。
+    func deleteKeyBackups(_ credentials: MatrixCredentials) async throws {
+        let base = credentials.homeserver.appending(path: "_matrix/client/v3/room_keys/version")
+        var deleted: Set<String> = []
+        for _ in 0..<20 {
+            let (data, response) = try await send("GET", base, token: credentials.accessToken)
+            switch response.statusCode {
+            case 200:
+                guard let version = (try? JSONDecoder().decode(BackupVersion.self, from: data))?.version,
+                      deleted.insert(version).inserted
+                else { throw MatrixAccountError.invalidResponse }
+                let (data, response) = try await send("DELETE", base.appending(component: version), token: credentials.accessToken)
+                switch response.statusCode {
+                case 200: continue
+                case 404 where Self.errcode(in: data) == "M_NOT_FOUND": continue
+                default: throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+                }
+            case 404 where Self.errcode(in: data) == "M_NOT_FOUND":
+                return
+            default:
+                throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+            }
+        }
+        throw MatrixAccountError.invalidResponse
+    }
+
     /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
     /// 出错不抛（退出时本机照样清），返回服务器有没有都收下；没有的话，残留的设备用户可以在“已登录的设备”里再删。
     @discardableResult
@@ -603,6 +676,50 @@ public struct MatrixAccountClient: Sendable {
         }
     }
 
+    /// `GET /_synapse/admin/v3/users?deactivated=true|false`：只要已停用的，或只要没停用的（v3 的含义；v2 不一样，别换）。
+    /// 一页 100 个，`next_token` 给下一页的 `from`。服务器自己的机器人账号算“已停用的管理员”，调用方自己排除。
+    public func adminUsers(deactivated: Bool, credentials: MatrixCredentials) async throws -> [AdminUserEntry] {
+        var users: [AdminUserEntry] = []
+        var from: String?
+        for _ in 0..<100 {
+            var url = credentials.homeserver.appending(path: "_synapse/admin/v3/users")
+            var query = [URLQueryItem(name: "deactivated", value: deactivated ? "true" : "false"),
+                         URLQueryItem(name: "limit", value: "100")]
+            if let from { query.append(URLQueryItem(name: "from", value: from)) }
+            url.append(queryItems: query)
+            let (data, response) = try await send("GET", url, token: credentials.accessToken)
+            guard response.statusCode == 200 else { throw Self.adminError(from: data, status: response.statusCode) }
+            guard let page = try? JSONDecoder().decode(UsersPage.self, from: data) else { throw MatrixAccountError.invalidResponse }
+            users += page.users
+            guard let next = page.nextToken, !page.users.isEmpty else { return users }
+            from = next
+        }
+        return users
+    }
+
+    /// `DELETE /_synapse/admin/v1/users/{userId}/media`：删掉这个人传过的所有文件（数据库和磁盘），返回删了几个。
+    /// 服务器一次只删一页（默认 100 个），这里循环到删不出来为止；删不掉的文件（比如磁盘上已经没了）服务器跳过，
+    /// 所以一轮删了 0 个就停。没这个人（404）算 0 个。
+    public func deleteUserMedia(_ userID: String, credentials: MatrixCredentials) async throws -> Int {
+        let url = credentials.homeserver.appending(path: "_synapse/admin/v1/users").appending(component: userID)
+            .appending(component: "media")
+        var total = 0
+        for _ in 0..<100 {
+            let (data, response) = try await send("DELETE", url, token: credentials.accessToken)
+            switch response.statusCode {
+            case 200:
+                guard let body = try? JSONDecoder().decode(DeletedMedia.self, from: data) else { throw MatrixAccountError.invalidResponse }
+                guard !body.deletedMedia.isEmpty else { return total }
+                total += body.deletedMedia.count
+            case 404 where Self.errcode(in: data) == "M_NOT_FOUND":
+                return total
+            default:
+                throw Self.adminError(from: data, status: response.statusCode)
+            }
+        }
+        return total
+    }
+
     /// `GET /_synapse/admin/v1/rooms/{roomId}/context/{eventId}?limit=0`：被举报的那条是什么、谁发的、删了没有。
     /// 不存在（404）是 nil。接口还会返回房间的部分状态，这里只读要的三项，别的不留。
     public func reportedEvent(roomID: String, eventID: String, credentials: MatrixCredentials) async throws -> ReportedEvent? {
@@ -728,6 +845,26 @@ extension MatrixAccountClient {
 
     private struct DeactivateUserBody: Encodable {
         var erase = false
+    }
+
+    private struct UsersPage: Decodable {
+        var users: [AdminUserEntry]
+        var nextToken: String?
+        enum CodingKeys: String, CodingKey { case users, nextToken = "next_token" }
+    }
+
+    private struct DeletedMedia: Decodable {
+        var deletedMedia: [String]
+        enum CodingKeys: String, CodingKey { case deletedMedia = "deleted_media" }
+    }
+
+    private struct BackupVersion: Decodable {
+        var version: String
+    }
+
+    private struct DeleteDevicesBody: Encodable {
+        var devices: [String]
+        var auth: PasswordAuthBody?
     }
 
     private struct EventContextResponse: Decodable {

@@ -47,7 +47,14 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 
 ### 保存多久、怎么删除
 
-数据保存到你注销账号为止。注销后，服务器会停用账号、删除登录凭据和设备，加密的消息按 Matrix 协议的方式处理（对方设备上已收到的副本不受影响）。在 App 的“我 → 注销账号”里输入登录密码就能注销，也可以通过下面的方式联系我们删除。退出登录时，App 会删掉这台设备上的聊天数据。
+数据保存到你注销账号为止。在 App 的“我 → 注销账号”里输入登录密码就能注销，也可以通过下面的方式联系我们删除。注销时：
+
+- 服务器上的加密钥匙备份马上删除；账号停用，登录凭据、设备、个人资料（名字、头像）和账号设置删除，你退出所有聊天，用户名不能再注册。
+- 你上传过的文件（加密的照片、视频、附件，以及头像）随后从服务器删除，一般在一天之内；删除后聊天里的对方也打不开了。
+- 你发过的加密消息仍在聊天记录里（服务器只有密文，读不了），对方设备上已经收到的副本不受影响。
+- 服务器的备份里还有注销前的数据：本机备份 7 天、异地加密备份最多 5 周后自动删除。备份只在整台服务器出故障时用来恢复。
+
+退出登录时，App 会删掉这台设备上的聊天数据。
 
 ### 儿童
 
@@ -100,7 +107,14 @@ We do not sell or rent your data or share it with advertisers or data brokers. W
 
 ### Retention and deletion
 
-Data is kept until you delete your account. When you delete it, the server deactivates the account and removes your credentials and devices; encrypted messages are handled as the Matrix protocol specifies (copies already delivered to other people's devices are not affected). You can delete your account in the app under "Me → Delete account" by entering your password, or contact us to have it deleted. Signing out removes the message data from that device.
+Data is kept until you delete your account. You can delete it in the app under "Me → Delete account" by entering your password, or contact us to have it deleted. When you delete your account:
+
+- Your encrypted key backup on the server is deleted immediately; the account is deactivated, your credentials, devices, profile (name and avatar) and account settings are removed, you leave all chats, and the username cannot be registered again.
+- Files you uploaded (encrypted photos, videos and attachments, plus your avatar) are then deleted from the server, usually within a day; after that the people you chatted with can no longer open them.
+- Encrypted messages you sent stay in the chat history (the server only holds ciphertext it cannot read), and copies already delivered to other people's devices are not affected.
+- Server backups still contain data from before the deletion: local backups are deleted after 7 days and encrypted off-site backups after at most 5 weeks. Backups are used only to restore the whole server after a failure.
+
+Signing out removes the message data from that device.
 
 ### Children
 

@@ -132,6 +132,8 @@ public protocol MatrixSession: Sendable {
     func deactivateUser(_ userID: String) async throws
     func reportedEvent(roomID: String, eventID: String) async throws -> ReportedEvent?
     func resetUserPassword(_ userID: String, newPassword: String, logoutDevices: Bool) async throws
+    /// 删掉已注销账号留下的文件，返回一共删了几个（见 `DeactivatedMediaCleanup`）。
+    func purgeDeactivatedMedia() async throws -> Int
 }
 
 /// 启动时恢复登录出的问题。
@@ -389,7 +391,11 @@ public actor RESTMatrixSession: MatrixSession {
         // 等服务器期间别的窗口重新输密码拿到的新令牌也作废（和退出一样）。
         signingOut = true
         defer { signingOut = false }
-        try await authorized { try await self.client.deactivate(password: password, credentials: $0) }
+        try await authorized {
+            // 先删 erase 管不到的密钥备份（之前先核对密码、确认不是唯一的管理员），再注销。
+            try await self.client.prepareDeactivation(password: password, credentials: $0)
+            try await self.client.deactivate(password: password, credentials: $0)
+        }
         // 服务器那边账号已经停用、令牌全部作废：本机凭据清掉。
         forget()
     }
@@ -432,6 +438,18 @@ public actor RESTMatrixSession: MatrixSession {
     public func resetUserPassword(_ userID: String, newPassword: String, logoutDevices: Bool) async throws {
         try await authorized {
             try await self.client.resetPassword(userID, newPassword: newPassword, logoutDevices: logoutDevices, credentials: $0)
+        }
+    }
+
+    public func purgeDeactivatedMedia() async throws -> Int {
+        try await authorized { credentials in
+            guard let server = MatrixUserID(credentials.userID)?.server else { return 0 }
+            let users = try await self.client.adminUsers(deactivated: true, credentials: credentials)
+            var total = 0
+            for userID in DeactivatedMediaCleanup.targets(users, server: server) {
+                total += try await self.client.deleteUserMedia(userID, credentials: credentials)
+            }
+            return total
         }
     }
 
@@ -557,6 +575,7 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func resetUserPassword(_ userID: String, newPassword: String, logoutDevices: Bool) async throws {
         throw MatrixAccountError.notServerAdmin
     }
+    public func purgeDeactivatedMedia() async throws -> Int { throw MatrixAccountError.notServerAdmin }
 
     public func currentSession() -> SessionInfo? {
         current
