@@ -143,7 +143,7 @@ struct VerifyDeviceSheet: View {
                 }
                 .accessibilityIdentifier("verify-with-device")
                 NavigationLink(value: VerifyRoute.recoveryKey) {
-                    IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "开启恢复密码时保存的那串字符")
+                    IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "开启聊天恢复密码时保存的那串字符")
                 }
             } footer: {
                 Text("验证后能看到以前的消息，你的其他设备也会信任它。")
@@ -159,7 +159,7 @@ struct VerifyDeviceSheet: View {
         } description: {
             Text(queryFailed
                  ? "可能是网络不好。可以再找一次；确定没有别的设备了，就重置加密身份。"
-                 : "这个账号没有别的设备，也没开聊天恢复密码。重置加密身份后这台设备就验证好了，以后的新消息照常，以前的加密消息看不到了。")
+                 : "这个账号没有别的设备，也没开启聊天恢复密码。重置加密身份后这台设备就验证好了，以后的新消息照常，以前的加密消息看不到了。")
         } actions: {
             VStack(spacing: 12) {
                 IdentityResetButton(

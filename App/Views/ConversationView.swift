@@ -254,6 +254,27 @@ struct ConversationView: View {
     /// 正在回复某条时，上面多一条“回复 xx：…”，右边叉掉。
     private var inputBar: some View {
         VStack(spacing: 6) {
+            // 正在取原文件（iCloud 上的要先下载、大视频要拷）：不然选完面板一收，好一会儿什么都没有（#39）。
+            if model.preparingCount > 0 {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在准备 \(model.preparingCount) 项")
+                        .font(.footnote.weight(.medium))
+                        .monospacedDigit()
+                    Text("iCloud 上的要先下载")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 36)
+                .glassEffect(.regular, in: .beamCard)
+                .padding(.horizontal, 12)
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
             if let reply = model.replyingTo {
                 HStack(spacing: 10) {
                     Rectangle()
@@ -291,6 +312,7 @@ struct ConversationView: View {
             inputRow
         }
         .animation(Motion.snappy(reduceMotion), value: model.replyingTo?.id)
+        .animation(Motion.snappy(reduceMotion), value: model.preparingCount > 0)
     }
 
     private var inputRow: some View {
@@ -370,6 +392,8 @@ final class ConversationModel {
     @ObservationIgnored private var prefetches: [String: Task<URL, any Error>] = [:]
     /// 选好了、还排着没开始发的项数（正在传的那一项不算）。取消发送时问要不要连这些一起取消。
     private(set) var queuedCount = 0
+    /// 正在取原文件的项数（iCloud 上的要先下载、大视频要拷一份，可能要好一会儿）：输入栏上方显示“正在准备”（#39）。
+    private(set) var preparingCount = 0
     /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
     @ObservationIgnored private var sendGeneration = 0
     /// 用户刚取消了正在传的那一项：那一项“没发出去”不报错。
@@ -583,9 +607,15 @@ final class ConversationModel {
     func send(photos items: [PhotosPickerItem]) {
         guard room != nil else { return }
         if let membershipWarning { error = membershipWarning; return }
+        preparingCount += items.count
         Task {
+            var preparing = items.count
+            defer { preparingCount -= preparing }
+            let limit = await room?.uploadLimit()
             var prepared: [PreparedFile] = []
+            var oversized: [(filename: String, size: Int64)] = []
             for item in items {
+                defer { preparing -= 1; preparingCount -= 1 }
                 do {
                     guard let picked = try await item.loadTransferable(type: PickedOriginal.self) else {
                         error = "有一项没读出来，跳过了"
@@ -601,11 +631,17 @@ final class ConversationModel {
                         case .failed: lostVideo = true
                         }
                     }
+                    if let size = Self.oversize(file, limit: limit) {
+                        oversized.append((file.filename, size))
+                        OutgoingFiles.discard(file)
+                        continue
+                    }
                     prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
                 } catch {
                     self.error = error.userMessage
                 }
             }
+            reportOversized(oversized, limit: limit)
             await sendAskingAboutLocation(prepared)
         }
     }
@@ -615,9 +651,15 @@ final class ConversationModel {
         #if os(iOS)
         guard room != nil else { return }
         if let membershipWarning { error = membershipWarning; return }
+        preparingCount += identifiers.count
         Task {
+            var preparing = identifiers.count
+            defer { preparingCount -= preparing }
+            let limit = await room?.uploadLimit()
             var prepared: [PreparedFile] = []
+            var oversized: [(filename: String, size: Int64)] = []
             for identifier in identifiers {
+                defer { preparing -= 1; preparingCount -= 1 }
                 do {
                     guard let exported = try await PhotoOriginals.export(localIdentifier: identifier) else {
                         error = "有一项没读出来，跳过了"
@@ -631,14 +673,37 @@ final class ConversationModel {
                     case .video(let url): file.livePhotoVideo = url
                     case .failed: lostVideo = true
                     }
+                    if let size = Self.oversize(file, limit: limit) {
+                        oversized.append((file.filename, size))
+                        OutgoingFiles.discard(file)
+                        continue
+                    }
                     prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
                 } catch {
                     self.error = "有一项没从相册里拿出来（可能还在 iCloud 上没下载），跳过了"
                 }
             }
+            reportOversized(oversized, limit: limit)
             await sendAskingAboutLocation(prepared)
         }
         #endif
+    }
+
+    /// 超过服务器上传上限的大小（照片和配对的实况视频分开传，哪个超了都算）；没超、不知道上限时是 nil。
+    /// 拿到原文件就先看，不等到位置询问、去位置、上传时才发现发不了（#39）。
+    private static func oversize(_ file: OutgoingFile, limit: Int64?) -> Int64? {
+        guard let limit else { return nil }
+        let sizes = [file.size, file.livePhotoVideo.flatMap(OutgoingFiles.size(ofImported:))].compactMap { $0 }
+        return sizes.first { $0 > limit }
+    }
+
+    /// 超过上限没发的几项一起说一次。
+    private func reportOversized(_ oversized: [(filename: String, size: Int64)], limit: Int64?) {
+        guard let first = oversized.first, let limit else { return }
+        let cap = FileSize.string(bytes: limit)
+        error = oversized.count == 1
+            ? "“\(first.filename)”有 \(FileSize.string(bytes: first.size))，超过了服务器 \(cap) 的上限，没发。大文件直连传输下个阶段开放。"
+            : "\(Self.names(oversized.map(\.filename))) 超过了服务器 \(cap) 的上限，没发。大文件直连传输下个阶段开放。"
     }
 
     /// 发给别人的照片、视频带着拍摄位置：先问要不要去掉。相册和“文件”两个入口都走这里，
@@ -758,10 +823,14 @@ final class ConversationModel {
     func send(files urls: [URL]) {
         guard let room else { return }
         if let membershipWarning { error = membershipWarning; return }
+        preparingCount += urls.count
         Task {
+            var preparing = urls.count
+            defer { preparingCount -= preparing }
             let limit = await room.uploadLimit()
             var prepared: [PreparedFile] = []
             for url in urls {
+                defer { preparing -= 1; preparingCount -= 1 }
                 if let membershipWarning {
                     error = membershipWarning
                     break

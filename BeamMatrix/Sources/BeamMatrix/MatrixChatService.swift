@@ -854,7 +854,7 @@ public actor MatrixChatService: ChatService {
             return try await encryption.enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: RecoveryProgress())
         } catch {
             if String(describing: error).contains("BackupExistsOnServer") {
-                throw ChatServiceError.failed("这个账号在别的设备上已经开过，输入那时保存的聊天恢复密码就行")
+                throw ChatServiceError.failed("这个账号在别的设备上已经开启过，输入那时保存的聊天恢复密码就行")
             }
             throw ChatServiceError.failed("没开成，请稍后再试")
         }

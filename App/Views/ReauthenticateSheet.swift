@@ -64,7 +64,7 @@ struct ReauthenticateSheet: View {
             .confirmationDialog("退出这个账号？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
                 Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
             } message: {
-                Text("这台设备上的聊天记录会删掉。开过聊天恢复密码的话，重新登录后输入它还能找回以前的消息。")
+                Text("这台设备上的聊天记录会删掉。开启过聊天恢复密码的话，重新登录后输入它还能找回以前的消息。")
             }
         }
         .onAppear { focused = true }
