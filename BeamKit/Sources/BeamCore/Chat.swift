@@ -16,6 +16,8 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var unreadCount: Int
     public var isDirect: Bool
     public var membership: Membership
+    /// 头像的 mxc 地址：群的头像；私聊没设群头像时用对方的头像。没有就显示名字首字。
+    public var avatarURL: String?
     /// 服务器的管理房间（tuwunel 的 `#admins:服务器`）：只有管理员在里面，服务器的通知（新用户注册等，英文）
     /// 发到这里，也在这里输管理命令。不是聊天，不放聊天列表，放“我 → 高级 → 服务器管理”。
     public var isServerConsole: Bool
@@ -512,6 +514,8 @@ public protocol ChatService: AnyObject, Sendable {
     func setDisplayName(_ name: String) async throws
     /// 上传新头像（已经缩好的 JPEG / PNG）。
     func setAvatar(_ data: Data, mimeType: String) async throws
+    /// 别人或群的头像缩略图（`RoomSummary.avatarURL`），下不下来是 nil。下过的 SDK 存在本机加密库里。
+    func avatarThumbnail(_ url: String) async -> Data?
     /// 下载过的附件原文件占了多少字节（“我 → 清理附件缓存”）。
     func attachmentCacheSize() async -> Int64
     /// 删掉下载过的附件原文件；聊天记录不动，再点开会重新下。
@@ -612,6 +616,7 @@ public final class UnavailableChatService: ChatService {
 
     public func setDisplayName(_ name: String) async throws { throw ChatServiceError.unavailable }
     public func setAvatar(_ data: Data, mimeType: String) async throws { throw ChatServiceError.unavailable }
+    public func avatarThumbnail(_ url: String) async -> Data? { nil }
     public func attachmentCacheSize() async -> Int64 { 0 }
     public func clearAttachmentCache() async {}
     public func roomDetails(roomID: String) async throws -> RoomDetails { throw ChatServiceError.unavailable }

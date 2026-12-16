@@ -456,7 +456,7 @@ public actor MatrixChatService: ChatService {
         let diffs = batch.map { ListDiff<Room>($0) }
         var summaryDiffs: [ListDiff<RoomSummary?>] = []
         for diff in diffs {
-            summaryDiffs.append(await diff.asyncMap { await Self.summary(of: $0, userID: userID) })
+            summaryDiffs.append(await diff.asyncMap { await Self.summaryWithAvatar(of: $0, userID: userID) })
         }
         guard generation == roomListGeneration else { return }
         roomEntries.apply(diffs)
@@ -467,6 +467,16 @@ public actor MatrixChatService: ChatService {
     /// 推给界面：“我的设备”不在列表里（它固定在顶上）。只用算好的摘要，不碰 SDK。
     private func publishRooms() {
         roomsBroadcast.send(roomSummaries.compactMap { $0 }.filter { $0.id != myDevicesRoomID })
+    }
+
+    /// 摘要加上头像：群用群头像；私聊一般不设群头像，用对方的（Element X 也这样）。
+    private static func summaryWithAvatar(of room: Room, userID: String) async -> RoomSummary? {
+        guard var summary = await summary(of: room, userID: userID) else { return nil }
+        summary.avatarURL = room.avatarUrl()
+        if summary.avatarURL == nil, summary.isDirect {
+            summary.avatarURL = await room.heroes().first { $0.userId != userID }?.avatarUrl
+        }
+        return summary
     }
 
     private static func summary(of room: Room, userID: String) async -> RoomSummary? {
@@ -913,6 +923,15 @@ public actor MatrixChatService: ChatService {
     private func refreshProfile() async {
         guard let client, let profile = try? await client.getProfile(userId: credentials.userID) else { return }
         await apply(profile)
+    }
+
+    public func avatarThumbnail(_ url: String) async -> Data? {
+        guard let client, let source = try? MediaSource.fromUrl(url: url) else { return nil }
+        // 列表里 44pt，三倍屏 132px：要 192 的缩略图够清楚；服务器不出缩略图就下原图。
+        if let thumbnail = try? await client.getMediaThumbnail(mediaSource: source, width: 192, height: 192, animated: false) {
+            return thumbnail
+        }
+        return try? await client.getMediaContent(mediaSource: source, progressWatcher: nil)
     }
 
     /// 头像地址变了才重新下载；下载失败不记地址，下次资料更新或刷新时再试。

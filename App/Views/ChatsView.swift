@@ -200,7 +200,7 @@ private struct RoomRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(name: room.name)
+            RoomAvatar(name: room.name, url: room.avatarURL)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(room.name)

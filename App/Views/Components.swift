@@ -230,6 +230,35 @@ struct Avatar: View {
     }
 }
 
+/// 聊天的头像（群头像、私聊对方的头像）：先看内存缓存，没有再让 SDK 下缩略图；没下来、没头像时显示名字首字。
+struct RoomAvatar: View {
+    let name: String
+    let url: String?
+    var size: CGFloat = 44
+
+    @Environment(AppModel.self) private var app
+    /// 这一行刚下好的（地址对得上才用，行被复用给别的聊天时不串）。
+    @State private var loaded: (url: String, data: Data)?
+
+    var body: some View {
+        Avatar(name: name, image: image, size: size)
+            .task(id: url) { await load() }
+    }
+
+    private var image: Data? {
+        guard let url else { return nil }
+        if let loaded, loaded.url == url { return loaded.data }
+        return AvatarCache.data(for: url)
+    }
+
+    private func load() async {
+        guard let url, AvatarCache.data(for: url) == nil, let chat = app.chat else { return }
+        guard let data = await chat.avatarThumbnail(url), !Task.isCancelled else { return }
+        AvatarCache.store(data, for: url)
+        loaded = (url, data)
+    }
+}
+
 /// 顶部提示：用户操作没成功、或做完要告诉一声。浮在顶上的一张玻璃小卡片，约 5 秒自己收起，点一下也收
 /// （DESIGN.md“反馈”：错误用顶部提示，不挡底栏和新增按钮）。不用 alert：alert 挡住整个界面、非点“好”不可。
 /// 开着旁白时多留一会儿，并把内容读出来。
