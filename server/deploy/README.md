@@ -7,7 +7,7 @@
 | 部分 | 在哪 |
 |---|---|
 | 域名 | `beam.awe0.com`，Cloudflare 上一条 A 记录指向 129.225.201.86，**仅 DNS、不走代理**（Cloudflare 免费代理会把上传卡在 100 MB） |
-| tuwunel | Docker 容器 `beam-tuwunel`，镜像 `ghcr.io/matrix-construct/tuwunel:v2.1.0`，只监听 `127.0.0.1:6167`；compose 在 `/opt/beam/docker-compose.yml` |
+| tuwunel | Docker 容器 `beam-tuwunel`，镜像 `ghcr.io/matrix-construct/tuwunel:v2.1.1`（2026-12-16 从 v2.1.0 升上来），只监听 `127.0.0.1:6167`；compose 在 `/opt/beam/docker-compose.yml` |
 | 配置 | `/opt/beam/tuwunel/tuwunel.toml`（本目录 `tuwunel.toml`） |
 | 数据 | `/opt/beam/data`（RocksDB） |
 | 注册令牌 | 平时用管理员房间发的动态邀请码（见下面“发邀请码”）；`/opt/beam/tuwunel/registration_token` 是固定的保底令牌（只有 root 能读，不进仓库，不外发） |
@@ -59,8 +59,15 @@ curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/ve
 
 ## 升级和回滚
 
-- 升级：改 `docker-compose.yml` 里的镜像版本，先停容器、把 `/opt/beam/data` 整个复制一份（`/opt/beam/data.bak-<日期>`），再 `docker compose up -d`。不行就把版本改回去、用备份的数据目录起回来。
-- 旧镜像不要 `docker image prune` 掉，回滚要用。
+升级前先过协议测试，再拿正式服的数据演练，最后才动正式服：
+
+1. **协议测试**：`server/tests/run.sh v<新版本>`（本机 docker 要 sudo 就加 `DOCKER="sudo docker"`），或 `gh workflow run server-protocol.yml -f version=v<新版本>`。用的是本目录的 `tuwunel.toml`，逐条核对 App 和运维脚本依赖的行为（见 `server/tests/protocol.py`）。过了再改本目录 `docker-compose.yml` 的版本开 PR，CI 会用新版本再跑一遍。每周一 CI 还会用 tuwunel 最新正式版跑一遍，新版本有不兼容提前发邮件。
+2. **拿正式数据演练**：把 `/opt/beam/backup` 的最新备份在断网容器里用旧版 `--restore-backup` 恢复到临时目录，用新版 `--maintenance` 打开（看日志里的 `schema version`、有没有迁移和报错、`users list-users` 的数），再用旧版打开一次确认能回滚。做法照 `beam-restore-drill.sh` 的第 3 步，演练完删目录（里面有账号数据）。
+3. **正式升级**：先跑一次 `systemctl start beam-backup.service`（本机 + R2 备份），`docker pull` 新镜像，停容器、把 `/opt/beam/data` 复制一份（`/opt/beam/data.bak-<日期>`），改 `/opt/beam/docker-compose.yml` 的版本，`docker compose up -d`，看日志、`/_matrix/client/versions`、`gh workflow run server-health.yml`。停机就是重启那几秒。
+4. **回滚**：`schema version` 没变（演练时看过）就把版本改回去 `docker compose up -d`；变了的话旧版本可能打不开新库，要停容器、把 `data.bak-<日期>` 挪回来再起旧版本（升级之后新写的数据会丢）。
+- 旧镜像和 `data.bak-<日期>` 留到新版本稳定一周以后再删，回滚要用。
+
+v2.1.0 → v2.1.1（2026-12-16）：协议测试除一处外全过：注销了的账号登录，2.1.0 回 `M_USER_DEACTIVATED`（App 提示“账号已注销”），2.1.1 和密码不对一样回 `M_FORBIDDEN`（App 提示“密码不对”），只是提示不同。正式数据演练：两个版本都是 schema 17、没有迁移，2.1.1 打开后 2.1.0 还能打开。配置里没用到 2.1.1 改了校验的项（LiveKit、SMTP、OIDC 身份提供方、antispam）。
 
 ## 还没做
 

@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+"""Beam 的服务器协议测试：App 依赖的 tuwunel 行为逐条核对。
+
+对着一台**全新的**测试服跑（第一个注册的账号会成为管理员），由 server/tests/run.sh 用正式服同一份
+配置、同一个版本的镜像起好再调本脚本。只用标准库。
+
+    python3 server/tests/protocol.py --base http://127.0.0.1:18991 --token <注册令牌> \
+        [--logs-cmd "docker logs X"] [--signal-cmd "docker kill -s USR2 X"] [--backup-dir DIR]
+
+每一项对应 App 或运维脚本里的一处假设（注释里写了在哪）。失败就是升级 / 改配置会弄坏的东西，
+先看 docs/SERVER.md 和对应的代码再决定怎么改。
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SERVER = "beam.test"
+MiB = 1024 * 1024
+
+
+class Failure(Exception):
+    pass
+
+
+def check(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+class Server:
+    def __init__(self, base):
+        self.base = base.rstrip("/")
+
+    def request(self, method, path, body=None, token=None, raw=None, content_type=None, timeout=60):
+        url = self.base + path
+        data = None
+        headers = {"X-Real-IP": "127.0.0.1"}  # 正式配置 ip_source = "x_real_ip"，平时由反代加
+        if raw is not None:
+            data = raw
+            headers["Content-Type"] = content_type or "application/octet-stream"
+        elif body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status, payload = resp.status, resp.read()
+        except urllib.error.HTTPError as err:
+            status, payload = err.code, err.read()
+        try:
+            parsed = json.loads(payload) if payload else {}
+        except ValueError:
+            parsed = {"_raw": payload[:200].decode(errors="replace")}
+        return status, parsed
+
+
+def q(value):
+    """路径里的一段（用户 ID、房间 ID、事件 ID）百分号编码，和 App 的 appending(component:) 一样。"""
+    return urllib.parse.quote(value, safe="")
+
+
+class Suite:
+    def __init__(self, args):
+        self.s = Server(args.base)
+        self.args = args
+        self.users = {}  # localpart -> token
+        self.passwords = {}
+        self.results = []
+
+    # ---------- 小工具 ----------
+
+    def uid(self, name):
+        return f"@{name}:{SERVER}"
+
+    def call(self, method, path, body=None, user=None, **kw):
+        token = self.users[user] if user else None
+        return self.s.request(method, path, body, token=token, **kw)
+
+    def expect(self, got, status, errcode=None, what=""):
+        code, body = got
+        ok = code == status and (errcode is None or body.get("errcode") == errcode)
+        check(ok, f"{what}：应为 {status} {errcode or ''}，实际 {code} {json.dumps(body, ensure_ascii=False)[:300]}")
+        return body
+
+    def register(self, name, token, password=None):
+        password = password or f"pw-{name}-123456"
+        first = self.s.request("POST", "/_matrix/client/v3/register", {"username": name, "password": password})
+        session = self.expect(first, 401, what="注册第一轮")["session"]
+        body = {"username": name, "password": password,
+                "auth": {"type": "m.login.registration_token", "token": token, "session": session}}
+        return self.s.request("POST", "/_matrix/client/v3/register", body), password
+
+    def add_user(self, name, token):
+        got, password = self.register(name, token)
+        body = self.expect(got, 200, what=f"注册 {name}")
+        self.users[name] = body["access_token"]
+        self.passwords[name] = password
+        return body
+
+    def uia(self, method, path, body, user, password):
+        """交互式认证（m.login.password）：第一轮拿 session，第二轮带密码。返回第二轮的结果。"""
+        first = self.call(method, path, body, user)
+        if first[0] != 401:
+            return first
+        session = first[1].get("session")
+        auth = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": self.uid(user)},
+                "password": password, "session": session}
+        return self.call(method, path, dict(body, auth=auth), user)
+
+    def admin_room(self):
+        got = self.call("GET", "/_matrix/client/v3/directory/room/" + q(f"#admins:{SERVER}"), user="adm")
+        return self.expect(got, 200, what="解析 #admins 别名")["room_id"]
+
+    def bot_messages(self, since_count=0, want=1, contains=None, timeout=15):
+        """管理房间里机器人 @conduit 发的消息正文，按时间从旧到新。"""
+        room = self.admin_room()
+        deadline = time.time() + timeout
+        bodies = []
+        while time.time() < deadline:
+            got = self.call("GET", f"/_matrix/client/v3/rooms/{q(room)}/messages?dir=b&limit=100", user="adm")
+            chunk = self.expect(got, 200, what="读管理房间")["chunk"]
+            bodies = [e for e in reversed(chunk)
+                      if e.get("sender") == self.uid("conduit") and e.get("type") == "m.room.message"]
+            hits = [e for e in bodies if contains is None or contains in e["content"].get("body", "")]
+            if len(hits) >= want:
+                return hits
+            time.sleep(0.5)
+        raise Failure(f"等了 {timeout} 秒，管理房间里没有机器人发的含“{contains}”的消息")
+
+    def send_text(self, user, room, text, msgtype="m.text"):
+        txn = f"t{time.time_ns()}"
+        got = self.call("PUT", f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/{txn}",
+                        {"msgtype": msgtype, "body": text}, user)
+        return self.expect(got, 200, what="发消息")["event_id"]
+
+    # ---------- 用例 ----------
+
+    def t_versions_and_discovery(self):
+        """App 登录第一步：/versions、.well-known（MatrixAccountClient.discoverHomeserver）。"""
+        body = self.expect(self.s.request("GET", "/_matrix/client/versions"), 200, what="/versions")
+        check("v1.11" in body.get("versions", []), f"/versions 没有 v1.11（带认证的媒体接口要它）：{body.get('versions')}")
+        wk = self.expect(self.s.request("GET", "/.well-known/matrix/client"), 200, what=".well-known/matrix/client")
+        check("m.homeserver" in wk, f".well-known 没有 m.homeserver：{wk}")
+
+    def t_registration(self):
+        """注册：令牌 UIAA（SignInModel / MatrixAccountClient.register），第一个账号成为管理员。"""
+        got = self.s.request("GET", "/_matrix/client/v3/register/available?username=adm")
+        check(self.expect(got, 200, what="用户名可用")["available"] is True, "adm 应该可用")
+        first = self.s.request("POST", "/_matrix/client/v3/register", {"username": "adm", "password": "x" * 12})
+        body = self.expect(first, 401, what="不带令牌注册")
+        check(["m.login.registration_token"] in [f["stages"] for f in body.get("flows", [])],
+              f"注册的认证流程里没有 m.login.registration_token：{body.get('flows')}")
+        wrong, _ = self.register("mallory", "not-the-token")
+        self.expect(wrong, 401, "M_FORBIDDEN", what="错的邀请码（App 认 401 + M_FORBIDDEN 为“邀请码不对”）")
+        self.add_user("adm", self.args.token)
+        self.add_user("alice", self.args.token)
+        self.add_user("bob", self.args.token)
+        got = self.s.request("GET", "/_matrix/client/v3/register/available?username=alice")
+        self.expect(got, 400, "M_USER_IN_USE", what="已被占用的用户名")
+
+    def t_login(self):
+        """密码登录（MatrixAccountClient.login）。"""
+        body = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": "alice"},
+                "password": "wrong-password"}
+        self.expect(self.s.request("POST", "/_matrix/client/v3/login", body), 403, "M_FORBIDDEN", what="密码不对")
+        body["password"] = self.passwords["alice"]
+        got = self.expect(self.s.request("POST", "/_matrix/client/v3/login", body), 200, what="密码登录")
+        check(got.get("user_id") == self.uid("alice"), f"登录回的 user_id 不对：{got.get('user_id')}")
+        self.expect(self.s.request("POST", "/_matrix/client/v3/logout", {}, token=got["access_token"]), 200,
+                    what="退出")
+
+    def t_admin_check(self):
+        """服务器管理入口：问自己是不是管理员（AppModel.checkServerConsole）。"""
+        got = self.call("GET", f"/_synapse/admin/v1/users/{q(self.uid('adm'))}/admin", user="adm")
+        check(self.expect(got, 200, what="第一个账号是管理员")["admin"] is True, "第一个注册的账号应是管理员")
+        got = self.call("GET", f"/_synapse/admin/v1/users/{q(self.uid('alice'))}/admin", user="alice")
+        self.expect(got, 403, "M_FORBIDDEN", what="普通账号问管理接口（App 认 403 + M_FORBIDDEN 为“不是管理员”）")
+        room = self.admin_room()
+        got = self.call("GET", "/_matrix/client/v3/joined_rooms", user="adm")
+        check(room in self.expect(got, 200, what="joined_rooms")["joined_rooms"], "管理员应在管理房间里")
+
+    def t_media_config(self):
+        """单个文件上限 100 MiB（max_request_size；App 和隐私政策都按这个写）。"""
+        got = self.call("GET", "/_matrix/client/v1/media/config", user="alice")
+        size = self.expect(got, 200, what="媒体配置")["m.upload.size"]
+        check(size == 100 * MiB, f"m.upload.size 应为 100 MiB，实际 {size}")
+
+    def t_upload_limit(self):
+        got = self.call("POST", "/_matrix/media/v3/upload?filename=a.bin", user="alice", raw=b"x" * 1024)
+        self.expect(got, 200, what="小文件上传")
+        got = self.call("POST", "/_matrix/media/v3/upload?filename=big.bin", user="alice",
+                        raw=b"\0" * (100 * MiB + 1), timeout=120)
+        check(got[0] == 413, f"超过 100 MiB 的上传应为 413，实际 {got[0]} {got[1]}")
+
+    def t_invite_tokens(self):
+        """动态邀请码（ServerAdminSheet：发、列、收回）。"""
+        base = "/_synapse/admin/v1/registration_tokens"
+        expiry = int((time.time() + 7 * 86400) * 1000)
+        once = self.expect(self.call("POST", base + "/new", {"uses_allowed": 1, "expiry_time": expiry}, "adm"),
+                           200, what="发一次性邀请码")
+        token = once["token"]
+        check(once.get("uses_allowed") == 1 and once.get("expiry_time") == expiry, f"邀请码字段不对：{once}")
+        listed = self.expect(self.call("GET", base, user="adm"), 200, what="列邀请码")["registration_tokens"]
+        check(any(t["token"] == token for t in listed), "新发的邀请码不在列表里")
+        check(any(t["token"] == self.args.token for t in listed), "配置文件里的固定码也应在列表里（App 要把它认出来）")
+        self.add_user("carol", token)
+        again, _ = self.register("dave", token)
+        self.expect(again, 401, "M_FORBIDDEN", what="用过的一次性邀请码")
+        spare = self.expect(self.call("POST", base + "/new", {"uses_allowed": 5, "expiry_time": expiry}, "adm"),
+                            200, what="发 5 人邀请码")["token"]
+        self.expect(self.call("DELETE", f"{base}/{spare}", user="adm"), 200, what="收回邀请码")
+        self.expect(self.call("DELETE", f"{base}/{spare}", user="adm"), 404, "M_NOT_FOUND", what="再收回一次")
+        revoked, _ = self.register("dave", spare)
+        self.expect(revoked, 401, "M_FORBIDDEN", what="收回的邀请码")
+        self.expect(self.call("DELETE", f"{base}/{self.args.token}", user="adm"), 403, "M_FORBIDDEN",
+                    what="收回配置文件里的固定码")
+        self.expect(self.call("GET", base, user="alice"), 403, "M_FORBIDDEN", what="普通账号列邀请码")
+
+    def t_reports(self):
+        """举报送到管理房间，格式要和 AdminReport.parse 对得上；理由上限 2000 字节（ReportText）；不进日志。"""
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                     {"preset": "private_chat", "invite": [self.uid("bob")]}, "alice"),
+                           200, what="建房间")["room_id"]
+        self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "bob"), 200, what="bob 加入")
+        self.room, self.bad_event = room, self.send_text("bob", room, "第一行\n第二行")
+        marker = f"beam-secret-reason-{time.time_ns()}"
+        reason = f"{marker}\n换行"
+        got = self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/report/{q(self.bad_event)}",
+                        {"reason": reason}, "alice")
+        self.expect(got, 200, what="举报消息")
+        message = self.bot_messages(contains=self.bad_event)[-1]
+        lines = message["content"]["body"].split("\n")
+        check(len(lines) == 11, f"消息举报应为 11 行，实际 {len(lines)} 行：{lines}")
+        expected = [
+            f"@room Event report received from {self.uid('alice')}",
+            f"Report Reason: {marker} 换行",
+            "",
+            f"Event ID: {self.bad_event}",
+            f"Room ID: {room}",
+        ]
+        for i, want in enumerate(expected):
+            check(lines[i] == want, f"第 {i + 1} 行应为“{want}”，实际“{lines[i]}”")
+        check(lines[5].startswith("Room Type: ") and lines[6].startswith("Room Alias: "), f"第 6、7 行：{lines[5:7]}")
+        check(lines[7] == f"Sent By: {self.uid('bob')}", f"第 8 行：{lines[7]}")
+        check(lines[8] == "Message: 第一行 第二行", f"第 9 行（换行应压成空格）：{lines[8]}")
+        check(lines[9] == "" and lines[10] == f"To redact it: !admin users redact-event {self.bad_event}",
+              f"最后两行：{lines[9:]}")
+
+        got = self.call("POST", f"/_matrix/client/v3/users/{q(self.uid('bob'))}/report", {"reason": "user\nreport"},
+                        "alice")
+        self.expect(got, 200, what="举报用户")
+        body = self.bot_messages(contains="User report received")[-1]["content"]["body"]
+        check(body.startswith(f"@room User report received from {self.uid('alice')}\nReport Reason: user\nreport"),
+              f"用户举报开头不对：{body!r}")
+        check(body.split("\n")[-1] == f"Reported User ID: {self.uid('bob')}", f"用户举报最后一行：{body!r}")
+
+        got = self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/report", {"reason": "room"}, "alice")
+        self.expect(got, 200, what="举报聊天")
+        body = self.bot_messages(contains="Room report received")[-1]["content"]["body"]
+        check(body.split("\n")[-1] == f"Room ID: {room}", f"聊天举报最后一行：{body!r}")
+
+        path = f"/_matrix/client/v3/rooms/{q(room)}/report/{q(self.bad_event)}"
+        self.expect(self.call("POST", path, {"reason": "中" * 666}, "alice"), 200, what="1998 字节的理由")
+        self.expect(self.call("POST", path, {"reason": "a" * 2001}, "alice"), 400, "M_INVALID_PARAM",
+                    what="2001 字节的理由")
+
+        if self.args.logs_cmd:
+            time.sleep(1)
+            logs = subprocess.run(self.args.logs_cmd, shell=True, capture_output=True, text=True)
+            check(marker not in logs.stdout + logs.stderr, "举报理由出现在了容器日志里（检查 [global.logging] filter）")
+
+    def t_moderation(self):
+        """举报卡片的按钮：核对事件、删消息（管理房间命令）、锁定 / 解锁、看账号状态。"""
+        ctx = f"/_synapse/admin/v1/rooms/{q(self.room)}/context/{q(self.bad_event)}?limit=0"
+        event = self.expect(self.call("GET", ctx, user="adm"), 200, what="管理接口读被举报的事件")["event"]
+        check(event["sender"] == self.uid("bob") and event["type"] == "m.room.message", f"事件不对：{event}")
+        check(not event.get("unsigned", {}).get("redacted_because"), "还没删就有 redacted_because")
+        missing = f"/_synapse/admin/v1/rooms/{q(self.room)}/context/{q('$nope')}?limit=0"
+        self.expect(self.call("GET", missing, user="adm"), 404, "M_NOT_FOUND", what="不存在的事件")
+
+        self.send_text("adm", self.admin_room(), f"!admin users redact-event {self.bad_event}")
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            event = self.expect(self.call("GET", ctx, user="adm"), 200, what="删后再读")["event"]
+            if event.get("unsigned", {}).get("redacted_because"):
+                break
+            time.sleep(0.5)
+        else:
+            raise Failure("发了 redact-event 命令，15 秒内事件还没被删")
+        check(event.get("content") == {}, f"删掉的事件内容应为空：{event.get('content')}")
+
+        status = f"/_synapse/admin/v2/users/{q(self.uid('bob'))}"
+        lock = f"/_matrix/client/v1/admin/lock/{q(self.uid('bob'))}"
+        body = self.expect(self.call("GET", status, user="adm"), 200, what="账号状态")
+        check(body.get("locked") is False and body.get("deactivated") is False and body.get("admin") is False,
+              f"bob 的状态不对：{body}")
+        self.expect(self.call("GET", f"/_synapse/admin/v2/users/{q(self.uid('nobody'))}", user="adm"), 404,
+                    "M_NOT_FOUND", what="不存在的账号")
+        self.expect(self.call("PUT", lock, {"locked": True}, "adm"), 200, what="锁定")
+        self.expect(self.call("GET", "/_matrix/client/v3/account/whoami", user="bob"), 401, "M_USER_LOCKED",
+                    what="锁定后的令牌")
+        check(self.expect(self.call("GET", status, user="adm"), 200, what="锁定后状态").get("locked") is True,
+              "锁定后状态应为 locked")
+        self.expect(self.call("PUT", lock, {"locked": False}, "adm"), 200, what="解锁")
+        self.expect(self.call("GET", "/_matrix/client/v3/account/whoami", user="bob"), 200, what="解锁后")
+        self.expect(self.call("PUT", f"/_matrix/client/v1/admin/lock/{q(self.uid('adm'))}", {"locked": True}, "adm"),
+                    403, "M_FORBIDDEN", what="锁自己")
+
+    def t_reset_password(self):
+        """帮人重置密码（ResetPasswordSection）。"""
+        path = f"/_synapse/admin/v1/reset_password/{q(self.uid('bob'))}"
+        self.expect(self.call("POST", path, {"new_password": "keep-devices-1", "logout_devices": False}, "adm"),
+                    200, what="重置密码（设备不动）")
+        self.expect(self.call("GET", "/_matrix/client/v3/account/whoami", user="bob"), 200, what="旧令牌还能用")
+        self.expect(self.call("POST", path, {"new_password": "logout-all-2", "logout_devices": True}, "adm"),
+                    200, what="重置密码（全部退出）")
+        self.expect(self.call("GET", "/_matrix/client/v3/account/whoami", user="bob"), 401, "M_UNKNOWN_TOKEN",
+                    what="全部退出后的旧令牌")
+        body = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": "bob"},
+                "password": "logout-all-2"}
+        self.users["bob"] = self.expect(self.s.request("POST", "/_matrix/client/v3/login", body), 200,
+                                        what="新密码登录")["access_token"]
+        self.passwords["bob"] = "logout-all-2"
+        missing = f"/_synapse/admin/v1/reset_password/{q(self.uid('nobody'))}"
+        self.expect(self.call("POST", missing, {"new_password": "x", "logout_devices": False}, "adm"), 404,
+                    "M_NOT_FOUND", what="给不存在的账号重置")
+
+    def t_deactivation(self):
+        """注销真删干净（RESTMatrixSession.deactivate + 管理员 App 的 purgeDeactivatedMedia）。"""
+        user = "carol"
+        for key in ("a", "b"):
+            self.expect(self.call("POST", "/_matrix/client/v3/room_keys/version",
+                                  {"algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
+                                   "auth_data": {"public_key": key}}, user), 200, what="建密钥备份")
+        mxc = self.expect(self.call("POST", "/_matrix/media/v3/upload?filename=c.bin", user=user, raw=b"c" * 2048),
+                          200, what="carol 上传")["content_uri"]
+        media_id = mxc.rsplit("/", 1)[1]
+
+        # 1. 只核对密码：空列表删设备。
+        verify = "/_matrix/client/v3/delete_devices"
+        first = self.expect(self.call("POST", verify, {"devices": []}, user), 401, what="核对密码第一轮")
+        bad = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": self.uid(user)},
+               "password": "wrong", "session": first["session"]}
+        self.expect(self.call("POST", verify, {"devices": [], "auth": bad}, user), 401, "M_FORBIDDEN",
+                    what="核对密码：密码不对")
+        self.expect(self.uia("POST", verify, {"devices": []}, user, self.passwords[user]), 200,
+                    what="核对密码：密码对")
+        devices = self.expect(self.call("GET", "/_matrix/client/v3/devices", user=user), 200, what="设备")["devices"]
+        check(len(devices) == 1, f"核对密码不该删设备：{devices}")
+
+        # 2. 删光备份：新的删了旧的露出来，直到 404。
+        seen = []
+        for _ in range(5):
+            code, body = self.call("GET", "/_matrix/client/v3/room_keys/version", user=user)
+            if code == 404:
+                check(body.get("errcode") == "M_NOT_FOUND", f"没有备份应为 M_NOT_FOUND：{body}")
+                break
+            check(code == 200, f"读备份版本：{code} {body}")
+            seen.append(body["version"])
+            self.expect(self.call("DELETE", f"/_matrix/client/v3/room_keys/version/{body['version']}", user=user),
+                        200, what="删备份版本")
+        check(len(seen) == 2 and seen[0] != seen[1], f"应先后删掉两个版本：{seen}")
+
+        # 3. 注销（erase）。
+        self.expect(self.uia("POST", "/_matrix/client/v3/account/deactivate", {"erase": True}, user,
+                             self.passwords[user]), 200, what="注销")
+        body = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": user},
+                "password": self.passwords[user]}
+        # 2.1.0 回 M_USER_DEACTIVATED（App 显示“账号已注销”）；2.1.1 起和密码不对一样回 M_FORBIDDEN
+        # “Invalid username or password.”（App 显示“密码不对”）。两种都只是提示不同，账号确实登不进。
+        code, got = self.s.request("POST", "/_matrix/client/v3/login", body)
+        check(code == 403 and got.get("errcode") in ("M_USER_DEACTIVATED", "M_FORBIDDEN"),
+              f"注销后登录应为 403 M_USER_DEACTIVATED 或 M_FORBIDDEN，实际 {code} {got}")
+
+        # 4. 管理员 App 清已停用账号的文件。
+        listed = self.expect(self.call("GET", "/_synapse/admin/v3/users?deactivated=true&limit=100", user="adm"),
+                             200, what="列已停用账号")
+        names = [u["name"] for u in listed["users"]]
+        check(self.uid(user) in names, f"已停用账号列表里没有 carol：{names}")
+        check(all(u["deactivated"] for u in listed["users"]), "deactivated=true 列出了没停用的账号")
+        active = self.expect(self.call("GET", "/_synapse/admin/v3/users?deactivated=false&limit=100", user="adm"),
+                             200, what="列没停用的账号")
+        check(not any(u["deactivated"] for u in active["users"]), "deactivated=false 列出了已停用的账号")
+        own = self.expect(self.call("GET", f"/_synapse/admin/v1/users/{q(self.uid(user))}/media", user="adm"), 200,
+                          what="列 carol 的文件")
+        if own.get("total", 0) == 0:
+            print("    注意：这个版本注销时已经自己删了上传的文件，App 的定期清理可以考虑去掉")
+        deleted = self.expect(self.call("DELETE", f"/_synapse/admin/v1/users/{q(self.uid(user))}/media", user="adm"),
+                              200, what="删 carol 的文件")
+        check(own.get("total", 0) == 0 or media_id in deleted.get("deleted_media", []), f"没删到 carol 的文件：{deleted}")
+        again = self.expect(self.call("DELETE", f"/_synapse/admin/v1/users/{q(self.uid(user))}/media", user="adm"),
+                            200, what="再删一次")
+        check(again.get("deleted_media") == [], f"删完应为空：{again}")
+        got = self.call("GET", f"/_matrix/client/v1/media/download/{SERVER}/{media_id}", user="adm")
+        check(got[0] == 404, f"删掉的文件下载应为 404，实际 {got[0]}")
+
+        # 5. 唯一的管理员不能注销（App 先自己判断，服务器也拒）。
+        got = self.uia("POST", "/_matrix/client/v3/account/deactivate", {"erase": True}, "adm", self.passwords["adm"])
+        body = self.expect(got, 403, "M_FORBIDDEN", what="唯一的管理员注销")
+        check("admin" in body.get("error", "").lower(), f"错误信息里应提到 admin（App 靠它认出）：{body}")
+
+    def t_admin_deactivate(self):
+        """举报卡片的“停用账号”（erase: false）。"""
+        path = f"/_synapse/admin/v1/deactivate/{q(self.uid('bob'))}"
+        self.expect(self.call("POST", path, {"erase": False}, "adm"), 200, what="管理员停用账号")
+        status = self.expect(self.call("GET", f"/_synapse/admin/v2/users/{q(self.uid('bob'))}", user="adm"), 200,
+                             what="停用后状态")
+        check(status.get("deactivated") is True, f"停用后 deactivated 应为 true：{status}")
+
+    def t_signal_backup(self):
+        """备份靠 SIGUSR2 触发 admin_signal_execute = ["server backup-database"]（beam-backup.sh）。"""
+        if not (self.args.signal_cmd and self.args.backup_dir):
+            print("    跳过：没给 --signal-cmd / --backup-dir")
+            return
+        before = set(os.listdir(self.args.backup_dir)) if os.path.isdir(self.args.backup_dir) else set()
+        subprocess.run(self.args.signal_cmd, shell=True, check=True)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            now = set(os.listdir(self.args.backup_dir)) if os.path.isdir(self.args.backup_dir) else set()
+            if now - before:
+                return
+            time.sleep(1)
+        raise Failure(f"发了 SIGUSR2，60 秒内 {self.args.backup_dir} 里没出现新的备份")
+
+    # ---------- 跑 ----------
+
+    def run(self):
+        steps = [
+            ("发现服务器", self.t_versions_and_discovery),
+            ("注册和邀请码 UIAA", self.t_registration),
+            ("密码登录", self.t_login),
+            ("管理员身份", self.t_admin_check),
+            ("上传上限配置", self.t_media_config),
+            ("上传上限", self.t_upload_limit),
+            ("动态邀请码", self.t_invite_tokens),
+            ("举报送达和格式", self.t_reports),
+            ("举报处理按钮", self.t_moderation),
+            ("帮人重置密码", self.t_reset_password),
+            ("注销真删干净", self.t_deactivation),
+            ("管理员停用账号", self.t_admin_deactivate),
+            ("SIGUSR2 触发备份", self.t_signal_backup),
+        ]
+        failed = 0
+        for name, step in steps:
+            started = time.time()
+            try:
+                step()
+                print(f"  ✓ {name}（{time.time() - started:.1f} 秒）")
+            except Failure as err:
+                failed += 1
+                print(f"  ✗ {name}：{err}")
+            except Exception as err:  # noqa: BLE001  脚本自己的错也要报出来，不让后面的用例白跑
+                failed += 1
+                print(f"  ✗ {name}：{type(err).__name__}: {err}")
+        print(f"{len(steps) - failed}/{len(steps)} 通过")
+        return failed == 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--token", required=True, help="配置文件里的注册令牌")
+    parser.add_argument("--logs-cmd", help="打印服务器日志的命令，用来确认举报理由不进日志")
+    parser.add_argument("--signal-cmd", help="给服务器发 SIGUSR2 的命令")
+    parser.add_argument("--backup-dir", help="数据库备份目录（宿主机上的路径）")
+    sys.exit(0 if Suite(parser.parse_args()).run() else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,56 @@
+name: 服务器协议测试
+
+# 用正式服同一份配置（server/deploy/tuwunel.toml）在 Docker 里起一台全新的 tuwunel，
+# 逐条核对 App 和运维脚本依赖的服务器行为（server/tests/protocol.py）。只占 Linux runner。
+# - 改了服务器配置、版本或测试本身的 PR：用 docker-compose.yml 里的版本跑。
+# - 每周一：再用 tuwunel 最新正式版跑一遍，新版本有不兼容的地方提前知道（失败会发邮件）。
+# - 手动：gh workflow run server-protocol.yml [-f version=v2.1.1]
+on:
+  pull_request:
+    paths:
+      - server/deploy/tuwunel.toml
+      - server/deploy/docker-compose.yml
+      - server/tests/**
+      - .github/workflows/server-protocol.yml
+  schedule:
+    - cron: "17 1 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: tuwunel 版本（如 v2.1.1），留空用 docker-compose.yml 里的
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-protocol-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 协议测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: server
+      - name: 定版本
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          pinned=$(sed -n 's#^ *image: ghcr.io/matrix-construct/tuwunel:\(v[0-9.]*\)$#\1#p' server/deploy/docker-compose.yml)
+          if [ -n "$INPUT" ]; then
+            version=$INPUT
+          elif [ "${{ github.event_name }}" = schedule ]; then
+            version=$(gh api repos/matrix-construct/tuwunel/releases/latest --jq .tag_name)
+          else
+            version=$pinned
+          fi
+          echo "正式服 $pinned，这次测 $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: 跑
+        run: server/tests/run.sh "${{ steps.version.outputs.version }}"
