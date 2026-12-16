@@ -11,8 +11,9 @@
 | 配置 | `/opt/beam/tuwunel/tuwunel.toml`（本目录 `tuwunel.toml`） |
 | 数据 | `/opt/beam/data`（RocksDB） |
 | 注册令牌 | `/opt/beam/tuwunel/registration_token`（只有 root 能读，不进仓库） |
-| 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`（`timing.log` 每个请求的耗时和收发字节数，查上传下载慢用；路径只记接口种类，不记令牌和设备、聊天、文件的 ID）。`/etc/logrotate.d/beam`（本目录 `logrotate-beam`）每天轮转、留 7 天 |
-| 数据库备份 | `/opt/beam/backup`（容器里 `/var/lib/tuwunel-backup`），RocksDB 增量热备份，留最近 7 份；`beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件）：给容器发 SIGUSR2，tuwunel 收到就执行 `server backup-database`（`admin_signal_execute`），脚本等新的一份出现，120 秒内没出现就让服务失败。和数据同一块盘，防库坏、误删，不防整盘坏 |
+| 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`，只有 `timing.log`（来源 IP、时间、接口种类、状态码、耗时和收发字节数；路径只记接口种类，不记令牌和设备、聊天、文件的 ID）。2026-12-16 起不再写 `access.log`（它记完整路径，和隐私政策对不上）。`/etc/logrotate.d/beam`（本目录 `logrotate-beam`）每天轮转、留 7 天 |
+| 备份 | `beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件），三步：① 给容器发 SIGUSR2 让 tuwunel 做 RocksDB 增量热备份到 `/opt/beam/backup`，留 7 份，等新的一份出现才算成功；② 媒体（`/opt/beam/data/media`，数据库备份不含它）用硬链接拍快照到 `/opt/beam/media-snapshots/<日期>`，留 7 份，几乎不占空间，防误删；③ 有 `/opt/beam/restic.env`（照 `restic.env.example`）才用 restic 推到 Cloudflare R2 桶 `beam-backup`，留 7 天 + 4 周。结果写 `/opt/beam/status/backup.json`。①② 和数据同盘，防误删不防坏盘，坏盘靠 ③ |
+| 巡检、告警 | `beam-health.timer` 每 5 分钟跑 `/opt/beam/beam-health.sh`，把容器状态、磁盘、媒体量、备份结果写成 `/opt/1panel/www/sites/beam/health/health.json`，反代在 `/_beam/health` 返回（要带令牌，没带 404；令牌在 `/opt/beam/health-token` 和仓库 Secret `BEAM_HEALTH_TOKEN`，nginx 用的在 `/opt/1panel/www/sites/beam/health-token.map`）。GitHub Actions `server-health.yml` 每 15 分钟从外面跑 `server/monitor/check.sh`，有一项不对就失败，GitHub 给仓库主人发邮件 |
 | 限流 | 反向代理对登录、注册（含 v1 查邀请码）、改密码按 IP 每分钟 10 次、可一下子 20 次，超了回 429；扫码登录和同步不限。tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
 | 容器日志 | json-file，3 个 10 MB 轮转 |
 | 证书 | Let's Encrypt，webroot 方式，放在 `/opt/1panel/www/sites/beam/certbot`；`beam-cert-renew.timer` 每天两次检查续期，续完重载 OpenResty |
@@ -32,16 +33,22 @@ cd /opt/beam && sudo docker compose up -d --force-recreate
 
 # 改反向代理后
 sudo cp server/deploy/nginx-beam.awe0.com.conf /opt/1panel/www/conf.d/beam.awe0.com.conf
+# 先校验，过了才重载（别写成 `openresty -t | tail`，管道会吞掉失败）
 sudo docker exec 1Panel-openresty-7LEH openresty -t && sudo docker exec 1Panel-openresty-7LEH openresty -s reload
 
 # 手动备份一次、看备份（失败时 systemctl 会报错）
-sudo systemctl start beam-backup.service && sudo journalctl -u beam-backup -n 3 --no-pager
+sudo systemctl start beam-backup.service && sudo journalctl -u beam-backup -n 6 --no-pager
+sudo jq . /opt/beam/status/backup.json
+
+# 本机跑一次外部巡检（和 GitHub Actions 上的一样）
+BEAM_HEALTH_TOKEN=$(sudo cat /opt/beam/health-token) server/monitor/check.sh
 
 # 同步定时任务（证书续期、备份）和日志轮转
 sudo install -m 755 server/deploy/beam-backup.sh /opt/beam/beam-backup.sh
+sudo install -m 755 server/deploy/beam-health.sh /opt/beam/beam-health.sh
 sudo cp server/deploy/logrotate-beam /etc/logrotate.d/beam && sudo logrotate -d /etc/logrotate.d/beam
 sudo cp server/deploy/beam-*.service server/deploy/beam-*.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer
+sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer beam-health.timer
 
 # 自检
 curl -s https://beam.awe0.com/.well-known/matrix/client
@@ -55,10 +62,21 @@ curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/ve
 
 ## 还没做
 
-- 备份拷到别的机器（现在和数据同一块盘）。
-- 磁盘快满的告警（还没有通知渠道）。
+- R2 桶锁定（防主机失陷后连异地备份一起删），要和 restic 每周的 prune 错开，还没配。
+- 每月自动恢复演练（见 docs/SERVER.md A2）。
 - tusd（大文件离线中转，M6）。
 - Sygnal 推送网关（M4）。
+
+## 异地备份（R2）
+
+2026-12-16 起每天推：桶 `beam-backup`（Cloudflare 账户里，位置 ENAM），restic 仓库，保留 7 天 + 4 周。`/opt/beam/restic.env`（root 600）里的 S3 钥匙是从 Cloudflare API 令牌推导的（访问密钥 ID = 令牌 ID，机密 = 令牌的 SHA-256），令牌本身在 `~ubuntu/.config/cloudflare/api-token`（600，权限：R2 编辑 + awe0.com DNS 编辑）。仓库密码在 `/opt/beam/restic-password`，**用户要另存一份**：服务器整台没了只能靠它解开。
+
+```bash
+sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
+# 取回某个文件或整份：restic restore latest --target /tmp/r --include /opt/beam/data/media/<文件>
+```
+
+2026-12-16 演练过一次：抽一个媒体文件从 R2 还原，哈希和原文件一致。
 
 ## 从备份恢复
 

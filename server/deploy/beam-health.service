@@ -1,0 +1,8 @@
+[Unit]
+Description=Write beam.awe0.com health JSON for the external check
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/beam/beam-health.sh
+TimeoutStartSec=60
