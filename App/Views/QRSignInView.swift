@@ -80,14 +80,17 @@ final class QRSignInModel {
     }
 
     /// 提交手机上显示的两位数。只能交一次，交错了这次登录作废（会提示重新开始）。
-    func submitCheckCode() async {
+    /// - Parameter automatic: 输满两位自动交的（#39）。同一个码已经交过（手动按了回车）就不再交一次。
+    func submitCheckCode(automatic: Bool = false) async {
         guard phase == .checkCode, let login, !isSendingCode else { return }
+        if automatic, !codeIsComplete || submittedCode == checkCode { return }
         guard codeIsComplete else {
             codeError = "输入手机上显示的两位数字"
             rejections += 1
             return
         }
         isSendingCode = true
+        submittedCode = checkCode
         defer { isSendingCode = false }
         do {
             try await login.sendCheckCode(checkCode)
@@ -95,6 +98,9 @@ final class QRSignInModel {
             codeError = Self.message(error)
         }
     }
+
+    /// 最近一次交出去的核对码。
+    @ObservationIgnored private var submittedCode: String?
 
     func checkCodeChanged() {
         codeError = nil
@@ -264,6 +270,13 @@ struct QRSignInView: View {
             }
             .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
             .animation(Motion.snappy(reduceMotion), value: model.codeIsComplete)
+            // 输满两位停一下就自动交，不用再按“确认”（#39）；停的这一下给打错了马上改的机会（只能交一次）。
+            .task(id: model.checkCode) {
+                guard model.codeIsComplete else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
+                await model.submitCheckCode(automatic: true)
+            }
             if let error = model.codeError {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote)

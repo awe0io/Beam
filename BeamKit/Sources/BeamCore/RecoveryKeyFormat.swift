@@ -34,6 +34,16 @@ public enum RecoveryKeyFormat {
         return seen
     }
 
+    /// 输错字符时具体说可能是哪个（#39 创意）：Base58 去掉了容易看混的 0、O、I、l。
+    /// 别的字符（标点、中文）没有建议，返回 nil。
+    public static func suggestion(for character: Character) -> String? {
+        switch character {
+        case "0", "O": return "小写字母 o"
+        case "I", "l": return "数字 1 或小写字母 i"
+        default: return nil
+        }
+    }
+
     /// 从一大段文字里挑出恢复密码：存成文件的 .txt 整个拷过来、或者选了那个文件，里面有中文说明，
     /// 找“12 组每组 4 个”或者连着 48 个 Base58 字符的那一段。找不到返回 nil。
     public static func extract(from text: String) -> String? {
