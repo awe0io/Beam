@@ -21,13 +21,16 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var isServerConsole: Bool
     /// 邀请我的人的完整 ID（`@amy:example.com`）。昵称谁都能改，接受前给人看真正的 ID，防冒充熟人。
     public var inviterID: String?
+    /// 已加入的私聊里对方的完整 ID（`@amy:example.com`），建群、拉人时直接列出已有好友供勾选。
+    public var directUserID: String?
 
     public init(
         id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
         unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false,
-        inviterID: String? = nil
+        inviterID: String? = nil, directUserID: String? = nil
     ) {
         self.inviterID = inviterID
+        self.directUserID = directUserID
         self.id = id
         self.name = name
         self.preview = preview
@@ -49,6 +52,32 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public static func isServerConsoleAlias(_ alias: String?, userID: String) -> Bool {
         guard let alias, let expected = serverConsoleAlias(userID: userID) else { return false }
         return alias == expected
+    }
+}
+
+/// 从已加入的私聊里提取出的好友（建群、拉人时直接勾选，不用凭记忆手敲用户名）。
+public struct DirectContact: Identifiable, Hashable, Sendable {
+    public let user: MatrixUserID
+    public let name: String
+    public var id: String { user.description }
+
+    public init(user: MatrixUserID, name: String) {
+        self.user = user
+        self.name = name
+    }
+
+    /// 保持聊天列表的最近活跃顺序，按完整用户 ID 去重。
+    public static func from(rooms: [RoomSummary]) -> [DirectContact] {
+        var seen: Set<String> = []
+        var result: [DirectContact] = []
+        for room in rooms where room.isDirect && room.membership == .joined && !room.isServerConsole {
+            guard let raw = room.directUserID, let user = MatrixUserID(raw), seen.insert(user.description).inserted else {
+                continue
+            }
+            let trimmed = room.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.append(DirectContact(user: user, name: trimmed.isEmpty ? user.localpart : trimmed))
+        }
+        return result
     }
 }
 

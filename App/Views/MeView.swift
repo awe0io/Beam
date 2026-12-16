@@ -37,6 +37,7 @@ struct MeView: View {
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
     @State private var isEditingName = false
+    @State private var editingName = ""
     @State private var isPickingAvatar = false
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
@@ -134,8 +135,20 @@ struct MeView: View {
         } message: {
             Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用聊天恢复密码找回。")
         }
-        .sheet(isPresented: $isEditingName) {
-            EditNameSheet(original: displayName)
+        .alert("修改昵称", isPresented: $isEditingName) {
+            TextField("昵称", text: $editingName)
+                // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
+                // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
+                .onChange(of: editingName) { _, new in
+                    if new != displayName, new.count > Self.maxNameLength {
+                        editingName = String(new.prefix(Self.maxNameLength))
+                    }
+                }
+            Button("取消", role: .cancel) {}
+            Button("保存", action: saveEditedName)
+                .disabled(editingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("别人在聊天里看到的名字。")
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
@@ -341,13 +354,24 @@ struct MeView: View {
     }
     #endif
 
+    private static let maxNameLength = 64
+
     private var editButton: some View {
-        Button("编辑") { isEditingName = true }
+        Button("编辑") {
+            editingName = displayName
+            isEditingName = true
+        }
             #if os(iOS)
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
             #endif
             .disabled(app.chat == nil)
+    }
+
+    private func saveEditedName() {
+        let trimmed = editingName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != displayName, app.chat != nil else { return }
+        Task { await app.rename(trimmed) }
     }
 
     private var rows: some View {
@@ -684,75 +708,6 @@ private struct SettingsRowLabel: View {
                 .accessibilityHidden(true)
             Text(title)
         }
-    }
-}
-
-/// 改昵称：改了就保存（硬规则 10），“完成”、键盘上的“完成”、下滑关掉都保存；只有点“取消”（Mac 上按 Esc）不保存。
-private struct EditNameSheet: View {
-    let original: String
-
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    /// 点了“取消”（Mac 上按 Esc）就不保存；下滑关掉照样保存（硬规则 10：离开页面时补存）。
-    @State private var cancelled = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("昵称", text: $name)
-                        .focused($focused)
-                        .submitLabel(.done)
-                        .onSubmit { dismiss() }
-                        // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
-                        // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
-                        .onChange(of: name) { _, new in
-                            if new != original, new.count > Self.maxLength { name = String(new.prefix(Self.maxLength)) }
-                        }
-                } footer: {
-                    Text("别人在聊天里看到的名字。")
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("昵称")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        cancelled = true
-                        dismiss()
-                    }
-                    .keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .onAppear {
-            name = original
-            #if os(macOS)
-            focused = true
-            #endif
-        }
-        .onDisappear(perform: save)
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        #else
-        .frame(minWidth: 380, minHeight: 200)
-        #endif
-    }
-
-    private static let maxLength = 64
-
-    private func save() {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cancelled, !trimmed.isEmpty, trimmed != original, app.chat != nil else { return }
-        Task { await app.rename(trimmed) }
     }
 }
 

@@ -446,17 +446,30 @@ public actor MatrixChatService: ChatService {
             break
         }
         let inviterID = membership == .invited ? (try? await room.inviter())?.userId : nil
+        // 标成私聊但实际不止两个人（别的客户端拉了人进来）：按群聊显示，名字照常显示。
+        let isDirect = info.isDirect && info.activeMembersCount <= 2
+        var directUserID: String?
+        if isDirect, membership == .joined {
+            directUserID = info.heroes.first { $0.userId != userID }?.userId
+            if directUserID == nil, let iterator = try? await room.membersNoSync() {
+                while directUserID == nil, let chunk = iterator.nextChunk(chunkSize: 20) {
+                    directUserID = chunk.first {
+                        $0.userId != userID && ($0.membership == .join || $0.membership == .invite)
+                    }?.userId
+                }
+            }
+        }
         return RoomSummary(
             id: info.id,
             name: info.displayName ?? room.displayName() ?? "未命名的聊天",
             preview: preview,
             lastActivity: lastActivity,
             unreadCount: Int(info.numUnreadMessages),
-            // 标成私聊但实际不止两个人（别的客户端拉了人进来）：按群聊显示，名字照常显示。
-            isDirect: info.isDirect && info.activeMembersCount <= 2,
+            isDirect: isDirect,
             membership: membership,
             isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID),
-            inviterID: inviterID
+            inviterID: inviterID,
+            directUserID: directUserID
         )
     }
 
