@@ -522,6 +522,8 @@ public protocol ChatService: AnyObject, Sendable {
     func clearAttachmentCache() async
     /// 会话详情：成员、私聊对方的完整 ID、是否加密。
     func roomDetails(roomID: String) async throws -> RoomDetails
+    /// 改群名（`RoomDetails.canRename` 才行）。
+    func renameRoom(roomID: String, to name: String) async throws
     /// 退出会话并从列表里删掉（私聊对方那边还在）。
     func leave(roomID: String) async throws
     /// 拉黑：服务器不再把对方的消息和邀请发给我（Matrix 的忽略用户），已有的消息也看不到了。
@@ -620,6 +622,7 @@ public final class UnavailableChatService: ChatService {
     public func attachmentCacheSize() async -> Int64 { 0 }
     public func clearAttachmentCache() async {}
     public func roomDetails(roomID: String) async throws -> RoomDetails { throw ChatServiceError.unavailable }
+    public func renameRoom(roomID: String, to name: String) async throws { throw ChatServiceError.unavailable }
     public func leave(roomID: String) async throws { throw ChatServiceError.unavailable }
     public func block(userID: String) async throws { throw ChatServiceError.unavailable }
     public func unblock(userID: String) async throws { throw ChatServiceError.unavailable }
@@ -688,8 +691,12 @@ public struct RoomDetails: Sendable, Equatable {
     public var members: [Member]
     /// 私聊的对方（只有私聊有）。
     public var otherUser: Member?
+    /// 自己有没有权限改群名（群主、管理员才有）。
+    public var canRename: Bool
 
-    public init(id: String, name: String, isDirect: Bool, isEncrypted: Bool, members: [Member], otherUser: Member?) {
+    public init(id: String, name: String, isDirect: Bool, isEncrypted: Bool, members: [Member], otherUser: Member?,
+                canRename: Bool = false) {
+        self.canRename = canRename
         self.id = id
         self.name = name
         self.isDirect = isDirect

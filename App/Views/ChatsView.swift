@@ -31,9 +31,23 @@ struct ChatsView: View {
     @State private var isVerifyingDevice = false
     /// 提前查好有没有别的设备在线，点验证提醒时直接到对的那一步，不先转圈。
     @State private var otherDeviceOnline: Bool?
+    /// 搜索框里的字：按聊天名字筛（消息是端到端加密的，服务器搜不了内容）。
+    @State private var query = ""
+
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var visibleRooms: [RoomSummary] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return app.rooms }
+        return app.rooms.filter { $0.name.localizedStandardContains(text) }
+    }
 
     var body: some View {
         List {
+            // 搜索时只列搜到的聊天，“我的设备”和提醒先收起来。
+            if !isSearching {
             // 提醒和“我的设备”放在同一组，一样的行（图标 + 标题 + 一行说明），不单独占一张大卡片。
             Section {
                 NavigationLink(value: ChatRoute.myDevices) {
@@ -50,6 +64,8 @@ struct ChatsView: View {
                     RecoveryReminder(status: app.recovery) { isShowingRecovery = true }
                 }
             }
+
+            } // if !isSearching（没缩进：少动别的 PR 也在改的几行）
             if let problem = app.chatProblem {
                 Section {
                     StatusCard(tone: .danger, title: "没连上服务器", detail: problem)
@@ -83,7 +99,11 @@ struct ChatsView: View {
                 }
             } else {
                 Section {
-                    ForEach(app.rooms) { room in
+                    if isSearching, visibleRooms.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                            .listRowBackground(Color.clear)
+                    }
+                    ForEach(visibleRooms) { room in
                         Group {
                             if room.membership == .invited {
                                 Button {
@@ -99,7 +119,7 @@ struct ChatsView: View {
                             }
                         }
                         // 滑到最后一个了：会话很多时要下一页。
-                        .onAppear { if room.id == app.rooms.last?.id { app.loadMoreRooms() } }
+                        .onAppear { if room.id == visibleRooms.last?.id { app.loadMoreRooms() } }
                     }
                 }
             }
@@ -109,6 +129,11 @@ struct ChatsView: View {
         .refreshable { await app.reconnectNow() }
         .navigationTitle("聊天")
         .beamLargeTitle()
+        .searchable(text: $query, prompt: "搜索聊天")
+        // 列表是一页页要的（200 个一页）：搜的时候把后面的页都要来，不然没加载的聊天搜不到。
+        // 每到一页再要下一页，最后一页不满就停（Codex 审查）。
+        .onChange(of: isSearching) { _, searching in if searching { app.loadMoreRooms() } }
+        .onChange(of: app.rooms.count) { if isSearching { app.loadMoreRooms() } }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

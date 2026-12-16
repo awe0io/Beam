@@ -22,6 +22,8 @@ struct RoomDetailsView: View {
     @State private var copied = false
     @State private var isInviting = false
     @State private var noticeTitle = "已举报"
+    @State private var isRenaming = false
+    @State private var newName = ""
 
     var body: some View {
         NavigationStack {
@@ -85,6 +87,34 @@ struct RoomDetailsView: View {
                 Text("账号（@ 开头的完整 ID）别人改不了，昵称谁都能改。拿不准是不是本人，看账号。")
             }
         } else {
+            // 群名：有权限（群主、管理员）才能点着改，系统输入弹窗，和“我”页改昵称一样。
+            if details.canRename {
+                Section {
+                    Button {
+                        newName = details.name
+                        isRenaming = true
+                    } label: {
+                        LabeledContent("群名") {
+                            HStack(spacing: 6) {
+                                Text(details.name).foregroundStyle(.secondary)
+                                Image(systemName: "pencil").foregroundStyle(.tertiary)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("修改群名")
+                    .accessibilityIdentifier("room-rename")
+                }
+                .alert("修改群名", isPresented: $isRenaming) {
+                    TextField("群名", text: $newName)
+                    Button("取消", role: .cancel) {}
+                    Button("保存") { rename(details) }
+                        .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } message: {
+                    Text("群里的人都会看到新名字。")
+                }
+            }
             Section {
                 ForEach(details.members) { member in
                     if member.id == app.session?.userID.description {
@@ -176,6 +206,23 @@ struct RoomDetailsView: View {
             details = try await chat.roomDetails(roomID: roomID)
         } catch {
             loadError = error.userMessage
+        }
+    }
+
+    private func rename(_ details: RoomDetails) {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let chat = app.chat, !name.isEmpty, name != details.name else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await chat.renameRoom(roomID: details.id, to: name)
+                self.details?.name = name
+                noticeTitle = "已改名"
+                notice = "群里的人会看到新名字“\(name)”。"
+            } catch {
+                self.error = error.userMessage
+            }
         }
     }
 
