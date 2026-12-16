@@ -1761,14 +1761,17 @@ final class MatrixChatRoom: ChatRoom {
 
     func discardUnsent(messageID: String) async throws {
         guard let id = state.sendID(for: messageID) else { return }
+        let aborted: Bool
         do {
-            _ = try await timeline.abortSend(itemId: id, target: .event)
+            aborted = try await timeline.abortSend(itemId: id, target: .event)
             // 删掉的是断网这类可恢复的失败时，SDK 停掉的会话发送不会自己打开，后面的消息会一直排着。
             // 人数不对、还没核对完、断线后还没收到新数据的都不打开。
             gate.enableIfAllowed(room)
         } catch {
             throw ChatServiceError.failed("没删掉，请稍后再试")
         }
+        // SDK 说没东西可撤：这期间已经发出去了。不报的话界面以为取消成功了（#118）。
+        if !aborted { throw ChatServiceError.alreadySent }
     }
 
     /// 原文件照原样交给 SDK（它加密后上传），不转码、不压缩。

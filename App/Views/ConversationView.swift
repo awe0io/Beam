@@ -1143,13 +1143,45 @@ final class ConversationModel {
         return filenames.count > 2 ? "\(quoted) 等 \(filenames.count) 项" : quoted
     }
 
-    /// 取消正在传的那一项；`includingQueued` 时排着的也都不发了。
+    /// 这一条后面、自己发的、还在发的附件：SDK 的 `join()` 排进它的发送队列就返回，所以一批文件很快就都交给了 SDK，
+    /// “后面的”大多已经在 SDK 队列里，不在这边的 `queuedCount` 里（#118）。
+    func queuedAttachments(after messageID: String) -> [ChatMessage] {
+        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return [] }
+        return messages[(index + 1)...].filter { message in
+            guard message.isOwn, case .attachment = message.kind, case .sending = message.sendState else { return false }
+            return true
+        }
+    }
+
+    /// “取消这一项和后面的”里的项数：SDK 队列里排着的 + 这边还没交给 SDK 的。
+    func queuedCount(after messageID: String) -> Int {
+        queuedCount + queuedAttachments(after: messageID).count
+    }
+
+    /// 取消正在传的那一项；`includingQueued` 时排着的也都不发了：这边还没交出去的不再交，
+    /// 已经进了 SDK 队列的一条条撤下来。撤不下来的（已经发出去了）说一声，不当成取消成功。
     func cancelSending(_ messageID: String, includingQueued: Bool) {
         guard let room else { return }
         if includingQueued { sendGeneration += 1 }
+        let queued = includingQueued ? queuedAttachments(after: messageID).map(\.id) : []
         cancelledUpload = true
         Task {
-            do { try await room.discardUnsent(messageID: messageID) } catch { self.error = error.userMessage }
+            var sent = 0
+            var failure: String?
+            for id in [messageID] + queued {
+                do {
+                    try await room.discardUnsent(messageID: id)
+                } catch ChatServiceError.alreadySent {
+                    sent += 1
+                } catch {
+                    failure = failure ?? error.userMessage
+                }
+            }
+            if let failure {
+                self.error = failure
+            } else if sent > 0 {
+                self.error = queued.isEmpty ? ChatServiceError.alreadySent.userMessage : "有 \(sent) 项已经发出去了，没能取消"
+            }
         }
     }
 
@@ -1579,8 +1611,9 @@ private struct MessageBubble: View {
                         Button("取消这一项", role: .destructive) {
                             model.cancelSending(message.id, includingQueued: false)
                         }
-                        if model.queuedCount > 0 {
-                            Button("取消这一项和后面的 \(model.queuedCount) 项", role: .destructive) {
+                        let queued = model.queuedCount(after: message.id)
+                        if queued > 0 {
+                            Button("取消这一项和后面的 \(queued) 项", role: .destructive) {
                                 model.cancelSending(message.id, includingQueued: true)
                             }
                         }
