@@ -10,7 +10,7 @@
 | tuwunel | Docker 容器 `beam-tuwunel`，镜像 `ghcr.io/matrix-construct/tuwunel:v2.1.0`，只监听 `127.0.0.1:6167`；compose 在 `/opt/beam/docker-compose.yml` |
 | 配置 | `/opt/beam/tuwunel/tuwunel.toml`（本目录 `tuwunel.toml`） |
 | 数据 | `/opt/beam/data`（RocksDB） |
-| 注册令牌 | `/opt/beam/tuwunel/registration_token`（只有 root 能读，不进仓库） |
+| 注册令牌 | 平时用管理员房间发的动态邀请码（见下面“发邀请码”）；`/opt/beam/tuwunel/registration_token` 是固定的保底令牌（只有 root 能读，不进仓库，不外发） |
 | 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`，只有 `timing.log`（来源 IP、时间、接口种类、状态码、耗时和收发字节数；路径只记接口种类，不记令牌和设备、聊天、文件的 ID）。2026-12-16 起不再写 `access.log`（它记完整路径，和隐私政策对不上）。`/etc/logrotate.d/beam`（本目录 `logrotate-beam`）每天轮转、留 7 天 |
 | 备份 | `beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件），三步：① 给容器发 SIGUSR2 让 tuwunel 做 RocksDB 增量热备份到 `/opt/beam/backup`，留 7 份，等新的一份出现才算成功；② 媒体（`/opt/beam/data/media`，数据库备份不含它）用硬链接拍快照到 `/opt/beam/media-snapshots/<日期>`，留 7 份，几乎不占空间，防误删；③ 有 `/opt/beam/restic.env`（照 `restic.env.example`）才用 restic 推到 Cloudflare R2 桶 `beam-backup`，留 7 天 + 4 周。结果写 `/opt/beam/status/backup.json`。①② 和数据同盘，防误删不防坏盘，坏盘靠 ③ |
 | 巡检、告警 | `beam-health.timer` 每 5 分钟跑 `/opt/beam/beam-health.sh`，把容器状态、磁盘、媒体量、备份结果写成 `/opt/1panel/www/sites/beam/health/health.json`，反代在 `/_beam/health` 返回（要带令牌，没带 404；令牌在 `/opt/beam/health-token` 和仓库 Secret `BEAM_HEALTH_TOKEN`，nginx 用的在 `/opt/1panel/www/sites/beam/health-token.map`）。GitHub Actions `server-health.yml` 每 15 分钟从外面跑 `server/monitor/check.sh`，有一项不对就失败，GitHub 给仓库主人发邮件 |
@@ -84,6 +84,24 @@ sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
 `beam-restore-drill.timer` 每月 2 号日本时间 05:00 跑 `/opt/beam/beam-restore-drill.sh`：从 R2 把最新一份整份取回到 `/opt/beam/drill`（先确认磁盘够 2.5 倍），媒体逐个和正式服的同名文件比哈希，再起一个断网（`--network none`）的临时 tuwunel 容器照官方步骤恢复数据库、清一次性密钥、数账号，最后删掉演练目录。结果在 `/opt/beam/status/drill.json`（只有数字），外部巡检看最近一次成功是否在 35 天内。手动跑：`sudo systemctl start beam-restore-drill.service`。
 
 2026-12-16 第一次：取回 84 MiB，媒体 10 个全部一致，数据库从备份 7 恢复、打开正常，35 秒。
+
+## 发邀请码
+
+注册要邀请码，一个人发一个，用完、过期、收回的都会被拒（App 里提示“邀请码不对，或者已经用完、过期了”）。
+
+**别在管理员房间里发 `!admin token ...` 命令**：房间不加密、历史一直留着，`token list` 的回复会把配置文件里的固定码和所有邀请码明文写进去（Codex 审查实测）。用 tuwunel 的管理接口（只有管理员能调，结果不进房间）：
+
+```bash
+# 管理员令牌：App 里登录的那个账号的访问令牌（App 的“服务器管理”会直接调这些接口，见下面）
+curl -X POST https://beam.awe0.com/_synapse/admin/v1/registration_tokens/new \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"uses_allowed\":1,\"expiry_time\":$(( ($(date +%s) + 7*86400) * 1000 ))}"
+curl https://beam.awe0.com/_synapse/admin/v1/registration_tokens -H "Authorization: Bearer $TOKEN"
+curl -X DELETE https://beam.awe0.com/_synapse/admin/v1/registration_tokens/<邀请码> -H "Authorization: Bearer $TOKEN"
+```
+
+App 的“我 → 服务器管理”会做成按钮（发码、列表、收回，结果只显示在本机），做好以后就不用上面的命令。
+
+配置文件里还有一个固定的（`/opt/beam/tuwunel/registration_token`，`token_file`），撤销不了、不过期，只当保底：别发给别人，泄露了就换掉文件内容再重启容器。
 
 ## 处理举报
 

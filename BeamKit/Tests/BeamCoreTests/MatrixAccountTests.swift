@@ -816,7 +816,7 @@ private final class FailingStore: CredentialStore {
 
     @Test func messagesArePlainChinese() {
         #expect(MatrixAccountError.wrongCredentials.message == "用户名或密码不对")
-        #expect(MatrixAccountError.invalidRegistrationToken.message == "邀请码不对，再核对一下")
+        #expect(MatrixAccountError.invalidRegistrationToken.message == "邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的")
         #expect(MatrixAccountError.cannotConnect.message == "连不上服务器，检查一下网络和地址")
         // 不把 errcode 这类技术名词给用户看。
         #expect(!MatrixAccountError.server(status: 500, errcode: "M_UNKNOWN").message.contains("M_"))
