@@ -129,7 +129,7 @@ struct MediaBrowserView: View {
             VStack(spacing: 0) {
                 ForEach(Array(section.files.enumerated()), id: \.element.id) { index, item in
                     if index > 0 {
-                        Rectangle().fill(.separator).frame(height: 1).padding(.leading, 60).padding(.trailing, 20)
+                        HairlineDivider(leading: 60)
                     }
                     FileRow(item: item, model: model)
                 }

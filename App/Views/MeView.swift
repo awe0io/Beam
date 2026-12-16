@@ -180,6 +180,8 @@ struct MeView: View {
     private var titleFontSize: CGFloat { interpolate(18, 30) }
     private var subtitleFontSize: CGFloat { interpolate(13, 16) }
     private var headerBottomPadding: CGFloat { interpolate(0, 18) }
+    /// 展开 16（和页面边距一样），收起 88（让出右上角“编辑”）。
+    private var headerHorizontalPadding: CGFloat { 16 + 88 - interpolate(16, 88) }
 
     private func interpolate(_ minValue: CGFloat, _ maxValue: CGFloat) -> CGFloat {
         let value = minValue + (maxValue - minValue) * ((100 - percentage) / 100)
@@ -318,8 +320,8 @@ struct MeView: View {
             }
         }
         .padding(.bottom, headerBottomPadding)
-        // 停在顶上时左右让出“编辑”按钮的位置。
-        .padding(.horizontal, 88)
+        // 停在顶上时左右让出“编辑”按钮的位置；展开时头部在按钮下面，账号不用挤在中间那一小段（#39）。
+        .padding(.horizontal, headerHorizontalPadding)
         .frame(maxWidth: .infinity)
         .background(Color.beamBackground)
     }
@@ -346,7 +348,8 @@ struct MeView: View {
     }
 
     private var rows: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        // 分组之间空 24（docs/DESIGN.md“间距、布局、圆角”）。
+        VStack(alignment: .leading, spacing: 24) {
             #if os(iOS)
             VStack(alignment: .leading, spacing: 8) {
                 MeGroup {
@@ -357,14 +360,14 @@ struct MeView: View {
                             Label {
                                 Text(app.profile.avatar == nil ? "设置头像" : "更换头像")
                             } icon: {
-                                Image(systemName: "camera").frame(width: 30)
+                                Image(systemName: "camera").frame(width: 28)
                             }
                             .foregroundStyle(.tint)
                         } trailing: {
                             if isUploadingAvatar { ProgressView() }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MeRowButtonStyle())
                     .disabled(isUploadingAvatar || app.chat == nil)
                 }
                 if let avatarError {
@@ -380,12 +383,12 @@ struct MeView: View {
                 NavigationLink(value: MeRoute.devices) {
                     MeRow { SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MeRowButtonStyle())
                 MeDivider()
                 NavigationLink(value: MeRoute.password) {
                     MeRow { SettingsRowLabel("登录密码", systemImage: "lock.rotation", color: .teal) } trailing: { MeChevron() }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
                 MeDivider()
                 #if os(iOS)
@@ -394,7 +397,7 @@ struct MeView: View {
                     Button { isScanningToSignIn = true } label: {
                         MeRow { SettingsRowLabel("扫码登录电脑", systemImage: "qrcode.viewfinder", color: .indigo) } trailing: { MeChevron() }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MeRowButtonStyle())
                     .accessibilityIdentifier("me-scan-to-sign-in")
                     MeDivider()
                 }
@@ -405,7 +408,7 @@ struct MeView: View {
                         MeChevron()
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MeRowButtonStyle())
                 // 只有旧版本登录的账号有这一行（#17）：提醒是普通的一行，行尾蓝字，细节点了再说（硬规则 17、21）。
                 if app.storeUnencrypted {
                     MeDivider()
@@ -415,7 +418,7 @@ struct MeView: View {
                             MeChevron()
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MeRowButtonStyle())
                     .disabled(app.isSigningOut || isCheckingSignOut)
                     .accessibilityIdentifier("me-store-encryption")
                 }
@@ -444,7 +447,7 @@ struct MeView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MeRowButtonStyle())
                 // 还没算出来（nil）时也不让点，不先弹出“清理”确认框（#67）。
                 .disabled(app.chat == nil || (attachmentCacheSize ?? 0) == 0)
                 .accessibilityHint("清理下载过的原文件")
@@ -452,7 +455,7 @@ struct MeView: View {
                 NavigationLink(value: MeRoute.advanced) {
                     MeRow { SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MeRowButtonStyle())
             }
 
             MeGroup {
@@ -467,15 +470,15 @@ struct MeView: View {
                         if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { ProgressView() }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MeRowButtonStyle())
                 // 正在换恢复密码时不能退：服务器换好了旧的就作废，新的还没交到用户手上（#69）。
                 .disabled(app.isSigningOut || isCheckingSignOut || app.isChangingRecovery)
-                MeDivider()
+                MeDivider(inset: 20)
                 // 上架要求 App 内能注销（#49）。放在退出登录下面，同样红字。
                 NavigationLink(value: MeRoute.deactivate) {
                     MeRow { Text("注销账号").foregroundStyle(.red) } trailing: { MeChevron() }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MeRowButtonStyle())
                 .disabled(app.isSigningOut || app.isChangingRecovery)
                 .accessibilityIdentifier("me-deactivate")
             }
@@ -558,6 +561,8 @@ private struct MeGroup<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) { content }
             .background(Color.beamSurface, in: .beamCard)
+            // 首尾两行按下的底色跟着卡片圆角裁掉。
+            .clipShape(.beamCard)
     }
 }
 
@@ -572,15 +577,37 @@ private struct MeRow<Leading: View, Trailing: View>: View {
             Spacer(minLength: 8)
             trailing
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 52)
+        // 照搬 iOS 设置：内容缩进 20、行高 53（docs/DESIGN.md“间距、布局、圆角”，#39）。
+        .padding(.horizontal, 20)
+        .frame(minHeight: 53)
         .contentShape(.rect)
     }
 }
 
+/// 分隔线：带图标块的行从 60 开始（20 缩进 + 28 图标块 + 12 间距），纯文字的行从 20。
 private struct MeDivider: View {
+    var inset: CGFloat = 60
+
     var body: some View {
-        Divider().padding(.leading, 58)
+        HairlineDivider(leading: inset)
+    }
+}
+
+/// 列表行按下时整行变灰（和系统列表一样），不可点时变淡。`.plain` 按下没有任何反馈（#39）。
+private struct MeRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration)
+    }
+
+    private struct Row: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .opacity(isEnabled ? 1 : 0.45)
+                .background(configuration.isPressed ? Color.beamPressed : .clear)
+        }
     }
 }
 
@@ -612,14 +639,16 @@ private struct SettingsRowLabel: View {
     }
 
     var body: some View {
-        Label {
-            Text(title)
-        } icon: {
+        // 不用 Label：它的图标和文字间距由系统定，分隔线对不齐；这里固定 12。
+        HStack(spacing: 12) {
+            // 图标块 28pt、圆角 7（docs/DESIGN.md“颜色”）。
             Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
+                .frame(width: 28, height: 28)
                 .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .accessibilityHidden(true)
+            Text(title)
         }
     }
 }
