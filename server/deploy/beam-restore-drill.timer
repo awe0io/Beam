@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the beam.awe0.com restore drill once a month
+
+[Timer]
+# 每月 2 号日本时间 05:00（错开每天 04:00 的备份）。
+OnCalendar=*-*-01 20:00:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

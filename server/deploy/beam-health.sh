@@ -13,24 +13,51 @@ mkdir -p "$OUT_DIR"
 read_or_empty() { cat "$1" 2>/dev/null || true; }
 backup_json=$(read_or_empty "$STATUS_DIR/backup.json")
 [ -n "$backup_json" ] || backup_json=null
+drill_json=$(read_or_empty "$STATUS_DIR/drill.json")
+[ -n "$drill_json" ] || drill_json=null
 
 running=$(/usr/bin/docker inspect -f '{{.State.Running}}' beam-tuwunel 2>/dev/null || echo false)
+disk_pct=$(df --output=pcent /opt/beam/data | tail -n 1 | tr -dc 0-9)
+media_bytes=$(du -sb /opt/beam/data/media | cut -f1)
+now=$(date +%s)
+
+# 磁盘快满就暂停上传：反代看到 uploads-paused 文件直接回 507，免得数据库所在的盘被写满
+# （RocksDB 写满盘可能损坏）。92% 暂停，降到 90% 以下才恢复，免得来回跳。
+PAUSE=$OUT_DIR/uploads-paused
+if [ "$disk_pct" -ge 92 ]; then
+    [ -f "$PAUSE" ] || date -u +%Y-%m-%dT%H:%M:%SZ > "$PAUSE"
+elif [ "$disk_pct" -lt 90 ]; then
+    rm -f "$PAUSE"
+fi
+uploads_paused=$([ -f "$PAUSE" ] && echo true || echo false)
+
+# 媒体 24 小时涨了多少：每次记一行“时间 字节数”，留 30 小时，拿 24 小时前最近的一行比。
+# 涨得太猛（有人刷）由外部巡检报警；具体是谁占的，用 tuwunel 管理命令查（见 server/deploy/README.md）。
+HIST=$STATUS_DIR/media-history
+echo "$now $media_bytes" >> "$HIST"
+awk -v cut=$((now - 108000)) '$1 >= cut' "$HIST" > "$HIST.tmp" && mv "$HIST.tmp" "$HIST"
+base=$(awk -v t=$((now - 86400)) '$1 <= t {b = $2} END {print b}' "$HIST")
+if [ -n "$base" ]; then growth=$((media_bytes - base)); else growth=null; fi
 
 jq -n \
     --arg generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson running "$running" \
-    --argjson disk_pct "$(df --output=pcent /opt/beam/data | tail -n 1 | tr -dc 0-9)" \
+    --argjson disk_pct "$disk_pct" \
     --argjson disk_avail "$(df --output=avail -B1 /opt/beam/data | tail -n 1 | tr -dc 0-9)" \
     --argjson data_bytes "$(du -sb /opt/beam/data | cut -f1)" \
-    --argjson media_bytes "$(du -sb /opt/beam/data/media | cut -f1)" \
+    --argjson media_bytes "$media_bytes" --argjson growth "$growth" --argjson uploads_paused "$uploads_paused" \
     --argjson media_files "$(find /opt/beam/data/media -type f | wc -l)" \
     --arg backup_last_ok "$(read_or_empty "$STATUS_DIR/backup-last-ok")" \
     --arg offsite_last_ok "$(read_or_empty "$STATUS_DIR/offsite-last-ok")" \
     --argjson offsite_configured "$([ -f /opt/beam/restic.env ] && echo true || echo false)" \
     --argjson last_backup "$backup_json" \
+    --arg drill_last_ok "$(read_or_empty "$STATUS_DIR/drill-last-ok")" \
+    --argjson last_drill "$drill_json" \
     '{generated: $generated, tuwunel_running: $running,
       disk: {used_pct: $disk_pct, avail_bytes: $disk_avail},
-      data_bytes: $data_bytes, media: {bytes: $media_bytes, files: $media_files},
+      data_bytes: $data_bytes, media: {bytes: $media_bytes, files: $media_files, growth_24h: $growth},
+      uploads_paused: $uploads_paused,
+      drill: {last_ok: $drill_last_ok, last_run: $last_drill},
       backup: {last_ok: $backup_last_ok, offsite_configured: $offsite_configured,
                offsite_last_ok: $offsite_last_ok, last_run: $last_backup}}' \
     > "$OUT_DIR/health.json.tmp"

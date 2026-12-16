@@ -1,0 +1,9 @@
+[Unit]
+Description=Monthly restore drill: pull the latest offsite backup from R2 and open it in an offline tuwunel
+After=docker.service
+
+[Service]
+Type=oneshot
+# 从 R2 取回、比对媒体、断网容器里恢复数据库，见 beam-restore-drill.sh 开头。
+ExecStart=/opt/beam/beam-restore-drill.sh
+TimeoutStartSec=3600

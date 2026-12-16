@@ -46,9 +46,10 @@ BEAM_HEALTH_TOKEN=$(sudo cat /opt/beam/health-token) server/monitor/check.sh
 # 同步定时任务（证书续期、备份）和日志轮转
 sudo install -m 755 server/deploy/beam-backup.sh /opt/beam/beam-backup.sh
 sudo install -m 755 server/deploy/beam-health.sh /opt/beam/beam-health.sh
+sudo install -m 755 server/deploy/beam-restore-drill.sh /opt/beam/beam-restore-drill.sh
 sudo cp server/deploy/logrotate-beam /etc/logrotate.d/beam && sudo logrotate -d /etc/logrotate.d/beam
 sudo cp server/deploy/beam-*.service server/deploy/beam-*.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer beam-health.timer
+sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer beam-health.timer beam-restore-drill.timer
 
 # 自检
 curl -s https://beam.awe0.com/.well-known/matrix/client
@@ -63,7 +64,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/ve
 ## 还没做
 
 - R2 桶锁定（防主机失陷后连异地备份一起删），要和 restic 每周的 prune 错开，还没配。
-- 每月自动恢复演练（见 docs/SERVER.md A2）。
 - tusd（大文件离线中转，M6）。
 - Sygnal 推送网关（M4）。
 
@@ -77,6 +77,24 @@ sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
 ```
 
 2026-12-16 演练过一次：抽一个媒体文件从 R2 还原，哈希和原文件一致。
+
+## 恢复演练
+
+`beam-restore-drill.timer` 每月 2 号日本时间 05:00 跑 `/opt/beam/beam-restore-drill.sh`：从 R2 把最新一份整份取回到 `/opt/beam/drill`（先确认磁盘够 2.5 倍），媒体逐个和正式服的同名文件比哈希，再起一个断网（`--network none`）的临时 tuwunel 容器照官方步骤恢复数据库、清一次性密钥、数账号，最后删掉演练目录。结果在 `/opt/beam/status/drill.json`（只有数字），外部巡检看最近一次成功是否在 35 天内。手动跑：`sudo systemctl start beam-restore-drill.service`。
+
+2026-12-16 第一次：取回 84 MiB，媒体 10 个全部一致，数据库从备份 7 恢复、打开正常，35 秒。
+
+## 谁在占空间
+
+外部巡检看媒体 24 小时增量，超过 5 GB 报警。查是谁：在管理员账号的管理房间里发
+
+```
+!admin users list-users
+!admin media delete-all-from-user <用户名>     # 确认是滥用后再删
+!admin users deactivate @<用户名>:beam.awe0.com
+```
+
+按用户统计媒体占用要用管理员令牌调 `GET /_synapse/admin/v1/statistics/users/media?order_by=media_length&dir=b`（Synapse 兼容接口）。
 
 ## 从备份恢复
 
