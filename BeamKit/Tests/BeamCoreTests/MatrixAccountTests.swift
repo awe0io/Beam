@@ -1186,3 +1186,48 @@ extension MatrixAccountClientTests {
         #expect(InviteShareText.text(for: group, calendar: calendar, now: now).hasSuffix("\n\nX\n\n最多 5 个人用。"))
     }
 }
+
+// MARK: - 服务器管理：处理举报（响应照本机 tuwunel v2.1.0 实际返回的抄）
+
+extension MatrixAccountClientTests {
+    @Test func readsUserStatus() async throws {
+        let client = makeClient { request in
+            guard request.path.removingPercentEncoding == "/_synapse/admin/v2/users/@bob:beam.example.com" else { return notFound }
+            return .json(200, #"{"name":"@bob:beam.example.com","is_guest":false,"admin":false,"deactivated":false,"locked":true,"shadow_banned":false,"suspended":false,"erased":false,"consent_ts":null,"creation_ts":0,"last_seen_ts":1797413935498,"displayname":"bob"}"#)
+        }
+        let status = try await client.adminUserStatus("@bob:beam.example.com", credentials: credentials)
+        #expect(status == AdminUserStatus(admin: false, deactivated: false, locked: true, displayName: "bob"))
+
+        let missing = makeClient { _ in .json(404, #"{"errcode":"M_NOT_FOUND","error":"M_NOT_FOUND: User not found"}"#) }
+        #expect(try await missing.adminUserStatus("@nobody:beam.example.com", credentials: credentials) == nil)
+    }
+
+    @Test func locksAndDeactivates() async throws {
+        let client = makeClient { request in
+            switch (request.method, request.path.removingPercentEncoding) {
+            case ("PUT", "/_matrix/client/v1/admin/lock/@bob:beam.example.com"): .json(200, #"{"locked":true}"#)
+            case ("POST", "/_synapse/admin/v1/deactivate/@bob:beam.example.com"): .json(200, #"{"id_server_unbind_result":"success"}"#)
+            default: notFound
+            }
+        }
+        try await client.setUserLocked("@bob:beam.example.com", locked: true, credentials: credentials)
+        #expect(StubServer.shared.log.last?.json["locked"] as? Bool == true)
+        try await client.deactivateUser("@bob:beam.example.com", credentials: credentials)
+        #expect(StubServer.shared.log.last?.json["erase"] as? Bool == false)
+
+        let selfLock = makeClient { _ in .json(403, #"{"errcode":"M_FORBIDDEN","error":"M_FORBIDDEN: You cannot suspend or lock your own account"}"#) }
+        await #expect(throws: MatrixAccountError.notServerAdmin) {
+            try await selfLock.setUserLocked("@lin:beam.example.com", locked: true, credentials: credentials)
+        }
+    }
+
+    @Test func readsReportedEvent() async throws {
+        let client = makeClient { request in
+            guard request.path.removingPercentEncoding == "/_synapse/admin/v1/rooms/!r:beam.example.com/context/$e1", request.query == "limit=0"
+            else { return notFound }
+            return .json(200, #"{"start":"a","end":"b","events_before":[],"state":[{"type":"m.room.create"}],"event":{"type":"m.room.message","sender":"@bob:beam.example.com","event_id":"$e1","content":{},"unsigned":{"redacted_because":{"type":"m.room.redaction"}}}}"#)
+        }
+        let event = try await client.reportedEvent(roomID: "!r:beam.example.com", eventID: "$e1", credentials: credentials)
+        #expect(event == ReportedEvent(type: "m.room.message", sender: "@bob:beam.example.com", redacted: true))
+    }
+}

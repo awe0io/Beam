@@ -554,6 +554,55 @@ public struct MatrixAccountClient: Sendable {
         }
     }
 
+    /// `GET /_synapse/admin/v2/users/{userId}`：一个账号是不是管理员、锁了没有、停用了没有。没这个人（404）是 nil。
+    public func adminUserStatus(_ userID: String, credentials: MatrixCredentials) async throws -> AdminUserStatus? {
+        let url = credentials.homeserver.appending(path: "_synapse/admin/v2/users").appending(component: userID)
+        let (data, response) = try await send("GET", url, token: credentials.accessToken)
+        switch response.statusCode {
+        case 200:
+            guard let status = try? JSONDecoder().decode(AdminUserStatus.self, from: data) else { throw MatrixAccountError.invalidResponse }
+            return status
+        case 404 where Self.errcode(in: data) == "M_NOT_FOUND":
+            return nil
+        default:
+            throw Self.adminError(from: data, status: response.statusCode)
+        }
+    }
+
+    /// `PUT /_matrix/client/v1/admin/lock/{userId}`：锁定（马上登出、登不进来，账号和数据都在）或解锁。
+    /// 服务器不让锁自己和别的管理员（403）。
+    public func setUserLocked(_ userID: String, locked: Bool, credentials: MatrixCredentials) async throws {
+        let url = credentials.homeserver.appending(path: "_matrix/client/v1/admin/lock").appending(component: userID)
+        let (data, response) = try await send("PUT", url, body: LockBody(locked: locked), token: credentials.accessToken)
+        guard response.statusCode == 200 else { throw Self.adminError(from: data, status: response.statusCode) }
+    }
+
+    /// `POST /_synapse/admin/v1/deactivate/{userId}`：停用账号（不可恢复：清掉密码、设备、资料，退出所有聊天）。
+    /// 不擦除历史消息（erase: false）。
+    public func deactivateUser(_ userID: String, credentials: MatrixCredentials) async throws {
+        let url = credentials.homeserver.appending(path: "_synapse/admin/v1/deactivate").appending(component: userID)
+        let (data, response) = try await send("POST", url, body: DeactivateUserBody(), token: credentials.accessToken)
+        guard response.statusCode == 200 else { throw Self.adminError(from: data, status: response.statusCode) }
+    }
+
+    /// `GET /_synapse/admin/v1/rooms/{roomId}/context/{eventId}?limit=0`：被举报的那条是什么、谁发的、删了没有。
+    /// 不存在（404）是 nil。接口还会返回房间的部分状态，这里只读要的三项，别的不留。
+    public func reportedEvent(roomID: String, eventID: String, credentials: MatrixCredentials) async throws -> ReportedEvent? {
+        var url = credentials.homeserver.appending(path: "_synapse/admin/v1/rooms").appending(component: roomID)
+            .appending(component: "context").appending(component: eventID)
+        url.append(queryItems: [URLQueryItem(name: "limit", value: "0")])
+        let (data, response) = try await send("GET", url, token: credentials.accessToken)
+        switch response.statusCode {
+        case 200:
+            guard let body = try? JSONDecoder().decode(EventContextResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
+            return ReportedEvent(type: body.event.type, sender: body.event.sender, redacted: body.event.unsigned?.redactedBecause != nil)
+        case 404 where Self.errcode(in: data) == "M_NOT_FOUND":
+            return nil
+        default:
+            throw Self.adminError(from: data, status: response.statusCode)
+        }
+    }
+
     private static func tokensURL(_ credentials: MatrixCredentials) -> URL {
         credentials.homeserver.appending(path: "_synapse/admin/v1/registration_tokens")
     }
@@ -644,6 +693,33 @@ extension MatrixAccountClient {
     private struct TokensResponse: Decodable {
         var registrationTokens: [RegistrationToken]
         enum CodingKeys: String, CodingKey { case registrationTokens = "registration_tokens" }
+    }
+
+    private struct LockBody: Encodable {
+        var locked: Bool
+    }
+
+    private struct DeactivateUserBody: Encodable {
+        var erase = false
+    }
+
+    private struct EventContextResponse: Decodable {
+        struct Event: Decodable {
+            struct Unsigned: Decodable {
+                /// 只看有没有，内容不管。
+                var redactedBecause: AnyDecodable?
+                enum CodingKeys: String, CodingKey { case redactedBecause = "redacted_because" }
+            }
+            var type: String
+            var sender: String
+            var unsigned: Unsigned?
+        }
+        var event: Event
+    }
+
+    /// 什么 JSON 都收、什么都不留：只用来判断某个字段在不在。
+    private struct AnyDecodable: Decodable {
+        init(from decoder: any Decoder) throws {}
     }
 
     private struct NewTokenBody: Encodable {
