@@ -21,13 +21,16 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var isServerConsole: Bool
     /// 邀请我的人的完整 ID（`@amy:example.com`）。昵称谁都能改，接受前给人看真正的 ID，防冒充熟人。
     public var inviterID: String?
+    /// 头像的 mxc 地址：群的头像；私聊没设群头像时用对方的头像。没有就显示名字首字。
+    public var avatarURL: String?
 
     public init(
         id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
         unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false,
-        inviterID: String? = nil
+        inviterID: String? = nil, avatarURL: String? = nil
     ) {
         self.inviterID = inviterID
+        self.avatarURL = avatarURL
         self.id = id
         self.name = name
         self.preview = preview
@@ -512,6 +515,8 @@ public protocol ChatService: AnyObject, Sendable {
     func setDisplayName(_ name: String) async throws
     /// 上传新头像（已经缩好的 JPEG / PNG）。
     func setAvatar(_ data: Data, mimeType: String) async throws
+    /// 别人或群的头像缩略图（`RoomSummary.avatarURL`），下不下来是 nil。下过的 SDK 存在本机加密库里。
+    func avatarThumbnail(_ url: String) async -> Data?
     /// 下载过的附件原文件占了多少字节（“我 → 清理附件缓存”）。
     func attachmentCacheSize() async -> Int64
     /// 删掉下载过的附件原文件；聊天记录不动，再点开会重新下。
@@ -612,6 +617,7 @@ public final class UnavailableChatService: ChatService {
 
     public func setDisplayName(_ name: String) async throws { throw ChatServiceError.unavailable }
     public func setAvatar(_ data: Data, mimeType: String) async throws { throw ChatServiceError.unavailable }
+    public func avatarThumbnail(_ url: String) async -> Data? { nil }
     public func attachmentCacheSize() async -> Int64 { 0 }
     public func clearAttachmentCache() async {}
     public func roomDetails(roomID: String) async throws -> RoomDetails { throw ChatServiceError.unavailable }

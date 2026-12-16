@@ -499,7 +499,9 @@ public actor MatrixChatService: ChatService {
             isDirect: info.isDirect && info.activeMembersCount <= 2,
             membership: membership,
             isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID),
-            inviterID: inviterID
+            inviterID: inviterID,
+            // 私聊一般不设群头像：用对方的（Element X 也这样）。
+            avatarURL: info.avatarUrl ?? (info.isDirect ? info.heroes.first?.avatarUrl : nil)
         )
     }
 
@@ -913,6 +915,15 @@ public actor MatrixChatService: ChatService {
     private func refreshProfile() async {
         guard let client, let profile = try? await client.getProfile(userId: credentials.userID) else { return }
         await apply(profile)
+    }
+
+    public func avatarThumbnail(_ url: String) async -> Data? {
+        guard let client, let source = try? MediaSource.fromUrl(url: url) else { return nil }
+        // 列表里 44pt，三倍屏 132px：要 192 的缩略图够清楚；服务器不出缩略图就下原图。
+        if let thumbnail = try? await client.getMediaThumbnail(mediaSource: source, width: 192, height: 192, animated: false) {
+            return thumbnail
+        }
+        return try? await client.getMediaContent(mediaSource: source, progressWatcher: nil)
     }
 
     /// 头像地址变了才重新下载；下载失败不记地址，下次资料更新或刷新时再试。

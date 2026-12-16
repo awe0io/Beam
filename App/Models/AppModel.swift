@@ -706,6 +706,7 @@ final class AppModel {
         cancelSubscriptions()
         // 只在真退出、账号作废时清；软退出重输密码还接着用。
         drafts = [:]
+        AvatarCache.clear()
         storeUnencrypted = false
         roomsSettled = false
         needsPassword = false
