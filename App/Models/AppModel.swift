@@ -870,9 +870,15 @@ final class AppModel {
         restoreProblem = nil
     }
 
+    /// 窗口退到后台或关掉：登记离开；返回是不是已经没有窗口在前台了（多窗口时关一个不锁另一个）。
+    @discardableResult
+    func markSceneInactive(_ id: UUID) -> Bool {
+        activeScenes.remove(id) != nil && activeScenes.isEmpty
+    }
+
     /// 最后一个前台窗口退到后台（或关掉）：停同步。
     func sceneWentAway(_ id: UUID) async {
-        guard activeScenes.remove(id) != nil, activeScenes.isEmpty else { return }
+        guard markSceneInactive(id) else { return }
         await pauseChat()
     }
 

@@ -57,9 +57,9 @@ targets:
         NSPhotoLibraryUsageDescription: 在聊天里直接选照片和视频发送。照片只在你选中发送时才会加密发出。
         # 只给了部分照片时不让系统每次自动弹提示，网格顶上有“选更多照片”。
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
-        # 扫电脑上的登录二维码；让电脑登录前先确认是机主本人。
+        # 扫电脑上的登录二维码；让电脑登录前、应用锁解锁时确认是机主本人。
         NSCameraUsageDescription: 扫电脑上的二维码，让电脑登录你的 Beam 账号。
-        NSFaceIDUsageDescription: 让电脑登录你的账号前，先确认是你本人。
+        NSFaceIDUsageDescription: 打开 Beam 时确认是你本人（应用锁）；让电脑登录你的账号前，也先确认是你本人。
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         NSAppTransportSecurity:
