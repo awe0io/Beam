@@ -94,61 +94,6 @@ struct StatusValueRow: View {
     }
 }
 
-/// 还没接上的功能。用 Sheet 打开，下拉就能关；macOS 的 Sheet 不能下拉，才放一个“完成”。
-struct PlaceholderSheet: View {
-    let feature: PlaceholderFeature
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            EmptyState(title: feature.title, systemImage: feature.systemImage, message: feature.message)
-                .background(Color.beamBackground)
-                .navigationTitle(feature.title)
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                #if os(macOS)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { dismiss() }
-                    }
-                }
-                #endif
-        }
-        #if os(iOS)
-        .presentationDetents([.fraction(0.72), .large])
-        #else
-        .frame(minWidth: 420, minHeight: 320)
-        #endif
-    }
-}
-
-/// 骨架阶段还没做的功能，各自一句人话说明。
-enum PlaceholderFeature: String, Identifiable {
-    case newGroup
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .newGroup: "新建群聊"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .newGroup: "person.3"
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .newGroup: "拉几位好友建一个加密群聊。下个版本开放。"
-        }
-    }
-}
-
 /// 引导流程（欢迎页、登录注册）唯一的提交按钮：玻璃胶囊，居中，宽 220、高约 44。
 /// 不做整宽，用户嫌整宽 50 高的按钮太大（2026-12-13）。
 struct OnboardingButtonLabel: View {

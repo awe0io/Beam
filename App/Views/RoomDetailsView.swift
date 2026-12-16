@@ -18,6 +18,8 @@ struct RoomDetailsView: View {
     @State private var isConfirmingBlock = false
     @State private var isChoosingReportReason = false
     @State private var copied = false
+    @State private var isInviting = false
+    @State private var noticeTitle = "已举报"
 
     var body: some View {
         NavigationStack {
@@ -36,13 +38,28 @@ struct RoomDetailsView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .disabled(isWorking)
+            // 群聊右上角“+”邀请成员（硬规则 17：“添加”放导航栏右上角，不占整行）。私聊不能加人。
+            .toolbar {
+                if let details, !details.isDirect {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("邀请成员", systemImage: "person.badge.plus") { isInviting = true }
+                            .accessibilityIdentifier("room-invite")
+                    }
+                }
+            }
+            .sheet(isPresented: $isInviting) {
+                InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) {
+                    noticeTitle = "已邀请"
+                    notice = "邀请发出去了，对方接受后就会出现在成员里。"
+                }
+            }
         }
         .task { await load() }
         .presentationDetents([.medium, .large])
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 420)
         #endif
-        .topNotice("已举报", message: Binding(get: { error == nil ? notice : nil }, set: { if $0 == nil { notice = nil } }), tone: .success)
+        .topNotice(noticeTitle, message: Binding(get: { error == nil ? notice : nil }, set: { if $0 == nil { notice = nil } }), tone: .success)
         .topNotice("没成功", message: $error)
     }
 
@@ -142,6 +159,7 @@ struct RoomDetailsView: View {
                 } else {
                     try await chat.report(roomID: details.id, reason: reason.rawValue)
                 }
+                noticeTitle = "已举报"
                 notice = "服务器管理员会看到。需要的话也可以拉黑对方。"
             } catch {
                 self.error = error.userMessage

@@ -616,6 +616,48 @@ public actor MatrixChatService: ChatService {
         }
     }
 
+    public func displayName(of user: MatrixUserID) async throws -> String {
+        let client = try await readyClient()
+        if user.description == credentials.userID { throw ChatServiceError.cannotChatWithSelf }
+        do {
+            let profile = try await client.getProfile(userId: user.description)
+            let name = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return name.isEmpty ? user.localpart : name
+        } catch {
+            throw ChatServiceError.userNotFound
+        }
+    }
+
+    /// 加密、私有（只能被邀请进）；不标成私聊（`isDirect: false`），人数不受私聊“只有两个人”的核对限制。
+    public func createGroup(name: String?, members: [MatrixUserID]) async throws -> String {
+        let client = try await readyClient()
+        let ids = Array(Set(members.map(\.description))).filter { $0 != credentials.userID }.sorted()
+        guard !ids.isEmpty else { throw ChatServiceError.failed("至少拉一个人进群") }
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            return try await client.createRoom(request: CreateRoomParameters(
+                name: name?.isEmpty == false ? name : nil, isEncrypted: true, isDirect: false,
+                visibility: .private, preset: .privateChat, invite: ids
+            ))
+        } catch {
+            throw ChatServiceError.failed("没能建群，请稍后再试")
+        }
+    }
+
+    public func invite(_ users: [MatrixUserID], to roomID: String) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        // 私聊、“我的设备”加了人就不再是私密的了，发送核对也会把它们停住：这里直接不让加。
+        if await memberLimit(of: room) != nil { throw ChatServiceError.failed("私聊和“我的设备”不能加人，另建一个群聊") }
+        var failed: [String] = []
+        for user in users where user.description != credentials.userID {
+            do { try await room.inviteUserById(userId: user.description) } catch { failed.append(user.localpart) }
+        }
+        if !failed.isEmpty {
+            throw ChatServiceError.failed("\(failed.joined(separator: "、")) 没邀请成功，请稍后再试")
+        }
+    }
+
     /// 每次都以账号数据为准（同步会把别的设备写的带过来），不只认本机缓存：
     /// 两台设备同时第一次打开、各建了一个时，账号数据最后留下的那个就是大家共用的。
     /// 账号数据还没同步过来但本机已经在一个“我的设备”会话里（别的设备建的）时直接用它。

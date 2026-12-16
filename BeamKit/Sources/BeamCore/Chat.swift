@@ -420,6 +420,12 @@ public protocol ChatService: AnyObject, Sendable {
     func directChat(with user: MatrixUserID) async throws -> String
     /// “我的设备”会话（只有自己的加密会话），第一次用时建。返回会话 ID。
     func myDevicesRoom() async throws -> String
+    /// 查这个人在不在、叫什么（建群加人时当场核对）。找不到抛 `userNotFound`。
+    func displayName(of user: MatrixUserID) async throws -> String
+    /// 建一个加密群聊并邀请这些人（不能有自己）。名字是 nil 时各家客户端按成员名字显示。返回会话 ID。
+    func createGroup(name: String?, members: [MatrixUserID]) async throws -> String
+    /// 把这些人邀请进一个群聊（聊天详情里“邀请成员”）。私聊、“我的设备”不能加人。
+    func invite(_ users: [MatrixUserID], to roomID: String) async throws
     func acceptInvite(roomID: String) async throws
     func declineInvite(roomID: String) async throws
     /// 自己的昵称和头像，变了就推一份新的。
@@ -513,6 +519,9 @@ public final class UnavailableChatService: ChatService {
     public func openMedia(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
     public func directChat(with user: MatrixUserID) async throws -> String { throw ChatServiceError.unavailable }
     public func myDevicesRoom() async throws -> String { throw ChatServiceError.unavailable }
+    public func displayName(of user: MatrixUserID) async throws -> String { throw ChatServiceError.unavailable }
+    public func createGroup(name: String?, members: [MatrixUserID]) async throws -> String { throw ChatServiceError.unavailable }
+    public func invite(_ users: [MatrixUserID], to roomID: String) async throws { throw ChatServiceError.unavailable }
     public func acceptInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
     public func declineInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
 

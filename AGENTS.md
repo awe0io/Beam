@@ -38,7 +38,7 @@
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
   - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView`），登录后进 `MainView`（iOS 底栏三栏，随滚动收放；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
   - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库）、`SignInModel`（服务器 → 登录 / 注册 → 用户名 → 密码 →（注册且服务器要求时）邀请码，一次一项；注册先不带邀请码试一次）。
-  - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`：消息气泡、日期分隔、悬浮玻璃输入栏；“+”弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开）、共用组件（空状态、状态卡片、占位 Sheet）。聊天页的“添加好友”填用户名开加密私聊；别人的邀请在列表里点一下接受或拒绝。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组、筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页放“我的设备”的，右上角能挑别的聊天。
+  - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`：消息气泡、日期分隔、悬浮玻璃输入栏；“+”弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开）、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填用户名开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，列名字和完整 ID），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组、筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页放“我的设备”的，右上角能挑别的聊天。
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
