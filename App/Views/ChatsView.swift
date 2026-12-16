@@ -88,12 +88,18 @@ struct ChatsView: View {
                     ContentUnavailableView {
                         Label("还没有聊天", systemImage: "bubble.left.and.bubble.right")
                     } description: {
-                        Text("加个好友开始聊天，也可以用右上角的 + 新建群聊")
+                        // 短一点：原来“+ 新建群聊”被折到第二行单独一截（用户 2026-12-17 截图）。
+                        Text("加个好友开始聊天，建群点右上角的“+”。")
                     } actions: {
-                        Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.capsule)
-                            .accessibilityIdentifier("chats-empty-add-friend")
+                        // 在列表行里系统把按钮画成了只有图标的竖长胶囊（用户截图）：写明图标加文字、按内容定大小。
+                        Button { isAddingFriend = true } label: {
+                            Label("添加好友", systemImage: "person.badge.plus")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .fixedSize()
+                        .accessibilityIdentifier("chats-empty-add-friend")
                     }
                     .listRowBackground(Color.clear)
                 }
