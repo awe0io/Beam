@@ -40,6 +40,20 @@ public struct MatrixCredentials: Codable, Sendable, Equatable {
     /// 扫码登录（OAuth）的会话：令牌由 SDK 自己刷新，失效了只能重新扫码，不能用密码登录接着用。
     public var usesOAuth: Bool { oauthData != nil }
 
+    /// 本机聊天库实际用的目录名：扫码登录的用存下来的随机名字，密码登录的按用户 ID + 设备 ID 算。
+    public var localStoreFolder: String {
+        storeFolder ?? Self.storeFolderName(userID: userID, deviceID: deviceID)
+    }
+
+    /// 文件名里只留字母数字，`@lin:beam.awe0.com` + `ABCDEF` → `lin_beam_awe0_com-ABCDEF`。
+    public static func storeFolderName(userID: String, deviceID: String) -> String {
+        func clean(_ text: String) -> String {
+            String(text.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" })
+                .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        }
+        return "\(clean(userID))-\(clean(deviceID))"
+    }
+
     /// 新的随机数据库密钥。
     public static func makeStoreKey() -> Data {
         var key = Data(count: 32)

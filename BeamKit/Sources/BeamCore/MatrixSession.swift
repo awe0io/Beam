@@ -196,6 +196,8 @@ public actor RESTMatrixSession: MatrixSession {
                 marker.clear()
             }
         }
+        // 正在用的库不能当成待删的（上次退出记了待删、钥匙串却没清掉，这次又读到了同一份凭据）。
+        if let saved { AbandonedStores.removed(saved.localStoreFolder, defaults: defaults) }
         credentialVault = CredentialVault(store: store, current: saved, defaults: defaults)
         restoredSession = saved.map(SessionInfo.init)
         restoreProblem = problem
@@ -218,6 +220,7 @@ public actor RESTMatrixSession: MatrixSession {
             marker.clear()
             throw RestoreProblem.tokensNotSaved
         }
+        AbandonedStores.removed(saved.localStoreFolder, defaults: defaults)
         credentialVault.restore(saved)
         return SessionInfo(saved)
     }
@@ -346,6 +349,8 @@ public actor RESTMatrixSession: MatrixSession {
             throw MatrixAccountError.keychainFailed
         }
         defaults.removeObject(forKey: Self.pendingClearKey)
+        // 新登录用的库目录不能在待删名单里（保险：设备 ID、扫码登录的目录名都是新的，正常不会撞上）。
+        AbandonedStores.removed(credentials.localStoreFolder, defaults: defaults)
         return SessionInfo(credentials)
     }
 
@@ -362,6 +367,8 @@ public actor RESTMatrixSession: MatrixSession {
             throw MatrixAccountError.keychainFailed
         }
         defaults.removeObject(forKey: Self.pendingClearKey)
+        // 新登录用的库目录不能在待删名单里（保险：设备 ID、扫码登录的目录名都是新的，正常不会撞上）。
+        AbandonedStores.removed(credentials.localStoreFolder, defaults: defaults)
         return SessionInfo(credentials)
     }
 
@@ -479,6 +486,9 @@ public actor RESTMatrixSession: MatrixSession {
 
     /// 钥匙串删不掉时记下来，下次启动先补删（见 init）。
     private func forget() {
+        // 本机聊天库（数据库、解密过的附件）先记成待删，App 删干净了再销账（`AbandonedStores.removed`）。
+        // 删的时候出错、或者凭据清完还没删就被杀掉，下次启动照样补删（Codex 优化审查）。
+        AbandonedStores.record(current?.localStoreFolder, defaults: defaults)
         do {
             try credentialVault.clear()
         } catch {

@@ -391,6 +391,39 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(await session.credentials() == nil)
     }
 
+    /// 退出时把这个账号的本机库记成待删（App 删干净了再销账），断网退出也一样。
+    @Test func signOutRecordsLocalStoreForRemoval() async throws {
+        let suite = "beam.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let store = InMemoryCredentialStore(credentials)
+        let session = RESTMatrixSession(
+            store: store, deviceName: "Beam iPhone", client: makeClient { _ in .offline }, defaults: defaults)
+        await session.signOut()
+        let check = try #require(UserDefaults(suiteName: suite))
+        #expect(AbandonedStores.pending(defaults: check) == ["lin_beam_example_com-DEV1"])
+    }
+
+    /// 上次记了待删、凭据却还在（钥匙串没清掉）：重开读到同一份凭据，它的库正在用，从名单里拿掉。
+    @Test func restoredSessionKeepsItsStore() throws {
+        let suite = "beam.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        AbandonedStores.record("lin_beam_example_com-DEV1", defaults: defaults)
+        AbandonedStores.record("old-folder", defaults: defaults)
+        let session = RESTMatrixSession(
+            store: InMemoryCredentialStore(credentials), deviceName: "Beam iPhone",
+            client: makeClient { _ in .offline }, defaults: defaults)
+        #expect(session.restoredSession != nil)
+        let check = try #require(UserDefaults(suiteName: suite))
+        #expect(AbandonedStores.pending(defaults: check) == ["old-folder"])
+    }
+
+    @Test func localStoreFolderNames() {
+        #expect(credentials.localStoreFolder == "lin_beam_example_com-DEV1")
+        var scanned = credentials
+        scanned.storeFolder = "F00D"
+        #expect(scanned.localStoreFolder == "F00D")
+    }
+
     /// 软退出（令牌过期但设备还在）时退出：本机照样清，但要报告设备没删掉。
     @Test func softLoggedOutSignOutReportsDeviceKept() async throws {
         let store = InMemoryCredentialStore(credentials)

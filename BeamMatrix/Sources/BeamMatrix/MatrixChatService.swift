@@ -2471,7 +2471,7 @@ struct StorePaths: Sendable {
 
     init(credentials: MatrixCredentials) {
         // 扫码登录的库目录是登录前起的随机名字，随凭据存着；密码登录的按用户 ID + 设备 ID 算。
-        self.init(folder: credentials.storeFolder ?? Self.folderName(userID: credentials.userID, deviceID: credentials.deviceID))
+        self.init(folder: credentials.localStoreFolder)
     }
 
     init(folder: String) {
@@ -2483,15 +2483,6 @@ struct StorePaths: Sendable {
             .appending(path: "Matrix", directoryHint: .isDirectory)
             .appending(path: folder, directoryHint: .isDirectory)
         versionKey = "slidingSyncVersion.\(folder)"
-    }
-
-    /// 文件名里只留字母数字，`@lin:beam.awe0.com` + `ABCDEF` → `lin_beam_awe0_com-ABCDEF`。
-    static func folderName(userID: String, deviceID: String) -> String {
-        func clean(_ text: String) -> String {
-            String(text.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" })
-                .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
-        }
-        return "\(clean(userID))-\(clean(deviceID))"
     }
 
     func create() throws {
