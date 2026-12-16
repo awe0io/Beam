@@ -152,6 +152,12 @@ private struct ZoomableImage: UIViewRepresentable {
         weak var imageView: UIImageView?
         private var laidOutSize: CGSize = .zero
 
+        override func accessibilityPerformEscape() -> Bool {
+            guard let coordinator = delegate as? Coordinator else { return false }
+            coordinator.onDismiss()
+            return true
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             guard let imageView, let image = imageView.image, bounds.width > 0, bounds.height > 0 else { return }

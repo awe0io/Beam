@@ -184,12 +184,25 @@ struct MeView: View {
 
     // MARK: 滚动带动的参数（原项目 ProfileViewModel 的算法）
 
+    @ScaledMetric(relativeTo: .headline) private var collapsedTitleMetric: CGFloat = 18
+    @ScaledMetric(relativeTo: .title) private var expandedTitleMetric: CGFloat = 30
+    @ScaledMetric(relativeTo: .footnote) private var collapsedSubtitleMetric: CGFloat = 13
+    @ScaledMetric(relativeTo: .subheadline) private var expandedSubtitleMetric: CGFloat = 16
+
     /// 0…100：头部收起了多少。往下拉时是负数。
     private var percentage: CGFloat { min(offset, Metrics.avatarSize) }
 
     private var headerOpacity: CGFloat { min(1 - percentage / 100, 1) }
-    private var titleFontSize: CGFloat { interpolate(18, 30) }
-    private var subtitleFontSize: CGFloat { interpolate(13, 16) }
+    private var titleFontSize: CGFloat {
+        let lo = min(collapsedTitleMetric, 22)
+        let hi = max(lo, min(expandedTitleMetric, 40))
+        return interpolate(lo, hi)
+    }
+    private var subtitleFontSize: CGFloat {
+        let lo = min(collapsedSubtitleMetric, 17)
+        let hi = max(lo, min(expandedSubtitleMetric, 22))
+        return interpolate(lo, hi)
+    }
     private var headerBottomPadding: CGFloat { interpolate(0, 18) }
     /// 展开 16（和页面边距一样），收起 88（让出右上角“编辑”）。
     private var headerHorizontalPadding: CGFloat { 16 + 88 - interpolate(16, 88) }

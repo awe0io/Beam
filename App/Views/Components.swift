@@ -109,7 +109,9 @@ struct OnboardingButtonLabel: View {
             }
         }
         .font(.body.weight(.semibold))
-        .frame(width: 220)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 16)
+        .frame(minWidth: 220)
         .padding(.vertical, 5)
     }
 }
@@ -138,7 +140,8 @@ struct ButtonLabel: View {
         .font(.body.weight(.semibold))
         .lineLimit(1)
         .minimumScaleFactor(0.8)
-        .frame(width: width)
+        .padding(.horizontal, width == nil ? 0 : 12)
+        .frame(minWidth: width)
         .frame(maxWidth: width == nil ? .infinity : nil)
         .padding(.vertical, 5)
     }

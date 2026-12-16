@@ -380,7 +380,7 @@ struct ConversationView: View {
                 .padding(.trailing, -10)
                 .accessibilityLabel("这一批不发了")
             }
-            .frame(height: 28)
+            .frame(minHeight: 28)
             Text(locationMessage)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -410,6 +410,7 @@ struct ConversationView: View {
                 .fill(Color.accentColor)
                 .frame(width: 3)
                 .clipShape(Capsule())
+                .padding(.vertical, 8)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.caption.weight(.semibold))
@@ -419,6 +420,7 @@ struct ConversationView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            .padding(.vertical, 6)
             Spacer(minLength: 0)
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -430,7 +432,7 @@ struct ConversationView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(closeLabel)
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .padding(.leading, 14)
         .glassEffect(.regular, in: .beamCard)
         .padding(.horizontal, 12)
@@ -1534,6 +1536,7 @@ private struct MessageBubble: View {
                         Button("继续发送", role: .cancel) {}
                     }
                     .contextMenu { messageMenu }
+                    .modifier(MessageAccessibilityActions(message: message, model: model))
                 if !message.reactions.isEmpty {
                     reactionsRow
                 }
@@ -1758,6 +1761,50 @@ private struct MessageBubble: View {
         // 群聊里拉黑发消息的人（审核要求聊天里能拉黑；群成员不像私聊有详情页可去）。
         if !message.isOwn, model.isGroup {
             Button("拉黑 \(message.senderName)", systemImage: "hand.raised", role: .destructive) { model.blocking = message }
+        }
+    }
+}
+
+/// 把长按菜单里的操作挂进旁白转轮（VoiceOver 自定义动作），读屏用户不用长按也能回复、编辑、回应、撤回、举报。
+private struct MessageAccessibilityActions: ViewModifier {
+    let message: ChatMessage
+    let model: ConversationModel
+
+    private var canAct: Bool {
+        switch message.kind {
+        case .redacted, .undecryptable: false
+        default: message.isOnServer
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.accessibilityActions {
+            if canAct, model.canReply {
+                Button("回复") { model.startReplying(to: message) }
+            }
+            if canAct, message.canEdit, model.canReply {
+                Button("编辑") { model.startEditing(message) }
+            }
+            if case .text(let body) = message.kind {
+                Button("拷贝") { Clipboard.copy(body) }
+            }
+            if canAct, model.canReply {
+                ForEach(ChatMessage.quickReactions, id: \.self) { key in
+                    let hasMine = message.reactions.contains { $0.key == key && $0.includesMe }
+                    Button(hasMine ? "撤掉回应 \(key)" : "回应 \(key)") {
+                        model.toggleReaction(key, on: message)
+                    }
+                }
+            }
+            if canAct, message.isOwn {
+                Button("撤回") { model.redact(message) }
+            }
+            if canAct, !message.isOwn {
+                Button("举报") { model.reporting = message }
+            }
+            if !message.isOwn, model.isGroup {
+                Button("拉黑 \(message.senderName)") { model.blocking = message }
+            }
         }
     }
 }

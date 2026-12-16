@@ -146,14 +146,15 @@ struct RecoveryKeyView: View {
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("第 \(index + 1) 组，\(group.map(String.init).joined(separator: " "))")
+                    .accessibilityValue(checked ? "已核对" : "未核对")
+                    .accessibilityHint(checked ? "取消核对标记" : "标为已核对")
                 }
             }
             .padding(.vertical, 8)
             .animation(Motion.snappy(reduceMotion), value: checkedGroups)
             .sensoryFeedback(.selection, trigger: checkedGroups)
             .onChange(of: key) { checkedGroups = [] }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("恢复密码 \(key)")
         } header: {
             Text("你的聊天恢复密码")
         } footer: {
