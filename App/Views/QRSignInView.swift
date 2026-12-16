@@ -40,6 +40,8 @@ final class QRSignInModel {
         qrImage = nil
         checkCode = ""
         codeError = nil
+        // 新一轮可能碰巧是同一个核对码：上一轮交过的不算数，不然输满两位不会自动交（#118）。
+        submittedCode = nil
         let login = MatrixQRLogin(homeserver: homeserver, vault: app.matrix.vault)
         self.login = login
         runTask = Task { [weak self] in

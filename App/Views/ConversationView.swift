@@ -672,11 +672,17 @@ final class ConversationModel {
         try await room.send(text: text)
     }
 
-    /// 处置记录：管理员在 App 里处理完一件事，往管理房间发一行（见 `AdminRecord`）。发不出去不打扰，
-    /// 事情本身已经办成了。
+    /// 处置记录：管理员在 App 里处理完一件事，往管理房间发一行（见 `AdminRecord`）。
+    /// 发不出去要说（#118：隐私政策说处置会记下来），事情本身已经办成了，提示里写清楚。
     func record(_ record: AdminRecord) {
         guard consoleServer != nil, let room else { return }
-        Task { try? await room.send(text: record.text) }
+        Task {
+            do {
+                try await room.send(text: record.text)
+            } catch {
+                self.error = "已经处理好了，但这条记录没写进管理房间（\(error.userMessage)）。可以手动发一句：\(record.text)"
+            }
+        }
     }
 
     /// 服务器管理房间也能回复；人数不对时不让发，也就不给回复。
