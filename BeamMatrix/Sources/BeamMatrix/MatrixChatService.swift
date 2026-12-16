@@ -1876,6 +1876,8 @@ enum MessageMapping {
         )
         if case .msgLike(let like) = event.content, case .message(let content) = like.kind {
             message.isEdited = content.isEdited
+            // 改的那次是排进队列再发的，edit() 返回时还没到服务器；后来失败的只记在这里（Codex 审查）。
+            if case .sendingFailed = event.editSendState { message.editFailed = true }
             // 只改文字（附件的说明 Beam 还不发）。
             if case .text = content.msgType { message.canEdit = event.isOwn && event.isEditable }
         }

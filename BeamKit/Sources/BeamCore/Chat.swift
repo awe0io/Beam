@@ -103,6 +103,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public var isOnServer: Bool
     /// 改过（气泡下面写“已编辑”）。
     public var isEdited = false
+    /// 最近一次修改服务器没收下（排进队列以后才失败的，比如权限变了）：气泡下面标红，长按能再改一次。
+    public var editFailed = false
     /// 自己发的文字、SDK 说还能改：长按菜单里有“编辑”。
     public var canEdit = false
     /// 表情回应，按第一次出现的先后。

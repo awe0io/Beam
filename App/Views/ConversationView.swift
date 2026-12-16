@@ -151,8 +151,8 @@ struct ConversationView: View {
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
                 if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
             }
-            // 改消息时输入框里是那条的原文，不算草稿。
-            .onChange(of: model.draft) { _, text in if model.editing == nil { app.setDraft(text, for: route.draftKey) } }
+            // 改消息时输入框里是那条的原文，不算草稿；草稿是改之前收起来的那份（发送失败放回的字也在里面）。
+            .onChange(of: model.composerDraft) { _, text in app.setDraft(text, for: route.draftKey) }
             // 选了“编辑”：键盘直接起来。
             .onChange(of: model.editing?.id) { _, id in if id != nil { inputFocused = true } }
             .onDisappear { model.setOnScreen(false) }
@@ -564,7 +564,9 @@ final class ConversationModel {
     /// 正在改的那条（输入栏上面显示“编辑消息”，输入框里是原文，发送就是改它）。
     private(set) var editing: ChatMessage?
     /// 开始改之前输入框里打了一半的字：改完、不改了都放回去。
-    @ObservationIgnored private var draftBeforeEdit = ""
+    private var draftBeforeEdit = ""
+    /// 这个会话的草稿：平时是输入框里的字，改消息时是收起来的那份。离开会话记进 `AppModel.drafts`。
+    var composerDraft: String { editing == nil ? draft : draftBeforeEdit }
     /// 长按选了“举报”的那条，等选原因。
     var reporting: ChatMessage?
     /// 群聊里长按选了“拉黑”的那条（拉黑发它的人），等确认。
@@ -1519,7 +1521,7 @@ private struct MessageBubble: View {
                 if !message.reactions.isEmpty {
                     reactionsRow
                 }
-                if showsTime || message.isEdited {
+                if showsTime || message.isEdited || message.editFailed {
                     footer
                 }
             }
@@ -1534,8 +1536,14 @@ private struct MessageBubble: View {
     /// 气泡下面一行小字：“已编辑”、时间。
     private var footer: some View {
         HStack(spacing: 4) {
-            if message.isEdited { Text("已编辑") }
-            if showsTime && message.isEdited { Text("·") }
+            if message.editFailed {
+                Label("没改成，长按再改一次", systemImage: "exclamationmark.circle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(Color.red)
+            } else if message.isEdited {
+                Text("已编辑")
+            }
+            if showsTime && (message.isEdited || message.editFailed) { Text("·") }
             if showsTime { Text(message.date, format: .dateTime.hour().minute()).monospacedDigit() }
         }
         .font(.caption2)
