@@ -16,6 +16,8 @@ struct RoomDetailsView: View {
     @State private var isWorking = false
     @State private var isConfirmingLeave = false
     @State private var isConfirmingBlock = false
+    /// 群聊成员里点了“拉黑”的那个人，等确认。
+    @State private var blockingMember: RoomDetails.Member?
     @State private var isChoosingReportReason = false
     @State private var copied = false
     @State private var isInviting = false
@@ -83,10 +85,39 @@ struct RoomDetailsView: View {
                 Text("账号（@ 开头的完整 ID）别人改不了，昵称谁都能改。拿不准是不是本人，看账号。")
             }
         } else {
-            Section("成员（\(details.members.count)）") {
+            Section {
                 ForEach(details.members) { member in
-                    LabeledContent(member.name, value: member.id)
+                    if member.id == app.session?.userID.description {
+                        LabeledContent(member.name, value: member.id)
+                    } else {
+                        // 点别人那一行：拷贝账号、拉黑（审核要求聊天里能拉黑，群聊没有私聊那样的详情页）。
+                        Menu {
+                            Button("拷贝账号", systemImage: "doc.on.doc") { Clipboard.copy(member.id) }
+                            Button("拉黑 \(member.name)", systemImage: "hand.raised", role: .destructive) {
+                                blockingMember = member
+                            }
+                        } label: {
+                            LabeledContent(member.name, value: member.id)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("拷贝账号或拉黑")
+                    }
                 }
+            } header: {
+                Text("成员（\(details.members.count)）")
+            } footer: {
+                Text("点一个人可以拷贝账号或拉黑。")
+            }
+            .confirmationDialog(
+                blockingMember.map { "拉黑 \($0.name)？" } ?? "",
+                isPresented: Binding(get: { blockingMember != nil }, set: { if !$0 { blockingMember = nil } }),
+                titleVisibility: .visible,
+                presenting: blockingMember
+            ) { member in
+                Button("拉黑", role: .destructive) { blockInGroup(member) }
+            } message: { member in
+                Text("\(member.id) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
             }
         }
 
@@ -177,6 +208,22 @@ struct RoomDetailsView: View {
                 try? await chat.leave(roomID: roomID)
                 dismiss()
                 onLeft()
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+
+    /// 拉黑群里的一个人：不退群，提示一下。
+    private func blockInGroup(_ member: RoomDetails.Member) {
+        guard let chat = app.chat else { return }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await chat.block(userID: member.id)
+                noticeTitle = "已拉黑"
+                notice = "\(member.name) 的消息和邀请都不会再收到了。"
             } catch {
                 self.error = error.userMessage
             }
