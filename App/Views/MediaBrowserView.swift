@@ -167,7 +167,10 @@ struct MediaBrowserView: View {
             ContentUnavailableView(
                 filter == .all ? "还没有照片和文件" : "还没有\(filter.title)",
                 systemImage: "photo.on.rectangle",
-                description: Text("聊天里收发的照片、视频和文件会按日期收在这里。")
+                // 文件页只看“我的设备”：别说成“聊天里”的都在这儿。
+                description: Text(roomID == nil
+                                  ? "在“我的设备”里收发的照片、视频和文件会按日期收在这里。"
+                                  : "这个聊天里收发的照片、视频和文件会按日期收在这里。")
             )
             .padding(.top, 48)
         }
