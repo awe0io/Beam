@@ -611,12 +611,9 @@ public actor MatrixChatService: ChatService {
     }
 
     /// 现在不用核对成员的会话打开发送；以前核对过的（比如私聊标记被别的设备去掉了）还交给 gate，不直接放行（#70）。
+    /// 不核对成员的会话也要经 gate：有人换了加密身份还没确认的，队列照样停着（#118）。
     private func enableUnwatchedQueue(_ room: Room) {
-        if gate.isWatching(room.id()) {
-            gate.enableIfAllowed(room)
-        } else {
-            room.enableSendQueue(enable: true)
-        }
+        gate.enableIfAllowed(room)
     }
 
     public func serverConsoleRoomID() async -> String? {
@@ -1417,13 +1414,23 @@ final class MatrixChatRoom: ChatRoom {
     private let violations = Mutex<[String: Violation]>([:])
     private let violationCounter = Mutex(0)
     private let identityBroadcast = Broadcast<[IdentityChange]>()
+    /// 这一个会话窗口在 gate 里的登记名（同一个会话可能开着好几个窗口）。
+    private let identityInstance = UUID().uuidString
+    /// 要不要按身份变化挡发送：加密的会话才挡（服务器管理房间不加密，没有“给谁分钥匙”的问题）。
+    private let gatesIdentity: Bool
+    /// 身份订阅订上、SDK 报完当前状态了。之前不知道有没有人换了身份，发送队列先停着（消息照样能排进去）。
+    private let identityReady = Mutex(false)
     /// 这个账号自己的缓存目录：下载的附件放在这里，退出登录时随库一起删。
     private let cache: URL
     private let gate: MembershipGate
     private let files: AccountFiles
 
-    private init(room: Room, client: Client, timeline: Timeline, cache: URL, gate: MembershipGate, files: AccountFiles) {
+    private init(
+        room: Room, client: Client, timeline: Timeline, cache: URL, gate: MembershipGate, files: AccountFiles,
+        gatesIdentity: Bool = false
+    ) {
         id = room.id()
+        self.gatesIdentity = gatesIdentity
         self.room = room
         self.client = client
         self.timeline = timeline
@@ -1471,11 +1478,15 @@ final class MatrixChatRoom: ChatRoom {
             }
         }
         let chat = MatrixChatRoom(
-            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate, files: files)
+            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate, files: files,
+            gatesIdentity: requiresEncryption)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
         chat.identityBroadcast.send([])
-        // 身份订阅放到后台：消息先出来，不让订不上的重试拖住会话（#70）。没订上之前身份不对的消息 SDK 照样不发。
+        // 没订上身份变化之前不知道有没有人换了身份：先停住发送队列（#118）。SDK 只拦“验证过又变了”的人，
+        // 没验证过的人换了身份（pinViolation）它照样给新设备分钥匙（上游 share_strategy.rs），只能 Beam 自己拦。
+        chat.updateIdentityGate()
+        // 身份订阅放到后台：消息先出来，不让订不上的重试拖住会话（#70）。
         // 只弱引用会话：一直订不上时也不拖住它释放（释放时 close 会取消这个任务）。
         let subscription = Task { [weak chat] in
             var attempt = 0
@@ -1503,7 +1514,29 @@ final class MatrixChatRoom: ChatRoom {
             return true
         }
         identityHandle.withLock { $0 = handle }
+        // SDK 订阅返回时已经算好了当前状态（create_stream 里 RoomIdentityState::new 在返回前 await 完），
+        // 但第一批（有人身份不对才有）是 ffi spawn 的任务第一次 poll 时推来的，中间没有别的 await。
+        // 没人有问题时 SDK 什么也不推，26.12.07 的 FFI 也没有“当前状态”快照或 pinViolation 的查询
+        // （UserIdentity 只有 hasVerificationViolation / isVerified），所以只能等一会儿再放行。
+        // 1.5 秒对“spawn 之后第一次 poll”很宽裕；这段时间消息照样能排进队列，只是晚一点发。
+        // 上游有快照接口以后换掉（Codex 审查）。
+        try? await Task.sleep(for: .milliseconds(1500))
+        if Task.isCancelled { return true }
+        identityReady.withLock { $0 = true }
+        updateIdentityGate()
         return true
+    }
+
+    /// 把这个窗口看到的身份状态告诉 gate：有人没确认就停住队列、发送前拦下；没订上先停队列不拦。
+    /// 读状态和写 gate 在 violations 这把锁里一气做完（Codex 审查）：不然读完“没问题”之后 SDK 报来新的违规、
+    /// 先写了 blocked，这边再拿旧快照写 clear，队列就开了。每次改 violations 之后都会再叫这里，最后写的总是最新的。
+    /// gate 的锁不会回头拿 violations，不会死锁。
+    private func updateIdentityGate() {
+        guard gatesIdentity else { return }
+        violations.withLock { violations in
+            let ready = identityReady.withLock { $0 }
+            gate.setIdentity(room, instance: identityInstance, !violations.isEmpty ? .blocked : ready ? .clear : .pending)
+        }
     }
 
     func identityChanges() -> AsyncStream<[IdentityChange]> {
@@ -1538,6 +1571,8 @@ final class MatrixChatRoom: ChatRoom {
                 }
             }
         }
+        // 当场停发送，不等查显示名。
+        updateIdentityGate()
         if !rounds.isEmpty {
             Task { await recordMasterKeys(rounds) }
         }
@@ -1574,6 +1609,7 @@ final class MatrixChatRoom: ChatRoom {
             identityBroadcast.send(
                 violations.sorted { $0.value.order < $1.value.order }.map { IdentityChange(userID: $0.key, name: $0.value.name) })
         }
+        updateIdentityGate()
     }
 
     /// 好友换了设备（最常见的是 pinViolation：M2 没有“验证好友”，身份是第一次见到时记住的）：记住新的。
@@ -1642,7 +1678,8 @@ final class MatrixChatRoom: ChatRoom {
         state.broadcast.subscribe()
     }
 
-    /// 有了不该有的人就不发（最后一道关：界面上挡过了，这里再挡一次，异步准备文件期间有人进来也挡得住）。
+    /// 有了不该有的人、有人换了加密身份还没确认，就不发（最后一道关：界面上挡过了，这里再挡一次，
+    /// 异步准备文件期间有人进来也挡得住）。
     private func ensureAllowedToSend() throws {
         if let warning = gate.warning(for: id) { throw ChatServiceError.failed(warning) }
     }
@@ -1669,6 +1706,7 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     func edit(messageID: String, text: String) async throws {
+        try ensureAllowedToSend()
         guard let id = state.sendID(for: messageID) else { return }
         do {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
@@ -1679,6 +1717,7 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     func toggleReaction(_ key: String, messageID: String) async throws {
+        try ensureAllowedToSend()
         guard let id = state.sendID(for: messageID) else { return }
         do {
             _ = try await timeline.toggleReaction(itemId: id, key: key)
@@ -1912,6 +1951,7 @@ final class MatrixChatRoom: ChatRoom {
             handle?.cancel()
             handle = nil
         }
+        if gatesIdentity { gate.setIdentity(room, instance: identityInstance, nil) }
     }
 
     deinit {
@@ -2231,9 +2271,20 @@ final class MembershipGate: Sendable {
         var verified = false
     }
 
+    /// 一个会话窗口看到的加密身份状态。
+    enum IdentityStatus: Equatable {
+        /// 还没订上身份变化：队列停着，但不拦发送（消息先排着，订上了没问题就发）。
+        case pending
+        /// 有人换了身份还没确认：队列停着，也不让再发。
+        case blocked
+        case clear
+    }
+
     private struct State {
         /// 断线后收到过新数据（本机成员列表是新的）。不是新的时，核对结果再好也不开队列。
         var fresh = false
+        /// 会话 → 各个窗口的身份状态。任何一个窗口不是 clear 就停队列（#118）。
+        var identity: [String: [String: IdentityStatus]] = [:]
         var warnings: [String: String] = [:]
         var broadcasts: [String: Broadcast<String?>] = [:]
         var watched: [String: Watched] = [:]
@@ -2250,12 +2301,16 @@ final class MembershipGate: Sendable {
     static let myDevicesText = "“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。"
     static let crowdText = "这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。"
     static let swappedText = "这个对话里的人换了，不是原来那位，先不让发。"
+    static let identityText = "有人的加密身份变了，先在上面确认是本人再发。"
+    /// 窗口关了、身份还没确认：留一条记录挡住队列里没发的，下次打开核对清楚再放。
+    private static let closedInstance = "closed"
 
     /// 发送前查：有提醒，或者还没核对完，都不让发。
     func warning(for roomID: String) -> String? {
         state.withLock { state in
             if let warning = state.warnings[roomID] { return warning }
             if let watched = state.watched[roomID], !watched.verified { return Self.checkingText }
+            if state.identity[roomID]?.values.contains(.blocked) == true { return Self.identityText }
             return nil
         }
     }
@@ -2354,13 +2409,48 @@ final class MembershipGate: Sendable {
     /// 盯着的会话只有最新一轮核对过、没问题、数据是新的时才开。和核对在同一把锁里。
     func enableIfAllowed(_ room: Room) {
         queueLock.withLock { _ in
-            let allowed = state.withLock { state -> Bool in
-                let id = room.id()
-                guard let watched = state.watched[id] else { return true }
-                return state.fresh && watched.verified && state.warnings[id] == nil
-            }
+            let allowed = state.withLock { Self.allowed(room.id(), in: $0) }
             if allowed { room.enableSendQueue(enable: true) }
         }
+    }
+
+    /// 一个会话窗口报来身份状态（`nil` 是窗口关了）。和核对成员在同一把锁里开关队列。
+    func setIdentity(_ room: Room, instance: String, _ status: IdentityStatus?) {
+        queueLock.withLock { _ in
+            let id = room.id()
+            let allowed = state.withLock { state -> Bool? in
+                var entries = state.identity[id] ?? [:]
+                switch status {
+                case nil:
+                    // 关窗口不动队列；最后一个窗口没确认就关了的，留着挡住（不然重连时会被当成普通会话打开）。
+                    // 还有别的窗口开着就不留：它们订着身份变化，以它们为准。不然这边确认完、那边还没收到 SDK
+                    // 更新就关了，留下的记录没人再清（Codex 审查）。
+                    let wasBlocked = entries.removeValue(forKey: instance) == .blocked
+                    let othersOpen = entries.keys.contains { $0 != Self.closedInstance }
+                    if wasBlocked, !othersOpen { entries[Self.closedInstance] = .blocked }
+                    state.identity[id] = entries.isEmpty ? nil : entries
+                    // 别的窗口还开着：关掉的这个可能是最后一个挡着的（那边已经确认完了），按剩下的重新算一次
+                    // （Codex 审查）。没有别的窗口就不动队列（退出登录时关窗口不该把队列打开）。
+                    return othersOpen ? Self.allowed(id, in: state) : nil
+                case .clear?:
+                    entries[instance] = .clear
+                    // 有窗口订上了、确实没人有问题：关掉的窗口留下的记录也作废。
+                    entries.removeValue(forKey: Self.closedInstance)
+                case let status?:
+                    entries[instance] = status
+                }
+                state.identity[id] = entries
+                return Self.allowed(id, in: state)
+            }
+            if let allowed { room.enableSendQueue(enable: allowed) }
+        }
+    }
+
+    /// 队列能不能开：没人换了身份没确认；盯着的会话还要最新一轮核对过、没问题、数据是新的。
+    private static func allowed(_ id: String, in state: State) -> Bool {
+        if let entries = state.identity[id], entries.values.contains(where: { $0 != .clear }) { return false }
+        guard let watched = state.watched[id] else { return true }
+        return state.fresh && watched.verified && state.warnings[id] == nil
     }
 
     func stopAll() {
@@ -2369,6 +2459,7 @@ final class MembershipGate: Sendable {
                 state.fresh = false
                 state.handles = [:]
                 state.watched = [:]
+                state.identity = [:]
             }
             return Array(state.handles.values)
         }
@@ -2425,11 +2516,12 @@ final class MembershipGate: Sendable {
                     current.verified = true
                     state.watched[id] = current
                     state.warnings[id] = text
-                    return (Self.broadcast(for: id, in: &state), state.fresh)
+                    return (Self.broadcast(for: id, in: &state), Self.allowed(id, in: state))
                 }
                 // 还是最新一轮的结果才动队列；已经有新一轮在核对，就让它停着。数据不是新的也先停着，等 markFresh。
-                guard let (broadcast, fresh) = result else { return nil }
-                watched.room.enableSendQueue(enable: text == nil && fresh)
+                // 有人换了加密身份还没确认的也停着。
+                guard let (broadcast, allowed) = result else { return nil }
+                watched.room.enableSendQueue(enable: allowed)
                 return broadcast
             }
             guard let broadcast else { return }
