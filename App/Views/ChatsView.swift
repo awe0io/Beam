@@ -5,7 +5,7 @@ enum ChatRoute: Hashable {
     /// 自己所有设备共用的私人会话，手机和电脑互传在这里。
     case myDevices
     case room(id: String, name: String, isDirect: Bool)
-    /// 服务器的管理房间（“我 → 高级 → 服务器管理”）：tuwunel 不许它加密，只收发文字。
+    /// 服务器的管理房间（“我 → 服务器管理”）：tuwunel 不许它加密，只收发文字。
     case serverConsole(id: String)
 }
 
@@ -282,6 +282,7 @@ private struct AddFriendSheet: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("添加好友")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -306,7 +307,7 @@ private struct AddFriendSheet: View {
         }
         .onAppear { focused = true }
         #if os(iOS)
-        .presentationDetents([.medium, .large])
+        .halfScreenInputSheet(height: 235)
         #else
         .frame(minWidth: 420, minHeight: 220)
         #endif

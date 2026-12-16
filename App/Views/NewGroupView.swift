@@ -173,6 +173,7 @@ struct NewGroupSheet: View {
                 MemberPickerSections(model: picker, isLocked: isWorking)
             }
             .formStyle(.grouped)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("新建群聊")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -199,7 +200,7 @@ struct NewGroupSheet: View {
         .topNotice("没建成", message: $error)
         .interactiveDismissDisabled(isWorking)
         #if os(iOS)
-        .presentationDetents([.large])
+        .halfScreenInputSheet(height: 260)
         #else
         .frame(minWidth: 440, minHeight: 420)
         #endif
@@ -242,6 +243,7 @@ struct InviteMembersSheet: View {
                 MemberPickerSections(model: picker, isLocked: isWorking)
             }
             .formStyle(.grouped)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("邀请成员")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -267,7 +269,9 @@ struct InviteMembersSheet: View {
         .sensoryFeedback(.warning, trigger: picker.rejections)
         .topNotice("没邀请成", message: $error)
         .interactiveDismissDisabled(isWorking)
-        #if os(macOS)
+        #if os(iOS)
+        .halfScreenInputSheet(height: 240)
+        #else
         .frame(minWidth: 440, minHeight: 360)
         #endif
     }

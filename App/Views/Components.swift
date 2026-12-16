@@ -296,4 +296,14 @@ extension View {
     func topNotice(_ title: String, message: Binding<String?>, tone: StatusTone = .danger) -> some View {
         modifier(TopNoticeModifier(title: title, message: message, tone: tone))
     }
+
+    /// 只占半屏的输入 Sheet（修改昵称、添加好友、新建群聊、邀请成员）：
+    /// 不给 `.large`，并且把 detent 高度控制在键盘上方的紧凑范围，避免键盘展开时被系统顶成全屏。
+    @ViewBuilder func halfScreenInputSheet(height: CGFloat) -> some View {
+        #if os(iOS)
+        presentationDetents([.height(height)])
+        #else
+        self
+        #endif
+    }
 }

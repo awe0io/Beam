@@ -1,4 +1,60 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+/// 应用外观：跟随系统、浅色、深色（持久化在 UserDefaults 的 `appearance`，改了立即生效）。
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let storageKey = "appearance"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    /// 同步到原生窗口：单靠 `.preferredColorScheme(nil)` 从浅 / 深切回“跟随系统”时，
+    /// UIKit 弹窗、Sheet 和 `IslandAvatarView` 的 `traitCollection` 可能还停在旧的外观。
+    @MainActor static func apply(_ scheme: ColorScheme?) {
+        #if os(iOS)
+        let style: UIUserInterfaceStyle = switch scheme {
+        case .light: .light
+        case .dark: .dark
+        case nil: .unspecified
+        @unknown default: .unspecified
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows where window.overrideUserInterfaceStyle != style {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
+        #else
+        NSApp?.appearance = switch scheme {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        case nil: nil
+        @unknown default: nil
+        }
+        #endif
+    }
+}
 
 /// 动效参数集中在这里，按用途命名（docs/DESIGN.md“动效与触感”）。
 /// 减弱动态效果时一律换成 150–200ms 的缓动，不回弹。

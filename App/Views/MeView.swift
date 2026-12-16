@@ -34,6 +34,7 @@ struct MeView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
     @State private var isEditingName = false
     @State private var isPickingAvatar = false
@@ -152,7 +153,7 @@ struct MeView: View {
             upload(item)
         }
         #endif
-        // “高级 → 服务器管理”打开的管理房间。
+        // “我 → 服务器管理”打开的管理房间。
         .navigationDestination(for: ChatRoute.self) { route in
             ConversationView(route: route)
         }
@@ -427,6 +428,20 @@ struct MeView: View {
             }
 
             MeGroup {
+                // 常用设置放在“我”首页，单选用系统菜单、改了立即生效（硬规则 1、5、10）。
+                MeRow {
+                    SettingsRowLabel("外观", systemImage: "circle.lefthalf.filled", color: .purple)
+                } trailing: {
+                    Picker("外观", selection: $appearance) {
+                        ForEach(AppAppearance.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("me-appearance")
+                }
+                MeDivider()
                 // 单选用系统菜单，改了就生效（硬规则 1、10）。
                 MeRow {
                     SettingsRowLabel("自动下载文件", systemImage: "arrow.down.circle.fill", color: .green)
@@ -453,6 +468,23 @@ struct MeView: View {
                 // 还没算出来（nil）时也不让点，不先弹出“清理”确认框（#67）。
                 .disabled(app.chat == nil || (attachmentCacheSize ?? 0) == 0)
                 .accessibilityHint("清理下载过的原文件")
+                if let console = app.serverConsole {
+                    MeDivider()
+                    NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
+                        MeRow {
+                            SettingsRowLabel("服务器管理", systemImage: "server.rack", color: .blue)
+                        } trailing: {
+                            if console.unreadCount > 0 {
+                                Text("\(console.unreadCount) 条新通知")
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            MeChevron()
+                        }
+                    }
+                    .buttonStyle(MeRowButtonStyle())
+                    .accessibilityIdentifier("me-server-console")
+                }
                 MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
                     MeRow { SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
@@ -683,6 +715,7 @@ private struct EditNameSheet: View {
                     Text("别人在聊天里看到的名字。")
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("昵称")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -706,7 +739,7 @@ private struct EditNameSheet: View {
         }
         .onDisappear(perform: save)
         #if os(iOS)
-        .presentationDetents([.medium, .large])
+        .halfScreenInputSheet(height: 210)
         #else
         .frame(minWidth: 380, minHeight: 200)
         #endif
@@ -806,25 +839,19 @@ private struct AdvancedView: View {
                 }
             }
 
-            if let console = app.serverConsole {
-                Section {
-                    NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
-                        LabeledContent("服务器管理") {
-                            if console.unreadCount > 0 {
-                                Text("\(console.unreadCount) 条新通知")
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("你是这台服务器的管理员。新用户注册、举报这类服务器通知发到这里（英文）；发邀请码点里面输入栏左边的按钮。")
-                }
-            }
-
             Section {
-                Link(destination: LegalLinks.privacy) { Text("隐私政策") }
-                Link(destination: LegalLinks.terms) { Text("用户协议") }
+                NavigationLink {
+                    LegalDocumentView(document: .privacy)
+                        .hidesTabBarWithTransition()
+                } label: {
+                    Text("隐私政策")
+                }
+                NavigationLink {
+                    LegalDocumentView(document: .terms)
+                        .hidesTabBarWithTransition()
+                } label: {
+                    Text("用户协议")
+                }
             }
 
             Section {

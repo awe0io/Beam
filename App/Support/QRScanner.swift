@@ -4,12 +4,216 @@ import BeamCore
 import CoreImage
 import SwiftUI
 
+/// 相机扫码采集引擎：由 `ScanToSignInModel` 持有，在面容验证期间就可以在后台串行队列提前配好采集管线
+/// （不启动镜头、不和面容抢硬件），面容一通过立刻在后台启动镜头，不等 SwiftUI 挂上取景视图。
+@MainActor
+final class QRScannerEngine {
+    /// 这台手机的后置相机有没有手电筒（缓存一次，不在每次刷新视图时查硬件）。
+    static let hasTorch: Bool = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)?.hasTorch ?? false
+
+    var onScan: ((Data) -> Void)?
+    var onTorchFailed: (() -> Void)?
+    var onCameraFailed: (() -> Void)?
+
+    private let pipeline = CapturePipeline()
+    private var isAcceptingScans = false
+    private var reportedFailure = false
+    private var torchRequested = false
+    private var torchRequest = 0
+
+    var session: AVCaptureSession { pipeline.session }
+
+    init() {
+        pipeline.setHandlers(
+            onScan: { [weak self] payload in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isAcceptingScans else { return }
+                    self.onScan?(payload)
+                }
+            },
+            onCameraFailed: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.reportFailure()
+                }
+            }
+        )
+    }
+
+    /// 提前在后台配置输入输出和 720p 预设，还不启动镜头。
+    func prepare() {
+        pipeline.prepare()
+    }
+
+    /// 开关相机。AVCaptureSession 的配置和开关都会阻塞线程，全部放在后台串行队列上按顺序执行。
+    func setScanning(_ scanning: Bool) {
+        guard scanning != isAcceptingScans else { return }
+        isAcceptingScans = scanning
+        if scanning {
+            reportedFailure = false
+        } else {
+            setTorch(false)
+        }
+        pipeline.setRunning(scanning)
+    }
+
+    /// 只认框里的码。
+    func setRectOfInterest(_ rect: CGRect) {
+        pipeline.setRectOfInterest(rect)
+    }
+
+    /// 开关手电筒。锁相机要等会话，所以也放到串行队列上；没开成就告诉界面把按钮改回去。
+    /// 每次要求编个号，只有最后一次的结果能改界面（开、关、开时，第一次的失败不能把第三次改回去）。
+    func setTorch(_ on: Bool) {
+        guard on != torchRequested else { return }
+        torchRequested = on
+        torchRequest += 1
+        let request = torchRequest
+        guard Self.hasTorch else {
+            if on { onTorchFailed?() }
+            return
+        }
+        pipeline.setTorch(on) { [weak self] isOn in
+            Task { @MainActor [weak self] in
+                guard let self, request == self.torchRequest, isOn != on else { return }
+                self.torchRequested = isOn
+                if !isOn { self.onTorchFailed?() }
+            }
+        }
+    }
+
+    func reportFailure() {
+        guard !reportedFailure else { return }
+        reportedFailure = true
+        onCameraFailed?()
+    }
+}
+
+/// 相机底层管线：所有对 `AVCaptureSession` / `AVCaptureDevice` / `AVCaptureMetadataOutput` 的访问
+/// 全部串行运行在 `queue` 上，不阻塞主线程。
+private final class CapturePipeline: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
+    private enum Configuration { case unconfigured, ready, failed }
+
+    let session = AVCaptureSession()
+    /// 开关相机、手电筒都排在这一条高优先级串行队列上：快速停了又开时按先后执行，最后的状态跟最后一次要求一致。
+    private let queue = DispatchQueue(label: "io.awe0.beam.qr-scanner", qos: .userInitiated)
+    private var configuration: Configuration = .unconfigured
+    private var camera: AVCaptureDevice?
+    private var codeOutput: AVCaptureMetadataOutput?
+    private var onScan: (@Sendable (Data) -> Void)?
+    private var onCameraFailed: (@Sendable () -> Void)?
+
+    func setHandlers(onScan: @escaping @Sendable (Data) -> Void, onCameraFailed: @escaping @Sendable () -> Void) {
+        queue.async {
+            self.onScan = onScan
+            self.onCameraFailed = onCameraFailed
+        }
+    }
+
+    func prepare() {
+        queue.async {
+            self.configureIfNeeded()
+        }
+    }
+
+    func setRunning(_ running: Bool) {
+        queue.async {
+            if running {
+                self.configureIfNeeded()
+                guard self.configuration == .ready else {
+                    self.onCameraFailed?()
+                    return
+                }
+                if !self.session.isRunning {
+                    self.session.startRunning()
+                }
+            } else if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+
+    func setRectOfInterest(_ rect: CGRect) {
+        queue.async {
+            guard let codeOutput = self.codeOutput, self.session.isRunning else { return }
+            codeOutput.rectOfInterest = rect
+        }
+    }
+
+    func setTorch(_ on: Bool, completion: @escaping @Sendable (Bool) -> Void) {
+        queue.async {
+            self.configureIfNeeded()
+            guard let device = self.camera, device.hasTorch else {
+                completion(false)
+                return
+            }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                if on {
+                    try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
+                } else {
+                    device.torchMode = .off
+                }
+            } catch {}
+            // 按相机实际的状态说话，不按有没有抛错猜。
+            completion(device.torchMode == .on)
+        }
+    }
+
+    private func configureIfNeeded() {
+        guard configuration != .ready else { return }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        // 上次失败后重试时先清掉可能残留的输入输出。
+        for input in session.inputs { session.removeInput(input) }
+        for output in session.outputs { session.removeOutput(output) }
+        camera = nil
+        codeOutput = nil
+        // 扫二维码不需要默认最高分辨率，720p 初始化摄像头管线更快。
+        if session.canSetSessionPreset(.hd1280x720) {
+            session.sessionPreset = .hd1280x720
+        }
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else {
+            configuration = .failed
+            return
+        }
+        session.addInput(input)
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else {
+            session.removeInput(input)
+            configuration = .failed
+            return
+        }
+        session.addOutput(output)
+        output.setMetadataObjectsDelegate(self, queue: queue)
+        output.metadataObjectTypes = [.qr]
+        camera = device
+        codeOutput = output
+        configuration = .ready
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection
+    ) {
+        let payload = metadataObjects.lazy.compactMap { object -> Data? in
+            guard let code = object as? AVMetadataMachineReadableCodeObject, code.type == .qr,
+                  let descriptor = code.descriptor as? CIQRCodeDescriptor else { return nil }
+            return QRPayload.decode(descriptor.errorCorrectedPayload, symbolVersion: descriptor.symbolVersion)
+        }.first
+        guard let payload else { return }
+        onScan?(payload)
+    }
+}
+
 /// 后置相机扫二维码，扫到就把二维码里的原始字节交出来。铺满整个 Sheet，取景框外压暗，四个角标出框。
 ///
 /// 扫码登录的二维码是二进制（里面有公钥），系统给的字符串会把它弄坏，所以拿 `CIQRCodeDescriptor`
 /// 纠错后的原始数据用 `QRPayload` 自己拆。照 Element X 的 `QRCodeScannerView`（AGPL-3.0）写的；
 /// 取景框、手电筒、等相机真正开起来再淡入画面，照用户自己的 Tempo（`TempoPairingScanner.swift`）。
 struct QRScannerView: UIViewControllerRepresentable {
+    let engine: QRScannerEngine
     var isScanning: Bool
     /// 扫到的码能用：框变蓝。
     var isConfirmed: Bool
@@ -21,92 +225,69 @@ struct QRScannerView: UIViewControllerRepresentable {
     let onScan: (Data) -> Void
 
     func makeUIViewController(context: Context) -> QRScannerController {
-        QRScannerController()
+        QRScannerController(engine: engine)
     }
 
     func updateUIViewController(_ controller: QRScannerController, context: Context) {
-        controller.onScan = onScan
-        controller.onTorchFailed = onTorchFailed
-        controller.onCameraFailed = onCameraFailed
-        controller.setScanning(isScanning)
-        controller.setTorch(torchOn && isScanning)
+        engine.onScan = onScan
+        engine.onTorchFailed = onTorchFailed
+        engine.onCameraFailed = onCameraFailed
+        engine.setScanning(isScanning)
+        engine.setTorch(torchOn && isScanning)
         controller.setConfirmed(isConfirmed)
     }
 
     static func dismantleUIViewController(_ controller: QRScannerController, coordinator: ()) {
-        controller.setTorch(false)
-        controller.setScanning(false)
+        controller.engine.setScanning(false)
     }
 }
 
-final class QRScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
-    var onScan: ((Data) -> Void)?
-    var onTorchFailed: (() -> Void)?
-    var onCameraFailed: (() -> Void)?
-    private let session = AVCaptureSession()
-    /// 开关相机、手电筒都排在这一条串行队列上：快速停了又开时按先后执行，最后的状态跟最后一次要求一致。
-    private let sessionQueue = DispatchQueue(label: "io.awe0.beam.qr-scanner")
+final class QRScannerController: UIViewController {
+    let engine: QRScannerEngine
     private let viewfinder = QRViewfinder()
     private var previewLayer: AVCaptureVideoPreviewLayer?
-    private var codeOutput: AVCaptureMetadataOutput?
-    private var camera: AVCaptureDevice?
-    private var isConfigured = false
-    private var torchRequested = false
-    private var torchRequest = 0
     private var revealed = false
     private var runningObserver: NSObjectProtocol?
     private var errorObserver: NSObjectProtocol?
-    private var reportedFailure = false
 
-    /// 这台手机的后置相机有没有手电筒。
-    static var hasTorch: Bool {
-        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)?.hasTorch ?? false
+    init(engine: QRScannerEngine) {
+        self.engine = engine
+        super.init(nibName: nil, bundle: nil)
     }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        viewfinder.frame = view.bounds
-        viewfinder.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        defer { view.addSubview(viewfinder) }
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input) else { return }
-        session.addInput(input)
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else { return }
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
-        let layer = AVCaptureVideoPreviewLayer(session: session)
+        let layer = AVCaptureVideoPreviewLayer(session: engine.session)
         layer.videoGravity = .resizeAspectFill
-        // 相机真正开起来再淡入：不然头几帧是定住的。
+        // 相机真正开起来再淡入：不然头几帧是定住的。如果提前启动已经跑起来了就直接显示。
         layer.opacity = 0
         view.layer.addSublayer(layer)
         previewLayer = layer
-        codeOutput = output
-        camera = device
-        isConfigured = true
+
+        viewfinder.frame = view.bounds
+        viewfinder.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(viewfinder)
+
         runningObserver = NotificationCenter.default.addObserver(
-            forName: .AVCaptureSessionDidStartRunning, object: session, queue: .main
+            forName: .AVCaptureSessionDidStartRunning, object: engine.session, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateScanArea()
-                self?.reveal()
+                self?.reveal(animated: true)
             }
         }
         errorObserver = NotificationCenter.default.addObserver(
-            forName: .AVCaptureSessionRuntimeError, object: session, queue: .main
+            forName: .AVCaptureSessionRuntimeError, object: engine.session, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reportFailure() }
+            MainActor.assumeIsolated { self?.engine.reportFailure() }
         }
-    }
-
-    /// 只报一次，放到下一轮主循环：界面状态不在 SwiftUI 更新视图的当中改。
-    private func reportFailure() {
-        guard !reportedFailure else { return }
-        reportedFailure = true
-        DispatchQueue.main.async { [weak self] in self?.onCameraFailed?() }
+        if engine.session.isRunning {
+            updateScanArea()
+            reveal(animated: false)
+        }
     }
 
     isolated deinit {
@@ -122,90 +303,30 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
 
     /// 只认框里的码。换算要在相机开着时才准，所以开起来后再算一次。
     private func updateScanArea() {
-        guard let previewLayer, let codeOutput, session.isRunning else { return }
+        guard let previewLayer, engine.session.isRunning else { return }
         let area = viewfinder.scanArea(in: view.bounds)
         guard !area.isEmpty else { return }
-        codeOutput.rectOfInterest = previewLayer.metadataOutputRectConverted(fromLayerRect: area)
+        let rect = previewLayer.metadataOutputRectConverted(fromLayerRect: area)
+        engine.setRectOfInterest(rect)
     }
 
-    private func reveal() {
+    private func reveal(animated: Bool) {
         guard !revealed, let previewLayer else { return }
         revealed = true
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        fade.toValue = 1
-        fade.duration = 0.25
-        previewLayer.opacity = 1
-        previewLayer.add(fade, forKey: "reveal")
-    }
-
-    /// 开关相机。AVCaptureSession 的开关会卡住线程，苹果建议放到主线程外的串行队列上做。
-    func setScanning(_ scanning: Bool) {
-        loadViewIfNeeded()
-        guard isConfigured else {
-            // 相机没配置成（被占用、不可用）：告诉界面，别一直黑着。
-            if scanning { reportFailure() }
-            return
-        }
-        nonisolated(unsafe) let session = session
-        sessionQueue.async {
-            if scanning, !session.isRunning {
-                session.startRunning()
-            } else if !scanning, session.isRunning {
-                session.stopRunning()
-            }
-        }
-    }
-
-    /// 开关手电筒。锁相机要等会话，所以也放到串行队列上；没开成就告诉界面把按钮改回去。
-    /// 每次要求编个号，只有最后一次的结果能改界面（开、关、开时，第一次的失败不能把第三次改回去）。
-    func setTorch(_ on: Bool) {
-        guard on != torchRequested else { return }
-        torchRequested = on
-        torchRequest += 1
-        let request = torchRequest
-        guard let camera, camera.hasTorch else {
-            if on { onTorchFailed?() }
-            return
-        }
-        nonisolated(unsafe) let device = camera
-        sessionQueue.async { [weak self] in
-            do {
-                try device.lockForConfiguration()
-                defer { device.unlockForConfiguration() }
-                if on {
-                    try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
-                } else {
-                    device.torchMode = .off
-                }
-            } catch {}
-            // 按相机实际的状态说话，不按有没有抛错猜。
-            let isOn = device.torchMode == .on
-            Task { @MainActor in
-                guard let self, request == self.torchRequest, isOn != on else { return }
-                self.torchRequested = isOn
-                if !isOn { self.onTorchFailed?() }
-            }
+        if animated, !UIAccessibility.isReduceMotionEnabled {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.12
+            previewLayer.opacity = 1
+            previewLayer.add(fade, forKey: "reveal")
+        } else {
+            previewLayer.opacity = 1
         }
     }
 
     func setConfirmed(_ confirmed: Bool) {
         viewfinder.setConfirmed(confirmed)
-    }
-
-    nonisolated func metadataOutput(
-        _ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection
-    ) {
-        let payload = metadataObjects.lazy.compactMap { object -> Data? in
-            guard let code = object as? AVMetadataMachineReadableCodeObject, code.type == .qr,
-                  let descriptor = code.descriptor as? CIQRCodeDescriptor else { return nil }
-            return QRPayload.decode(descriptor.errorCorrectedPayload, symbolVersion: descriptor.symbolVersion)
-        }.first
-        guard let payload else { return }
-        // 代理设在主队列上。
-        MainActor.assumeIsolated {
-            onScan?(payload)
-        }
     }
 }
 
