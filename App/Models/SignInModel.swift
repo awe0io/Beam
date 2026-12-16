@@ -10,6 +10,8 @@ import Observation
 @Observable
 final class SignInModel {
     static let defaultServer = "beam.awe0.com"
+    /// 默认服务器找到后的地址（`discoverHomeserver` 去掉末尾斜杠后就是这个），一开始就当作做完的第一步。
+    static let defaultServerURL = URL(string: "https://beam.awe0.com")
 
     enum Mode: Equatable {
         case signIn, register
@@ -54,7 +56,8 @@ final class SignInModel {
         }
     }
 
-    var step: Step = .server {
+    /// 默认服务器直接收成顶部做完的小条，首屏就是“登录还是注册”；要换服务器点小条回去改（#39）。
+    var step: Step = .mode {
         didSet { if step != oldValue { movedBack = step < oldValue } }
     }
     /// 最近一次换步骤是往回（点做完的小条改、服务器说用户名被占又退回去）：新的一步从左边进来（#39）。
@@ -65,7 +68,7 @@ final class SignInModel {
     var inviteCode = ""
 
     private(set) var mode: Mode?
-    private(set) var server: URL?
+    private(set) var server: URL? = SignInModel.defaultServerURL
     private(set) var localpart: String?
     private(set) var serverCheck: ServerCheck = .idle
     private(set) var error: String?
@@ -176,6 +179,9 @@ final class SignInModel {
             let result = try? await app.matrix.discoverHomeserver(text)
             guard !Task.isCancelled, let self, self.serverText == text else { return }
             self.serverCheck = result.map(ServerCheck.found) ?? .failed
+            // 默认服务器一开始就当作过了：后台找到的地址悄悄换上（一般一样），不打扰已经往下走的用户。
+            // 没找到（没网）也不退回，登录时连不上会照常报错。
+            if self.step > .server, let result { self.adopt(result) }
         }
     }
 
