@@ -821,8 +821,8 @@ final class ConversationModel {
         guard let first = oversized.first, let limit else { return }
         let cap = FileSize.string(bytes: limit)
         error = oversized.count == 1
-            ? "“\(first.filename)”有 \(FileSize.string(bytes: first.size))，超过了服务器 \(cap) 的上限，没发。大文件直连传输下个阶段开放。"
-            : "\(Self.names(oversized.map(\.filename))) 超过了服务器 \(cap) 的上限，没发。大文件直连传输下个阶段开放。"
+            ? "“\(first.filename)”有 \(FileSize.string(bytes: first.size))，超过了服务器 \(cap) 的上限，没发。"
+            : "\(Self.names(oversized.map(\.filename))) 超过了服务器 \(cap) 的上限，没发。"
     }
 
     /// 发给别人的照片、视频带着拍摄位置：先问要不要去掉。相册和“文件”两个入口都走这里，
@@ -953,7 +953,7 @@ final class ConversationModel {
                 }
                 do {
                     if let limit, let size = OutgoingFiles.size(ofImported: url), size > limit {
-                        error = "“\(url.lastPathComponent)”有 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: limit)) 的上限。大文件直连传输下个阶段开放。"
+                        error = "“\(url.lastPathComponent)”有 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: limit)) 的上限，发不了。"
                         OutgoingFiles.discardImported(url)
                         continue
                     }
@@ -1106,7 +1106,8 @@ final class ConversationModel {
     /// 气泡里显示的图片：有预览小图下小图，没有（旧消息）下原图；缩到最长边 900 像素，按方向转好，记在内存里。
     func thumbnail(for attachment: Attachment) async -> CGImage? {
         if let cached = thumbnails.object(forKey: attachment.source as NSString) { return cached }
-        guard let room, let data = try? await room.imageData(for: attachment),
+        // 没有预览小图的视频不能当图片下：那样会把整个原视频拉下来（Codex 优化审查）。
+        guard attachment.hasImagePreview, let room, let data = try? await room.imageData(for: attachment),
               let image = await Self.downsample(data: data) else { return nil }
         thumbnails.setObject(image.image, forKey: attachment.source as NSString)
         return image.image
@@ -1376,7 +1377,7 @@ private struct MessageBubble: View {
     @ViewBuilder private var bubbleContent: some View {
         switch message.kind {
         // 视频有预览小图时也像照片一样显示画面，中间一个播放标记；没有小图的（旧消息）还是文件卡片。
-        case .attachment(let attachment) where attachment.kind == .image || (attachment.kind == .video && attachment.thumbnailSource != nil):
+        case .attachment(let attachment) where attachment.hasImagePreview:
             Button {
                 tapAttachment(attachment)
             } label: {

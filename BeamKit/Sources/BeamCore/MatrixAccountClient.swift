@@ -452,9 +452,17 @@ public struct MatrixAccountClient: Sendable {
     /// 之后再调 `deactivate`。上传的文件客户端删不了，由管理员的 App 定期清（`deleteUserMedia`）。
     public func prepareDeactivation(password: String, credentials: MatrixCredentials) async throws {
         try await verifyPassword(password, credentials: credentials)
-        // 管理接口问不到（别的服务器的反代没开放 `/_synapse/admin`）就当不是管理员，照常注销（Codex 审查：
-        // 不然这种服务器上谁都注销不了）；真是唯一的管理员，服务器自己也会拒。
-        if (try? await isServerAdmin(credentials)) == true {
+        // 管理接口问不到（别的服务器的反代没开放 `/_synapse/admin`：404 或 M_UNRECOGNIZED）就当不是管理员，
+        // 照常注销（Codex 审查：不然这种服务器上谁都注销不了）；真是唯一的管理员，服务器自己也会拒。
+        // 别的失败（断网、超时、5xx、回的东西看不懂）不能当成“不是管理员”：那样唯一的管理员会先删了备份、
+        // 再被服务器拒绝注销。这时整个停下，什么都不删（Codex 优化审查）。
+        let isAdmin: Bool
+        do {
+            isAdmin = try await isServerAdmin(credentials)
+        } catch MatrixAccountError.server(let status, let errcode) where status == 404 || errcode == "M_UNRECOGNIZED" {
+            isAdmin = false
+        }
+        if isAdmin {
             let others = try await adminUsers(deactivated: false, credentials: credentials)
                 .filter { $0.admin && $0.name != credentials.userID }
             if others.isEmpty { throw MatrixAccountError.lastAdmin }

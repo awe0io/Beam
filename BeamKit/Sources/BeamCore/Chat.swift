@@ -171,6 +171,16 @@ public struct Attachment: Sendable, Equatable, Hashable {
         self.livePhotoVideo = livePhotoVideo
     }
 
+    /// 能不能直接显示成图片（气泡里的画面、文件库的格子）：照片用小图或原图；视频只有带预览小图才行，
+    /// 没有小图的视频（旧消息、别的客户端发的）不能拿原视频当图片下（最大 100 MiB），显示成视频占位，点开再下。
+    public var hasImagePreview: Bool {
+        switch kind {
+        case .image: true
+        case .video: thumbnailSource != nil
+        default: false
+        }
+    }
+
     /// 气泡里显示图片的宽高比（高 / 宽），不知道就当 3:4。限制在 1:3 到 3:1 之间。
     public var aspectRatio: Double {
         guard let width, let height, width > 0, height > 0 else { return 0.75 }

@@ -190,6 +190,11 @@ private struct MediaCell: View {
                         Image(decorative: image, scale: 1)
                             .resizable()
                             .scaledToFill()
+                    } else if !item.attachment.hasImagePreview {
+                        // 没有预览小图的视频：不下原视频，点开再下。
+                        Image(systemName: "video.fill")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
                     } else if !shouldLoad {
                         Image(systemName: "arrow.down.circle")
                             .font(.title3)
@@ -235,7 +240,7 @@ private struct MediaCell: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .task(id: shouldLoad) {
-            guard shouldLoad, image == nil else { return }
+            guard shouldLoad, image == nil, item.attachment.hasImagePreview else { return }
             image = await model.thumbnail(for: item.attachment)
         }
     }

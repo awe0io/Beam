@@ -277,6 +277,19 @@ public actor MatrixChatService: ChatService {
         let client: Client
         if let saved = paths.savedSlidingSyncVersion {
             client = try await builder(saved).build()
+            // 记下的版本以后服务器可能不支持了（升级换了接口），一直用它就一直连不上（Gemini 优化审查）。
+            // 每次启动在后台再问一次（一次 .well-known + /versions），不支持了就改记服务器现在支持的，下次启动用新的。
+            // 问不到（断网）SDK 回空列表，什么都不改。
+            let paths = paths
+            Task.detached(priority: .utility) { [client] in
+                let available = await client.availableSlidingSyncVersions()
+                guard !available.isEmpty, !available.contains(client.slidingSyncVersion()) else { return }
+                if available.contains(.stable) {
+                    paths.saveSlidingSyncVersion(.stable)
+                } else if available.contains(.unstable) {
+                    paths.saveSlidingSyncVersion(.unstable)
+                }
+            }
         } else {
             client = try await builder(.discover).build()
             paths.saveSlidingSyncVersion(client.slidingSyncVersion())
@@ -613,7 +626,7 @@ public actor MatrixChatService: ChatService {
         do {
             _ = try await client.getProfile(userId: userID)
         } catch {
-            throw ChatServiceError.userNotFound
+            throw Self.profileLookupError(error)
         }
         do {
             return try await client.createRoom(request: CreateRoomParameters(
@@ -633,8 +646,18 @@ public actor MatrixChatService: ChatService {
             let name = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return name.isEmpty ? user.localpart : name
         } catch {
-            throw ChatServiceError.userNotFound
+            throw Self.profileLookupError(error)
         }
+    }
+
+    /// 问对方资料失败时给人看的话：服务器回了 Matrix 错误（没这个人、不让问别的服务器的人）才说找不到；
+    /// 断网、超时、回的不是 Matrix 错误（比如反代 502）说连不上，别让人以为用户名写错了（Gemini 优化审查）。
+    static func profileLookupError(_ error: any Error) -> ChatServiceError {
+        guard case ClientError.MatrixApi(let kind, _, _, _) = error else {
+            return .failed("暂时连不上服务器，检查一下网络再试")
+        }
+        if case .limitExceeded = kind { return .failed("试得太频繁了，等一会儿再试") }
+        return .userNotFound
     }
 
     /// 加密、私有（只能被邀请进）；不标成私聊（`isDirect: false`），人数不受私聊“只有两个人”的核对限制。
@@ -1543,7 +1566,7 @@ final class MatrixChatRoom: ChatRoom {
         try ensureAllowedToSend()
         if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
             throw ChatServiceError.failed(
-                "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。大文件直连传输下个阶段开放。")
+                "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限，发不了。")
         }
         // 实况照片：先把配对的视频加密传上去，照片消息里带上它（见 LivePhotoContent）。
         var extraContent: String?
@@ -1664,6 +1687,8 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     func imageData(for attachment: Attachment) async throws -> Data {
+        // 没有预览小图的视频：原视频不是图片，也可能很大，不下。
+        guard attachment.hasImagePreview else { throw ChatServiceError.failed("图片没加载出来") }
         do {
             let source = try MediaSource.fromJson(json: attachment.thumbnailSource ?? attachment.source)
             return try await client.getMediaContent(mediaSource: source, progressWatcher: nil)
