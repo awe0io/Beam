@@ -152,10 +152,19 @@ struct ReportCard: View {
 
     @ViewBuilder private var buttons: some View {
         let status = targetActionable
-        if canRedact || status != nil || isLoading {
+        if canRedact || status != nil || isLoading || loadFailed {
             HStack(spacing: 8) {
                 if isLoading {
                     ProgressView().controlSize(.small)
+                } else if loadFailed {
+                    // 断网等临时问题：按钮全靠问服务器的结果，问不到就给个重试，不然这张卡片没法处理（Codex 审查）。
+                    Text("没问到服务器")
+                        .font(.footnote)
+                        .foregroundStyle(StatusTone.danger.color)
+                    Button("重试") { Task { await refresh() } }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
                 }
                 if canRedact {
                     actionButton("删掉这条", action: .redact, role: .destructive)
@@ -185,8 +194,13 @@ struct ReportCard: View {
         }
     }
 
+    /// 只看这张卡片真要问的：举报聊天的没有被举报的人，不问账号（Codex 审查：不然一直转圈）。
     private var isLoading: Bool {
-        target == .loading || (report.isMessageReport && event == .loading)
+        (report.targetUser != nil && target == .loading) || (report.isMessageReport && event == .loading)
+    }
+
+    private var loadFailed: Bool {
+        (report.targetUser != nil && target == .failed) || (report.isMessageReport && event == .failed)
     }
 
     private func actionButton(_ title: String, action: Action, role: ButtonRole? = nil) -> some View {
@@ -246,6 +260,7 @@ struct ReportCard: View {
 
     private func refresh() async {
         if let targetID = report.targetUser {
+            if target == .failed { target = .loading }
             do {
                 target = .loaded(try await app.adminUserStatus(targetID))
             } catch {
@@ -253,6 +268,7 @@ struct ReportCard: View {
             }
         }
         if case .message(let message) = report {
+            if event == .failed { event = .loading }
             do {
                 event = .loaded(try await app.reportedEvent(roomID: message.roomID, eventID: message.eventID))
             } catch {
