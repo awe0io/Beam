@@ -374,6 +374,22 @@ final class AppModel {
         try await adminCall { try await self.matrix.revokeRegistrationToken(token) }
     }
 
+    func adminUserStatus(_ userID: String) async throws -> AdminUserStatus? {
+        try await adminCall { try await self.matrix.adminUserStatus(userID) }
+    }
+
+    func setUserLocked(_ userID: String, locked: Bool) async throws {
+        try await adminCall { try await self.matrix.setUserLocked(userID, locked: locked) }
+    }
+
+    func deactivateUser(_ userID: String) async throws {
+        try await adminCall { try await self.matrix.deactivateUser(userID) }
+    }
+
+    func reportedEvent(roomID: String, eventID: String) async throws -> ReportedEvent? {
+        try await adminCall { try await self.matrix.reportedEvent(roomID: roomID, eventID: eventID) }
+    }
+
     /// 令牌被作废了顺手核对一次登录状态（同 devices()）。
     private func adminCall<T>(_ call: () async throws -> T) async throws -> T {
         do {

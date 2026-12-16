@@ -110,7 +110,10 @@ struct ConversationView: View {
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
-            .task(id: openAttempt) { await model.run(route, chat: app.chat) }
+            .task(id: openAttempt) {
+                if case .serverConsole = route { model.consoleServer = app.session?.userID.server }
+                await model.run(route, chat: app.chat)
+            }
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
             .onAppear { model.setOnScreen(true) }
             .onDisappear { model.setOnScreen(false) }
@@ -553,6 +556,21 @@ final class ConversationModel {
     private(set) var identityError: String?
     /// 确认成功一次加一（震一下）。
     private(set) var identityAccepted = 0
+
+    /// 服务器管理房间：自己的服务器名（认机器人发的举报用）；别的会话是 nil。
+    @ObservationIgnored var consoleServer: String?
+
+    /// 机器人发来的举报（只在服务器管理房间认，格式不完全对就 nil、照原文显示）。
+    func adminReport(for message: ChatMessage) -> AdminReport? {
+        guard let server = consoleServer, !message.isOwn, case .text(let body) = message.kind else { return nil }
+        return AdminReport.parse(body: body, sender: message.senderID, server: server)
+    }
+
+    /// 在管理房间发一条管理命令（删单条消息只能靠它，见 ReportCard）。
+    func sendAdminCommand(_ text: String) async throws {
+        guard let room else { throw ChatServiceError.unavailable }
+        try await room.send(text: text)
+    }
 
     /// 服务器管理房间也能回复；人数不对时不让发，也就不给回复。
     var canReply: Bool { room != nil && membershipWarning == nil }
@@ -1385,7 +1403,12 @@ private struct MessageBubble: View {
             .accessibilityValue(transferValue(uploadProgress))
             .accessibilityAddTraits(.isButton)
         case .text(let body):
-            textBubble(Text(body).textSelection(.enabled))
+            // 服务器管理房间里机器人发来的举报：画成卡片，带处理按钮（ReportCard）。
+            if let report = model.adminReport(for: message) {
+                ReportCard(report: report, model: model)
+            } else {
+                textBubble(Text(body).textSelection(.enabled))
+            }
         case .undecryptable:
             // 点了看为什么、怎么办：这台设备没验证就去验证，没输恢复密码就去输，都好了就是对方还没把钥匙给过来（#39）。
             Button { model.explainUndecryptable() } label: {
