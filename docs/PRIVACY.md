@@ -1,6 +1,6 @@
 # Beam 隐私政策 / Privacy Policy
 
-最后更新 / Last updated: 2026-12-14
+最后更新 / Last updated: 2026-12-16
 
 [中文](#中文) · [English](#english)
 
@@ -16,7 +16,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 - **你的恢复密码。** 聊天记录钥匙的备份用你的恢复密码加密后存在服务器上，恢复密码本身只在你那里。
 
 例外：
-- **举报时你主动交给我们的内容。** 举报一条消息时，App 会把那条的内容随举报一起发给我们审核（见用户协议）。
+- **举报时你主动交给我们的内容。** 举报一条消息时，App 会把那条的内容（太长的截到约 2000 字节）随举报一起发给我们审核（见用户协议）。
 - **服务器管理房间。** 只有服务器管理员能看到的“服务器管理”会话按服务器的要求不加密，App 里会标明“这里不加密”。普通用户不会遇到。
 
 ### 我们的服务器存了什么
@@ -29,6 +29,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 设备：设备名、设备 ID、最近一次使用的时间和 IP 地址 | 在“已登录的设备”里给你看，发现陌生设备 |
 | 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
 | 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小 | 把消息送到对的人；这部分不是加密的 |
+| 举报：谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容 | 审核和处理举报。存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志 |
 | 访问日志：IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID） | 排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天 |
 
 我们不要求手机号或邮箱，不收集通讯录。
@@ -68,7 +69,7 @@ Beam is an end-to-end encrypted messaging and file-transfer app built on the ope
 - **Your recovery key.** The backup of your message keys is encrypted with your recovery key before it is stored on the server. The recovery key itself stays with you.
 
 Exceptions:
-- **Content you hand to us when reporting.** When you report a message, the app sends that message's content to us with the report for review (see the Terms).
+- **Content you hand to us when reporting.** When you report a message, the app sends that message's content (cut to about 2000 bytes if longer) to us with the report for review (see the Terms).
 - **The server admin room.** The "server admin" conversation, visible only to server administrators, is unencrypted as the server requires, and the app labels it as not encrypted. Regular users never see it.
 
 ### What our server stores
@@ -81,6 +82,7 @@ To make messaging work, the server has to store the following (as required by th
 | Devices: device name, device ID, last-seen time and IP address | Showing you your signed-in devices so you can spot unknown ones |
 | Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
 | Conversation metadata: which conversations you are in, their members, message times and sizes | Routing messages to the right people; this part is not encrypted |
+| Reports: who reported, the reported message / user / conversation, the reason and the message content the app attaches | Reviewing and acting on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs |
 | Access logs: IP address, time, requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs) | Troubleshooting failures and slowness, preventing abuse (such as password guessing); rotated daily and kept for 7 days |
 
 We do not ask for a phone number or email address, and we do not collect your contacts.

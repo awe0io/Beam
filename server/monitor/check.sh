@@ -13,6 +13,9 @@
 #   - 配了异地备份的话，异地超过 26 小时没成功；没配只提醒不报错
 #   - 恢复演练超过 35 天没成功（每月 2 号跑）
 #   - 媒体 24 小时涨了 5 GB 以上（有人刷上传）；磁盘到 92% 服务器自己暂停上传，也报
+#   - 有新举报：报一次（发一封邮件），提醒去 Beam 里的管理员房间看。上次见过的最新举报时间记在
+#     REPORTS_SEEN_FILE（工作流用 Actions 缓存存它）；没设这个变量（本机跑）只显示、不报。
+#     仓库是公开的，日志里只写“有新举报”和时间，不写数量以外的任何内容。
 set -uo pipefail
 
 HOST=${BEAM_HOST:-beam.awe0.com}
@@ -80,6 +83,23 @@ else
 
         if [ "$(jq -r '.uploads_paused' <<<"$health")" = true ]; then
             fail "磁盘到了 92%，服务器已经暂停上传（降到 90% 以下自动恢复）"
+        fi
+
+        r_last=$(jq -r '.reports.last_epoch // 0' <<<"$health")
+        r_7d=$(jq -r '.reports.count_7d // 0' <<<"$health")
+        if [ -z "${REPORTS_SEEN_FILE:-}" ]; then
+            ok "最近 7 天 ${r_7d} 条举报"
+        else
+            r_seen=$(cat "$REPORTS_SEEN_FILE" 2>/dev/null || echo 0)
+            case "$r_seen" in ''|*[!0-9]*) r_seen=0 ;; esac
+            if [ "$r_last" -gt "$r_seen" ]; then
+                fail "有新举报（最近一条 $(date -u -d "@$r_last" '+%F %T') UTC）：打开 Beam 里的管理员房间（Admin Room）看内容，按里面给的命令处理"
+                mkdir -p "$(dirname "$REPORTS_SEEN_FILE")"
+                echo "$r_last" > "$REPORTS_SEEN_FILE"
+                [ -n "${GITHUB_OUTPUT:-}" ] && echo "reports_seen=$r_last" >> "$GITHUB_OUTPUT"
+            else
+                ok "没有新举报（最近 7 天 ${r_7d} 条）"
+            fi
         fi
 
         # 演练要从异地备份取回：没配异地时演练不会跑，只提醒（上面异地那条也会提醒），不误报。

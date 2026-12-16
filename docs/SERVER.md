@@ -20,7 +20,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 性能不用优化：正式服的 `timing.log` 显示除了同步全都在 0.5 秒以内；同步那条 10 秒左右，是客户端挂着等新消息（长轮询），属于正常；tuwunel 占 69 MiB 内存，CPU 基本是 0。
 
 按顺序：
-1. **举报能送到人**（上架硬要求）：配 `report_room`，新举报走带外邮件提醒，24 小时内处理。
+1. **举报能送到人**（上架硬要求）：做完（2026-12-16）。举报发到管理员房间（tuwunel 默认，不另配 `report_room`），新举报由外部巡检发邮件提醒；举报理由不再写进容器日志；App 把太长的举报理由截到 2000 字节（服务器上限，超了整条被拒）。
 2. **邀请码按人发、能收回**：TestFlight 和审核员要用，换成 tuwunel 自带的动态令牌。
 3. **注销真删干净**：删媒体、删服务端密钥备份，再改隐私政策（现在写的和实际做的对不上）。
 4. **协议测试 + 升级 tuwunel**：v2.1.1 已经出了（2026-12-15）；先在 CI 里起同版本跑协议测试，过了再升正式服。
@@ -59,7 +59,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 | M3 | 动态邀请码 | 不自己写：`!admin token issue --max-uses N --max-age 7d`，能列出、能撤销。配置文件里的令牌留一个当保底（撤销不了，妥善保管）。TestFlight 和审核员各发一个。管理员账号先于演示账号建好 |
 | M3 | 注销真删干净 | 客户端注销前先删服务端密钥备份（`DELETE /room_keys/version/{v}`）；服务端每天跑一次，给已停用账号执行 `!admin media delete-all-from-user`。做完再按实际改 `PRIVACY.md`，写清异地备份最多再留 4 周 |
 | M4 | Sygnal + APNs | `.p8` 认证（钥匙放进离线钥匙清单），pusher 用 `format: event_id_only`。隐私政策写清推送仍带房间 ID 和未读数 |
-| M5 | 举报处理 | tuwunel 配 `report_room`，举报发到专门的房间；管理员用 tuwunel 自带的管理命令封号、删媒体。**不做持 admin 令牌的常驻机器人**（攻击面大，转发举报文本还可能被拿来注入 `!admin` 命令）。新举报用 A3 的带外渠道提醒，保证 24 小时内处理（`TERMS.md` 的承诺）。留一份处置记录（时间、动作，不含内容） |
+| 已做 | 举报处理 | 举报发到管理员房间（tuwunel 默认；第一个注册的账号自动在里面，带 @room 提醒），不另配 `report_room`（建专门的房间要用管理员账号，收益不大）；管理员用 tuwunel 自带的管理命令封号、删媒体。**不做持 admin 令牌的常驻机器人**（攻击面大，转发举报文本还可能被拿来注入 `!admin` 命令）。新举报用 A3 的带外渠道提醒（反代单独记 `reports.log`，只有时间和状态码；`beam-health.sh` 数成功的，`check.sh` 见到新的就失败一次发邮件），保证 24 小时内处理（`TERMS.md` 的承诺）。处置记录（时间、动作，不含内容）还没做 |
 | 以后 | tusd 离线中转（附加功能） | 客户端用 Matrix OpenID token 换短期上传票据，不把 access token 交给 tusd；`pre-create` 钩子校验票据、预占配额；**下载也要鉴权**；过期清理自己写定时任务；中转文件**不进备份** |
 | 以后 | iroh 中转（附加功能） | 先用 iroh 官方公共中继；连通率或速度不行再自建（iroh-relay v1.7 支持 HTTP 鉴权，按 Endpoint ID 绑定 Matrix 账号放行） |
 | 以后 | `.well-known` 自定义键（附加功能） | 到真要下发 tusd、中转地址时再加，由 OpenResty 静态返回（tuwunel 的 `.well-known` 不能加自定义键）。上传上限不放这里，客户端已经用标准接口 `getMaxMediaUploadSize()` 拿。**不做功能开关**，现在没有灰度需求 |

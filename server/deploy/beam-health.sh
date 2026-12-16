@@ -39,6 +39,13 @@ awk -v cut=$((now - 108000)) '$1 >= cut' "$HIST" > "$HIST.tmp" && mv "$HIST.tmp"
 base=$(awk -v t=$((now - 86400)) '$1 <= t {b = $2} END {print b}' "$HIST")
 if [ -n "$base" ]; then growth=$((media_bytes - base)); else growth=null; fi
 
+# 举报：反代把举报接口单独记在 reports.log（只有时间、方法、状态码），数最近 7 天（日志留 7 天）成功的。
+# 外部巡检看到最新一条比上次见过的新，就报警发邮件，提醒去管理员房间看；内容只在管理员房间里。
+REPORT_LOG=/opt/1panel/www/sites/beam/log/reports.log
+set -- $(for f in "$REPORT_LOG" "$REPORT_LOG".*; do [ -f "$f" ] && zcat -f "$f"; done |
+    awk '$2 == "POST" && $3 ~ /^2/ {n++; t = int($1); if (t > m) m = t} END {print n + 0, m + 0}')
+reports_7d=$1 reports_last=$2
+
 jq -n \
     --arg generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson running "$running" \
@@ -53,10 +60,12 @@ jq -n \
     --argjson last_backup "$backup_json" \
     --arg drill_last_ok "$(read_or_empty "$STATUS_DIR/drill-last-ok")" \
     --argjson last_drill "$drill_json" \
+    --argjson reports_7d "$reports_7d" --argjson reports_last "$reports_last" \
     '{generated: $generated, tuwunel_running: $running,
       disk: {used_pct: $disk_pct, avail_bytes: $disk_avail},
       data_bytes: $data_bytes, media: {bytes: $media_bytes, files: $media_files, growth_24h: $growth},
       uploads_paused: $uploads_paused,
+      reports: {count_7d: $reports_7d, last_epoch: $reports_last},
       drill: {last_ok: $drill_last_ok, last_run: $last_drill},
       backup: {last_ok: $backup_last_ok, offsite_configured: $offsite_configured,
                offsite_last_ok: $offsite_last_ok, last_run: $last_backup}}' \
