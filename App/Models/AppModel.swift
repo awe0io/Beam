@@ -74,6 +74,8 @@ final class AppModel {
     /// 上次问服务器的时间：问不到（断网）时过一会儿再问，不每次列表一变就问。
     private var consoleCheckedAt: ContinuousClock.Instant?
     private var isCheckingConsole = false
+    /// 冷却期内被跳过、或者没问成时排的一次补问（同一时间只排一个）。
+    @ObservationIgnored private var consoleRetry: Task<Void, Never>?
     /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
     private(set) var chatProblem: String?
     /// 自己的昵称和头像（“我”页顶部）。
@@ -328,7 +330,11 @@ final class AppModel {
     /// 问不到（断网）的 30 秒内不再问，下次列表变化或回到前台再问。
     func checkServerConsole() async {
         guard let chat, !isCheckingConsole else { return }
-        if let last = consoleCheckedAt, ContinuousClock.now - last < .seconds(30) { return }
+        if let last = consoleCheckedAt, ContinuousClock.now - last < Self.consoleCooldown {
+            // 冷却期内跳过的不能就这么丢了：期满补问一次（Codex 审查）。
+            scheduleConsoleRetry(after: Self.consoleCooldown - (ContinuousClock.now - last))
+            return
+        }
         isCheckingConsole = true
         defer { isCheckingConsole = false }
         consoleCheckedAt = .now
@@ -338,6 +344,22 @@ final class AppModel {
         guard sessionGeneration == generation, self.chat === chat else { return }
         verifiedConsoleID = isAdmin ? roomID : nil
         updateServerConsole()
+        // 有像管理房间的却没确认成（多半是断网），过一会儿再问；真不是管理员的，冷却期满问一次就不再排。
+        if verifiedConsoleID == nil, roomID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
+            scheduleConsoleRetry(after: Self.consoleCooldown)
+        }
+    }
+
+    private static let consoleCooldown = Duration.seconds(30)
+
+    private func scheduleConsoleRetry(after delay: Duration) {
+        guard consoleRetry == nil else { return }
+        consoleRetry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.consoleRetry = nil
+            await self?.checkServerConsole()
+        }
     }
 
     func registrationTokens() async throws -> [RegistrationToken] {
@@ -632,6 +654,8 @@ final class AppModel {
         serverConsole = nil
         verifiedConsoleID = nil
         consoleCheckedAt = nil
+        consoleRetry?.cancel()
+        consoleRetry = nil
         chatProblem = nil
         await chat?.wipe()
         OutgoingFiles.sweep()
@@ -726,6 +750,10 @@ final class AppModel {
         // 核对期间又退到后台了：不开同步（sceneWentAway 已经停过了）。
         guard !activeScenes.isEmpty else { return }
         await startChat()
+        // 之前断网没确认成管理房间的，回到前台再问（Codex 审查：不然“服务器管理”可能一直不出来）。
+        if verifiedConsoleID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
+            Task { await checkServerConsole() }
+        }
     }
 
     /// 钥匙串上次读不出来：再读一次。
