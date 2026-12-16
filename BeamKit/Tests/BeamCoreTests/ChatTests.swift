@@ -43,6 +43,41 @@ import Testing
     }
 }
 
+/// 两份列表应用同一串增量：换算后的始终等于把原始列表整份换算一遍，而且只换算新来的元素。
+@Suite struct ListDiffMapTests {
+    @Test func mappedListStaysInStepAndOnlyConvertsNewElements() {
+        var raw: [Int] = []
+        var mapped: [String?] = []
+        var calls = 0
+        func convert(_ value: Int) -> String? {
+            calls += 1
+            return value.isMultiple(of: 3) ? nil : "#\(value)"
+        }
+        let batches: [[ListDiff<Int>]] = [
+            [.reset([1, 2, 3, 4])],
+            [.pushBack(5), .pushFront(0)],
+            [.set(2, 20), .insert(1, 7)],
+            [.remove(0), .popBack, .append([8, 9])],
+            [.truncate(3), .popFront],
+            [.clear, .append([10, 11])],
+        ]
+        var expectedCalls = 0
+        for batch in batches {
+            raw.apply(batch)
+            mapped.apply(batch.map { $0.map(convert) })
+            expectedCalls += batch.reduce(0) { total, diff in
+                switch diff {
+                case .append(let values), .reset(let values): total + values.count
+                case .pushFront, .pushBack, .insert, .set: total + 1
+                default: total
+                }
+            }
+            #expect(mapped == raw.map { $0.isMultiple(of: 3) ? nil : "#\($0)" })
+            #expect(calls == expectedCalls)
+        }
+    }
+}
+
 @Suite struct ChatMessagePreviewTests {
     @Test func textUsesFirstLine() {
         #expect(ChatMessage.preview(of: .text("晚上见\n带上电脑")) == "晚上见")

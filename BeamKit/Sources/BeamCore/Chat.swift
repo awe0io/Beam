@@ -244,6 +244,26 @@ public enum ListDiff<Element> {
     case reset([Element])
 }
 
+extension ListDiff {
+    /// 换一种元素：只对这条增量自己带的元素（追加、插入、替换的那几个）调 `transform`，
+    /// 不碰列表里原有的。两份列表（原始条目、换算后的）应用同一串增量，下标始终对得上。
+    public func map<T>(_ transform: (Element) throws -> T) rethrows -> ListDiff<T> {
+        switch self {
+        case .append(let values): return try .append(values.map(transform))
+        case .clear: return .clear
+        case .pushFront(let value): return try .pushFront(transform(value))
+        case .pushBack(let value): return try .pushBack(transform(value))
+        case .popFront: return .popFront
+        case .popBack: return .popBack
+        case .insert(let index, let value): return try .insert(index, transform(value))
+        case .set(let index, let value): return try .set(index, transform(value))
+        case .remove(let index): return .remove(index)
+        case .truncate(let length): return .truncate(length)
+        case .reset(let values): return try .reset(values.map(transform))
+        }
+    }
+}
+
 extension Array {
     /// 按顺序应用一批增量。下标越界的那条跳过（SDK 不该发这种，发了也别崩）。
     public mutating func apply(_ diffs: [ListDiff<Element>]) {
