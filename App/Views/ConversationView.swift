@@ -538,6 +538,8 @@ final class ConversationModel {
     @ObservationIgnored private var prefetches: [String: Task<URL, any Error>] = [:]
     /// 正在提前下的个数：最多同时下两个，划过一屏视频不一下子全开（#118）。
     @ObservationIgnored private var prefetchRunning = 0
+    /// 出现在屏幕上、等空位的视频（按出现的先后）。
+    @ObservationIgnored private var prefetchWaiting: [(messageID: String, attachment: Attachment)] = []
     private static let prefetchConcurrency = 2
     /// 超过这么大的视频不提前下，点了再下：提前下的都算“最近用过”，一个小时内清缓存不删，大的会把上限撑破。
     private static let prefetchSizeLimit: Int64 = 50 * 1024 * 1024
@@ -1317,8 +1319,7 @@ final class ConversationModel {
     /// 只下一次；下载失败就算了，点的时候再下。
     /// 不提前下超过 `prefetchSizeLimit` 的，同时最多下 `prefetchConcurrency` 个，滚出屏幕就取消（`cancelPrefetch`）。
     func prefetchIfAllowed(_ attachment: Attachment, messageID: String) {
-        guard let room, attachment.kind == .video, prefetches[messageID] == nil,
-              prefetchRunning < Self.prefetchConcurrency,
+        guard room != nil, attachment.kind == .video, prefetches[messageID] == nil,
               (attachment.size ?? 0) <= Self.prefetchSizeLimit
         else { return }
         let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
@@ -1327,6 +1328,18 @@ final class ConversationModel {
         case .never: return
         case .wifi: guard !NetworkStatus.shared.isExpensive else { return }
         }
+        // 两个都在下：先排着，有空位了按出现的先后开始；滚出屏幕就从队里拿掉（Codex 审查）。
+        guard prefetchRunning < Self.prefetchConcurrency else {
+            if !prefetchWaiting.contains(where: { $0.messageID == messageID }) {
+                prefetchWaiting.append((messageID, attachment))
+            }
+            return
+        }
+        startPrefetch(attachment, messageID: messageID)
+    }
+
+    private func startPrefetch(_ attachment: Attachment, messageID: String) {
+        guard let room else { return }
         let reporter = progressReporter(for: messageID)
         let task = Task {
             try await room.download(attachment, progress: reporter)
@@ -1342,11 +1355,22 @@ final class ConversationModel {
                 prefetches[messageID] = nil
                 if !downloading.contains(messageID) { downloadProgress[messageID] = nil }
             }
+            startWaitingPrefetch()
         }
     }
 
-    /// 视频滚出屏幕：还在提前下的取消（用户点了、正在等它的不取消）。
+    /// 空出位子了：开始排着的下一个（还在屏幕上的才会在队里）。
+    private func startWaitingPrefetch() {
+        while prefetchRunning < Self.prefetchConcurrency, !prefetchWaiting.isEmpty {
+            let (messageID, attachment) = prefetchWaiting.removeFirst()
+            guard prefetches[messageID] == nil else { continue }
+            startPrefetch(attachment, messageID: messageID)
+        }
+    }
+
+    /// 视频滚出屏幕：还在提前下的取消（用户点了、正在等它的不取消），排着的拿掉。
     func cancelPrefetch(_ messageID: String) {
+        prefetchWaiting.removeAll { $0.messageID == messageID }
         guard !downloading.contains(messageID), let task = prefetches[messageID] else { return }
         task.cancel()
     }
