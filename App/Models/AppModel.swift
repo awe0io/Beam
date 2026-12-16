@@ -128,10 +128,9 @@ final class AppModel {
         // 上次没发完的副本、旧版本的下载目录：这时还没有在发的东西，整个清掉。
         OutgoingFiles.sweep()
         RecoveryKeyExport.cleanUp()
-        // 凭据作废后留下的旧库（扫码登录的随机目录，里面有聊天库和解密过的附件）：删掉（#69）。
-        for folder in AbandonedStores.pending() where MatrixStore.removeAbandoned(folder: folder) {
-            AbandonedStores.removed(folder)
-        }
+        // 凭据作废、退出后没删干净的旧库（里面有聊天库和解密过的附件）：删掉（#69）。
+        // 正在用的那个不在名单里（`RESTMatrixSession` 读到凭据时已经从名单里拿掉了）。
+        Self.removeAbandonedStores()
         session = matrix.restoredSession
         switch matrix.restoreProblem {
         case .keychainUnreadable:
@@ -669,6 +668,13 @@ final class AppModel {
     }
 
     /// 退出登录、令牌失效时：停同步、删掉本机的聊天数据库。
+    /// 删掉待删名单里的本机聊天库，删干净一个销一个。
+    private static func removeAbandonedStores() {
+        for folder in AbandonedStores.pending() where MatrixStore.removeAbandoned(folder: folder) {
+            AbandonedStores.removed(folder)
+        }
+    }
+
     private func tearDownChat() async {
         cancelSubscriptions()
         storeUnencrypted = false
@@ -698,6 +704,9 @@ final class AppModel {
         consoleRetry = nil
         chatProblem = nil
         await chat?.wipe()
+        // 退出时凭据层把这个账号的库记成了待删：上面删干净了就销账，没删干净（或聊天服务根本没起来）
+        // 这里再删一次，还不行就留着，下次启动接着删（Codex 优化审查）。
+        Self.removeAbandonedStores()
         OutgoingFiles.sweep()
         RecoveryKeyExport.cleanUp()
     }
