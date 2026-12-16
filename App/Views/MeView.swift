@@ -58,6 +58,7 @@ struct MeView: View {
     @State private var isConfirmingCacheClear = false
     @State private var copiedAccount = 0
     @State private var showsCopied = false
+    @State private var appLockProblem: String?
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
     /// 列表能看到的高度（去掉状态栏、底栏）。
@@ -180,6 +181,7 @@ struct MeView: View {
                 DeactivateAccountView()
             }
         }
+        .topNotice("没打开", message: $appLockProblem)
     }
 
     // MARK: 滚动带动的参数（原项目 ProfileViewModel 的算法）
@@ -405,7 +407,7 @@ struct MeView: View {
                 MeRow {
                     SettingsRowLabel("\(AppLock.method.name) 锁", systemImage: AppLock.method.systemImage, color: .green)
                 } trailing: {
-                    AppLockToggle()
+                    AppLockToggle(problem: $appLockProblem)
                 }
                 MeDivider()
                 #if os(iOS)

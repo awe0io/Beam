@@ -85,14 +85,20 @@ struct RootView: View {
                 }
                 shouldPromptUnlock = false
             case .background:
-                lock.lock()
                 shouldPromptUnlock = true
-                Task { await app.sceneWentAway(sceneID) }
+                if app.markSceneInactive(sceneID) {
+                    if app.session != nil { lock.lock() }
+                    Task { await app.pauseChat() }
+                }
             default:
                 break
             }
         }
-        .onDisappear { Task { await app.sceneWentAway(sceneID) } }
+        .onDisappear {
+            if app.markSceneInactive(sceneID) {
+                Task { await app.pauseChat() }
+            }
+        }
         // 退出登录后不锁；重新登录也不会马上被锁住。
         .onChange(of: app.session == nil) { _, signedOut in if signedOut { lock.release() } }
         #if os(iOS)

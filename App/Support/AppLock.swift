@@ -42,6 +42,9 @@ final class AppLock {
 
     /// 打开前先验一次，确认本机能解锁、是本人在开。返回 nil 是开好了，否则是一句给人看的原因。
     func enable() async -> String? {
+        guard !isAuthenticating else { return nil }
+        isAuthenticating = true
+        defer { isAuthenticating = false }
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
@@ -122,8 +125,8 @@ struct AppLockScreen: View {
 
 /// “我”页的一行：开关应用锁。打开要先验一次；关掉直接关（能看到这页说明已经解锁了）。
 struct AppLockToggle: View {
+    @Binding var problem: String?
     @State private var lock = AppLock.shared
-    @State private var problem: String?
 
     var body: some View {
         let method = AppLock.method
@@ -142,11 +145,6 @@ struct AppLockToggle: View {
         .labelsHidden()
         .disabled(lock.isAuthenticating)
         .accessibilityLabel("\(method.name) 锁")
-        .alert("没打开", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(problem ?? "")
-        }
     }
 }
 
@@ -167,7 +165,7 @@ struct AppLockWindow: UIViewRepresentable {
 
     func updateUIView(_ view: SceneProbe, context: Context) {
         context.coordinator.isShown = isShown
-        context.coordinator.update(scene: view.window?.windowScene)
+        context.coordinator.update(scene: view.window?.windowScene, style: view.window?.overrideUserInterfaceStyle ?? .unspecified)
     }
 
     /// 不画东西，只为了知道自己在哪个窗口场景里（放进窗口时再更新一次）。
@@ -176,7 +174,7 @@ struct AppLockWindow: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            coordinator?.update(scene: window?.windowScene)
+            coordinator?.update(scene: window?.windowScene, style: window?.overrideUserInterfaceStyle ?? .unspecified)
         }
     }
 
@@ -187,26 +185,40 @@ struct AppLockWindow: UIViewRepresentable {
 
         init(lock: AppLock) { self.lock = lock }
 
-        func update(scene: UIWindowScene?) {
+        func update(scene: UIWindowScene?, style: UIUserInterfaceStyle) {
+            if let window, window.overrideUserInterfaceStyle != style {
+                window.overrideUserInterfaceStyle = style
+            }
             if isShown {
                 guard let scene else { return }
-                let window = window ?? makeWindow(scene)
+                let window = window ?? makeWindow(scene, style: style)
+                let wasHidden = window.isHidden
                 window.layer.removeAllAnimations()
                 window.alpha = 1
                 window.isHidden = false
+                if wasHidden {
+                    UIAccessibility.post(notification: .screenChanged, argument: window)
+                }
             } else if let window, !window.isHidden {
                 // 解锁：淡出（锁上必须马上盖住，不做动画）。
-                UIView.animate(withDuration: 0.25, animations: { window.alpha = 0 }) { finished in
-                    if finished, !self.isShown { window.isHidden = true }
+                let duration = UIAccessibility.isReduceMotionEnabled ? 0.15 : 0.22
+                UIView.animate(withDuration: duration, animations: { window.alpha = 0 }) { finished in
+                    if finished, !self.isShown {
+                        window.isHidden = true
+                        UIAccessibility.post(notification: .screenChanged, argument: nil)
+                    }
                 }
             }
         }
 
-        private func makeWindow(_ scene: UIWindowScene) -> UIWindow {
+        private func makeWindow(_ scene: UIWindowScene, style: UIUserInterfaceStyle) -> UIWindow {
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.accessibilityViewIsModal = true
             let host = UIHostingController(rootView: AppLockScreen(lock: lock))
             host.view.backgroundColor = .clear
+            host.view.accessibilityViewIsModal = true
             window.rootViewController = host
             self.window = window
             return window
