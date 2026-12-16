@@ -217,7 +217,7 @@ struct ConversationView: View {
                                     if model.identityChanges.count > 1 {
                                         isListingIdentityChanges = true
                                     } else {
-                                        model.acceptIdentityChanges(userIDs: model.identityChanges.map(\.userID))
+                                        model.acceptIdentityChanges(model.identityChanges)
                                     }
                                 })
                             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
@@ -732,16 +732,16 @@ final class ConversationModel {
 
     /// 用户确认是本人换了设备：记住新身份，都确认完了卡住的消息自动重发。
     /// 一个人时横条上直接确认；好几个人时在列表里一个个确认，不一次认下没看到的人（#70）。
-    func acceptIdentityChanges(userIDs: [String]) {
-        let shown = Set(identityChanges.map(\.userID))
-        let userIDs = userIDs.filter(shown.contains)
-        guard let room, !isAcceptingIdentity, !userIDs.isEmpty else { return }
+    /// 传的是界面上那几条（带当时的 round），服务核对是不是用户看到的那一次。
+    func acceptIdentityChanges(_ changes: [IdentityChange]) {
+        let changes = changes.filter(identityChanges.contains)
+        guard let room, !isAcceptingIdentity, !changes.isEmpty else { return }
         isAcceptingIdentity = true
         identityError = nil
         Task {
             defer { isAcceptingIdentity = false }
             do {
-                try await room.acceptIdentityChanges(userIDs: userIDs)
+                try await room.acceptIdentityChanges(changes)
                 identityAccepted += 1
             } catch {
                 identityError = (error as? ChatServiceError).map(Self.text) ?? "没确认成，请稍后再试"
@@ -2267,7 +2267,7 @@ private struct IdentityChangesSheet: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityElement(children: .combine)
-                            Button("确认") { model.acceptIdentityChanges(userIDs: [change.userID]) }
+                            Button("确认") { model.acceptIdentityChanges([change]) }
                                 .buttonStyle(.glass)
                                 .buttonBorderShape(.capsule)
                                 .disabled(model.isAcceptingIdentity)
@@ -2278,7 +2278,7 @@ private struct IdentityChangesSheet: View {
                     if let error = model.identityError {
                         Text(error).foregroundStyle(StatusTone.danger.color)
                     } else {
-                        Text("可能是换了手机或重装。拿不准是不是本人，就先问一句再确认。都确认完，没发出去的消息会自动重发。")
+                        Text("可能是换了手机或重装。确认前这里先不发，拿不准是不是本人就当面或打电话问一句。都确认完，没发出去的消息会自动重发。")
                     }
                 }
             }

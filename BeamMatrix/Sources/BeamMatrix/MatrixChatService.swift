@@ -1607,7 +1607,9 @@ final class MatrixChatRoom: ChatRoom {
     private func publishViolations() {
         violations.withLock { violations in
             identityBroadcast.send(
-                violations.sorted { $0.value.order < $1.value.order }.map { IdentityChange(userID: $0.key, name: $0.value.name) })
+                violations.sorted { $0.value.order < $1.value.order }.map {
+                    IdentityChange(userID: $0.key, name: $0.value.name, round: $0.value.round)
+                })
         }
         updateIdentityGate()
     }
@@ -1615,9 +1617,16 @@ final class MatrixChatRoom: ChatRoom {
     /// 好友换了设备（最常见的是 pinViolation：M2 没有“验证好友”，身份是第一次见到时记住的）：记住新的。
     /// 验证过又变了的（verificationViolation）：撤掉以前的验证。
     /// 都确认完了：因为身份问题没发出去的消息自动重发，再重新打开发送（人数不对的照样不开）。
-    func acceptIdentityChanges(userIDs: [String]) async throws {
-        for userID in userIDs {
+    func acceptIdentityChanges(_ changes: [IdentityChange]) async throws {
+        for change in changes {
+            let userID = change.userID
             guard let violation = violations.withLock({ $0[userID] }) else { continue }
+            // 用户点确认时看到的是第 change.round 次，现在已经是新的一次（对方又换了，或者这边刚补记了 key）：
+            // 不认，把新的推给界面让用户再看一眼（#118：以前只传 userID，会顺手认下用户没看到的那次）。
+            guard violation.round == change.round else {
+                publishViolations()
+                throw ChatServiceError.failed("对方的身份刚刚又变了，请再确认一次")
+            }
             // 报来时没记上 key（异步读还没完或本地读失败）：先读本地现在存的那个，再去服务器拿最新的。
             // 顺序不能反：去服务器拿会把本地库刷成最新的，再读本地就永远“一致”，挡不住确认期间又变了（#64）。
             var shownKey = violation.masterKey
