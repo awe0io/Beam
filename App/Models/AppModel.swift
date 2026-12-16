@@ -390,6 +390,10 @@ final class AppModel {
         try await adminCall { try await self.matrix.reportedEvent(roomID: roomID, eventID: eventID) }
     }
 
+    func resetUserPassword(_ userID: String, newPassword: String, logoutDevices: Bool) async throws {
+        try await adminCall { try await self.matrix.resetUserPassword(userID, newPassword: newPassword, logoutDevices: logoutDevices) }
+    }
+
     /// 令牌被作废了顺手核对一次登录状态（同 devices()）。
     private func adminCall<T>(_ call: () async throws -> T) async throws -> T {
         do {

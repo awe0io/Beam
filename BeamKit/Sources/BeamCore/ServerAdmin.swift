@@ -106,3 +106,24 @@ public enum InviteShareText {
         return (sameYear ? "" : "\(parts.year ?? 0)年") + day + " " + time
     }
 }
+
+/// 管理员帮人重置密码时生成的临时密码：16 个字符分四组（`k7mq-x3fp-9rtw-h2nc`），
+/// 去掉容易看错的 0 o 1 l i，口头念、手抄都不容易错；约 79 位随机性。
+public enum TemporaryPassword {
+    static let alphabet = Array("abcdefghjkmnpqrstuvwxyz23456789")
+
+    public static func make() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return make(using: &generator)
+    }
+
+    static func make(using generator: inout some RandomNumberGenerator) -> String {
+        (0..<4).map { _ in String((0..<4).map { _ in alphabet.randomElement(using: &generator)! }) }
+            .joined(separator: "-")
+    }
+
+    /// 转交给对方的那段话：密码单独占一行。
+    public static func shareText(_ password: String) -> String {
+        "你的 Beam 密码重置好了，新密码：\n\n\(password)\n\n登录后在“我 → 修改密码”换一个自己的。"
+    }
+}
