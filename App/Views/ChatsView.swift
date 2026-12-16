@@ -305,10 +305,10 @@ private struct AddFriendSheet: View {
             }
             .onChange(of: input) { error = nil }
         }
-        .onAppear { focused = true }
         #if os(iOS)
-        .halfScreenInputSheet(height: 235)
+        .presentationDetents([.medium, .large])
         #else
+        .onAppear { focused = true }
         .frame(minWidth: 420, minHeight: 220)
         #endif
     }

@@ -200,7 +200,7 @@ struct NewGroupSheet: View {
         .topNotice("没建成", message: $error)
         .interactiveDismissDisabled(isWorking)
         #if os(iOS)
-        .halfScreenInputSheet(height: 260)
+        .presentationDetents([.medium, .large])
         #else
         .frame(minWidth: 440, minHeight: 420)
         #endif
@@ -270,7 +270,7 @@ struct InviteMembersSheet: View {
         .topNotice("没邀请成", message: $error)
         .interactiveDismissDisabled(isWorking)
         #if os(iOS)
-        .halfScreenInputSheet(height: 240)
+        .presentationDetents([.medium, .large])
         #else
         .frame(minWidth: 440, minHeight: 360)
         #endif

@@ -735,11 +735,13 @@ private struct EditNameSheet: View {
         }
         .onAppear {
             name = original
+            #if os(macOS)
             focused = true
+            #endif
         }
         .onDisappear(perform: save)
         #if os(iOS)
-        .halfScreenInputSheet(height: 210)
+        .presentationDetents([.medium, .large])
         #else
         .frame(minWidth: 380, minHeight: 200)
         #endif
