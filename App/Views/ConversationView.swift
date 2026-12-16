@@ -25,6 +25,21 @@ struct ConversationView: View {
     /// “我的设备”副标题用的设备列表；读不到就不写副标题。
     @State private var myDevices: [AccountDevice]?
     @Environment(\.dismiss) private var dismissPage
+    /// 群聊里刚拉黑了一个人：顶上提示一下。
+    @State private var blockedNotice: String?
+
+    /// 拉黑群聊里的一个人（Matrix 的忽略用户：服务器不再把这个人的消息、邀请发过来）。群聊不退。
+    private func block(_ userID: String, name: String) {
+        guard let chat = app.chat else { return }
+        Task {
+            do {
+                try await chat.block(userID: userID)
+                blockedNotice = "\(name) 的消息和邀请都不会再收到了。"
+            } catch {
+                model.error = error.userMessage
+            }
+        }
+    }
 
     private var title: String {
         switch route {
@@ -106,9 +121,21 @@ struct ConversationView: View {
                 Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
             }
             .topNotice("已举报", message: Binding(
-                get: { model.reported ? "服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。" : nil },
+                get: { model.reported ? (model.isGroup ? "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。" : "服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。") : nil },
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
+            // 群聊里长按别人的消息选“拉黑”：确认后这个人在哪儿说的话、发的邀请都不再收到，群聊还留着。
+            .confirmationDialog(
+                model.blocking.map { "拉黑 \($0.senderName)？" } ?? "",
+                isPresented: Binding(get: { model.blocking != nil }, set: { if !$0 { model.blocking = nil } }),
+                titleVisibility: .visible,
+                presenting: model.blocking
+            ) { message in
+                Button("拉黑", role: .destructive) { block(message.senderID, name: message.senderName) }
+            } message: { message in
+                Text("\(message.senderID) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+            }
+            .topNotice("已拉黑", message: $blockedNotice, tone: .success)
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task(id: openAttempt) {
                 if case .serverConsole = route { model.consoleServer = app.session?.userID.server }
@@ -487,6 +514,11 @@ final class ConversationModel {
     var replyingTo: ChatMessage?
     /// 长按选了“举报”的那条，等选原因。
     var reporting: ChatMessage?
+    /// 群聊里长按选了“拉黑”的那条（拉黑发它的人），等确认。
+    var blocking: ChatMessage?
+    /// 群聊（不是私聊、不是“我的设备”、不是服务器管理房间）：长按别人的消息能拉黑发消息的人。
+    /// 私聊在右上角聊天详情里拉黑（同时删掉聊天）。
+    private(set) var isGroup = false
     var error: String?
     /// 发出去了、但打了折扣（实况照片只发了静态图）：不是“没成功”，标题另说。
     var notice: String?
@@ -589,6 +621,7 @@ final class ConversationModel {
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
     func run(_ route: ChatRoute, chat: (any ChatService)?) async {
         if case .myDevices = route { isMyDevices = true }
+        if case .room(_, _, let isDirect) = route { isGroup = !isDirect }
         if room == nil {
             guard let chat else {
                 phase = .failed("还在连接服务器，请稍后再试")
@@ -1414,7 +1447,9 @@ private struct MessageBubble: View {
             if let report = model.adminReport(for: message) {
                 ReportCard(report: report, model: model)
             } else {
-                textBubble(Text(body).textSelection(.enabled))
+                // 网址可点（只在本机认，不请求网页预览）。自己的蓝底气泡里链接用白字加下划线，看得出又看得清。
+                textBubble(Text(Self.linkified(body)).textSelection(.enabled)
+                    .tint(message.isOwn ? Color.white : Color.accentColor))
             }
         case .undecryptable:
             // 点了看为什么、怎么办：这台设备没验证就去验证，没输恢复密码就去输，都好了就是对方还没把钥匙给过来（#39）。
@@ -1459,6 +1494,14 @@ private struct MessageBubble: View {
     }
 
     /// 文字气泡；回复别人的，上面带一小段引用。
+    /// 消息文字里的网址变成可点的链接，加下划线（蓝底气泡里链接也是白字，靠下划线认出来）。
+    private static func linkified(_ body: String) -> AttributedString {
+        var text = MessageText.attributed(body)
+        let ranges = text.runs.filter { $0.link != nil }.map(\.range)
+        for range in ranges { text[range][AttributeScopes.SwiftUIAttributes.UnderlineStyleAttribute.self] = .single }
+        return text
+    }
+
     private func textBubble(_ content: some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let reply = message.replyTo {
@@ -1499,7 +1542,7 @@ private struct MessageBubble: View {
             .overlay { RoundedRectangle.beamMedium.strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5) }
     }
 
-    /// 长按菜单：拷贝、回复、撤回（自己的）、举报（别人的）。还在发、发失败的、已撤回的只给能做的。
+    /// 长按菜单：拷贝、回复、撤回（自己的）、举报（别人的）、拉黑（群聊里别人的）。还在发、发失败的、已撤回的只给能做的。
     @ViewBuilder private var messageMenu: some View {
         if case .text(let body) = message.kind {
             Button("拷贝", systemImage: "doc.on.doc") { Clipboard.copy(body) }
@@ -1516,6 +1559,10 @@ private struct MessageBubble: View {
         }
         if canAct, !message.isOwn {
             Button("举报", systemImage: "exclamationmark.bubble") { model.reporting = message }
+        }
+        // 群聊里拉黑发消息的人（审核要求聊天里能拉黑；群成员不像私聊有详情页可去）。
+        if !message.isOwn, model.isGroup {
+            Button("拉黑 \(message.senderName)", systemImage: "hand.raised", role: .destructive) { model.blocking = message }
         }
     }
 }
