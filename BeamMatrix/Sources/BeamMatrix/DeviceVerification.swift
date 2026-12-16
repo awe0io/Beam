@@ -26,10 +26,11 @@ final class EventRelay<Value: Sendable>: Sendable {
     }
 }
 
-/// 挂在 SDK 验证控制器上的代理。只转发自己账号的设备发来的请求（好友的用户验证 M2 不做）。
+/// 挂在 SDK 验证控制器上的代理。转发自己另一台设备的请求，以及和自己有共同已加入会话的好友发来的身份核对请求。
 final class VerificationDelegate: SessionVerificationControllerDelegate {
     private let ownUserID: String
     private let relay: EventRelay<VerificationEvent>
+    private let canAcceptPeer: @Sendable (String) async -> Bool
     /// 取消原因要回头问控制器。控制器也持有这个代理，退出时 `detach` 断开，免得互相拉着不释放。
     private let controller: Mutex<SessionVerificationController?>
     /// 这一轮已经开始比对了（取消时看哪一段的取消原因；接受请求后要不要由这边开始比对）。
@@ -37,10 +38,16 @@ final class VerificationDelegate: SessionVerificationControllerDelegate {
     /// 第几轮：接受请求后延迟开始比对的任务只认它那一轮，取消后马上开的下一轮不受它干扰。
     private let round = Mutex(0)
 
-    init(ownUserID: String, relay: EventRelay<VerificationEvent>, controller: SessionVerificationController) {
+    init(
+        ownUserID: String,
+        relay: EventRelay<VerificationEvent>,
+        controller: SessionVerificationController,
+        canAcceptPeer: @escaping @Sendable (String) async -> Bool
+    ) {
         self.ownUserID = ownUserID
         self.relay = relay
         self.controller = Mutex(controller)
+        self.canAcceptPeer = canAcceptPeer
     }
 
     var hasStartedSas: Bool { sasStarted.withLock { $0 } }
@@ -68,13 +75,34 @@ final class VerificationDelegate: SessionVerificationControllerDelegate {
     }
 
     func didReceiveVerificationRequest(details: SessionVerificationRequestDetails) {
-        guard details.senderProfile.userId == ownUserID else { return }
-        relay.send(.request(VerificationRequest(
+        let senderID = details.senderProfile.userId
+        let trimmedSenderName = details.senderProfile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let senderName = (trimmedSenderName?.isEmpty == false) ? trimmedSenderName : nil
+        if senderID == ownUserID {
+            relay.send(.request(VerificationRequest(
+                flowID: details.flowId,
+                senderID: senderID,
+                senderName: senderName,
+                deviceID: details.deviceId,
+                deviceName: details.deviceDisplayName,
+                isOwnDevice: true
+            )))
+            return
+        }
+        let check = canAcceptPeer
+        let relay = self.relay
+        let request = VerificationRequest(
             flowID: details.flowId,
-            senderID: details.senderProfile.userId,
+            senderID: senderID,
+            senderName: senderName,
             deviceID: details.deviceId,
-            deviceName: details.deviceDisplayName
-        )))
+            deviceName: details.deviceDisplayName,
+            isOwnDevice: false
+        )
+        Task {
+            guard await check(senderID) else { return }
+            relay.send(.request(request))
+        }
     }
 
     func didAcceptVerificationRequest() {

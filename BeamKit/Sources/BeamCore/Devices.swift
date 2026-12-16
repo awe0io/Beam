@@ -8,11 +8,46 @@ public struct AccountDevice: Sendable, Equatable, Identifiable {
     public var name: String?
     /// 最后一次用这台设备连服务器的时间；服务器没记是 nil。
     public var lastSeen: Date?
+    /// 最后一次连服务器时的 IP 地址（用来发现陌生登录）；服务器没记是 nil。
+    public var lastSeenIP: String?
 
-    public init(id: String, name: String? = nil, lastSeen: Date? = nil) {
+    public init(id: String, name: String? = nil, lastSeen: Date? = nil, lastSeenIP: String? = nil) {
         self.id = id
         self.name = name
         self.lastSeen = lastSeen
+        self.lastSeenIP = lastSeenIP
+    }
+
+    /// 按设备名字挑一个图标：分得清手机、平板和电脑。
+    public var systemImage: String {
+        let lower = displayName.lowercased()
+        if lower.contains("iphone") || lower.contains("手机") || lower.contains("android") {
+            return "iphone"
+        }
+        if lower.contains("ipad") || lower.contains("平板") {
+            return "ipad"
+        }
+        if lower.contains("mac") || lower.contains("windows") || lower.contains("desktop")
+            || lower.contains("linux") || lower.contains("pc") || lower.contains("电脑") {
+            return "laptopcomputer"
+        }
+        return "laptopcomputer.and.iphone"
+    }
+
+    /// 列表第二行：最后活跃时间和最后活跃 IP。
+    public func activityText(now: Date = .now, calendar: Calendar = .current) -> String {
+        let ip = lastSeenIP?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanIP = (ip?.isEmpty == false) ? ip : nil
+        switch (lastSeen, cleanIP) {
+        case let (date?, ip?):
+            return "最后活跃 \(Self.lastSeenText(date, now: now, calendar: calendar)) · \(ip)"
+        case let (date?, nil):
+            return "最后活跃 \(Self.lastSeenText(date, now: now, calendar: calendar))"
+        case let (nil, ip?):
+            return "IP \(ip)"
+        case (nil, nil):
+            return "没有活跃记录"
+        }
     }
 
     /// 列表里显示的名字：没起名的用设备 ID。
