@@ -61,7 +61,6 @@ struct MediaBrowserView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 filterBar
-                    .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 if let note {
                     Text(note)
@@ -82,27 +81,32 @@ struct MediaBrowserView: View {
 
     // MARK: 筛选
 
-    /// 一排玻璃胶囊（docs/DESIGN.md“快捷选项”）：选中的叠一层淡强调色、字用强调色，字重不变。
+    /// 一排玻璃胶囊（docs/DESIGN.md“快捷选项”）：选中的叠一层淡强调色、字用强调色，字重不变；大字号下贴满左右边横向滚。
     private var filterBar: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(MediaLibrary.Filter.allCases) { option in
-                    let selected = option == filter
-                    Button {
-                        filter = option
-                    } label: {
-                        Text(option.title)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(selected ? Color.accentColor : .primary)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 34)
-                            .contentShape(Capsule())
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(MediaLibrary.Filter.allCases) { option in
+                        let selected = option == filter
+                        Button {
+                            filter = option
+                        } label: {
+                            Text(option.title)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(selected ? Color.accentColor : .primary)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 34)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
+                                     in: Capsule())
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
-                                 in: Capsule())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
+                .padding(.horizontal, 16)
             }
         }
         .sensoryFeedback(.selection, trigger: filter)
