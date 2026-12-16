@@ -1479,11 +1479,15 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     /// 把这个窗口看到的身份状态告诉 gate：有人没确认就停住队列、发送前拦下；没订上先停队列不拦。
+    /// 读状态和写 gate 在 violations 这把锁里一气做完（Codex 审查）：不然读完“没问题”之后 SDK 报来新的违规、
+    /// 先写了 blocked，这边再拿旧快照写 clear，队列就开了。每次改 violations 之后都会再叫这里，最后写的总是最新的。
+    /// gate 的锁不会回头拿 violations，不会死锁。
     private func updateIdentityGate() {
         guard gatesIdentity else { return }
-        let blocked = violations.withLock { !$0.isEmpty }
-        let ready = identityReady.withLock { $0 }
-        gate.setIdentity(room, instance: identityInstance, blocked ? .blocked : ready ? .clear : .pending)
+        violations.withLock { violations in
+            let ready = identityReady.withLock { $0 }
+            gate.setIdentity(room, instance: identityInstance, !violations.isEmpty ? .blocked : ready ? .clear : .pending)
+        }
     }
 
     func identityChanges() -> AsyncStream<[IdentityChange]> {
