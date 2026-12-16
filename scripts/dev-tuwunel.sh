@@ -12,7 +12,10 @@
 # 只有 Linux（x86_64 / aarch64）的官方二进制；macOS 上没有，CI 暂不起它。
 set -euo pipefail
 
-VERSION="${BEAM_TUWUNEL_VERSION:-v2.1.0}"
+# 默认和正式服同一个版本（server/deploy/docker-compose.yml）。
+COMPOSE="$(cd "$(dirname "$0")/.." && pwd)/server/deploy/docker-compose.yml"
+VERSION="${BEAM_TUWUNEL_VERSION:-$(sed -n 's#^ *image: ghcr.io/matrix-construct/tuwunel:\(v[0-9.]*\)$#\1#p' "$COMPOSE")}"
+VERSION="${VERSION:-v2.1.1}"
 PORT="${BEAM_TUWUNEL_PORT:-18990}"
 SERVER_NAME="${BEAM_TUWUNEL_SERVER_NAME:-beam.test}"
 TOKEN="${BEAM_TUWUNEL_TOKEN:-beam-dev-token}"
@@ -52,10 +55,12 @@ install_binary() {
 }
 
 # PID 文件里的进程还是不是本脚本起的 tuwunel：PID 可能被系统复用给了别的进程，不是就别去杀它（#71）。
+# 认本脚本下载过的任何版本（$ROOT/bin/<版本>/tuwunel）：默认版本跟着正式服变了，旧版本起的也要能停（Codex 审查）。
 ours() {
-  local pid="$1" exe
+  local pid="$1" exe bin_dir
   exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
-  [[ -n "$exe" && "$exe" == "$(readlink -f "$BIN")" ]]
+  bin_dir="$(readlink -f "$ROOT/bin" 2>/dev/null || true)"
+  [[ -n "$exe" && -n "$bin_dir" && "$exe" == "$bin_dir"/*/tuwunel ]]
 }
 
 running() {

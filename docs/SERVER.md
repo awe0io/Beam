@@ -23,10 +23,10 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 1. **举报能送到人**（上架硬要求）：做完（2026-12-16）。举报发到管理员房间（tuwunel 默认，不另配 `report_room`），新举报由外部巡检发邮件提醒；举报理由不再写进容器日志；App 把太长的举报理由截到 2000 字节（服务器上限，超了整条被拒）。
 2. **邀请码按人发、能收回**：做完（2026-12-16）。用 tuwunel 自带的动态令牌，走管理接口 `/_synapse/admin/v1/registration_tokens`（不在不加密的管理员房间里发 `!admin token ...`：`token list` 会把固定令牌明文留在房间历史里），用法写在 `server/deploy/README.md`“发邀请码”；App 的“服务器管理”接着做成按钮。配置文件里的固定令牌留作保底、不外发。
 3. **注销真删干净**：删媒体、删服务端密钥备份，再改隐私政策（现在写的和实际做的对不上）。
-4. **协议测试 + 升级 tuwunel**：v2.1.1 已经出了（2026-12-15）；先在 CI 里起同版本跑协议测试，过了再升正式服。
-5. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。要付费开发者账号的 APNs 钥匙，账号下来就做；服务器这边先把配置写好。
-6. **通行密钥要的 `apple-app-site-association`**：跟 M4 客户端一起。
-7. 运维收尾：部署脚本、R2 桶锁定。
+4. **协议测试 + 升级 tuwunel**：做完（2026-12-16）。`server/tests/`（`run.sh` 用正式配置在 Docker 里起 tuwunel，`protocol.py` 逐条核对），CI `server-protocol.yml`；正式服升到 v2.1.1。
+5. 运维收尾：部署脚本、R2 桶锁定。
+6. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。用户定的（2026-12-16）：**放到最后做**，付费开发者账号还没开；没有 APNs 钥匙（.p8、Key ID、Team ID）服务器发不出推送，通知扩展和 App Group 也要正式签名才生效，所以服务器和 App 两边都等账号下来一起做。注意 Sygnal 已从 matrix-org（Apache-2.0，已归档）搬到 element-hq，新版本是 AGPL-3.0：原样部署不改代码没问题，改了要公开改动。
+7. **通行密钥要的 `apple-app-site-association`**：要账号的 Team ID，跟推送一起等账号。
 
 不做（附加功能，聊天上架以后再说）：tusd 离线中转、iroh 中转、`.well-known` 下发中转地址。
 
@@ -47,7 +47,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 
 ## B. 服务端测试（分两步）
 
-1. **先做 HTTP 协议测试**（和 A 并行）：`server/tests/`，GitHub Actions 的 ubuntu runner 用 Docker 起和正式服同版本的 tuwunel，脚本覆盖注册令牌 UIAA、登录、OIDC 发现、动态邀请码、举报送达、上传上限、注销后哪些数据还在。本机也能跑。tuwunel 升级先过这套。
+1. **HTTP 协议测试**（做完，2026-12-16；升级步骤见 `server/deploy/README.md`“升级和回滚”）：`server/tests/`，GitHub Actions 的 ubuntu runner 用 Docker 起和正式服同版本的 tuwunel，脚本覆盖注册令牌 UIAA、登录、OIDC 发现、动态邀请码、举报送达、上传上限、注销后哪些数据还在。本机也能跑。tuwunel 升级先过这套。
 2. **E2EE 用例以后做**：等 `engine/`（Rust）建起来，再用 matrix-sdk 写双账号、多设备、to-device、密钥恢复的用例（matrix-rust-sdk 自己的 CI 就是这么跑的，用的是 Synapse，换成 tuwunel 要逐条验证）。
 - BeamKit 的手写桩**保留**（能覆盖超时、畸形响应），不改成录下来的响应；服务端测试只负责盯 tuwunel 本身的行为。
 

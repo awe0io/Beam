@@ -14,7 +14,7 @@ scripts/dev-tuwunel.sh stop
 
 | 项 | 值 |
 |---|---|
-| 版本 | tuwunel v2.1.0（`BEAM_TUWUNEL_VERSION` 可改） |
+| 版本 | 和正式服同一个（读 `server/deploy/docker-compose.yml` 的镜像版本；`BEAM_TUWUNEL_VERSION` 可改） |
 | 地址 | `http://127.0.0.1:18990`，只监听本机回环（`BEAM_TUWUNEL_PORT` 可改） |
 | server_name | `beam.test`，用户 ID 形如 `@lin:beam.test` |
 | 注册 | 只能用令牌注册，令牌 `beam-dev-token`（`BEAM_TUWUNEL_TOKEN` 可改） |
