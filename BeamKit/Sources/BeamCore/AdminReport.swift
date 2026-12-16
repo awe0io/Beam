@@ -155,6 +155,43 @@ public struct AdminUserStatus: Sendable, Equatable, Decodable {
     }
 }
 
+/// 用户列表里的一个账号（`GET /_synapse/admin/v3/users`），只读要用的三项。
+public struct AdminUserEntry: Sendable, Equatable, Decodable {
+    public var name: String
+    public var admin: Bool
+    public var deactivated: Bool
+
+    public init(name: String, admin: Bool = false, deactivated: Bool = false) {
+        self.name = name
+        self.admin = admin
+        self.deactivated = deactivated
+    }
+
+    enum CodingKeys: String, CodingKey { case name, admin, deactivated }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        admin = try container.decodeIfPresent(Bool.self, forKey: .admin) ?? false
+        deactivated = try container.decodeIfPresent(Bool.self, forKey: .deactivated) ?? false
+    }
+}
+
+/// 已注销账号留下的文件：管理员的 App 隔一阵清一次（服务器停用账号不删上传的文件，tuwunel 也没有这项配置）。
+public enum DeactivatedMediaCleanup {
+    /// 多久清一次。注销到文件删掉最多隔这么久（前提是管理员打开了 App），隐私政策按这个写。
+    public static let interval: TimeInterval = 6 * 60 * 60
+
+    /// 要清的账号：本服务器的、已停用的，去掉服务器自己的机器人。
+    public static func targets(_ users: [AdminUserEntry], server: String) -> [String] {
+        let bot = AdminReport.botID(server: server)
+        return users.filter { user in
+            user.deactivated && user.name != bot
+                && MatrixUserID(user.name)?.server == server
+        }.map(\.name)
+    }
+}
+
 /// 被举报的那条事件（`GET /_synapse/admin/v1/rooms/{roomId}/context/{eventId}?limit=0`）：
 /// 删之前核对是不是一条消息、是不是那个人发的；删了以后看 `redacted` 确认。
 public struct ReportedEvent: Sendable, Equatable {

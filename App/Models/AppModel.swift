@@ -344,6 +344,7 @@ final class AppModel {
         guard sessionGeneration == generation, self.chat === chat else { return }
         verifiedConsoleID = isAdmin ? roomID : nil
         updateServerConsole()
+        if isAdmin { purgeDeactivatedMediaIfDue() }
         // 有像管理房间的却没确认成（多半是断网），过一会儿再问；真不是管理员的，冷却期满问一次就不再排。
         if verifiedConsoleID == nil, roomID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
             scheduleConsoleRetry(after: Self.consoleCooldown)
@@ -351,6 +352,25 @@ final class AppModel {
     }
 
     private static let consoleCooldown = Duration.seconds(30)
+
+    /// 已注销账号留下的文件，管理员的 App 隔 `DeactivatedMediaCleanup.interval` 清一次，不用点（服务器自己不删）。
+    /// 在后台跑，不挡界面；没清成（断网）下次确认管理员身份时再试。上次清的时间按账号记在 UserDefaults。
+    private func purgeDeactivatedMediaIfDue() {
+        guard let session, !isPurgingMedia else { return }
+        let key = "deactivatedMediaPurgedAt.\(session.userID)"
+        let last = UserDefaults.standard.double(forKey: key)
+        guard Date.now.timeIntervalSince1970 - last >= DeactivatedMediaCleanup.interval else { return }
+        isPurgingMedia = true
+        let matrix = self.matrix
+        Task { [weak self] in
+            let deleted = try? await matrix.purgeDeactivatedMedia()
+            self?.isPurgingMedia = false
+            guard deleted != nil else { return }
+            UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: key)
+        }
+    }
+
+    @ObservationIgnored private var isPurgingMedia = false
 
     private func scheduleConsoleRetry(after delay: Duration) {
         guard consoleRetry == nil else { return }
@@ -773,6 +793,9 @@ final class AppModel {
         // 之前断网没确认成管理房间的，回到前台再问（Codex 审查：不然“服务器管理”可能一直不出来）。
         if verifiedConsoleID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
             Task { await checkServerConsole() }
+        } else if verifiedConsoleID != nil {
+            // 已确认的管理员 App 一直没被杀掉也要接着定期清（Codex 审查：不然只在第一次确认时清一次）。
+            purgeDeactivatedMediaIfDue()
         }
     }
 
