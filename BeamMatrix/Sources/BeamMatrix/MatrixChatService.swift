@@ -840,8 +840,15 @@ public actor MatrixChatService: ChatService {
             isDirect: isDirect,
             isEncrypted: await room.isEncrypted(),
             members: members,
-            otherUser: isDirect ? members.first { $0.id != credentials.userID } : nil
+            otherUser: isDirect ? members.first { $0.id != credentials.userID } : nil,
+            canRename: !isDirect && info.powerLevels?.canOwnUserSendState(stateEvent: .roomName) == true
         )
+    }
+
+    public func renameRoom(roomID: String, to name: String) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do { try await room.setName(name: name) } catch { throw ChatServiceError.failed("没改成群名，请稍后再试") }
     }
 
     public func leave(roomID: String) async throws {

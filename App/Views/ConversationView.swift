@@ -44,7 +44,8 @@ struct ConversationView: View {
     private var title: String {
         switch route {
         case .myDevices: "我的设备"
-        case .room(_, let name, _): name
+        // 群改了名（自己或别人改的）：跟着聊天列表里的最新名字走。
+        case .room(let id, let name, _): app.rooms.first { $0.id == id }?.name ?? name
         case .serverConsole: "服务器管理"
         }
     }
