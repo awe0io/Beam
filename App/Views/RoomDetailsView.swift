@@ -23,7 +23,7 @@ struct RoomDetailsView: View {
     @State private var isInviting = false
     @State private var noticeTitle = "已举报"
     @State private var isRenaming = false
-    @State private var newName = "
+    @State private var newName = ""
 
     var body: some View {
         NavigationStack {
