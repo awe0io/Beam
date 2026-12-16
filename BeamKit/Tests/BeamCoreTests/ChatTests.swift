@@ -78,6 +78,18 @@ import Testing
     }
 }
 
+@Suite struct ConnectionNoticeTests {
+    @Test func subtitleOnlyWhenDisconnected() {
+        #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: .online) == nil)
+        #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: nil) == nil)
+        #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: .connecting) == nil)
+        #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: .offline) == "没连上服务器，正在重试")
+        // 手机没网优先：服务器那边还没来得及报断也先说没网。
+        #expect(ConnectionNotice.subtitle(networkAvailable: false, sync: .online) == "没有网络")
+        #expect(ConnectionNotice.subtitle(networkAvailable: false, sync: .offline) == "没有网络")
+    }
+}
+
 @Suite struct ChatMessagePreviewTests {
     @Test func textUsesFirstLine() {
         #expect(ChatMessage.preview(of: .text("晚上见\n带上电脑")) == "晚上见")

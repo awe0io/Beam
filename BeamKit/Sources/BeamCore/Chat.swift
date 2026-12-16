@@ -346,6 +346,17 @@ public enum SyncStatus: Sendable, Equatable {
     case offline
 }
 
+/// 会话页标题下面的连接状态（Gemini 优化审查：断网时停在会话里看不出来）。
+public enum ConnectionNotice {
+    /// 连得上是 nil，照常显示原来的副标题。手机没网优先说没网（连服务器自然也连不上）。
+    /// - Parameter sync: 聊天服务报的同步状态；还没报过（刚启动）是 nil，不算断。
+    public static func subtitle(networkAvailable: Bool, sync: SyncStatus?) -> String? {
+        if !networkAvailable { return "没有网络" }
+        if sync == .offline { return "没连上服务器，正在重试" }
+        return nil
+    }
+}
+
 /// 退出登录前要不要提醒。
 public enum SignOutRisk: Sendable, Equatable {
     /// 放心退。
