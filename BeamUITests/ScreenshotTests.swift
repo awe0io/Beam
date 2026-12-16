@@ -46,7 +46,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed, "welcome button never enabled (\(appearance))")
         capture("4-welcome", appearance)
         welcome.tap()
-        // 默认服务器直接收成小条，首屏是“登录还是注册”。
+        // 默认用 Beam 的服务器、不提服务器，首屏是“登录还是注册”。
         wait(for: app.buttons["signin-mode-register"], "the sign-in mode step", in: appearance)
         capture("5-signin", appearance)
         app.terminate()

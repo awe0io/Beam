@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 分步登录 / 注册（硬规则 18）：服务器 →（登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，一次一项。
+/// 分步登录 / 注册（硬规则 18）：（登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，一次一项。
+/// 默认用 Beam 的服务器、不提服务器；“用自己的服务器”才多一步填域名。
 /// 输入时当场校验（合格了框里出现绿勾，服务器一步在后台找服务器时转圈），提交时按钮就地转圈；
 /// 没过或服务器拒绝就晃一下、给警告触感、出一句人话；过了给成功触感、进下一步；
 /// 做完的项收成顶部的小条，点了回去改。减弱动态效果时只淡入淡出，不晃。
@@ -151,6 +152,15 @@ struct SignInView: View {
             } else {
                 field
             }
+            // 自己的服务器填到一半想回来：小号胶囊（硬规则 2、19），回到刚才那一步。
+            if model.step == .server {
+                Button("改用 Beam 的服务器") { model.useBeamServer() }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .disabled(model.isWorking)
+                    .accessibilityIdentifier("signin-use-beam-server")
+            }
             if let error = model.error {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote)
@@ -234,7 +244,15 @@ struct SignInView: View {
             #else
             modeRow(title: "登录", detail: "已经有账号", identifier: "signin-mode-signin") { model.choose(.signIn) }
             #endif
-            modeRow(title: "注册新账号", detail: "有的服务器要邀请码", identifier: "signin-mode-register") { model.choose(.register) }
+            modeRow(title: "注册新账号", detail: model.usesOwnServer ? "有的服务器要邀请码" : "需要邀请码",
+                    identifier: "signin-mode-register") { model.choose(.register) }
+            // 默认用 Beam 的服务器；自己搭的从这里进，和上面隔开一点，不和登录、注册抢眼。
+            if !model.usesOwnServer {
+                modeRow(title: "用自己的服务器", detail: "自己搭了 Matrix 服务器", identifier: "signin-mode-own-server") {
+                    model.useOwnServer()
+                }
+                .padding(.top, 12)
+            }
         }
     }
 
