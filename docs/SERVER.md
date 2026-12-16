@@ -13,6 +13,23 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
   4. **客户端对服务器行为没有自动化验证**：BeamKit 的接口测试用手写桩，tuwunel 升级和配置改动没有兜底，部署靠手动 `cp`。
   5. **计划里的服务端组件一个没起**：AASA（通行密钥）、Sygnal、tusd、举报处理流程。
 
+## 接下来做什么（2026-12-16 按“聊天优先”重排）
+
+用户定的：互传是附加功能，不和聊天并行。服务端也只先做聊天要的。
+
+性能不用优化：正式服的 `timing.log` 显示除了同步全都在 0.5 秒以内；同步那条 10 秒左右，是客户端挂着等新消息（长轮询），属于正常；tuwunel 占 69 MiB 内存，CPU 基本是 0。
+
+按顺序：
+1. **举报能送到人**（上架硬要求）：配 `report_room`，新举报走带外邮件提醒，24 小时内处理。
+2. **邀请码按人发、能收回**：TestFlight 和审核员要用，换成 tuwunel 自带的动态令牌。
+3. **注销真删干净**：删媒体、删服务端密钥备份，再改隐私政策（现在写的和实际做的对不上）。
+4. **协议测试 + 升级 tuwunel**：v2.1.1 已经出了（2026-12-15）；先在 CI 里起同版本跑协议测试，过了再升正式服。
+5. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。要付费开发者账号的 APNs 钥匙，账号下来就做；服务器这边先把配置写好。
+6. **通行密钥要的 `apple-app-site-association`**：跟 M4 客户端一起。
+7. 运维收尾：部署脚本、R2 桶锁定。
+
+不做（附加功能，聊天上架以后再说）：tusd 离线中转、iroh 中转、`.well-known` 下发中转地址。
+
 ## A. 运维底座（马上做，M3 前完成）
 
 进度（2026-12-16）：1 做完（数据库 + 媒体本机快照，每天用 restic 推 R2；桶锁定还没配）；2 做完（每月从 R2 整份取回，断网容器里恢复）；3 做完；4 做完（上传、举报、OIDC 限流，磁盘 92% 暂停上传，媒体 24 小时增量报警；tuwunel 2.1.0 配置里没有按用户配额（生成的示例配置里核实过），先靠报警 + 管理命令；tuwunel 自己在剩余空间少于 1 GiB 时也会拒绝上传（`upload_min_free_space`），是最后一道）；5 去掉了 `access.log`。剩 6 部署脚本。
@@ -34,7 +51,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 2. **E2EE 用例以后做**：等 `engine/`（Rust）建起来，再用 matrix-sdk 写双账号、多设备、to-device、密钥恢复的用例（matrix-rust-sdk 自己的 CI 就是这么跑的，用的是 Synapse，换成 tuwunel 要逐条验证）。
 - BeamKit 的手写桩**保留**（能覆盖超时、畸形响应），不改成录下来的响应；服务端测试只负责盯 tuwunel 本身的行为。
 
-## C. 服务端组件（按里程碑）
+## C. 服务端组件（按里程碑；顺序以上面“接下来做什么”为准）
 
 | 里程碑 | 做什么 | 要点 |
 |---|---|---|
@@ -43,9 +60,9 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 | M3 | 注销真删干净 | 客户端注销前先删服务端密钥备份（`DELETE /room_keys/version/{v}`）；服务端每天跑一次，给已停用账号执行 `!admin media delete-all-from-user`。做完再按实际改 `PRIVACY.md`，写清异地备份最多再留 4 周 |
 | M4 | Sygnal + APNs | `.p8` 认证（钥匙放进离线钥匙清单），pusher 用 `format: event_id_only`。隐私政策写清推送仍带房间 ID 和未读数 |
 | M5 | 举报处理 | tuwunel 配 `report_room`，举报发到专门的房间；管理员用 tuwunel 自带的管理命令封号、删媒体。**不做持 admin 令牌的常驻机器人**（攻击面大，转发举报文本还可能被拿来注入 `!admin` 命令）。新举报用 A3 的带外渠道提醒，保证 24 小时内处理（`TERMS.md` 的承诺）。留一份处置记录（时间、动作，不含内容） |
-| M6 | tusd 离线中转 | 客户端用 Matrix OpenID token 换短期上传票据，不把 access token 交给 tusd；`pre-create` 钩子校验票据、预占配额；**下载也要鉴权**；过期清理自己写定时任务；中转文件**不进备份** |
-| M6 | iroh 中转 | 先用 iroh 官方公共中继；连通率或速度不行再自建（iroh-relay v1.7 支持 HTTP 鉴权，按 Endpoint ID 绑定 Matrix 账号放行） |
-| M6 | `.well-known` 自定义键 | 到真要下发 tusd、中转地址时再加，由 OpenResty 静态返回（tuwunel 的 `.well-known` 不能加自定义键）。上传上限不放这里，客户端已经用标准接口 `getMaxMediaUploadSize()` 拿。**不做功能开关**，现在没有灰度需求 |
+| 以后 | tusd 离线中转（附加功能） | 客户端用 Matrix OpenID token 换短期上传票据，不把 access token 交给 tusd；`pre-create` 钩子校验票据、预占配额；**下载也要鉴权**；过期清理自己写定时任务；中转文件**不进备份** |
+| 以后 | iroh 中转（附加功能） | 先用 iroh 官方公共中继；连通率或速度不行再自建（iroh-relay v1.7 支持 HTTP 鉴权，按 Endpoint ID 绑定 Matrix 账号放行） |
+| 以后 | `.well-known` 自定义键（附加功能） | 到真要下发 tusd、中转地址时再加，由 OpenResty 静态返回（tuwunel 的 `.well-known` 不能加自定义键）。上传上限不放这里，客户端已经用标准接口 `getMaxMediaUploadSize()` 拿。**不做功能开关**，现在没有灰度需求 |
 
 ## 什么时候从单机往外拆
 
