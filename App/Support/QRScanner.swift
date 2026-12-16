@@ -16,6 +16,7 @@ final class QRScannerEngine {
     var onCameraFailed: (() -> Void)?
 
     private let pipeline = CapturePipeline()
+    private var errorObserver: NSObjectProtocol?
     private var isAcceptingScans = false
     private var reportedFailure = false
     private var torchRequested = false
@@ -37,6 +38,22 @@ final class QRScannerEngine {
                 }
             }
         )
+        // 提前监听运行时错误：面容通过后在视图挂上前就启动了会话，早期的启动错误也不能漏掉。
+        errorObserver = NotificationCenter.default.addObserver(
+            forName: .AVCaptureSessionRuntimeError, object: pipeline.session, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reportFailure() }
+        }
+    }
+
+    isolated deinit {
+        if let errorObserver { NotificationCenter.default.removeObserver(errorObserver) }
+    }
+
+    /// 视图卸载或取消时清掉视图层回调，避免 `model → engine → callback → model` 循环引用。
+    func clearViewCallbacks() {
+        onScan = nil
+        onTorchFailed = nil
     }
 
     /// 提前在后台配置输入输出和 720p 预设，还不启动镜头。
@@ -220,8 +237,6 @@ struct QRScannerView: UIViewControllerRepresentable {
     var torchOn: Bool
     /// 手电筒没开成（设备不让）：界面把按钮改回去。
     let onTorchFailed: () -> Void
-    /// 相机没开起来（配置失败、运行中出错）：界面换成错误页，不停在黑屏。
-    let onCameraFailed: () -> Void
     let onScan: (Data) -> Void
 
     func makeUIViewController(context: Context) -> QRScannerController {
@@ -231,7 +246,6 @@ struct QRScannerView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: QRScannerController, context: Context) {
         engine.onScan = onScan
         engine.onTorchFailed = onTorchFailed
-        engine.onCameraFailed = onCameraFailed
         engine.setScanning(isScanning)
         engine.setTorch(torchOn && isScanning)
         controller.setConfirmed(isConfirmed)
@@ -239,6 +253,7 @@ struct QRScannerView: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ controller: QRScannerController, coordinator: ()) {
         controller.engine.setScanning(false)
+        controller.engine.clearViewCallbacks()
     }
 }
 
@@ -248,7 +263,6 @@ final class QRScannerController: UIViewController {
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var revealed = false
     private var runningObserver: NSObjectProtocol?
-    private var errorObserver: NSObjectProtocol?
 
     init(engine: QRScannerEngine) {
         self.engine = engine
@@ -279,11 +293,6 @@ final class QRScannerController: UIViewController {
                 self?.reveal(animated: true)
             }
         }
-        errorObserver = NotificationCenter.default.addObserver(
-            forName: .AVCaptureSessionRuntimeError, object: engine.session, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.engine.reportFailure() }
-        }
         if engine.session.isRunning {
             updateScanArea()
             reveal(animated: false)
@@ -292,7 +301,6 @@ final class QRScannerController: UIViewController {
 
     isolated deinit {
         if let runningObserver { NotificationCenter.default.removeObserver(runningObserver) }
-        if let errorObserver { NotificationCenter.default.removeObserver(errorObserver) }
     }
 
     override func viewDidLayoutSubviews() {

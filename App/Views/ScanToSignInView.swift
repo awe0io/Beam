@@ -213,6 +213,7 @@ final class ScanToSignInModel {
     /// 页面关了、重新扫：停掉进行中的授权，不让它在后台继续等。
     func cancel() {
         scanner.setScanning(false)
+        scanner.clearViewCallbacks()
         runTask?.cancel()
         runTask = nil
         grant?.cancel()
@@ -361,8 +362,7 @@ struct ScanToSignInView: View {
                 isScanning: model.phase == .scanning,
                 isConfirmed: model.phase == .connecting,
                 torchOn: torchOn,
-                onTorchFailed: { torchOn = false },
-                onCameraFailed: { model.cameraFailed() }
+                onTorchFailed: { torchOn = false }
             ) { code in
                 model.scanned(code, app: app)
             }
