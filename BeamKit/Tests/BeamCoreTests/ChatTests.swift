@@ -58,6 +58,17 @@ import Testing
     }
 }
 
+/// 照片、有小图的视频能直接显示；没小图的视频和别的文件不能（不拿原视频当图片下）。
+@Suite struct AttachmentPreviewTests {
+    @Test func whichAttachmentsShowAsImages() {
+        #expect(Attachment(kind: .image, filename: "a.heic", source: "{}").hasImagePreview)
+        #expect(Attachment(kind: .video, filename: "b.mov", source: "{}", thumbnailSource: "{}").hasImagePreview)
+        #expect(!Attachment(kind: .video, filename: "c.mov", source: "{}").hasImagePreview)
+        #expect(!Attachment(kind: .file, filename: "d.pdf", source: "{}", thumbnailSource: "{}").hasImagePreview)
+        #expect(!Attachment(kind: .audio, filename: "e.m4a", source: "{}").hasImagePreview)
+    }
+}
+
 @Suite struct ContactInputTests {
     @Test(arguments: [
         ("lin", "@lin:beam.awe0.com"),

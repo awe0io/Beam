@@ -1327,6 +1327,45 @@ extension MatrixAccountClientTests {
         try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
     }
 
+    /// 问管理员身份时出了别的错（5xx、回的东西看不懂、断网）：不能当成“不是管理员”，备份一个都不删。
+    @Test(arguments: [
+        StubReply.json(500, #"{"errcode":"M_UNKNOWN","error":"boom"}"#),
+        StubReply.json(502, "<html>bad gateway</html>"),
+        StubReply.json(200, #"{"unexpected":true}"#),
+        StubReply.offline,
+    ])
+    func adminCheckFailureKeepsBackup(adminResponse: StubReply) async throws {
+        let client = makeClient { request in
+            switch (request.method, request.path.removingPercentEncoding ?? "") {
+            case ("POST", "/_matrix/client/v3/delete_devices"):
+                return request.json["auth"] == nil ? .json(401, Self.uia) : .json(200, "{}")
+            case ("GET", "/_synapse/admin/v1/users/@lin:beam.example.com/admin"):
+                return adminResponse
+            default:
+                return notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.self) {
+            try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
+        }
+        #expect(!StubServer.shared.log.contains { $0.path.contains("room_keys") })
+    }
+
+    /// 管理接口回 M_UNRECOGNIZED（服务器不认这个接口）：和 404 一样当不是管理员，照常删备份。
+    @Test func prepareDeactivationWithUnrecognizedAdminAPI() async throws {
+        let client = makeClient { request in
+            switch (request.method, request.path) {
+            case ("POST", "/_matrix/client/v3/delete_devices"):
+                return request.json["auth"] == nil ? .json(401, Self.uia) : .json(200, "{}")
+            case ("GET", "/_matrix/client/v3/room_keys/version"):
+                return Self.noBackup
+            default:
+                return .json(400, #"{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}"#)
+            }
+        }
+        try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
+    }
+
     @Test func noBackupIsFine() async throws {
         let client = makeClient { request in
             request.path == "/_matrix/client/v3/room_keys/version" ? Self.noBackup : notFound
