@@ -146,7 +146,12 @@ struct ConversationView: View {
                 await model.run(route, chat: app.chat)
             }
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
-            .onAppear { model.setOnScreen(true) }
+            .onAppear {
+                model.setOnScreen(true)
+                // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
+                if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
+            }
+            .onChange(of: model.draft) { _, text in app.setDraft(text, for: route.draftKey) }
             .onDisappear { model.setOnScreen(false) }
             .sheet(isPresented: $isAdministering) {
                 ServerAdminSheet(record: model.record)
@@ -309,12 +314,24 @@ struct ConversationView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
+                    // 选错了、iCloud 太慢：叉掉就不发了，拿到一半的原文件删掉（Gemini 优化审查）。
+                    Button {
+                        model.cancelPreparing()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("不发了")
                 }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 36)
+                .padding(.leading, 14)
+                .frame(minHeight: 44)
                 .glassEffect(.regular, in: .beamCard)
                 .padding(.horizontal, 12)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
                 .transition(.opacity)
             }
             // 发给别人的照片带拍摄位置（#20）：输入栏上方一条提示，不弹框打断（docs/DESIGN.md“原画质”；#39）。
@@ -507,6 +524,24 @@ final class ConversationModel {
     private(set) var queuedCount = 0
     /// 正在取原文件的项数（iCloud 上的要先下载、大视频要拷一份，可能要好一会儿）：输入栏上方显示“正在准备”（#39）。
     private(set) var preparingCount = 0
+    /// 正在取原文件的几批：“正在准备”条上点叉一起取消。
+    @ObservationIgnored private var preparingTasks: [UUID: Task<Void, Never>] = [:]
+
+    /// 不发正在准备的了：每一批在下一项开始前停下，已经拿到的原文件删掉，什么都不发。
+    /// 正在取的那一项（相册的 `writeData` 没有取消的办法）取完才停，取到的也删掉。
+    func cancelPreparing() {
+        preparingTasks.values.forEach { $0.cancel() }
+    }
+
+    /// 记下一批准备任务，做完自己销掉。
+    private func trackPreparing(_ task: Task<Void, Never>) {
+        let id = UUID()
+        preparingTasks[id] = task
+        Task { [weak self] in
+            await task.value
+            self?.preparingTasks[id] = nil
+        }
+    }
     /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
     @ObservationIgnored private var sendGeneration = 0
     /// 用户刚取消了正在传的那一项：那一项“没发出去”不报错。
@@ -764,13 +799,14 @@ final class ConversationModel {
         guard room != nil else { return }
         if let membershipWarning { error = membershipWarning; return }
         preparingCount += items.count
-        Task {
+        trackPreparing(Task {
             var preparing = items.count
             defer { preparingCount -= preparing }
             let limit = await room?.uploadLimit()
             var prepared: [PreparedFile] = []
             var oversized: [(filename: String, size: Int64)] = []
             for item in items {
+                if Task.isCancelled { break }
                 defer { preparing -= 1; preparingCount -= 1 }
                 do {
                     guard let picked = try await item.loadTransferable(type: PickedOriginal.self) else {
@@ -794,12 +830,21 @@ final class ConversationModel {
                     }
                     prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
                 } catch {
+                    if Task.isCancelled { break }
                     self.error = error.userMessage
                 }
             }
+            if Self.discardIfCancelled(prepared) { return }
             reportOversized(oversized, limit: limit)
             await sendAskingAboutLocation(prepared)
-        }
+        })
+    }
+
+    /// 点了取消：已经拿到的原文件删掉，告诉调用的别发了。
+    private static func discardIfCancelled(_ prepared: [PreparedFile]) -> Bool {
+        guard Task.isCancelled else { return false }
+        prepared.forEach { OutgoingFiles.discard($0.file) }
+        return true
     }
 
     /// 自己画的相册网格里选的（相册的 localIdentifier）：从相册拿原文件，后面和 `send(photos:)` 一样。
@@ -808,13 +853,14 @@ final class ConversationModel {
         guard room != nil else { return }
         if let membershipWarning { error = membershipWarning; return }
         preparingCount += identifiers.count
-        Task {
+        trackPreparing(Task {
             var preparing = identifiers.count
             defer { preparingCount -= preparing }
             let limit = await room?.uploadLimit()
             var prepared: [PreparedFile] = []
             var oversized: [(filename: String, size: Int64)] = []
             for identifier in identifiers {
+                if Task.isCancelled { break }
                 defer { preparing -= 1; preparingCount -= 1 }
                 do {
                     guard let exported = try await PhotoOriginals.export(localIdentifier: identifier) else {
@@ -836,12 +882,14 @@ final class ConversationModel {
                     }
                     prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
                 } catch {
+                    if Task.isCancelled { break }
                     self.error = "有一项没从相册里拿出来（可能还在 iCloud 上没下载），跳过了"
                 }
             }
+            if Self.discardIfCancelled(prepared) { return }
             reportOversized(oversized, limit: limit)
             await sendAskingAboutLocation(prepared)
-        }
+        })
         #endif
     }
 
@@ -875,6 +923,8 @@ final class ConversationModel {
                 withLocation += 1
                 if prepared[index].file.livePhotoVideo != nil { livePhotos += 1 }
             }
+            // 查位置时另一批还在准备、点了叉：这一批也不问不发。
+            if Self.discardIfCancelled(prepared) { return }
             if withLocation > 0 {
                 ask(LocationQuestion(files: prepared, count: withLocation, livePhotos: livePhotos))
                 return
@@ -977,12 +1027,13 @@ final class ConversationModel {
         guard let room else { return }
         if let membershipWarning { error = membershipWarning; return }
         preparingCount += urls.count
-        Task {
+        trackPreparing(Task {
             var preparing = urls.count
             defer { preparingCount -= preparing }
             let limit = await room.uploadLimit()
             var prepared: [PreparedFile] = []
             for url in urls {
+                if Task.isCancelled { break }
                 defer { preparing -= 1; preparingCount -= 1 }
                 if let membershipWarning {
                     error = membershipWarning
@@ -1000,16 +1051,18 @@ final class ConversationModel {
                     prepared.append(PreparedFile(file: await OutgoingFiles.describe(staged), lostVideo: false))
                 } catch {
                     OutgoingFiles.discardImported(url)
+                    if Task.isCancelled { break }
                     self.error = error.userMessage
                 }
             }
-            // 中途停下（有了不该有的人）：没轮到的临时副本也删掉。
+            // 中途停下（有了不该有的人、点了取消）：没轮到的临时副本也删掉。
             for url in urls where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 OutgoingFiles.discardImported(url)
             }
+            if Self.discardIfCancelled(prepared) { return }
             // 存在“文件”里的照片、视频一样可能带着位置（原来这条路不问，Codex 审查发现）。
             await sendAskingAboutLocation(prepared)
-        }
+        })
     }
 
     /// 气泡里的图片要不要现在下载：自己正在发的、点过的、已经下过的直接显示；

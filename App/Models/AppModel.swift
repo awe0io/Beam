@@ -95,6 +95,14 @@ final class AppModel {
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
     @ObservationIgnored private var authTask: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    /// 每个会话打了没发的字（`ChatRoute.draftKey` → 草稿）：离开会话再回来还在，聊天列表那一行写“草稿：…”。
+    /// 只在内存里，App 关掉就没了：本机聊天库是加密的，草稿写进 UserDefaults 反倒是明文。
+    private(set) var drafts: [String: String] = [:]
+
+    func setDraft(_ text: String, for key: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        drafts[key] = trimmed.isEmpty ? nil : text
+    }
     /// 聊天服务最近报的同步状态（会话页标题下面的连接状态看它）；还没报过、已经退出是 nil。
     private(set) var syncStatus: SyncStatus?
     /// 现在前台有哪些窗口（Mac / iPad 多窗口）：最后一个退到后台才停同步。
@@ -696,6 +704,8 @@ final class AppModel {
 
     private func tearDownChat() async {
         cancelSubscriptions()
+        // 只在真退出、账号作废时清；软退出重输密码还接着用。
+        drafts = [:]
         storeUnencrypted = false
         roomsSettled = false
         needsPassword = false
