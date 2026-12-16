@@ -36,3 +36,8 @@ client = "https://beam.awe0.com"
 [global.authentication.oidc]
 # 内置 OIDC：新一代客户端登录和扫码登录电脑（MSC4108/4388）要用它。
 native_auth = true
+
+[global.logging]
+# 举报时 tuwunel 默认在 INFO 日志里写一遍举报理由，理由里有被举报的那条消息的原文（App 附上的）。
+# 举报已经完整发到管理员房间，容器日志里不用再留一份：把举报模块调成只记 warn 以上。
+filter = "info,tuwunel_api_client::report=warn"

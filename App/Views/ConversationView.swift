@@ -656,11 +656,13 @@ final class ConversationModel {
     /// 举报一条。服务器看不到加密的内容，文字消息把内容写进理由里交给管理员。
     func report(_ message: ChatMessage, reason: ReportReason) {
         guard let room else { return }
-        var text = "\(reason.rawValue)（举报人附上的消息内容）"
+        let content: String
         switch message.kind {
-        case .text(let body): text += "：\(body)"
-        default: text += "：\(message.preview)"
+        case .text(let body): content = body
+        default: content = message.preview
         }
+        // 服务器限理由 2000 字节，长消息截断（ReportText）。
+        let text = ReportText.message(reason: reason.rawValue, content: content)
         Task {
             do {
                 try await room.report(messageID: message.id, reason: text)

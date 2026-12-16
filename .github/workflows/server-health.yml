@@ -1,6 +1,6 @@
 name: 正式服巡检
 
-# 每 15 分钟从外面看一眼 beam.awe0.com：接口通不通、证书、tuwunel 容器、磁盘、备份。
+# 每 15 分钟从外面看一眼 beam.awe0.com：接口通不通、证书、tuwunel 容器、磁盘、备份、有没有新举报。
 # 不对就失败，GitHub 给仓库主人发失败邮件（定时任务的通知发给最后改 cron 的人）。
 # 检查内容和阈值见 server/monitor/check.sh。手动跑：gh workflow run server-health.yml
 on:
@@ -24,7 +24,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: server/monitor
+      # 上次见过的最新举报时间：有新举报只报一次，不每 15 分钟报一遍。
+      # 缓存只存一个时间数字；取最新的一份（键里带时间，越新越晚建）。
+      - name: 取上次见过的举报时间
+        uses: actions/cache/restore@v6
+        with:
+          path: .beam-state
+          key: beam-reports-seen-${{ github.run_id }}
+          restore-keys: beam-reports-seen-
       - name: 检查正式服
+        id: check
         env:
           BEAM_HEALTH_TOKEN: ${{ secrets.BEAM_HEALTH_TOKEN }}
+          REPORTS_SEEN_FILE: .beam-state/reports-seen
         run: server/monitor/check.sh
+      # 有新举报时检查会失败（发邮件），也要记下，所以 always()。
+      - name: 记下见过的举报时间
+        if: always() && steps.check.outputs.reports_seen != ''
+        uses: actions/cache/save@v6
+        with:
+          path: .beam-state
+          key: beam-reports-seen-${{ steps.check.outputs.reports_seen }}
