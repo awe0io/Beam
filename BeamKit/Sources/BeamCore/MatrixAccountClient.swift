@@ -95,6 +95,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case lastAdmin
     /// 调管理接口，但这个账号不是服务器管理员（403 M_FORBIDDEN）。
     case notServerAdmin
+    /// 管理员要处理的账号服务器上没有（404）。
+    case userNotFound
 
     public var message: String {
         switch self {
@@ -122,6 +124,7 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .deactivationUnsupported: "这个服务器不能在 App 里注销账号，请联系服务器管理员"
         case .lastAdmin: "这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员"
         case .notServerAdmin: "这个账号不是服务器管理员"
+        case .userNotFound: "服务器上没有这个账号，核对一下用户名"
         }
     }
 
@@ -585,6 +588,21 @@ public struct MatrixAccountClient: Sendable {
         guard response.statusCode == 200 else { throw Self.adminError(from: data, status: response.statusCode) }
     }
 
+    /// `POST /_synapse/admin/v1/reset_password/{userId}`：给忘了密码的人换一个新密码（服务器不查强度，调用方给够强的）。
+    /// `logoutDevices` 为 true 时他所有设备都退出（怀疑账号被盗时用），否则已经登录的设备照常用。
+    public func resetPassword(
+        _ userID: String, newPassword: String, logoutDevices: Bool, credentials: MatrixCredentials
+    ) async throws {
+        let url = credentials.homeserver.appending(path: "_synapse/admin/v1/reset_password").appending(component: userID)
+        let (data, response) = try await send(
+            "POST", url, body: ResetPasswordBody(newPassword: newPassword, logoutDevices: logoutDevices), token: credentials.accessToken)
+        switch response.statusCode {
+        case 200: return
+        case 404 where Self.errcode(in: data) == "M_NOT_FOUND": throw MatrixAccountError.userNotFound
+        default: throw Self.adminError(from: data, status: response.statusCode)
+        }
+    }
+
     /// `GET /_synapse/admin/v1/rooms/{roomId}/context/{eventId}?limit=0`：被举报的那条是什么、谁发的、删了没有。
     /// 不存在（404）是 nil。接口还会返回房间的部分状态，这里只读要的三项，别的不留。
     public func reportedEvent(roomID: String, eventID: String, credentials: MatrixCredentials) async throws -> ReportedEvent? {
@@ -693,6 +711,15 @@ extension MatrixAccountClient {
     private struct TokensResponse: Decodable {
         var registrationTokens: [RegistrationToken]
         enum CodingKeys: String, CodingKey { case registrationTokens = "registration_tokens" }
+    }
+
+    private struct ResetPasswordBody: Encodable {
+        var newPassword: String
+        var logoutDevices: Bool
+        enum CodingKeys: String, CodingKey {
+            case newPassword = "new_password"
+            case logoutDevices = "logout_devices"
+        }
     }
 
     private struct LockBody: Encodable {

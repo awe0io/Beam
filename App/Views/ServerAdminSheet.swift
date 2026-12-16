@@ -32,6 +32,7 @@ struct ServerAdminSheet: View {
             Form {
                 issueSection
                 tokensSection
+                ResetPasswordSection(onError: { error = $0 }, onCopied: { notice = $0 })
             }
             .formStyle(.grouped)
             .navigationTitle("服务器管理")
@@ -268,6 +269,136 @@ private struct TokenRow: View {
             Button("拷贝", systemImage: "doc.on.doc", action: copy)
             ShareLink(item: shareText) { Label("分享", systemImage: "square.and.arrow.up") }
             Button("收回", systemImage: "xmark.circle", role: .destructive, action: revoke)
+        }
+    }
+}
+
+/// “帮人重置密码”：Beam 不收邮箱，忘了密码只能找管理员（登录页就是这么说的）。
+/// 新密码在本机随机生成、直接调管理接口设上，只显示在这台设备上，不经过不加密的管理房间
+/// （`!admin users reset-password` 会把新密码明文留在房间历史里）。
+private struct ResetPasswordSection: View {
+    let onError: (String) -> Void
+    let onCopied: (String) -> Void
+
+    @Environment(AppModel.self) private var app
+    @State private var username = ""
+    @State private var isWorking = false
+    /// 核对过、等选怎么重置的那个人。
+    @State private var confirming: Target?
+    /// 重置好了：谁、新密码（只在这里显示这一次）。
+    @State private var result: (name: String, password: String)?
+
+    private struct Target: Equatable {
+        var userID: String
+        var name: String
+    }
+
+    var body: some View {
+        Section {
+            if let result {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(result.name) 的新密码")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Text(result.password)
+                            .font(.title3.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        Clipboard.copy(TemporaryPassword.shareText(result.password))
+                        onCopied("新密码和说明已经拷贝好，转交给他。")
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("拷贝新密码")
+                    ShareLink(item: TemporaryPassword.shareText(result.password)) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("分享新密码")
+                }
+            }
+            TextField("忘了密码的人的用户名", text: $username)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.asciiCapable)
+                #endif
+                .autocorrectionDisabled()
+                .disabled(isWorking)
+                .onSubmit(check)
+                .onChange(of: username) { if result != nil { result = nil } }
+                .accessibilityIdentifier("admin-reset-username")
+            Button(action: check) {
+                HStack {
+                    Text("重置密码")
+                    Spacer()
+                    if isWorking { ProgressView() }
+                }
+                .contentShape(Rectangle())
+            }
+            .disabled(isWorking || username.trimmingCharacters(in: .whitespaces).isEmpty)
+        } header: {
+            Text("帮人重置密码")
+        } footer: {
+            Text("生成一个新密码，只显示在这台设备上，不经过管理房间。转交给他，让他登录后在“我 → 修改密码”换掉。")
+        }
+        .confirmationDialog(
+            "重置 \(confirming?.name ?? "") 的密码？", isPresented: Binding(
+                get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            titleVisibility: .visible, presenting: confirming
+        ) { target in
+            Button("重置，已登录的设备不动") { reset(target, logoutDevices: false) }
+            Button("重置，并让他所有设备退出", role: .destructive) { reset(target, logoutDevices: true) }
+        } message: { target in
+            Text("\(target.userID) 的旧密码马上失效。怀疑账号被别人用了，就让所有设备退出；退出后没设聊天恢复密码的话，以前的加密消息可能看不到。")
+        }
+    }
+
+    /// 先问服务器有没有这个人、能不能重置，再让选怎么重置。
+    private func check() {
+        guard !isWorking, let me = app.session?.userID else { return }
+        guard let user = MatrixUserID.contact(fromInput: username, defaultServer: me.server) else {
+            return onError("用户名不对，只能有小写字母、数字和 . _ = - / +")
+        }
+        guard user != me else { return onError("自己的密码在“我 → 修改密码”里改") }
+        guard user.server == me.server else { return onError("只能重置这台服务器上的账号") }
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                guard let status = try await app.adminUserStatus(user.description) else {
+                    return onError(MatrixAccountError.userNotFound.message)
+                }
+                guard !status.deactivated else { return onError("这个账号已经停用了，重置不了") }
+                let name = status.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? user.localpart
+                confirming = Target(userID: user.description, name: name)
+            } catch {
+                onError(error.userMessage)
+            }
+        }
+    }
+
+    private func reset(_ target: Target, logoutDevices: Bool) {
+        guard !isWorking else { return }
+        isWorking = true
+        let password = TemporaryPassword.make()
+        Task {
+            defer { isWorking = false }
+            do {
+                try await app.resetUserPassword(target.userID, newPassword: password, logoutDevices: logoutDevices)
+                result = (target.name, password)
+            } catch {
+                onError(error.userMessage)
+            }
         }
     }
 }

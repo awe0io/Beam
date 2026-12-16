@@ -1231,3 +1231,40 @@ extension MatrixAccountClientTests {
         #expect(event == ReportedEvent(type: "m.room.message", sender: "@bob:beam.example.com", redacted: true))
     }
 }
+
+// MARK: - 服务器管理：重置密码
+
+extension MatrixAccountClientTests {
+    @Test func resetsPassword() async throws {
+        let client = makeClient { request in
+            guard request.method == "POST",
+                  request.path.removingPercentEncoding == "/_synapse/admin/v1/reset_password/@bob:beam.example.com"
+            else { return .json(404, #"{"errcode":"M_NOT_FOUND","error":"M_NOT_FOUND: User not found"}"#) }
+            return .json(200, "{}")
+        }
+        try await client.resetPassword("@bob:beam.example.com", newPassword: "abcd-efgh-jkmn-pqrs", logoutDevices: false, credentials: credentials)
+        let body = try #require(StubServer.shared.log.first).json
+        #expect(body["new_password"] as? String == "abcd-efgh-jkmn-pqrs")
+        #expect(body["logout_devices"] as? Bool == false)
+
+        await #expect(throws: MatrixAccountError.userNotFound) {
+            try await client.resetPassword("@nobody:beam.example.com", newPassword: "x", logoutDevices: true, credentials: credentials)
+        }
+    }
+}
+
+@Suite struct TemporaryPasswordTests {
+    @Test func formatAndAlphabet() {
+        let password = TemporaryPassword.make()
+        let groups = password.split(separator: "-")
+        #expect(groups.count == 4)
+        #expect(groups.allSatisfy { $0.count == 4 })
+        #expect(password.replacingOccurrences(of: "-", with: "").allSatisfy { TemporaryPassword.alphabet.contains($0) })
+        #expect(!"0o1li".contains { TemporaryPassword.alphabet.contains($0) })
+        #expect(TemporaryPassword.make() != TemporaryPassword.make())
+    }
+
+    @Test func shareTextPutsPasswordOnItsOwnLine() {
+        #expect(TemporaryPassword.shareText("abcd-efgh-jkmn-pqrs").contains("\n\nabcd-efgh-jkmn-pqrs\n\n"))
+    }
+}
