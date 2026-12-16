@@ -45,8 +45,25 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         return MatrixUserID(localpart: text, server: defaultServer)
     }
 
-    /// 登录页“用户名”一步的输入：去掉空白、转小写；填了完整 ID（`@alice:example.com`）
-    /// 或带 `@` 的也认，只取用户名部分。不合规返回 nil。
+    /// 登录页“用户名”一步的输入：用户名，和填了完整 ID 时的服务器部分（`@Alice:example.com` →
+    /// `alice`、`example.com`）。服务器部分不能丢：原来只取用户名，密码就发给了当前选的服务器（#118）。
+    /// 用户名或服务器不合规返回 nil。
+    public static func signInName(fromInput input: String) -> (localpart: String, server: String?)? {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasPrefix("@") { text.removeFirst() }
+        var server: String?
+        if let colon = text.firstIndex(of: ":") {
+            let part = String(text[text.index(after: colon)...])
+            guard HomeserverAddress.normalize(part) != nil else { return nil }
+            server = part
+            text = String(text[..<colon])
+        }
+        guard isValidLocalpart(text) else { return nil }
+        return (text, server)
+    }
+
+    /// 只要用户名部分：去掉空白、转小写；填了完整 ID（`@alice:example.com`）或带 `@` 的也认。
+    /// 不合规返回 nil。登录页要连服务器部分一起看，用 `signInName(fromInput:)`。
     public static func localpart(fromInput input: String) -> String? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text.hasPrefix("@") { text.removeFirst() }

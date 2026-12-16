@@ -145,5 +145,10 @@ import Testing
         #expect(MatrixUserID.localpart(fromInput: "") == nil)
         #expect(MatrixUserID.localpart(fromInput: "@") == nil)
         #expect(MatrixUserID.localpart(fromInput: "a b") == nil)
+        #expect(MatrixUserID.signInName(fromInput: " Alice ")! == ("alice", nil))
+        #expect(MatrixUserID.signInName(fromInput: "@Alice:Example.org")! == ("alice", "example.org"))
+        #expect(MatrixUserID.signInName(fromInput: "alice:matrix.example.org:8448")! == ("alice", "matrix.example.org:8448"))
+        #expect(MatrixUserID.signInName(fromInput: "@alice:") == nil)
+        #expect(MatrixUserID.signInName(fromInput: "@alice:not a server") == nil)
     }
 }

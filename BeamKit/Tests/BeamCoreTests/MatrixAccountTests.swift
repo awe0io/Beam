@@ -500,6 +500,36 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(try store.load() == credentials)
     }
 
+    /// 备份删了、注销那一步失败：如实报“删了一半”，凭据留着、账号照常能用（#118）。
+    @Test func deactivationFailingAfterBackupDeletionSaysSo() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let uia = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v3/delete_devices":
+                request.json["auth"] == nil ? .json(401, uia) : .json(200, "{}")
+            case "/_matrix/client/v3/account/deactivate":
+                request.json["auth"] == nil ? .json(401, uia) : .json(500, #"{"errcode":"M_UNKNOWN","error":"boom"}"#)
+            default:
+                notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.deactivationIncomplete) {
+            try await session.deactivate(password: "pw-1")
+        }
+        #expect(try store.load() == credentials)
+    }
+
+    /// 被管理员锁定：tuwunel v2.1.1 回 401 M_USER_LOCKED + soft_logout（本机实测）。不当成连不上，也不清凭据。
+    @Test func validateReportsLockedAccountAndKeepsToken() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let locked = makeSession(store: store) { _ in
+            .json(401, #"{"errcode":"M_USER_LOCKED","soft_logout":true,"error":"M_USER_LOCKED: This account has been locked."}"#)
+        }
+        #expect(await locked.validate() == .locked)
+        #expect(try store.load() == credentials)
+    }
+
     @Test func validateKeepsTokenWhenServerUnreachable() async throws {
         let store = InMemoryCredentialStore(credentials)
         let offline = makeSession(store: store) { _ in .offline }
@@ -833,6 +863,8 @@ private final class FailingStore: CredentialStore {
         #expect(MatrixAccountError.from(status: 403, errcode: "M_FORBIDDEN", during: .register) == .registrationClosed)
         #expect(MatrixAccountError.from(status: 403, errcode: "M_FORBIDDEN", during: .authenticated) == .server(status: 403, errcode: "M_FORBIDDEN"))
         #expect(MatrixAccountError.from(status: 403, errcode: "M_USER_DEACTIVATED", during: .login) == .accountDeactivated)
+        #expect(MatrixAccountError.from(status: 401, errcode: "M_USER_LOCKED", softLogout: true, during: .login) == .accountLocked)
+        #expect(MatrixAccountError.from(status: 401, errcode: "M_USER_LOCKED", softLogout: true, during: .authenticated) == .accountLocked)
         #expect(MatrixAccountError.from(status: 400, errcode: "M_USER_IN_USE", during: .register) == .usernameTaken)
         #expect(MatrixAccountError.from(status: 400, errcode: "M_INVALID_USERNAME", during: .register) == .invalidUsername)
         #expect(MatrixAccountError.from(status: 400, errcode: "M_EXCLUSIVE", during: .register) == .usernameReserved)
@@ -1443,6 +1475,17 @@ extension MatrixAccountClientTests {
             }
         }
         try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
+    }
+
+    /// 第一轮不带密码服务器就回 200：密码没核对过，不能往下删备份（#118）。
+    @Test func passwordCheckWithoutChallengeStopsDeactivation() async throws {
+        let client = makeClient { request in
+            request.path == "/_matrix/client/v3/delete_devices" ? .json(200, "{}") : notFound
+        }
+        await #expect(throws: MatrixAccountError.deactivationUnsupported) {
+            try await client.prepareDeactivation(password: "pw-1", credentials: credentials)
+        }
+        #expect(!StubServer.shared.log.contains { $0.path.hasPrefix("/_matrix/client/v3/room_keys") })
     }
 
     @Test func noBackupIsFine() async throws {

@@ -59,6 +59,9 @@ struct RootView: View {
             if app.restoreProblem == .keychainUnreadable {
                 CredentialsUnavailableView()
                     .transition(.opacity)
+            } else if app.session != nil, app.accountLocked {
+                AccountLockedView()
+                    .transition(.opacity)
             } else if app.session != nil {
                 // 重新输入密码后换了聊天服务：整个主界面重建，旧会话页不再拿着旧连接。
                 MainView()
@@ -75,6 +78,7 @@ struct RootView: View {
         }
         .animation(Motion.standard(reduceMotion), value: app.session)
         .animation(Motion.standard(reduceMotion), value: app.restoreProblem)
+        .animation(Motion.standard(reduceMotion), value: app.accountLocked)
         .animation(Motion.standard(reduceMotion), value: hasSeenWelcome)
         .task { await app.validateSession() }
         // initial: 窗口出现时已经在前台也要登记，不然它退到后台时不会停同步。

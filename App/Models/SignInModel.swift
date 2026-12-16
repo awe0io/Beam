@@ -127,7 +127,7 @@ final class SignInModel {
         switch step {
         case .server: serverCheck.isFound
         case .mode: false
-        case .username: MatrixUserID.localpart(fromInput: usernameText) != nil
+        case .username: MatrixUserID.signInName(fromInput: usernameText) != nil
         case .password: mode == .register ? password.count >= 8 : !password.isEmpty
         case .invite: !inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -284,8 +284,30 @@ final class SignInModel {
     }
 
     private func submitUsername(_ app: AppModel) async {
-        guard let name = MatrixUserID.localpart(fromInput: usernameText) else {
+        guard let parsed = MatrixUserID.signInName(fromInput: usernameText) else {
             return reject(usernameText.isEmpty ? "先填用户名" : MatrixAccountError.invalidUsername.message)
+        }
+        let name = parsed.localpart
+        // 填了别的服务器上的完整 ID（@alice:example.org）：换到那台服务器，服务器那一行亮出来，
+        // 看得到登到了哪儿。原来只取用户名，密码就发给了默认的 Beam 服务器（#118）。
+        if let idServer = parsed.server,
+           HomeserverAddress.normalize(idServer) != HomeserverAddress.normalize(serverText) {
+            var switched = false
+            await working {
+                let url = try await app.matrix.discoverHomeserver(idServer)
+                usesOwnServer = true
+                serverText = idServer
+                serverCheck = .found(url)
+                adopt(url)
+                switched = true
+            } onError: { error in
+                if let failure = error as? MatrixAccountError, failure == .cannotConnect || failure == .notMatrixServer {
+                    self.reject("找不到 \(idServer) 上的 Matrix 服务器，核对一下账号")
+                } else {
+                    self.fail(error)
+                }
+            }
+            guard switched else { return }
         }
         guard let server else { return edit(.server) }
         if mode == .register {
