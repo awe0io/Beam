@@ -4,8 +4,8 @@ import Testing
 
 @Suite struct AttachmentSpecTests {
     private func attachment(_ kind: ChatMessage.AttachmentKind, _ filename: String, mime: String? = nil,
-                            size: Int64? = nil, width: Int? = nil, height: Int? = nil) -> Attachment {
-        Attachment(kind: kind, filename: filename, mimeType: mime, size: size, width: width, height: height, source: "{}")
+                            size: Int64? = nil, width: Int? = nil, height: Int? = nil) -> BeamCore.Attachment {
+        BeamCore.Attachment(kind: kind, filename: filename, mimeType: mime, size: size, width: width, height: height, source: "{}")
     }
 
     @Test func photoShowsFormatAndSize() {
