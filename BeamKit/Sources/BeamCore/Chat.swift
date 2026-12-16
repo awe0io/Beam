@@ -16,21 +16,20 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var unreadCount: Int
     public var isDirect: Bool
     public var membership: Membership
+    /// 头像的 mxc 地址：群的头像；私聊没设群头像时用对方的头像。没有就显示名字首字。
+    public var avatarURL: String?
     /// 服务器的管理房间（tuwunel 的 `#admins:服务器`）：只有管理员在里面，服务器的通知（新用户注册等，英文）
     /// 发到这里，也在这里输管理命令。不是聊天，不放聊天列表，放“我 → 高级 → 服务器管理”。
     public var isServerConsole: Bool
     /// 邀请我的人的完整 ID（`@amy:example.com`）。昵称谁都能改，接受前给人看真正的 ID，防冒充熟人。
     public var inviterID: String?
-    /// 头像的 mxc 地址：群的头像；私聊没设群头像时用对方的头像。没有就显示名字首字。
-    public var avatarURL: String?
 
     public init(
         id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
         unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false,
-        inviterID: String? = nil, avatarURL: String? = nil
+        inviterID: String? = nil
     ) {
         self.inviterID = inviterID
-        self.avatarURL = avatarURL
         self.id = id
         self.name = name
         self.preview = preview

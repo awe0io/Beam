@@ -456,7 +456,7 @@ public actor MatrixChatService: ChatService {
         let diffs = batch.map { ListDiff<Room>($0) }
         var summaryDiffs: [ListDiff<RoomSummary?>] = []
         for diff in diffs {
-            summaryDiffs.append(await diff.asyncMap { await Self.summary(of: $0, userID: userID) })
+            summaryDiffs.append(await diff.asyncMap { await Self.summaryWithAvatar(of: $0, userID: userID) })
         }
         guard generation == roomListGeneration else { return }
         roomEntries.apply(diffs)
@@ -467,6 +467,16 @@ public actor MatrixChatService: ChatService {
     /// 推给界面：“我的设备”不在列表里（它固定在顶上）。只用算好的摘要，不碰 SDK。
     private func publishRooms() {
         roomsBroadcast.send(roomSummaries.compactMap { $0 }.filter { $0.id != myDevicesRoomID })
+    }
+
+    /// 摘要加上头像：群用群头像；私聊一般不设群头像，用对方的（Element X 也这样）。
+    private static func summaryWithAvatar(of room: Room, userID: String) async -> RoomSummary? {
+        guard var summary = await summary(of: room, userID: userID) else { return nil }
+        summary.avatarURL = room.avatarUrl()
+        if summary.avatarURL == nil, summary.isDirect {
+            summary.avatarURL = await room.heroes().first { $0.userId != userID }?.avatarUrl
+        }
+        return summary
     }
 
     private static func summary(of room: Room, userID: String) async -> RoomSummary? {
@@ -499,9 +509,7 @@ public actor MatrixChatService: ChatService {
             isDirect: info.isDirect && info.activeMembersCount <= 2,
             membership: membership,
             isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID),
-            inviterID: inviterID,
-            // 私聊一般不设群头像：用对方的（Element X 也这样）。
-            avatarURL: info.avatarUrl ?? (info.isDirect ? info.heroes.first?.avatarUrl : nil)
+            inviterID: inviterID
         )
     }
 
