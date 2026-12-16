@@ -763,6 +763,12 @@ final class ConversationModel {
         draft = body
     }
 
+    /// 长按“回复”：正在改别的那条就先不改了，不然下一次发送会把回复的字改进那条里（Codex 审查）。
+    func startReplying(to message: ChatMessage) {
+        cancelEditing()
+        replyingTo = message
+    }
+
     func cancelEditing() {
         guard editing != nil else { return }
         editing = nil
@@ -778,13 +784,15 @@ final class ConversationModel {
             return cancelEditing()
         }
         cancelEditing()
+        // 改之前打了一半的字这时放回了输入框；改失败时输入框还是它，就说明没在打别的。
+        let restored = draft
         Task {
             do {
                 try await room.edit(messageID: message.id, text: text)
             } catch {
-                // 没改成：改好的字放回去接着改（这时又在打别的就不动，只报错）。
-                if editing == nil, draft.isEmpty {
-                    draftBeforeEdit = ""
+                // 没改成：改好的字放回去接着改，原来打了一半的字照样收着（这时又在打别的就不动，只报错）。
+                if editing == nil, draft == restored {
+                    draftBeforeEdit = restored
                     editing = message
                     draft = text
                 }
@@ -1525,7 +1533,8 @@ private struct MessageBubble: View {
 
     /// 气泡下面的表情回应：一个表情一颗小胶囊，带人数；自己点过的蓝底蓝边，点一下撤掉，别的点一下加上。
     private var reactionsRow: some View {
-        HStack(spacing: 4) {
+        // 表情多了折到下一行，不撑出屏幕（别的客户端能点任意表情，不只这四个；Codex 审查）。
+        ReactionFlow(alignment: message.isOwn ? .trailing : .leading, spacing: 4) {
             ForEach(message.reactions) { reaction in
                 Button {
                     model.toggleReaction(reaction.key, on: message)
@@ -1725,7 +1734,7 @@ private struct MessageBubble: View {
             Button("编辑", systemImage: "pencil") { model.startEditing(message) }
         }
         if canAct, model.canReply {
-            Button("回复", systemImage: "arrowshape.turn.up.left") { model.replyingTo = message }
+            Button("回复", systemImage: "arrowshape.turn.up.left") { model.startReplying(to: message) }
         }
         if canAct, message.isOwn {
             Button("撤回", systemImage: "arrow.uturn.backward", role: .destructive) { model.redact(message) }
@@ -2203,5 +2212,51 @@ private struct IdentityChangeBanner: View {
         .glassEffect(.regular, in: .beamCard)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+}
+
+/// 表情回应的折行排布：一行放不下就换行，每行按 `alignment` 靠左或靠右（自己的消息靠右）。
+private struct ReactionFlow: Layout {
+    var alignment: HorizontalAlignment
+    var spacing: CGFloat
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [[(index: Int, size: CGSize)]] {
+        var rows: [[(index: Int, size: CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (index, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].isEmpty, x + spacing + size.width > width {
+                rows.append([])
+                x = 0
+            }
+            x += (rows[rows.count - 1].isEmpty ? 0 : spacing) + size.width
+            rows[rows.count - 1].append((index, size))
+        }
+        return rows
+    }
+
+    private func rowWidth(_ row: [(index: Int, size: CGSize)]) -> CGFloat {
+        row.reduce(0) { $0 + $1.size.width } + spacing * CGFloat(max(row.count - 1, 0))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map(rowWidth).max() ?? 0
+        let height = rows.map { $0.map(\.size.height).max() ?? 0 }.reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            let height = row.map(\.size.height).max() ?? 0
+            var x = alignment == .trailing ? bounds.maxX - rowWidth(row) : bounds.minX
+            for item in row {
+                subviews[item.index].place(at: CGPoint(x: x, y: y + (height - item.size.height) / 2),
+                                           proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += height + spacing
+        }
     }
 }
