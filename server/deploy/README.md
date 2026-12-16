@@ -62,10 +62,21 @@ curl -s -o /dev/null -w '%{http_code}\n' https://beam.awe0.com/_matrix/client/ve
 
 ## 还没做
 
-- 异地备份：桶 `beam-backup` 已建，缺 R2 的 S3 访问钥匙（要用户在 Cloudflare 后台生成），有了写进 `/opt/beam/restic.env` 就自动开始推。restic 仓库密码已生成在 `/opt/beam/restic-password`，用户要另存一份到密码管理器。
+- R2 桶锁定（防主机失陷后连异地备份一起删），要和 restic 每周的 prune 错开，还没配。
 - 每月自动恢复演练（见 docs/SERVER.md A2）。
 - tusd（大文件离线中转，M6）。
 - Sygnal 推送网关（M4）。
+
+## 异地备份（R2）
+
+2026-12-16 起每天推：桶 `beam-backup`（Cloudflare 账户里，位置 ENAM），restic 仓库，保留 7 天 + 4 周。`/opt/beam/restic.env`（root 600）里的 S3 钥匙是从 Cloudflare API 令牌推导的（访问密钥 ID = 令牌 ID，机密 = 令牌的 SHA-256），令牌本身在 `~ubuntu/.config/cloudflare/api-token`（600，权限：R2 编辑 + awe0.com DNS 编辑）。仓库密码在 `/opt/beam/restic-password`，**用户要另存一份**：服务器整台没了只能靠它解开。
+
+```bash
+sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
+# 取回某个文件或整份：restic restore latest --target /tmp/r --include /opt/beam/data/media/<文件>
+```
+
+2026-12-16 演练过一次：抽一个媒体文件从 R2 还原，哈希和原文件一致。
 
 ## 从备份恢复
 
