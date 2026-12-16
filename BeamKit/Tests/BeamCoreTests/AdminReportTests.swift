@@ -98,3 +98,21 @@ import Testing
         #expect(!ReportedEvent(type: "m.room.member", sender: "@b:x", redacted: false).isMessage)
     }
 }
+
+@Suite struct AdminRecordTests {
+    @Test func recordsActionAndTargetOnly() {
+        #expect(AdminRecord.locked("@bob:beam.test").text == "处置记录：锁定了 @bob:beam.test")
+        #expect(AdminRecord.issuedInvite(.single).text == "处置记录：发了一个邀请码（一次，7 天内有效）")
+        #expect(AdminRecord.issuedInvite(.group).text == "处置记录：发了一个邀请码（最多 5 人，30 天内有效）")
+        #expect(AdminRecord.redacted(sender: "@bob:beam.test", reporter: "@alice:beam.test").text
+                == "处置记录：删掉了 @bob:beam.test 发的一条被举报的消息（举报人 @alice:beam.test）")
+        #expect(AdminRecord.passwordReset("@bob:beam.test", loggedOutDevices: true).text.hasSuffix("他所有设备都已退出"))
+    }
+
+    /// 不能是管理命令（`!admin` 开头的会被机器人执行）。
+    @Test func neverLooksLikeACommand() {
+        let all: [AdminRecord] = [.issuedInvite(.single), .revokedInvite, .redacted(sender: "@a:b", reporter: "@c:d"),
+                                  .locked("@a:b"), .unlocked("@a:b"), .deactivated("@a:b"), .passwordReset("@a:b", loggedOutDevices: false)]
+        #expect(all.allSatisfy { $0.text.hasPrefix(AdminRecord.prefix) && !$0.text.contains("!admin") })
+    }
+}
