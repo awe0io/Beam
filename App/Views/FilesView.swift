@@ -1,19 +1,48 @@
+import BeamCore
 import SwiftUI
 
-/// 文件页：所有收发过的文件，按日期分组（BeamCore 的 RelativeDay），顶部筛选胶囊。
-/// 文件库还没做（排在后面的里程碑），先如实说明，不假装“还没有文件”。
+/// 某个会话的“照片和文件”页（压进文件页的导航路径）。
+struct MediaRoute: Hashable {
+    let roomID: String
+    let name: String
+}
+
+/// 文件页：先放“我的设备”里收发的照片和文件（自己设备之间互传的都在这）；
+/// 别的聊天的在各自聊天详情的“照片和文件”里，右上角也能挑一个聊天直接看（#39 轻量版）。
 struct FilesView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.openMedia) private var openMedia
+
+    /// 能看照片和文件的聊天：已加入的，不含服务器管理房间（不加密，也不收发文件）。
+    private var rooms: [RoomSummary] {
+        app.rooms.filter { $0.membership == .joined && !$0.isServerConsole }
+    }
+
     var body: some View {
-        ScrollView {
-            EmptyState(
-                title: "文件库还在做",
-                systemImage: "doc.on.doc",
-                message: "以后聊天里收发的照片、视频和文档会按日期收在这里。现在请到对应的聊天里查看。"
-            )
-            .containerRelativeFrame(.vertical)
-        }
-        .background(Color.beamBackground)
-        .navigationTitle("文件")
-        .beamLargeTitle()
+        MediaBrowserView(roomID: nil, note: "“我的设备”里收发的。别的聊天的照片和文件，在右上角挑一个聊天看。")
+            .navigationTitle("文件")
+            .beamLargeTitle()
+            .toolbar {
+                if !rooms.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            ForEach(rooms) { room in
+                                Button(room.name) { openMedia(MediaRoute(roomID: room.id, name: room.name)) }
+                            }
+                        } label: {
+                            Label("其他聊天的照片和文件", systemImage: "bubble.left.and.bubble.right")
+                        }
+                        .accessibilityIdentifier("files-other-chats")
+                    }
+                }
+            }
+            .navigationDestination(for: MediaRoute.self) { route in
+                MediaBrowserView(roomID: route.roomID)
+                    .navigationTitle(route.name)
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .hidesTabBarWithTransition()
+            }
     }
 }

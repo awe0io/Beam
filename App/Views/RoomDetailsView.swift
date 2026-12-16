@@ -73,6 +73,20 @@ struct RoomDetailsView: View {
             }
         }
 
+        // 这个聊天里收发过的照片、视频、文件，按日期排（#39 文件页轻量版）。
+        Section {
+            NavigationLink {
+                MediaBrowserView(roomID: roomID)
+                    .navigationTitle("照片和文件")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+            } label: {
+                Label("照片和文件", systemImage: "photo.on.rectangle")
+            }
+            .accessibilityIdentifier("room-media")
+        }
+
         Section {
             Label(details.isEncrypted ? "端到端加密" : "没有加密",
                   systemImage: details.isEncrypted ? "lock.fill" : "lock.open.fill")

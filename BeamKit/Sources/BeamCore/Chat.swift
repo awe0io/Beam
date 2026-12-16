@@ -414,6 +414,8 @@ public protocol ChatService: AnyObject, Sendable {
     /// 打开服务器的管理房间：不开启加密（tuwunel 禁止管理房间加密，管理命令也只认明文）。
     /// 只认别名是 `#admins:自己的服务器` 的房间，别的房间照样走 `open`（必须加密）。
     func openServerConsole(roomID: String) async throws -> any ChatRoom
+    /// 只看这个会话里的照片、视频、文件和语音（“照片和文件”页用）：只读，不改加密、不碰发送队列。
+    func openMedia(roomID: String) async throws -> any ChatRoom
     /// 和某人的私聊：已有就用那个，没有就建一个加密的并邀请对方。返回会话 ID。
     func directChat(with user: MatrixUserID) async throws -> String
     /// “我的设备”会话（只有自己的加密会话），第一次用时建。返回会话 ID。
@@ -508,6 +510,7 @@ public final class UnavailableChatService: ChatService {
 
     public func open(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
     public func openServerConsole(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
+    public func openMedia(roomID: String) async throws -> any ChatRoom { throw ChatServiceError.unavailable }
     public func directChat(with user: MatrixUserID) async throws -> String { throw ChatServiceError.unavailable }
     public func myDevicesRoom() async throws -> String { throw ChatServiceError.unavailable }
     public func acceptInvite(roomID: String) async throws { throw ChatServiceError.unavailable }
