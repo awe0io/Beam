@@ -151,10 +151,7 @@ struct ConversationView: View {
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
                 if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
             }
-            // 改消息时输入框里是那条的原文，不算草稿；草稿是改之前收起来的那份（发送失败放回的字也在里面）。
-            .onChange(of: model.composerDraft) { _, text in app.setDraft(text, for: route.draftKey) }
-            // 选了“编辑”：键盘直接起来。
-            .onChange(of: model.editing?.id) { _, id in if id != nil { inputFocused = true } }
+            .modifier(ComposerSync(model: model, draftKey: route.draftKey, inputFocused: $inputFocused))
             .onDisappear { model.setOnScreen(false) }
             .sheet(isPresented: $isAdministering) {
                 ServerAdminSheet(record: model.record)
@@ -1357,6 +1354,22 @@ final class ConversationModel {
 }
 
 /// 点了“无法解密这条消息”：先把这台设备能做的做了（验证、输恢复密码），都做了才说是对方的事（#39）。
+/// 草稿和编辑的联动。单拿出来：会话页 body 那一串修饰符再长，编译器就在时限内检查不完了。
+private struct ComposerSync: ViewModifier {
+    let model: ConversationModel
+    let draftKey: String
+    var inputFocused: FocusState<Bool>.Binding
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            // 改消息时输入框里是那条的原文，不算草稿；草稿是改之前收起来的那份（发送失败放回的字也在里面）。
+            .onChange(of: model.composerDraft) { _, text in app.setDraft(text, for: draftKey) }
+            // 选了“编辑”：键盘直接起来。
+            .onChange(of: model.editing?.id) { _, id in if id != nil { inputFocused.wrappedValue = true } }
+    }
+}
+
 private struct UndecryptableHelp: ViewModifier {
     let model: ConversationModel
     @Environment(AppModel.self) private var app
