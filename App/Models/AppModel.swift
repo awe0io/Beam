@@ -115,6 +115,10 @@ final class AppModel {
     @ObservationIgnored private var activeScenes: Set<UUID> = []
     /// 软退出：令牌被服务器作废了，但本机数据还在，等用户重新输入密码（主界面上盖一层）。
     private(set) var needsPassword = false
+    /// 账号被服务器管理员锁定了：聊天服务停着（库不删），整页换成“账号被锁定”，能再检查一次或退出。
+    private(set) var accountLocked = false
+    /// 点“再检查一次”还是锁着就加一，界面给一下错误触感、换句话说。
+    private(set) var lockCheckFailed = 0
     /// 换了一个聊天服务（重新输入密码后）就加一：主界面按它重建，旧会话页不再拿着旧的连接。
     private(set) var sessionGeneration = 0
     /// 正在替哪个聊天服务传昵称（退出后换了账号，旧的那次传完不能动新账号的状态）。
@@ -767,6 +771,8 @@ final class AppModel {
         cancelSubscriptions()
         // 只在真退出、账号作废时清；软退出重输密码还接着用。
         drafts = [:]
+        accountLocked = false
+        lockCheckFailed = 0
         AvatarCache.clear()
         storeUnencrypted = false
         roomsSettled = false
@@ -816,8 +822,47 @@ final class AppModel {
             await expireSession(notice: "登录已失效，请重新登录")
         case .softLoggedOut:
             await enterSoftLogout()
+        case .locked:
+            await enterLocked()
         case .valid, .unreachable, .signedOut:
             break
+        }
+    }
+
+    /// 账号被锁：和软退出一样停掉聊天服务、放开数据库（不删），等解锁。锁着时 SDK 同步也会报
+    /// 软退出，不能让它弹“输入密码”：输了密码服务器照样不让登录。
+    private func enterLocked() async {
+        guard session != nil, !accountLocked, !isSigningOut else { return }
+        // 先进了软退出（并发核对时可能）：换成被锁，“输入密码”那层收起来。
+        needsPassword = false
+        accountLocked = true
+        cancelSubscriptions()
+        chatProblem = nil
+        isResettingIdentity = false
+        await chat?.close()
+    }
+
+    /// “账号被锁定”页的“再检查一次”：服务器认这个令牌了（管理员解锁了）就用原来的库重建聊天服务。
+    func recheckLockedAccount() async {
+        guard accountLocked, session != nil, !isSigningOut else { return }
+        let generation = sessionGeneration
+        let result = await matrix.validate()
+        guard accountLocked, session != nil, sessionGeneration == generation else { return }
+        switch result {
+        case .valid:
+            accountLocked = false
+            chat = nil
+            sessionGeneration += 1
+            await startChat()
+        case .softLoggedOut:
+            // 解锁时管理员顺手让设备退出了：走正常的“输入密码继续”。
+            accountLocked = false
+            needsPassword = true
+        case .invalid:
+            accountLocked = false
+            await expireSession(notice: "登录已失效，请重新登录")
+        case .locked, .unreachable, .signedOut:
+            lockCheckFailed += 1
         }
     }
 
@@ -845,10 +890,9 @@ final class AppModel {
             await expireSession(notice: "登录已失效，请重新扫码登录")
             return
         }
-        if !isSoft {
-            await validateSession()
-            guard session != nil, chat === service else { return }
-        }
+        // 软退出也先问一次：被管理员锁定时服务器回的也是 soft_logout，但输密码没用，要换成“账号被锁定”。
+        await validateSession()
+        guard session != nil, chat === service, !accountLocked else { return }
         await enterSoftLogout()
     }
 
@@ -1044,7 +1088,8 @@ final class AppModel {
     /// 依次看：恢复密码存好了没有 → 钥匙传完没有（最多等 15 秒）→ 是不是最后一台又没开恢复密码。
     func signOutRisk() async -> SignOutRisk {
         if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
-        guard let chat else { return .none }
+        // 聊天服务还没起来（刚启动、出错了）：不知道开没开恢复密码，按不确定提醒，不直接放行（#118）。
+        guard let chat else { return .unknown }
         // 不看界面上的 recovery（刚启动时可能还是 unknown）：服务按 SDK 的状态判断要不要等。
         let uploaded = await chat.finishBackupUpload(timeout: .seconds(15))
         // 等的时候（最多 15 秒）别处开始换恢复密码、或者新的恢复密码刚出来：再看一次（#69）。

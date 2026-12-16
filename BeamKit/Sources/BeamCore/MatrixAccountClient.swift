@@ -105,6 +105,10 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case keychainFailed
     /// 注销账号时服务器不收密码确认，App 里注销不了。
     case deactivationUnsupported
+    /// 账号被服务器管理员锁定了（M_USER_LOCKED，举报处置的默认动作）。数据都在，解锁后接着用。
+    case accountLocked
+    /// 注销做了一半：服务器上的密钥备份已经删了，注销那一步没成（断网、被拒）。账号还在、能接着用。
+    case deactivationIncomplete
     /// 这个账号是服务器唯一的管理员，服务器不让注销（tuwunel：Cannot deactivate the last admin）。
     case lastAdmin
     /// 调管理接口，但这个账号不是服务器管理员（403 M_FORBIDDEN）。
@@ -136,6 +140,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .alreadySignedIn: "已经在另一个窗口登录了"
         case .keychainFailed: "登录信息没存进钥匙串，请再试一次"
         case .deactivationUnsupported: "这个服务器不能在 App 里注销账号，请联系服务器管理员"
+        case .accountLocked: "这个账号被服务器管理员锁定了，暂时不能用"
+        case .deactivationIncomplete: "服务器上的聊天备份已经删了，但账号没注销成（可能是网络断了）。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启"
         case .lastAdmin: "这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员"
         case .notServerAdmin: "这个账号不是服务器管理员"
         case .userNotFound: "服务器上没有这个账号，核对一下用户名"
@@ -154,6 +160,7 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         switch errcode {
         case "M_UNKNOWN_TOKEN": return softLogout ? .softLoggedOut : .invalidToken
         case "M_USER_DEACTIVATED": return .accountDeactivated
+        case "M_USER_LOCKED": return .accountLocked
         case "M_USER_IN_USE": return .usernameTaken
         case "M_INVALID_USERNAME": return .invalidUsername
         case "M_EXCLUSIVE": return .usernameReserved
@@ -510,6 +517,8 @@ public struct MatrixAccountClient: Sendable {
                 "POST", url, body: DeleteDevicesBody(devices: [], auth: auth), token: credentials.accessToken)
             switch response.statusCode {
             case 200:
+                // 第一轮没带密码就 200：服务器没要求确认，密码根本没核对过。不能当成密码对了往下删备份（#118）。
+                guard auth != nil else { throw MatrixAccountError.deactivationUnsupported }
                 return
             case 401:
                 guard let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),

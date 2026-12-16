@@ -547,6 +547,7 @@ struct MeView: View {
     static func signOutMessage(_ risk: SignOutRisk) -> String {
         switch risk {
         case .losesHistory: "这是你最后一台登录着的设备，又没开启聊天恢复密码。退出后以前的消息就再也看不到了。"
+        case .noRecovery: "你没开启聊天恢复密码。别的设备不一定能解开这台收到的所有消息，退出后有些以前的消息可能就看不到了。先开启恢复密码再退更稳妥。"
         case .unsavedRecoveryKey: "刚给你的聊天恢复密码还没确认存好。退出后它就看不到了，没存的话换设备找不回以前的消息。先去“聊天恢复密码”存好再退出。"
         case .backupNotUploaded: "这台设备上还有一些聊天钥匙没传到服务器（可能是没网）。现在退出，最近的一些消息以后可能解不开。连上网等一会儿再退更稳妥。"
         case .unknown, .none: "现在连不上服务器，不确定还有没有别的设备登录着。没开启聊天恢复密码的话，退出后可能看不到以前的消息。"

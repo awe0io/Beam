@@ -1138,9 +1138,10 @@ public actor MatrixChatService: ChatService {
         guard let client else { return .unknown }
         let encryption = client.encryption()
         if encryption.recoveryState() == .enabled { return .none }
-        // 没开恢复密码时，只要还有别的设备登录着，钥匙就还在；最后一台才会丢。
+        // 没开恢复密码一律提醒：SDK 的 isLastDevice 只数设备，不管别的设备手里有没有历史钥匙（#118）。
+        // 最后一台说得更重：以前的消息全都没了。
         do {
-            return try await encryption.isLastDevice() ? .losesHistory : .none
+            return try await encryption.isLastDevice() ? .losesHistory : .noRecovery
         } catch {
             return .unknown
         }

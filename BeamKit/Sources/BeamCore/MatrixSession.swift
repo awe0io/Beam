@@ -67,6 +67,8 @@ public enum SessionValidation: Sendable, Equatable {
     case softLoggedOut
     /// 本来就没登录。
     case signedOut
+    /// 账号被服务器管理员锁定了（M_USER_LOCKED）。令牌和本机数据都留着，解锁后接着用。
+    case locked
 }
 
 public enum MatrixSessionError: Error, Sendable, Equatable {
@@ -277,6 +279,10 @@ public actor RESTMatrixSession: MatrixSession {
         } catch MatrixAccountError.softLoggedOut {
             guard current == checking else { return current == nil ? .signedOut : .valid }
             return .softLoggedOut
+        } catch MatrixAccountError.accountLocked {
+            // 原来落到下面当成“连不上”，界面一直说连不上服务器（#118）。
+            guard current == checking else { return current == nil ? .signedOut : .valid }
+            return .locked
         } catch {
             return .unreachable
         }
@@ -406,10 +412,24 @@ public actor RESTMatrixSession: MatrixSession {
         // 等服务器期间别的窗口重新输密码拿到的新令牌也作废（和退出一样）。
         signingOut = true
         defer { signingOut = false }
-        try await authorized {
+        try await authorized { credentials in
             // 先删 erase 管不到的密钥备份（之前先核对密码、确认不是唯一的管理员），再注销。
-            try await self.client.prepareDeactivation(password: password, credentials: $0)
-            try await self.client.deactivate(password: password, credentials: $0)
+            // 注销以后令牌就作废了，没法反过来先注销再删。
+            try await self.client.prepareDeactivation(password: password, credentials: credentials)
+            do {
+                try await self.client.deactivate(password: password, credentials: credentials)
+            } catch MatrixAccountError.cannotConnect {
+                // 备份已经删了：网络抖一下就再试一次，尽量别停在“删了一半”。
+                try? await Task.sleep(for: .seconds(1))
+                do {
+                    try await self.client.deactivate(password: password, credentials: credentials)
+                } catch {
+                    throw MatrixAccountError.deactivationIncomplete
+                }
+            } catch {
+                // 原来照原错误报，界面说“什么都没动”，其实备份已经没了（#118）。
+                throw MatrixAccountError.deactivationIncomplete
+            }
         }
         // 服务器那边账号已经停用、令牌全部作废：本机凭据清掉。
         forget()
