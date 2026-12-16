@@ -441,7 +441,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 往前加载更早的消息。返回 true 表示已经到最早了。
     func loadOlder() async throws -> Bool
     /// 把最新的消息标为已读。没发成（断网）返回 false，界面下次再发。
-    func markAsRead() async -> Bool
+    /// - Parameter publicly: false 发私有回执：只有自己的设备同步已读，别人看不到（“我 → 高级 → 发送已读回执”关掉时）。
+    func markAsRead(publicly: Bool) async -> Bool
     func close()
 }
 
