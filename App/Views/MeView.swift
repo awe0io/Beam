@@ -402,6 +402,12 @@ struct MeView: View {
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
                 MeDivider()
+                MeRow {
+                    SettingsRowLabel("\(AppLock.method.name) 锁", systemImage: AppLock.method.systemImage, color: .green)
+                } trailing: {
+                    AppLockToggle()
+                }
+                MeDivider()
                 #if os(iOS)
                 // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
                 if app.supportsQRLogin {

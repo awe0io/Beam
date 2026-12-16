@@ -35,6 +35,20 @@ struct RootView: View {
     @AppStorage(WelcomeView.seenKey) private var hasSeenWelcome = false
     /// 这个窗口的标识：多窗口时 AppModel 按前台窗口数决定同步的开停。
     @State private var sceneID = UUID()
+    @State private var lock = AppLock.shared
+    /// 刚启动或刚从后台回来：开着应用锁就自动弹一次 Face ID。验证弹窗本身也会让窗口
+    /// 变成非活跃再回来，只认从后台回来的那次，取消了就等用户点“解锁”，不反复弹。
+    @State private var shouldPromptUnlock = true
+
+    /// 盖不盖锁屏。iPhone 上只要不在前台（多任务界面、控制中心）就盖住，多任务界面的截图里看不到聊天。
+    private var showsLock: Bool {
+        guard app.session != nil, lock.isEnabled else { return false }
+        #if os(iOS)
+        return lock.isLocked || scenePhase != .active
+        #else
+        return lock.isLocked
+        #endif
+    }
 
     var body: some View {
         ZStack {
@@ -64,13 +78,29 @@ struct RootView: View {
             switch phase {
             case .active:
                 Task { await app.sceneBecameActive(sceneID) }
+                if app.session == nil {
+                    lock.release()
+                } else if shouldPromptUnlock, lock.isLocked {
+                    Task { await lock.unlock() }
+                }
+                shouldPromptUnlock = false
             case .background:
+                lock.lock()
+                shouldPromptUnlock = true
                 Task { await app.sceneWentAway(sceneID) }
             default:
                 break
             }
         }
         .onDisappear { Task { await app.sceneWentAway(sceneID) } }
+        // 退出登录后不锁；重新登录也不会马上被锁住。
+        .onChange(of: app.session == nil) { _, signedOut in if signedOut { lock.release() } }
+        #if os(iOS)
+        .background { AppLockWindow(isShown: showsLock, lock: lock) }
+        #else
+        .overlay { if showsLock { AppLockScreen(lock: lock).transition(.opacity) } }
+        .animation(Motion.standard(reduceMotion), value: showsLock)
+        #endif
         // 软退出：盖一层“输入密码继续”，关不掉，只能输密码或退出这个账号。
         .sheet(isPresented: Binding(get: { app.needsPassword && app.session != nil }, set: { _ in })) {
             ReauthenticateSheet()
