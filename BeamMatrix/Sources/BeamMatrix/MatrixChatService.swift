@@ -1747,20 +1747,30 @@ final class MatrixChatRoom: ChatRoom {
 /// 时间线的增量回调：在 SDK 的线程上按顺序来，记下整份条目，换算成消息推出去。
 private final class TimelineState: TimelineListener {
     let broadcast = Broadcast<[ChatMessage]>()
-    private let items: Mutex<[TimelineItem]> = Mutex([])
 
+    /// SDK 的条目和换算好的消息，下标一一对应（日期分隔这类不是消息的条目在 `messages` 里是 nil）。
+    private struct Snapshot {
+        var items: [TimelineItem] = []
+        var messages: [ChatMessage?] = []
+    }
+    private let snapshot = Mutex(Snapshot())
+
+    /// 只换算这次新来、被替换的条目（`ListDiff.map`），原有的直接沿用。原来每次增量（上传进度、
+    /// 已读回执、解密完成）都把整份时间线重新换算一遍，每条都要过几次 SDK 调用（Codex 优化审查）。
     func onUpdate(diff: [TimelineDiff]) {
-        let messages = items.withLock { items in
-            items.apply(diff.map { ListDiff<TimelineItem>($0) })
-            return items.compactMap(MessageMapping.message(from:))
+        let messages = snapshot.withLock { snapshot in
+            let diffs = diff.map { ListDiff<TimelineItem>($0) }
+            snapshot.items.apply(diffs)
+            snapshot.messages.apply(diffs.map { $0.map(MessageMapping.message(from:)) })
+            return snapshot.messages.compactMap { $0 }
         }
         broadcast.send(messages)
     }
 
     /// 因为对方身份变了没发出去的消息（确认后自动重发）。
     func identityBlockedSendIDs() -> [EventOrTransactionId] {
-        items.withLock { items in
-            items.compactMap { item in
+        snapshot.withLock { snapshot in
+            snapshot.items.compactMap { item in
                 guard let event = item.asEvent(),
                       case .some(.sendingFailed(.identityViolations(_), _)) = event.localSendState else { return nil }
                 return event.eventOrTransactionId
@@ -1770,8 +1780,8 @@ private final class TimelineState: TimelineListener {
 
     /// 重发、删除未发出的消息要用 SDK 的事件 / 事务 ID。
     func sendID(for messageID: String) -> EventOrTransactionId? {
-        items.withLock { items in
-            items.first { $0.uniqueId().id == messageID }?.asEvent()?.eventOrTransactionId
+        snapshot.withLock { snapshot in
+            snapshot.items.first { $0.uniqueId().id == messageID }?.asEvent()?.eventOrTransactionId
         }
     }
 }
