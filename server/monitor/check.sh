@@ -82,11 +82,16 @@ else
             fail "磁盘到了 92%，服务器已经暂停上传（降到 90% 以下自动恢复）"
         fi
 
-        d_age=$(age_seconds "$(jq -r '.drill.last_ok' <<<"$health")")
-        if [ "$d_age" -gt 3024000 ]; then
-            fail "恢复演练超过 35 天没成功：$(jq -c '.drill.last_run' <<<"$health")"
+        # 演练要从异地备份取回：没配异地时演练不会跑，只提醒（上面异地那条也会提醒），不误报。
+        if [ "$(jq -r '.backup.offsite_configured' <<<"$health")" = true ]; then
+            d_age=$(age_seconds "$(jq -r '.drill.last_ok' <<<"$health")")
+            if [ "$d_age" -gt 3024000 ]; then
+                fail "恢复演练超过 35 天没成功：$(jq -c '.drill.last_run' <<<"$health")"
+            else
+                ok "恢复演练 $((d_age / 86400)) 天前成功"
+            fi
         else
-            ok "恢复演练 $((d_age / 86400)) 天前成功"
+            warn "异地备份没配，恢复演练跑不了"
         fi
 
         b_age=$(age_seconds "$(jq -r '.backup.last_ok' <<<"$health")")

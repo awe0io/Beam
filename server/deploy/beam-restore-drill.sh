@@ -20,6 +20,8 @@ t0=$(date +%s)
 status=failed step=start snapshot="" checked=0 mismatched=0 users=0 db_backup_id=0 error=""
 
 finish() {
+    # 超时被 systemd 停掉（SIGTERM）时也要走到这里：停掉临时容器、删演练目录。
+    docker rm -f beam-restore-drill >/dev/null 2>&1 || true
     rm -rf "$DRILL"
     jq -n --arg started "$started" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --arg status "$status" --arg step "$step" --arg snapshot "$snapshot" \
@@ -34,6 +36,8 @@ finish() {
     echo "恢复演练：$status（${step}）快照 $snapshot，媒体比对 $checked 个、不一致 $mismatched 个，账号 $users 个"
 }
 trap finish EXIT
+# sh 收到信号默认直接退出、不走 EXIT trap：先转成 exit，让 finish 照常清理、记下失败。
+trap 'error="被信号终止（超时？）"; exit 1' INT TERM HUP
 fail() { error=$1; echo "$1" >&2; exit 1; }
 
 [ -f "$RESTIC_ENV" ] || fail "没有 $RESTIC_ENV，异地备份没配，没东西可演练"
