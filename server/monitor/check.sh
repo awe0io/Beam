@@ -9,13 +9,20 @@
 #   - 证书剩不到 14 天（续期定时任务每天两次，正常时总有 60 天以上）
 #   - 健康数据超过 20 分钟没更新（beam-health.timer 每 5 分钟写一次）
 #   - 磁盘用了 85% 以上
+#   - 最近一次备份有一步失败（数据库、媒体、异地），当场报，不等 26 小时
 #   - 备份超过 26 小时没成功（每天日本时间 04:00 跑）
-#   - 配了异地备份的话，异地超过 26 小时没成功；没配只提醒不报错
+#   - 异地备份没配（正式服已经配了 R2，没了就是 restic.env 丢了），或超过 26 小时没成功
 #   - 恢复演练超过 35 天没成功（每月 2 号跑）
 #   - 媒体 24 小时涨了 5 GB 以上（有人刷上传）；磁盘到 92% 服务器自己暂停上传，也报
 #   - 有新举报：报一次（发一封邮件），提醒去 Beam 里的管理员房间看。上次见过的最新举报时间记在
 #     REPORTS_SEEN_FILE（工作流用 Actions 缓存存它）；没设这个变量（本机跑）只显示、不报。
 #     仓库是公开的，日志里只写“有新举报”和时间，不写数量以外的任何内容。
+#
+# 仓库是公开的，巡检日志谁都能看：备份、演练只写状态和失败在哪一步，不写服务器给的报错原文
+# （原文在服务器上 journalctl -u beam-backup / beam-restore-drill）。
+#
+# 测试：BEAM_HEALTH_FILE=<健康 JSON 文件> 跳过联网的几项，直接核对这份数据
+# （server/monitor/test-check.sh 用它跑几种备份出错的情况）。
 set -uo pipefail
 
 HOST=${BEAM_HOST:-beam.awe0.com}
@@ -36,6 +43,9 @@ age_seconds() { # ISO 时间离现在多少秒；空或解析不了给一个很�
     echo $(( $(date -u +%s) - t ))
 }
 
+HEALTH_FILE=${BEAM_HEALTH_FILE:-}
+
+if [ -z "$HEALTH_FILE" ]; then
 # 1. Matrix 接口通不通（重试 3 次，防偶尔抖一下）
 code=000
 for i in 1 2 3; do
@@ -54,11 +64,17 @@ else
     if [ "$days" -lt 14 ]; then fail "证书还剩 $days 天就过期（$end），自动续期可能坏了"; else ok "证书还剩 $days 天"; fi
 fi
 
+fi
+
 # 3. 服务器自己报的状态
-if [ -z "$TOKEN" ]; then
+if [ -n "$HEALTH_FILE" ]; then
+    health=$(cat "$HEALTH_FILE")
+elif [ -n "$TOKEN" ]; then
+    health=$(curl -sf --max-time 15 -H "Authorization: Bearer $TOKEN" "https://$HOST/_beam/health") || health=""
+fi
+if [ -z "$HEALTH_FILE" ] && [ -z "$TOKEN" ]; then
     fail "没有 BEAM_HEALTH_TOKEN，看不到备份和磁盘状态（仓库 Secrets 里配）"
 else
-    health=$(curl -sf --max-time 15 -H "Authorization: Bearer $TOKEN" "https://$HOST/_beam/health") || health=""
     if [ -z "$health" ]; then
         fail "读不到健康状态 https://$HOST/_beam/health（令牌不对，或反代配置丢了）"
     else
@@ -102,34 +118,48 @@ else
             fi
         fi
 
-        # 演练要从异地备份取回：没配异地时演练不会跑，只提醒（上面异地那条也会提醒），不误报。
-        if [ "$(jq -r '.backup.offsite_configured' <<<"$health")" = true ]; then
+        # 只取状态这类固定的词，不取报错原文（仓库公开）。
+        offsite_configured=$(jq -r '.backup.offsite_configured' <<<"$health")
+        run_db=$(jq -r '.backup.last_run.db.status // "无"' <<<"$health")
+        run_media=$(jq -r '.backup.last_run.media.status // "无"' <<<"$health")
+        run_offsite=$(jq -r '.backup.last_run.offsite.status // "无"' <<<"$health")
+        run_offsite_step=$(jq -r '.backup.last_run.offsite.error // ""' <<<"$health")
+        case "$run_offsite_step" in ""|repository|backup|prune) ;; *) run_offsite_step=unknown ;; esac
+        run_summary="数据库 $run_db，媒体 $run_media，异地 $run_offsite${run_offsite_step:+（失败在 $run_offsite_step）}"
+
+        # 演练要从异地备份取回：没配异地时演练不会跑（下面异地那条已经报错），这里不重复报。
+        if [ "$offsite_configured" = true ]; then
             d_age=$(age_seconds "$(jq -r '.drill.last_ok' <<<"$health")")
             if [ "$d_age" -gt 3024000 ]; then
-                fail "恢复演练超过 35 天没成功：$(jq -c '.drill.last_run' <<<"$health")"
+                fail "恢复演练超过 35 天没成功（上次：$(jq -r '.drill.last_run.status // "没跑过"' <<<"$health")，失败在 $(jq -r '.drill.last_run.failed_step // "-"' <<<"$health" | tr -dc 'a-z_-')；原因看服务器上 journalctl -u beam-restore-drill）"
             else
                 ok "恢复演练 $((d_age / 86400)) 天前成功"
             fi
-        else
-            warn "异地备份没配，恢复演练跑不了"
+        fi
+
+        # 最近一次有一步失败就当场报：上次成功还在 26 小时内也报，不然要等一天才知道。
+        # 异地没配（not_configured）由下面那条报。
+        if [ "$run_db" = failed ] || [ "$run_media" = failed ] || [ "$run_offsite" = failed ]; then
+            fail "最近一次备份失败：$run_summary（原因看服务器上 journalctl -u beam-backup）"
         fi
 
         b_age=$(age_seconds "$(jq -r '.backup.last_ok' <<<"$health")")
         if [ "$b_age" -gt 93600 ]; then
-            fail "备份超过 26 小时没成功（上次成功：$(jq -r '.backup.last_ok // "从没有"' <<<"$health")；上次运行：$(jq -c '.backup.last_run' <<<"$health")）"
+            fail "备份超过 26 小时没成功（上次成功：$(jq -r '.backup.last_ok // "从没有"' <<<"$health")；上次运行：$run_summary）"
         else
             ok "备份 $((b_age / 3600)) 小时前成功"
         fi
 
-        if [ "$(jq -r '.backup.offsite_configured' <<<"$health")" = true ]; then
+        # 正式服 2026-12-16 起配了 R2：现在说没配，就是 restic.env 丢了，备份脚本会悄悄跳过异地。
+        if [ "$offsite_configured" = true ]; then
             o_age=$(age_seconds "$(jq -r '.backup.offsite_last_ok' <<<"$health")")
             if [ "$o_age" -gt 93600 ]; then
-                fail "异地备份超过 26 小时没成功：$(jq -r '.backup.last_run.offsite.error // ""' <<<"$health")"
+                fail "异地备份超过 26 小时没成功（上次运行：$run_summary）"
             else
                 ok "异地备份 $((o_age / 3600)) 小时前成功"
             fi
         else
-            warn "异地备份还没配（服务器上没有 /opt/beam/restic.env），坏盘会丢数据"
+            fail "异地备份没配（服务器上没有 /opt/beam/restic.env），坏盘会丢数据；恢复办法见 server/deploy/README.md“异地备份（R2）”"
         fi
     fi
 fi
