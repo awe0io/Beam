@@ -1267,7 +1267,7 @@ final class ConversationModel {
               let last = messages.last(where: { !$0.isOwn }), last.id != lastReadID else { return }
         isMarkingRead = true
         Task { [weak self] in
-            let marked = await room.markAsRead()
+            let marked = await room.markAsRead(publicly: ReadReceipts.sendsPublicly)
             guard let self else { return }
             isMarkingRead = false
             guard marked else { return }

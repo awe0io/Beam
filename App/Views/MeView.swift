@@ -9,6 +9,15 @@ import UIKit
 #endif
 
 /// 自动下载别人发来的文件的时机。
+/// “我 → 高级 → 发送已读回执”：只存这台设备（和“自动下载文件”一样），默认发。
+enum ReadReceipts {
+    static let key = "sendsReadReceipts"
+
+    static var sendsPublicly: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+}
+
 enum AutoDownload: String, CaseIterable, Identifiable {
     case wifi, always, never
 
@@ -777,6 +786,7 @@ private struct Acknowledgement: Identifiable {
 
 private struct AdvancedView: View {
     @Environment(AppModel.self) private var app
+    @AppStorage(ReadReceipts.key) private var sendsReadReceipts = true
 
     private var appVersion: String {
         let info = Bundle.main.infoDictionary
@@ -799,11 +809,14 @@ private struct AdvancedView: View {
             }
 
             Section {
+                Toggle("发送已读回执", isOn: $sendsReadReceipts)
                 NavigationLink {
                     BlockedUsersView()
                 } label: {
                     Text("拉黑的人")
                 }
+            } footer: {
+                Text("关掉后，别人不知道你读没读过他的消息；你自己的几台设备照样同步哪些读过了。")
             }
 
             if let console = app.serverConsole {

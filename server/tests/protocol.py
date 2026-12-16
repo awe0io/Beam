@@ -278,6 +278,40 @@ class Suite:
             logs = subprocess.run(self.args.logs_cmd, shell=True, capture_output=True, text=True)
             check(marker not in logs.stdout + logs.stderr, "举报理由出现在了容器日志里（检查 [global.logging] filter）")
 
+    def t_private_receipt(self):
+        """“发送已读回执”关掉时 App 发 m.read.private：未读清零、自己的设备看得到，别人看不到。"""
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                     {"preset": "private_chat", "invite": [self.uid("bob")]}, "alice"),
+                           200, what="alice 建私聊")["room_id"]
+        self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "bob"), 200, what="bob 加入")
+        event = self.send_text("bob", room, "读了没")
+
+        def joined(user):
+            body = self.expect(self.call("GET", "/_matrix/client/v3/sync?timeout=0", user=user), 200,
+                               what=f"{user} sync")
+            return body.get("rooms", {}).get("join", {}).get(room, {})
+
+        def receipt_users(entry, kind):
+            users = set()
+            for e in entry.get("ephemeral", {}).get("events", []):
+                if e.get("type") == "m.receipt":
+                    for receipts in e.get("content", {}).values():
+                        users |= set(receipts.get(kind, {}))
+            return users
+
+        before = joined("alice").get("unread_notifications", {}).get("notification_count", 0)
+        check(before > 0, f"bob 发了消息，alice 的未读通知数应大于 0，实际 {before}")
+        self.expect(self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/receipt/m.read.private/{q(event)}",
+                              {}, "alice"), 200, what="发私有已读回执")
+        mine = joined("alice")
+        after = mine.get("unread_notifications", {}).get("notification_count", 0)
+        check(after == 0, f"私有回执后 alice 的未读通知数应清零，实际 {after}")
+        check(self.uid("alice") in receipt_users(mine, "m.read.private"),
+              f"alice 自己 sync 里应看到自己的私有回执：{mine.get('ephemeral')}")
+        theirs = joined("bob")
+        leaked = receipt_users(theirs, "m.read.private") | receipt_users(theirs, "m.read")
+        check(self.uid("alice") not in leaked, f"bob 不该看到 alice 的已读：{theirs.get('ephemeral')}")
+
     def t_moderation(self):
         """举报卡片的按钮：核对事件、删消息（管理房间命令）、锁定 / 解锁、看账号状态。"""
         ctx = f"/_synapse/admin/v1/rooms/{q(self.room)}/context/{q(self.bad_event)}?limit=0"
@@ -448,6 +482,7 @@ class Suite:
             ("上传上限", self.t_upload_limit),
             ("动态邀请码", self.t_invite_tokens),
             ("举报送达和格式", self.t_reports),
+            ("私有已读回执", self.t_private_receipt),
             ("举报处理按钮", self.t_moderation),
             ("帮人重置密码", self.t_reset_password),
             ("注销真删干净", self.t_deactivation),

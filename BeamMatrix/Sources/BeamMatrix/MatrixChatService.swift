@@ -1745,9 +1745,9 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
-    func markAsRead() async -> Bool {
+    func markAsRead(publicly: Bool) async -> Bool {
         do {
-            try await timeline.markAsRead(receiptType: .read)
+            try await timeline.markAsRead(receiptType: publicly ? .read : .readPrivate)
             return true
         } catch {
             return false
