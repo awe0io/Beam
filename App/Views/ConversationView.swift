@@ -825,8 +825,14 @@ final class ConversationModel {
                 }
             } catch {
                 // 没进发送队列：原文放回输入框。已经在打下一条了就放在前面，两条都不丢（#70）。
-                let typing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                draft = typing.isEmpty ? text : text + "\n" + draft
+                // 这时正在改别的消息：放进收起来的草稿，改完再回到输入框，不混进正在改的字（Codex 审查）。
+                if editing != nil {
+                    let typing = draftBeforeEdit.trimmingCharacters(in: .whitespacesAndNewlines)
+                    draftBeforeEdit = typing.isEmpty ? text : text + "\n" + draftBeforeEdit
+                } else {
+                    let typing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    draft = typing.isEmpty ? text : text + "\n" + draft
+                }
                 if replyingTo == nil { replyingTo = reply }
                 self.error = error.userMessage
             }
