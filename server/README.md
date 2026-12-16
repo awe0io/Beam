@@ -1,6 +1,6 @@
 # 服务器
 
-Beam 的服务器端：Matrix 服务器 tuwunel（账号、聊天、端到端加密消息的中转），之后加 tusd（离线文件中转）和 Caddy（HTTPS 反向代理）。线上部署的配置和脚本以后放在这个目录。
+Beam 的服务器端：Matrix 服务器 tuwunel（账号、聊天、端到端加密消息的中转），反向代理用正式服机器上 1Panel 的 OpenResty（原计划 Caddy）。线上部署见 `deploy/README.md`，服务端整体方案见 `docs/SERVER.md`。
 
 ## 本机临时 tuwunel（开发用）
 
@@ -45,6 +45,6 @@ curl -s -X POST $B/_matrix/client/v3/register -H 'Content-Type: application/json
 - 密码登录、`/account/whoami` 正常。
 - `/_matrix/federation/v1/version` 返回 403 `Federation is disabled.`。
 
-## 线上部署（还没做）
+## 线上部署
 
-M0 剩下的：一台服务器上跑 tuwunel + Caddy（HTTPS、`.well-known`）+ tusd，邀请码注册，默认不开联邦。域名和机器定了再写进这里。
+已部署在 beam.awe0.com，见 `deploy/README.md`。
