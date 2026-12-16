@@ -1468,10 +1468,13 @@ final class MatrixChatRoom: ChatRoom {
             return true
         }
         identityHandle.withLock { $0 = handle }
-        // SDK 订阅返回时已经算好了当前状态，但第一批（有人身份不对才有）是另一个任务稍后推来的
-        // （matrix-sdk room/identity_status_changes.rs 的 create_stream、ffi 的 spawn）。等一小会儿再放行，
-        // 别在第一批到之前就把队列打开。没人有问题时 SDK 什么也不推，所以只能等，不能等“第一批”。
-        try? await Task.sleep(for: .milliseconds(500))
+        // SDK 订阅返回时已经算好了当前状态（create_stream 里 RoomIdentityState::new 在返回前 await 完），
+        // 但第一批（有人身份不对才有）是 ffi spawn 的任务第一次 poll 时推来的，中间没有别的 await。
+        // 没人有问题时 SDK 什么也不推，26.12.07 的 FFI 也没有“当前状态”快照或 pinViolation 的查询
+        // （UserIdentity 只有 hasVerificationViolation / isVerified），所以只能等一会儿再放行。
+        // 1.5 秒对“spawn 之后第一次 poll”很宽裕；这段时间消息照样能排进队列，只是晚一点发。
+        // 上游有快照接口以后换掉（Codex 审查）。
+        try? await Task.sleep(for: .milliseconds(1500))
         if Task.isCancelled { return true }
         identityReady.withLock { $0 = true }
         updateIdentityGate()
@@ -2373,8 +2376,12 @@ final class MembershipGate: Sendable {
                 var entries = state.identity[id] ?? [:]
                 switch status {
                 case nil:
-                    // 关窗口不动队列；没确认就关了的，留着挡住（不然重连时会被当成普通会话打开）。
-                    if entries.removeValue(forKey: instance) == .blocked { entries[Self.closedInstance] = .blocked }
+                    // 关窗口不动队列；最后一个窗口没确认就关了的，留着挡住（不然重连时会被当成普通会话打开）。
+                    // 还有别的窗口开着就不留：它们订着身份变化，以它们为准。不然这边确认完、那边还没收到 SDK
+                    // 更新就关了，留下的记录没人再清（Codex 审查）。
+                    let wasBlocked = entries.removeValue(forKey: instance) == .blocked
+                    let othersOpen = entries.keys.contains { $0 != Self.closedInstance }
+                    if wasBlocked, !othersOpen { entries[Self.closedInstance] = .blocked }
                     state.identity[id] = entries.isEmpty ? nil : entries
                     return nil
                 case .clear?:
