@@ -37,6 +37,21 @@ struct EmptyState: View {
     }
 }
 
+/// 列表行之间的分隔线：一个像素粗（不是 1pt，3 倍屏上 1pt 是 3 个像素，又粗又深），系统分隔线色，
+/// 和系统列表、Telegram 一样（用户 2026-12-16 对照 Telegram 截图纠正的）。右端缩进 20。
+struct HairlineDivider: View {
+    var leading: CGFloat = 20
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(.separator)
+            .frame(height: 1 / max(displayScale, 1))
+            .padding(.leading, leading)
+            .padding(.trailing, 20)
+    }
+}
+
 /// 要提醒的异常（出错、要用户处理）：普通白底的一行，彩色圆点 + 红 / 蓝标题，下面一句说明。
 /// 不加状态色底（用户 2026-12-14 否掉空大的彩色卡片）；平常的状态用 `StatusValueRow`。
 struct StatusCard: View {

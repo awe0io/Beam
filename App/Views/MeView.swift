@@ -584,16 +584,12 @@ private struct MeRow<Leading: View, Trailing: View>: View {
     }
 }
 
-/// 1pt 分隔线，两端缩进 20；带图标块的行从 60 开始（20 缩进 + 28 图标块 + 12 间距）。
+/// 分隔线：带图标块的行从 60 开始（20 缩进 + 28 图标块 + 12 间距），纯文字的行从 20。
 private struct MeDivider: View {
     var inset: CGFloat = 60
 
     var body: some View {
-        Rectangle()
-            .fill(.separator)
-            .frame(height: 1)
-            .padding(.leading, inset)
-            .padding(.trailing, 20)
+        HairlineDivider(leading: inset)
     }
 }
 
