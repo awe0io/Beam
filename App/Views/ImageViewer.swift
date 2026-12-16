@@ -1,6 +1,7 @@
 #if os(iOS)
 import BeamCore
 import ImageIO
+import QuickLook
 import SwiftUI
 import UIKit
 
@@ -21,6 +22,7 @@ struct ImageViewer: View {
     /// 等着弹分享面板的那一次（连点只弹一个；关掉查看器就取消，不会弹到底下的聊天页上，#67）。
     @State private var shareTask: Task<Void, Never>?
     @State private var isSaving = false
+    @State private var quickLookURL: URL?
     @State private var saved: String?
     @State private var saveError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -62,6 +64,7 @@ struct ImageViewer: View {
         .topNotice("已存到相册", message: $saved, tone: .success)
         .topNotice("没存进相册", message: $saveError)
         .statusBarHidden(!showsChrome)
+        .quickLookPreview($quickLookURL)
         .onDisappear { shareTask?.cancel() }
     }
 
@@ -74,7 +77,8 @@ struct ImageViewer: View {
                         page: page, gallery: gallery, knownFile: files[page.id],
                         onLoaded: { files[page.id] = $0 },
                         onTap: { withAnimation(Motion.snappy(reduceMotion)) { showsChrome.toggle() } },
-                        onDismiss: close)
+                        onDismiss: close,
+                        onQuickLook: { quickLookURL = $0 })
                         .containerRelativeFrame([.horizontal, .vertical])
                         .id(page.id)
                 }
@@ -177,10 +181,14 @@ private struct GalleryPageView: View {
     let onLoaded: (URL) -> Void
     let onTap: () -> Void
     let onDismiss: () -> Void
+    /// 这里画不了的（动图、SVG）：交给快速查看，和直接点开时一样。
+    let onQuickLook: (URL) -> Void
 
     @State private var image: UIImage?
     @State private var placeholder: CGImage?
     @State private var failed = false
+    /// 下好了但这里画不了的原文件。
+    @State private var unsupported: URL?
 
     var body: some View {
         ZStack {
@@ -190,7 +198,16 @@ private struct GalleryPageView: View {
             } else {
                 // 还没出大图时点一下照样藏起 / 露出按钮（大图的点按由 ZoomableImage 自己认）。
                 Group {
-                    if failed {
+                    if let unsupported {
+                        ContentUnavailableView {
+                            Label("动图和这种格式在这里看不了", systemImage: "photo")
+                        } actions: {
+                            Button("用快速查看打开") { onQuickLook(unsupported) }
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                        }
+                        .foregroundStyle(.white)
+                    } else if failed {
                         ContentUnavailableView("打不开这张图片", systemImage: "photo", description: Text("下载没成功，稍后再试。"))
                             .foregroundStyle(.white)
                     } else {
@@ -210,20 +227,33 @@ private struct GalleryPageView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 每次滑到这页都跑一次（滑走时大图已经放掉了，见下面）；原文件下过的直接用本机的。
         .task {
-            if knownFile == nil { placeholder = await gallery.thumbnail(page.attachment) }
+            failed = false
+            if knownFile == nil, placeholder == nil { placeholder = await gallery.thumbnail(page.attachment) }
             do {
                 let url: URL
                 if let knownFile { url = knownFile } else { url = try await gallery.file(page.attachment) }
                 guard !Task.isCancelled else { return }
                 onLoaded(url)
-                let loaded = await Task.detached(priority: .userInitiated) { ImageViewer.load(url) }.value
+                let (showable, loaded) = await Task.detached(priority: .userInitiated) { () -> (Bool, UIImage?) in
+                    let showable = ImageViewer.canShow(url)
+                    return (showable, showable ? ImageViewer.load(url) : nil)
+                }.value
                 guard !Task.isCancelled else { return }
-                if let loaded { image = loaded } else { failed = true }
+                if let loaded {
+                    image = loaded
+                } else if !showable {
+                    unsupported = url
+                } else {
+                    failed = true
+                }
             } catch {
                 if !Task.isCancelled { failed = true }
             }
         }
+        // 滑出屏幕就放掉解码好的大图（最长边 4096 一张就几十 MB，连着翻几十张会把内存撑爆）；小图留着，滑回来先显示它。
+        .onDisappear { image = nil }
     }
 }
 
