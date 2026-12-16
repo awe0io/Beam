@@ -285,13 +285,18 @@ struct ReportCard: View {
             defer { busy = nil }
             do {
                 switch action {
-                case .redact: try await redact()
+                case .redact:
+                    if try await redact(), case .message(let message) = report {
+                        model.record(.redacted(sender: message.sender, reporter: message.reporter))
+                    }
                 case .lock, .unlock:
                     guard let targetID = report.targetUser else { return }
                     try await app.setUserLocked(targetID, locked: action == .lock)
+                    model.record(action == .lock ? .locked(targetID) : .unlocked(targetID))
                 case .deactivate:
                     guard let targetID = report.targetUser else { return }
                     try await app.deactivateUser(targetID)
+                    model.record(.deactivated(targetID))
                 }
                 await refresh()
             } catch {
@@ -301,19 +306,19 @@ struct ReportCard: View {
     }
 
     /// 删单条消息 tuwunel 没有管理接口，只能在管理房间发 `!admin users redact-event`。
-    /// 发之前再问一次服务器核对，发完等服务器那边真删了（最多十来秒）。
-    private func redact() async throws {
-        guard case .message(let message) = report, let command = AdminCommand.redactEvent(message.eventID) else { return }
+    /// 发之前再问一次服务器核对，发完等服务器那边真删了（最多十来秒）。这回真删了返回 true（早就删了的是 false）。
+    private func redact() async throws -> Bool {
+        guard case .message(let message) = report, let command = AdminCommand.redactEvent(message.eventID) else { return false }
         guard let found = try await app.reportedEvent(roomID: message.roomID, eventID: message.eventID),
               found.isMessage, found.sender == message.sender
         else {
             throw ReportActionError("服务器上这条不是举报里说的那条消息，没有删")
         }
-        if found.redacted { return }
+        if found.redacted { return false }
         try await model.sendAdminCommand(command)
         for _ in 0..<8 {
             try await Task.sleep(for: .milliseconds(1500))
-            if let now = try? await app.reportedEvent(roomID: message.roomID, eventID: message.eventID), now.redacted { return }
+            if let now = try? await app.reportedEvent(roomID: message.roomID, eventID: message.eventID), now.redacted { return true }
         }
         throw ReportActionError("删除命令发出去了，服务器还没确认，过一会儿再看")
     }

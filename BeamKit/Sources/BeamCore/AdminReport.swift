@@ -173,3 +173,36 @@ public struct ReportedEvent: Sendable, Equatable {
         ["m.room.message", "m.room.encrypted", "m.sticker"].contains(type)
     }
 }
+
+/// 处置记录：管理员在 App 里处理完一件事，往管理房间发一行（时间就是消息时间）。
+/// 只写做了什么、对谁，不写举报内容、邀请码、新密码（用户 2026-12-16 定的“时间、动作，不含内容”）。
+/// 管理房间本来就存着举报和命令回执，几台设备都同步、随备份留着，处置记录放一起好查。
+public enum AdminRecord: Sendable, Equatable {
+    case issuedInvite(InviteKind)
+    case revokedInvite
+    /// 删掉了被举报的一条消息。
+    case redacted(sender: String, reporter: String)
+    case locked(String)
+    case unlocked(String)
+    case deactivated(String)
+    case passwordReset(String, loggedOutDevices: Bool)
+
+    public static let prefix = "处置记录："
+
+    public var text: String {
+        let body = switch self {
+        case .issuedInvite(let kind):
+            kind.usesAllowed == 1
+                ? "发了一个邀请码（一次，\(kind.validDays) 天内有效）"
+                : "发了一个邀请码（最多 \(kind.usesAllowed) 人，\(kind.validDays) 天内有效）"
+        case .revokedInvite: "收回了一个邀请码"
+        case .redacted(let sender, let reporter): "删掉了 \(sender) 发的一条被举报的消息（举报人 \(reporter)）"
+        case .locked(let user): "锁定了 \(user)"
+        case .unlocked(let user): "解锁了 \(user)"
+        case .deactivated(let user): "停用了 \(user) 的账号"
+        case .passwordReset(let user, let loggedOut):
+            loggedOut ? "重置了 \(user) 的密码，他所有设备都已退出" : "重置了 \(user) 的密码"
+        }
+        return Self.prefix + body
+    }
+}

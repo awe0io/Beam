@@ -29,7 +29,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 设备：设备名、设备 ID、最近一次使用的时间和 IP 地址 | 在“已登录的设备”里给你看，发现陌生设备 |
 | 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
 | 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小 | 把消息送到对的人；这部分不是加密的 |
-| 举报：谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容 | 审核和处理举报。存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志 |
+| 举报：谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容 | 审核和处理举报。存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志。管理员怎么处理的（时间、动作、对象，比如“锁定了某个账号”）也记在这个房间里 |
 | 访问日志：IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID） | 排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天 |
 
 我们不要求手机号或邮箱，不收集通讯录。
@@ -82,7 +82,7 @@ To make messaging work, the server has to store the following (as required by th
 | Devices: device name, device ID, last-seen time and IP address | Showing you your signed-in devices so you can spot unknown ones |
 | Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
 | Conversation metadata: which conversations you are in, their members, message times and sizes | Routing messages to the right people; this part is not encrypted |
-| Reports: who reported, the reported message / user / conversation, the reason and the message content the app attaches | Reviewing and acting on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs |
+| Reports: who reported, the reported message / user / conversation, the reason and the message content the app attaches | Reviewing and acting on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs. How administrators handled it (time, action and target, such as "locked an account") is recorded in the same room |
 | Access logs: IP address, time, requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs) | Troubleshooting failures and slowness, preventing abuse (such as password guessing); rotated daily and kept for 7 days |
 
 We do not ask for a phone number or email address, and we do not collect your contacts.

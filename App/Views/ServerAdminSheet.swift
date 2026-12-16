@@ -7,6 +7,9 @@ import SwiftUI
 /// 邀请码直接调管理接口，结果只显示在这台设备上，不进管理房间：房间不加密、历史一直留着，
 /// `token list` 的回复会把配置文件里的固定码也明文留进去（Codex 审查）。
 struct ServerAdminSheet: View {
+    /// 办成一件事往管理房间记一行（处置记录，见 `AdminRecord`）。
+    let record: @MainActor (AdminRecord) -> Void
+
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 
@@ -32,7 +35,7 @@ struct ServerAdminSheet: View {
             Form {
                 issueSection
                 tokensSection
-                ResetPasswordSection(onError: { error = $0 }, onCopied: { notice = $0 })
+                ResetPasswordSection(onError: { error = $0 }, onCopied: { notice = $0 }, record: record)
             }
             .formStyle(.grouped)
             .navigationTitle("服务器管理")
@@ -184,6 +187,7 @@ struct ServerAdminSheet: View {
             do {
                 let token = try await app.issueRegistrationToken(kind)
                 mutations += 1
+                record(.issuedInvite(kind))
                 tokens = (tokens ?? []).filter { $0.token != token.token } + [token]
                 justIssued = token.token
                 Clipboard.copy(InviteShareText.text(for: token, server: serverForShare))
@@ -208,6 +212,7 @@ struct ServerAdminSheet: View {
             do {
                 try await app.revokeRegistrationToken(token.token)
                 mutations += 1
+                record(.revokedInvite)
                 tokens?.removeAll { $0.token == token.token }
                 if justIssued == token.token { justIssued = nil }
             } catch {
@@ -279,6 +284,7 @@ private struct TokenRow: View {
 private struct ResetPasswordSection: View {
     let onError: (String) -> Void
     let onCopied: (String) -> Void
+    let record: @MainActor (AdminRecord) -> Void
 
     @Environment(AppModel.self) private var app
     @State private var username = ""
@@ -396,6 +402,7 @@ private struct ResetPasswordSection: View {
             do {
                 try await app.resetUserPassword(target.userID, newPassword: password, logoutDevices: logoutDevices)
                 result = (target.name, password)
+                record(.passwordReset(target.userID, loggedOutDevices: logoutDevices))
             } catch {
                 onError(error.userMessage)
             }

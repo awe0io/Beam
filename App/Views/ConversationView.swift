@@ -118,7 +118,7 @@ struct ConversationView: View {
             .onAppear { model.setOnScreen(true) }
             .onDisappear { model.setOnScreen(false) }
             .sheet(isPresented: $isAdministering) {
-                ServerAdminSheet()
+                ServerAdminSheet(record: model.record)
             }
             // 点“+”从底部弹出附件面板（像 Telegram）：相册网格直接嵌在里面，右上角“发送”。
             // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
@@ -570,6 +570,13 @@ final class ConversationModel {
     func sendAdminCommand(_ text: String) async throws {
         guard let room else { throw ChatServiceError.unavailable }
         try await room.send(text: text)
+    }
+
+    /// 处置记录：管理员在 App 里处理完一件事，往管理房间发一行（见 `AdminRecord`）。发不出去不打扰，
+    /// 事情本身已经办成了。
+    func record(_ record: AdminRecord) {
+        guard consoleServer != nil, let room else { return }
+        Task { try? await room.send(text: record.text) }
     }
 
     /// 服务器管理房间也能回复；人数不对时不让发，也就不给回复。
