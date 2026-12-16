@@ -142,6 +142,8 @@ struct MeView: View {
         }
         .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
         #endif
+        // 进“我”页顺手再问一次管理房间（断网时没问成、刚被设成管理员）。
+        .task(id: app.chat == nil) { await app.checkServerConsole() }
         #if os(iOS)
         .photosPicker(isPresented: $isPickingAvatar, selection: $pickedAvatar, matching: .images)
         .onChange(of: pickedAvatar) { _, item in
@@ -816,7 +818,7 @@ private struct AdvancedView: View {
                         }
                     }
                 } footer: {
-                    Text("你是这台服务器的管理员。新用户注册这类服务器通知发到这里（英文），也可以在这里输入管理命令。")
+                    Text("你是这台服务器的管理员。新用户注册、举报这类服务器通知发到这里（英文）；发邀请码点里面输入栏左边的按钮。")
                 }
             }
 

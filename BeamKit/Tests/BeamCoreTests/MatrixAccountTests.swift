@@ -1098,3 +1098,89 @@ extension MatrixAccountClientTests {
         #expect(names == ["AAA": "Beam iPhone（AAA）", "BBB": "Beam iPhone（BBB）", "CCC": "Beam Mac", "DDD": "DDD"])
     }
 }
+
+// MARK: - 服务器管理：邀请码（响应照本机 tuwunel v2.1.0 实际返回的抄）
+
+extension MatrixAccountClientTests {
+    private static let tokensBody = #"""
+    {"registration_tokens":[
+      {"token":"beam-dev-token","uses_allowed":null,"pending":0,"completed":0,"expiry_time":null},
+      {"token":"LviRYB25pCFQUQIe","uses_allowed":1,"pending":0,"completed":0,"expiry_time":1798017526000}
+    ]}
+    """#
+    private static let forbidden = StubReply.json(
+        403, #"{"errcode":"M_FORBIDDEN","error":"M_FORBIDDEN: Only server administrators can use this endpoint"}"#)
+
+    @Test func checksServerAdmin() async throws {
+        let admin = makeClient { request in
+            // URL 里 @ 和 : 编不编码都行，服务器两种都认。
+            request.path.removingPercentEncoding == "/_synapse/admin/v1/users/@lin:beam.example.com/admin" ? .json(200, #"{"admin":true}"#) : notFound
+        }
+        #expect(try await admin.isServerAdmin(credentials))
+        #expect(StubServer.shared.log.first?.authorization == "Bearer token-1")
+
+        let someoneElse = makeClient { _ in Self.forbidden }
+        #expect(try await someoneElse.isServerAdmin(credentials) == false)
+
+        let offline = makeClient { _ in .offline }
+        await #expect(throws: MatrixAccountError.cannotConnect) { try await offline.isServerAdmin(credentials) }
+    }
+
+    @Test func listsRegistrationTokens() async throws {
+        let client = makeClient { request in
+            request.method == "GET" && request.path == "/_synapse/admin/v1/registration_tokens" ? .json(200, Self.tokensBody) : notFound
+        }
+        let tokens = try await client.registrationTokens(credentials)
+        #expect(tokens.map(\.token) == ["beam-dev-token", "LviRYB25pCFQUQIe"])
+        #expect(tokens[0].isUnlimited)
+        #expect(tokens[1].usesAllowed == 1)
+        #expect(tokens[1].expiry == Date(timeIntervalSince1970: 1_798_017_526))
+    }
+
+    @Test func issuesTokenWithUsesAndExpiry() async throws {
+        let client = makeClient { request in
+            guard request.method == "POST", request.path == "/_synapse/admin/v1/registration_tokens/new" else { return notFound }
+            return .json(200, #"{"token":"NEWCODE123456789","uses_allowed":1,"pending":0,"completed":0,"expiry_time":1798017526000}"#)
+        }
+        let now = Date(timeIntervalSince1970: 1_797_412_726)
+        let token = try await client.issueRegistrationToken(usesAllowed: 1, validFor: 7 * 86400, now: now, credentials: credentials)
+        #expect(token.token == "NEWCODE123456789")
+        let body = try #require(StubServer.shared.log.first).json
+        #expect(body["uses_allowed"] as? Int == 1)
+        #expect((body["expiry_time"] as? NSNumber)?.int64Value == 1_798_017_526_000)
+    }
+
+    @Test func revokeTreatsMissingAsDoneAndForbiddenAsNotAdmin() async throws {
+        let gone = makeClient { request in
+            request.method == "DELETE" && request.path == "/_synapse/admin/v1/registration_tokens/OLD" ? notFound : .json(500, "{}")
+        }
+        try await gone.revokeRegistrationToken("OLD", credentials: credentials)
+
+        let notAdmin = makeClient { _ in Self.forbidden }
+        await #expect(throws: MatrixAccountError.notServerAdmin) { try await notAdmin.revokeRegistrationToken("X", credentials: credentials) }
+        await #expect(throws: MatrixAccountError.notServerAdmin) { _ = try await notAdmin.registrationTokens(credentials) }
+    }
+}
+
+@Suite struct RegistrationTokenTests {
+    private let now = Date(timeIntervalSince1970: 1_797_412_726)
+
+    @Test func status() {
+        #expect(RegistrationToken(token: "a", usesAllowed: 1, expiry: now.addingTimeInterval(60)).status(now: now) == .active)
+        #expect(RegistrationToken(token: "b", usesAllowed: 1, completed: 1, expiry: nil).status(now: now) == .usedUp)
+        // 正在注册的也占名额。
+        #expect(RegistrationToken(token: "c", usesAllowed: 2, pending: 1, completed: 1, expiry: nil).status(now: now) == .usedUp)
+        #expect(RegistrationToken(token: "d", usesAllowed: nil, expiry: now).status(now: now) == .expired)
+        #expect(RegistrationToken(token: "e", usesAllowed: nil, expiry: nil).isUnlimited)
+    }
+
+    @Test func shareTextPutsCodeOnItsOwnLine() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let token = RegistrationToken(token: "LviRYB25pCFQUQIe", usesAllowed: 1, expiry: Date(timeIntervalSince1970: 1_798_017_526))
+        let text = InviteShareText.text(for: token, calendar: calendar, now: now)
+        #expect(text == "来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：\n\nLviRYB25pCFQUQIe\n\n12月23日 18:18前有效，只能用一次。")
+        let group = RegistrationToken(token: "X", usesAllowed: 5, expiry: nil)
+        #expect(InviteShareText.text(for: group, calendar: calendar, now: now).hasSuffix("\n\nX\n\n最多 5 个人用。"))
+    }
+}

@@ -1,0 +1,258 @@
+import BeamCore
+import SwiftUI
+
+/// 服务器管理房间输入栏左边的“管理”按钮弹出的底部面板（像 Telegram 机器人的菜单，用户 2026-12-16 要的：
+/// 手打 `!admin token issue ...` 太麻烦）。
+///
+/// 邀请码直接调管理接口，结果只显示在这台设备上，不进管理房间：房间不加密、历史一直留着，
+/// `token list` 的回复会把配置文件里的固定码也明文留进去（Codex 审查）。
+struct ServerAdminSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var tokens: [RegistrationToken]?
+    @State private var issuing: InviteKind?
+    @State private var revoking: Set<String> = []
+    /// 刚发出的那个：列表里排第一、标“刚发的”。
+    @State private var justIssued: String?
+    @State private var error: String?
+    @State private var notice: String?
+    @State private var loadFailed = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                issueSection
+                tokensSection
+            }
+            .formStyle(.grouped)
+            .navigationTitle("服务器管理")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                #if os(macOS)
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+                #endif
+            }
+        }
+        .task { await load() }
+        .sensoryFeedback(.success, trigger: justIssued)
+        .topNotice("没办成", message: $error)
+        .topNotice("已拷贝", message: $notice, tone: .success)
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #else
+        .frame(minWidth: 440, minHeight: 460)
+        #endif
+    }
+
+    // MARK: 发邀请码
+
+    private var issueSection: some View {
+        Section {
+            ForEach(InviteKind.allCases) { kind in
+                Button {
+                    issue(kind)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title(of: kind)).foregroundStyle(.primary)
+                            Text(detail(of: kind)).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        if issuing == kind { ProgressView() }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(issuing != nil)
+                .accessibilityIdentifier("admin-issue-\(kind.rawValue)")
+            }
+        } header: {
+            Text("发邀请码")
+        } footer: {
+            Text("发出来的邀请码会自动拷贝好，直接粘贴给对方，也可以在下面分享。")
+        }
+    }
+
+    private func title(of kind: InviteKind) -> String {
+        switch kind {
+        case .single: "给一个人"
+        case .group: "给一群人"
+        }
+    }
+
+    private func detail(of kind: InviteKind) -> String {
+        kind.usesAllowed == 1
+            ? "只能用一次，\(kind.validDays) 天内有效"
+            : "最多 \(kind.usesAllowed) 个人用，\(kind.validDays) 天内有效"
+    }
+
+    // MARK: 还能用的邀请码
+
+    /// Beam 发的码都带次数和期限：不限次数也不过期的（含配置文件里的固定码，接口里分不出来）不列。
+    private var activeTokens: [RegistrationToken] {
+        let now = Date.now
+        let active = (tokens ?? []).filter { !$0.isUnlimited && $0.status(now: now) == .active }
+        // 刚发的排第一，其余按到期时间，快到期的在前。
+        return active.sorted { lhs, rhs in
+            if lhs.token == justIssued { return true }
+            if rhs.token == justIssued { return false }
+            return (lhs.expiry ?? .distantFuture) < (rhs.expiry ?? .distantFuture)
+        }
+    }
+
+    private var unlimitedCount: Int {
+        (tokens ?? []).filter(\.isUnlimited).count
+    }
+
+    @ViewBuilder private var tokensSection: some View {
+        Section {
+            if tokens == nil {
+                if loadFailed {
+                    Button("没读到邀请码，点一下重试") { Task { await load() } }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                } else {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                }
+            } else if activeTokens.isEmpty {
+                Text("没有还能用的邀请码")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(activeTokens) { token in
+                    TokenRow(token: token, isNew: token.token == justIssued, isRevoking: revoking.contains(token.token),
+                             copy: { copy(token) }, revoke: { revoke(token) })
+                }
+            }
+        } header: {
+            Text("还能用的邀请码")
+        } footer: {
+            Text(tokensFooter)
+        }
+    }
+
+    private var tokensFooter: String {
+        #if os(iOS)
+        var text = "左滑收回，收回后马上不能再用。用完和过期的不显示。"
+        #else
+        var text = "右键收回，收回后马上不能再用。用完和过期的不显示。"
+        #endif
+        if unlimitedCount > 0 {
+            text += "另有 \(unlimitedCount) 个不限次数、不过期的（含服务器配置里的固定码），这里不显示。"
+        }
+        return text
+    }
+
+    // MARK: 动作
+
+    private func load() async {
+        loadFailed = false
+        do {
+            tokens = try await app.registrationTokens()
+        } catch {
+            if tokens == nil { loadFailed = true }
+            self.error = error.userMessage
+        }
+    }
+
+    private func issue(_ kind: InviteKind) {
+        guard issuing == nil else { return }
+        issuing = kind
+        Task {
+            defer { issuing = nil }
+            do {
+                let token = try await app.issueRegistrationToken(kind)
+                tokens = (tokens ?? []).filter { $0.token != token.token } + [token]
+                justIssued = token.token
+                Clipboard.copy(InviteShareText.text(for: token))
+                notice = "邀请码 \(token.token) 和说明已经拷贝好，粘贴给对方就行。"
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+
+    private func copy(_ token: RegistrationToken) {
+        Clipboard.copy(InviteShareText.text(for: token))
+        notice = "邀请码 \(token.token) 和说明已经拷贝好。"
+    }
+
+    /// 收回不用确认（规范：撤销代替确认；收错了再发一个就是）。
+    private func revoke(_ token: RegistrationToken) {
+        guard !revoking.contains(token.token) else { return }
+        revoking.insert(token.token)
+        Task {
+            defer { revoking.remove(token.token) }
+            do {
+                try await app.revokeRegistrationToken(token.token)
+                tokens?.removeAll { $0.token == token.token }
+                if justIssued == token.token { justIssued = nil }
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+}
+
+/// 一个邀请码：码（等宽）、用了几次、到什么时候；行尾分享，左滑收回，长按拷贝 / 分享 / 收回。
+private struct TokenRow: View {
+    let token: RegistrationToken
+    let isNew: Bool
+    let isRevoking: Bool
+    let copy: () -> Void
+    let revoke: () -> Void
+
+    private var shareText: String { InviteShareText.text(for: token) }
+
+    private var usage: String {
+        var parts: [String] = []
+        if let uses = token.usesAllowed { parts.append("用了 \(token.completed)/\(uses) 次") }
+        if let expiry = token.expiry { parts.append("\(InviteShareText.deadline(expiry))前有效") }
+        if isNew { parts.insert("刚发的", at: 0) }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(token.token)
+                    .font(.body.monospaced())
+                    .textSelection(.enabled)
+                Text(usage)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(isNew ? Color.accentColor : .secondary)
+            }
+            Spacer(minLength: 8)
+            if isRevoking {
+                ProgressView()
+            } else {
+                ShareLink(item: shareText) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("分享邀请码 \(token.token)")
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            Button("收回", role: .destructive, action: revoke)
+        }
+        .contextMenu {
+            Button("拷贝", systemImage: "doc.on.doc", action: copy)
+            ShareLink(item: shareText) { Label("分享", systemImage: "square.and.arrow.up") }
+            Button("收回", systemImage: "xmark.circle", role: .destructive, action: revoke)
+        }
+    }
+}
