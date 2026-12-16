@@ -278,11 +278,15 @@ struct RecoveryKeyView: View {
 /// 聊天页顶部的提醒：没开恢复密码、或这台设备还没输入时出现，点了打开 `RecoveryKeyView`。
 struct RecoveryReminder: View {
     let status: RecoveryStatus
+    /// 给了恢复密码、用户点了“稍后”还没存。
+    var unsaved = false
     let action: () -> Void
 
     var body: some View {
         DisclosureButtonRow(action: action) {
-            if status == .needsRecoveryKey {
+            if unsaved {
+                IconRow(systemImage: "key.fill", tint: .red, title: "存好聊天恢复密码", subtitle: "还没存，换手机会丢聊天记录")
+            } else if status == .needsRecoveryKey {
                 IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "找回以前的消息")
             } else {
                 IconRow(systemImage: "key.fill", tint: .red, title: "开启聊天恢复密码", subtitle: "聊天记录还没备份，换手机会丢")

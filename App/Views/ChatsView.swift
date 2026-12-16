@@ -42,6 +42,9 @@ struct ChatsView: View {
                 // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
                 if app.deviceVerification == .unverified {
                     VerifyDeviceReminder { isVerifyingDevice = true }
+                } else if app.unsavedRecoveryKey != nil {
+                    // 注册后给的恢复密码点了“稍后”：一直提醒，点了回到那一页存。
+                    RecoveryReminder(status: app.recovery, unsaved: true) { isShowingRecovery = true }
                 } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
                     // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
                     RecoveryReminder(status: app.recovery) { isShowingRecovery = true }
@@ -65,11 +68,17 @@ struct ChatsView: View {
                 }
             } else if app.rooms.isEmpty {
                 Section {
-                    ContentUnavailableView(
-                        "还没有聊天",
-                        systemImage: "bubble.left.and.bubble.right",
-                        description: Text("点右上角的 + 添加好友")
-                    )
+                    // 第一次进来最该做的就是加好友：直接给按钮，不让人去找右上角（硬规则 11：小号系统胶囊）。
+                    ContentUnavailableView {
+                        Label("还没有聊天", systemImage: "bubble.left.and.bubble.right")
+                    } description: {
+                        Text("加个好友开始聊天，也可以用右上角的 + 新建群聊")
+                    } actions: {
+                        Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.capsule)
+                            .accessibilityIdentifier("chats-empty-add-friend")
+                    }
                     .listRowBackground(Color.clear)
                 }
             } else {
@@ -347,7 +356,8 @@ private struct AddFriendSheet: View {
     }
 }
 
-/// 恢复密码的 Sheet：亮出来以后要点“我已经存好了”才能关（iOS 下拉也关不掉）；点了就收起来。
+/// 恢复密码的 Sheet：亮出来以后下拉关不掉，点“我已经存好了”收起来；手边没地方存可以点左上角“稍后”，
+/// 那串留在内存里，聊天页顶上一直提醒，点了回到这页（App 被关了下次打开先问存好没有）。
 /// 聊天页顶上的提醒、注册后自动弹出（MainView）都用它。
 struct RecoveryKeySheet: View {
     @Binding var isPresented: Bool
@@ -357,6 +367,13 @@ struct RecoveryKeySheet: View {
         NavigationStack {
             RecoveryKeyView()
                 .toolbar {
+                    // 下拉关不掉的时候给一个“稍后”（规范第 14 条的例外：没有手势能关）。
+                    if app.unsavedRecoveryKey != nil {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("稍后") { isPresented = false }
+                                .accessibilityHint("先不存，聊天页顶上会一直提醒")
+                        }
+                    }
                     // iOS 下拉就能关，不放多余的关闭按钮（规范第 14 条）；Mac 的 Sheet 没有手势，要留一个。
                     #if os(macOS)
                     if app.unsavedRecoveryKey == nil {

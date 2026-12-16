@@ -97,6 +97,42 @@ public enum InviteShareText {
         return lines.joined(separator: "\n")
     }
 
+    /// 从别人转来的那段邀请文字里取出的东西。
+    public struct Parsed: Equatable, Sendable {
+        public let token: String
+        /// 邀请文字里写了要先换的服务器（`text(for:server:)` 的那一句）；没写是 App 默认的服务器。
+        public let server: String?
+
+        public init(token: String, server: String?) {
+            self.token = token
+            self.server = server
+        }
+    }
+
+    /// 注册填邀请码时整段粘贴了邀请文字：取出邀请码（“…邀请码：”下面那一行，或者“邀请码：xxx”同一行），
+    /// 还有要换的服务器。只填了码本身（没有“邀请码”几个字）返回 nil，照原样用。
+    public static func parse(_ text: String) -> Parsed? {
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        var token: String?
+        if let header = lines.firstIndex(where: { $0.contains("邀请码") && ($0.hasSuffix("：") || $0.hasSuffix(":")) }) {
+            token = lines[(header + 1)...].first { !$0.isEmpty }
+        } else if let line = lines.first(where: { $0.contains("邀请码") }),
+                  let colon = line.range(of: "邀请码[：:]", options: .regularExpression) {
+            token = line[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+                .split(whereSeparator: { $0.isWhitespace || $0 == "。" || $0 == "，" }).first.map(String.init)
+        }
+        guard let token, token.range(of: #"^[A-Za-z0-9._~+/=-]{1,128}$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        let server = lines.lazy.compactMap { line -> String? in
+            guard let range = line.range(of: "注册时先把服务器改成") else { return nil }
+            let rest = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            let value = rest.hasSuffix("。") ? String(rest.dropLast()) : rest
+            return value.isEmpty ? nil : value
+        }.first
+        return Parsed(token: token, server: server)
+    }
+
     /// “12月23日 21:30”；今年以外的带上年份。
     public static func deadline(_ date: Date, calendar: Calendar = .current, now: Date = .now) -> String {
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)

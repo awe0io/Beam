@@ -1218,6 +1218,26 @@ extension MatrixAccountClientTests {
         let group = RegistrationToken(token: "X", usesAllowed: 5, expiry: nil)
         #expect(InviteShareText.text(for: group, calendar: calendar, now: now).hasSuffix("\n\nX\n\n最多 5 个人用。"))
     }
+
+    @Test func parsePastedInviteText() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let token = RegistrationToken(token: "LviRYB25pCFQUQIe", usesAllowed: 1, expiry: Date(timeIntervalSince1970: 1_798_017_526))
+        // App 自己生成的那段话原样粘回来。
+        let plain = InviteShareText.text(for: token, calendar: calendar, now: now)
+        #expect(InviteShareText.parse(plain) == .init(token: "LviRYB25pCFQUQIe", server: nil))
+        let other = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now)
+        #expect(InviteShareText.parse(other) == .init(token: "LviRYB25pCFQUQIe", server: "matrix.example.com"))
+        // 聊天软件转发时前后多了空格、换行。
+        #expect(InviteShareText.parse("  \n" + plain.replacingOccurrences(of: "\n", with: " \n") + "\n\n")?.token == "LviRYB25pCFQUQIe")
+        // 别人手打的一行。
+        #expect(InviteShareText.parse("邀请码：abc123，明天前有效") == .init(token: "abc123", server: nil))
+        #expect(InviteShareText.parse("邀请码: abc123") == .init(token: "abc123", server: nil))
+        // 只填了码本身、或者没有码：不动。
+        #expect(InviteShareText.parse("LviRYB25pCFQUQIe") == nil)
+        #expect(InviteShareText.parse("邀请码：\n\n") == nil)
+        #expect(InviteShareText.parse("我的邀请码：\n还没发给你") == nil)
+    }
 }
 
 // MARK: - 服务器管理：处理举报（响应照本机 tuwunel v2.1.0 实际返回的抄）

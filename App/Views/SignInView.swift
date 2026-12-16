@@ -62,7 +62,10 @@ struct SignInView: View {
         .onChange(of: model.serverText) { model.serverTextChanged(using: app) }
         .onChange(of: model.usernameText) { inputChanged() }
         .onChange(of: model.password) { inputChanged() }
-        .onChange(of: model.inviteCode) { inputChanged() }
+        .onChange(of: model.inviteCode) {
+            inputChanged()
+            model.inviteCodeChanged()
+        }
         .sheet(isPresented: $isShowingQRSignIn) {
             if let server = model.server {
                 QRSignInView(homeserver: server)
@@ -165,6 +168,12 @@ struct SignInView: View {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote)
                     .foregroundStyle(.red)
+                    .transition(.opacity)
+            }
+            if model.step == .invite, let hint = model.inviteServerHint {
+                Label(hint, systemImage: "info.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(StatusTone.progress.color)
                     .transition(.opacity)
             }
             // 没有邮箱，找回不了密码：在登录输错的地方直说怎么办。
