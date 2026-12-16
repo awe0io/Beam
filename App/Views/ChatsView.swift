@@ -88,6 +88,8 @@ struct ChatsView: View {
             }
         }
         .beamGroupedList()
+        // 下拉马上重连：断网恢复后不用等退避（最长 60 秒）或切到后台再回来（Gemini 优化审查）。
+        .refreshable { await app.reconnectNow() }
         .navigationTitle("聊天")
         .beamLargeTitle()
         .toolbar {

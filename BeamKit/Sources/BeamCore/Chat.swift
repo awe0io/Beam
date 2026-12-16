@@ -469,6 +469,8 @@ public struct IdentityChange: Sendable, Equatable, Identifiable {
 public protocol ChatService: AnyObject, Sendable {
     /// 恢复登录、开始同步。可以重复调。
     func start() async throws
+    /// 用户要马上重连（聊天列表下拉）：不等退避（断开后的重试间隔会一路加到 60 秒），现在就再试一次。
+    func reconnect() async
     /// 停止同步（退到后台、退出登录前）。
     func stop() async
     /// 停止同步并删掉这个账号在本机的聊天数据库（退出登录时）。
@@ -578,6 +580,7 @@ public final class UnavailableChatService: ChatService {
     public init() {}
 
     public func start() async throws {}
+    public func reconnect() async {}
     public func stop() async {}
     public func wipe() async {}
 
