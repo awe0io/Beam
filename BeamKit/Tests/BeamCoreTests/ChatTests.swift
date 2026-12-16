@@ -90,6 +90,28 @@ import Testing
     }
 }
 
+/// 异步版和同步版结果一样，也只换算新来的元素（聊天列表的摘要要等 SDK）。
+@Suite struct ListDiffAsyncMapTests {
+    actor Counter {
+        var calls = 0
+        func convert(_ value: Int) -> String { calls += 1; return "#\(value)" }
+    }
+
+    @Test func asyncMapMatchesMapAndOnlyConvertsNewElements() async {
+        let counter = Counter()
+        let diffs: [ListDiff<Int>] = [.reset([1, 2]), .append([3, 4]), .set(0, 9), .insert(1, 5), .pushFront(0),
+                                      .pushBack(6), .remove(2), .popFront, .popBack, .truncate(2), .clear]
+        var viaAsync: [String] = []
+        var viaSync: [String] = []
+        for diff in diffs {
+            viaAsync.apply(await diff.asyncMap { await counter.convert($0) })
+            viaSync.apply(diff.map { "#\($0)" })
+            #expect(viaAsync == viaSync)
+        }
+        #expect(await counter.calls == 8)
+    }
+}
+
 @Suite struct ChatMessagePreviewTests {
     @Test func textUsesFirstLine() {
         #expect(ChatMessage.preview(of: .text("晚上见\n带上电脑")) == "晚上见")

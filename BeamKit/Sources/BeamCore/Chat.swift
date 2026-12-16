@@ -264,6 +264,31 @@ extension ListDiff {
     }
 }
 
+extension ListDiff {
+    /// `map` 的异步版（换算要等 SDK 的时候用）：同样只换算这条增量自己带的元素，按顺序一个个等。
+    public func asyncMap<T>(_ transform: (Element) async throws -> T) async rethrows -> ListDiff<T> {
+        switch self {
+        case .append(let values):
+            var mapped: [T] = []
+            for value in values { mapped.append(try await transform(value)) }
+            return .append(mapped)
+        case .clear: return .clear
+        case .pushFront(let value): return try await .pushFront(transform(value))
+        case .pushBack(let value): return try await .pushBack(transform(value))
+        case .popFront: return .popFront
+        case .popBack: return .popBack
+        case .insert(let index, let value): return try await .insert(index, transform(value))
+        case .set(let index, let value): return try await .set(index, transform(value))
+        case .remove(let index): return .remove(index)
+        case .truncate(let length): return .truncate(length)
+        case .reset(let values):
+            var mapped: [T] = []
+            for value in values { mapped.append(try await transform(value)) }
+            return .reset(mapped)
+        }
+    }
+}
+
 extension Array {
     /// 按顺序应用一批增量。下标越界的那条跳过（SDK 不该发这种，发了也别崩）。
     public mutating func apply(_ diffs: [ListDiff<Element>]) {
