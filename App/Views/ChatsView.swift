@@ -121,6 +121,10 @@ struct ChatsView: View {
         .navigationTitle("聊天")
         .beamLargeTitle()
         .searchable(text: $query, prompt: "搜索聊天")
+        // 列表是一页页要的（200 个一页）：搜的时候把后面的页都要来，不然没加载的聊天搜不到。
+        // 每到一页再要下一页，最后一页不满就停（Codex 审查）。
+        .onChange(of: isSearching) { _, searching in if searching { app.loadMoreRooms() } }
+        .onChange(of: app.rooms.count) { if isSearching { app.loadMoreRooms() } }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
