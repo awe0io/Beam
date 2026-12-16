@@ -34,8 +34,12 @@ struct ConversationView: View {
         }
     }
 
-    /// “我的设备”的副标题：“2 台设备 · iPhone、Mac”，正在传时“加密传送中 · 68%”（#39）。
+    /// 副标题：断网、连不上服务器时先说这个（停在会话里也看得出来）；连上了，“我的设备”写
+    /// “2 台设备 · iPhone、Mac”，正在传时“加密传送中 · 68%”（#39），别的会话不写。
     private var subtitle: String {
+        if let connection = ConnectionNotice.subtitle(networkAvailable: NetworkStatus.shared.isOnline, sync: app.syncStatus) {
+            return connection
+        }
         guard case .myDevices = route else { return "" }
         let uploading = model.messages.lazy.compactMap { message -> Double? in
             if message.isOwn, case .sending(let progress?) = message.sendState { return progress }

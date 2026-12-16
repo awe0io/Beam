@@ -95,6 +95,8 @@ final class AppModel {
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
     @ObservationIgnored private var authTask: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    /// 聊天服务最近报的同步状态（会话页标题下面的连接状态看它）；还没报过、已经退出是 nil。
+    private(set) var syncStatus: SyncStatus?
     /// 现在前台有哪些窗口（Mac / iPad 多窗口）：最后一个退到后台才停同步。
     @ObservationIgnored private var activeScenes: Set<UUID> = []
     /// 软退出：令牌被服务器作废了，但本机数据还在，等用户重新输入密码（主界面上盖一层）。
@@ -264,10 +266,11 @@ final class AppModel {
                     Task { await self?.continueRecoverySetup() }
                 }
             }
-            // 同步的连接状态驱动聊天页顶部的“没连上服务器”：服务自己重连成功后也会消失。
+            // 同步的连接状态驱动聊天页顶部的“没连上服务器”、会话页标题下面的连接状态：服务自己重连成功后也会消失。
             syncTask = Task { [weak self] in
                 for await status in service.syncStatus() {
                     guard let self else { return }
+                    self.syncStatus = status
                     switch status {
                     case .online:
                         self.roomsSettled = true
@@ -658,6 +661,7 @@ final class AppModel {
         authTask = nil
         syncTask?.cancel()
         syncTask = nil
+        syncStatus = nil
         verificationStatusTask?.cancel()
         verificationStatusTask = nil
         verificationEventsTask?.cancel()
