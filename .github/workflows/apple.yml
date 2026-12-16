@@ -288,8 +288,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.build.outputs.version }}
     steps:
+      # 脚本从 main 取，不用合集分支上的：合集里是各个 PR 的代码，PR 能改这个脚本，
+      # 而这个任务有写 Release、PR 评论、触发工作流的权限（#118）。合集排除改了工作流的 PR，
+      # 所以这份工作流本身和 main 一样；IPA 里是 PR 的代码，那是预览包本来就要的。
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/preview-batch.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
