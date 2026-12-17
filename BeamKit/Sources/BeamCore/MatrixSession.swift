@@ -136,8 +136,6 @@ public protocol MatrixSession: Sendable {
     func deactivateUser(_ userID: String) async throws
     func reportedEvent(roomID: String, eventID: String) async throws -> ReportedEvent?
     func resetUserPassword(_ userID: String, newPassword: String, logoutDevices: Bool) async throws
-    /// 删掉已注销账号留下的文件，返回一共删了几个（见 `DeactivatedMediaCleanup`）。
-    func purgeDeactivatedMedia() async throws -> Int
 }
 
 /// 启动时恢复登录出的问题。
@@ -476,18 +474,6 @@ public actor RESTMatrixSession: MatrixSession {
         }
     }
 
-    public func purgeDeactivatedMedia() async throws -> Int {
-        try await authorized { credentials in
-            guard let server = MatrixUserID(credentials.userID)?.server else { return 0 }
-            let users = try await self.client.adminUsers(deactivated: true, credentials: credentials)
-            var total = 0
-            for userID in DeactivatedMediaCleanup.targets(users, server: server) {
-                total += try await self.client.deleteUserMedia(userID, credentials: credentials)
-            }
-            return total
-        }
-    }
-
     /// 用最新的令牌调一个带令牌的接口。扫码登录（OAuth）的访问令牌会过期，过期了由 SDK 用 refresh token
     /// 换新的（SDK 自己的请求被拒时才换，同步一直在跑，最多等一轮长轮询）：这里等 vault 里的令牌换掉再试一次，
     /// 不自己去刷新（refresh token 只能用一次，两边一起刷会把设备弄丢，见 `CredentialVault`）。
@@ -617,7 +603,6 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func resetUserPassword(_ userID: String, newPassword: String, logoutDevices: Bool) async throws {
         throw MatrixAccountError.notServerAdmin
     }
-    public func purgeDeactivatedMedia() async throws -> Int { throw MatrixAccountError.notServerAdmin }
 
     public func currentSession() -> SessionInfo? {
         current

@@ -1,0 +1,11 @@
+[Unit]
+Description=Delete files of deactivated beam.awe0.com accounts every hour
+
+[Timer]
+# 每小时一次（隐私政策写的是一般一天之内删掉）；没有可删的时候只是一次列表请求。
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -15,6 +15,8 @@ backup_json=$(read_or_empty "$STATUS_DIR/backup.json")
 [ -n "$backup_json" ] || backup_json=null
 drill_json=$(read_or_empty "$STATUS_DIR/drill.json")
 [ -n "$drill_json" ] || drill_json=null
+cleanup_json=$(read_or_empty "$STATUS_DIR/media-cleanup.json")
+[ -n "$cleanup_json" ] || cleanup_json=null
 
 running=$(/usr/bin/docker inspect -f '{{.State.Running}}' beam-tuwunel 2>/dev/null || echo false)
 disk_pct=$(df --output=pcent /opt/beam/data | tail -n 1 | tr -dc 0-9)
@@ -60,6 +62,8 @@ jq -n \
     --argjson last_backup "$backup_json" \
     --arg drill_last_ok "$(read_or_empty "$STATUS_DIR/drill-last-ok")" \
     --argjson last_drill "$drill_json" \
+    --arg cleanup_last_ok "$(read_or_empty "$STATUS_DIR/media-cleanup-last-ok")" \
+    --argjson last_cleanup "$cleanup_json" \
     --argjson reports_7d "$reports_7d" --argjson reports_last "$reports_last" \
     '{generated: $generated, tuwunel_running: $running,
       disk: {used_pct: $disk_pct, avail_bytes: $disk_avail},
@@ -67,6 +71,7 @@ jq -n \
       uploads_paused: $uploads_paused,
       reports: {count_7d: $reports_7d, last_epoch: $reports_last},
       drill: {last_ok: $drill_last_ok, last_run: $last_drill},
+      media_cleanup: {last_ok: $cleanup_last_ok, last_run: $last_cleanup},
       backup: {last_ok: $backup_last_ok, offsite_configured: $offsite_configured,
                offsite_last_ok: $offsite_last_ok, last_run: $last_backup}}' \
     > "$OUT_DIR/health.json.tmp"
