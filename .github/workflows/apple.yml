@@ -332,6 +332,16 @@ jobs:
             MARKETING_VERSION="$APP_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             "${auth[@]}" | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+          # 主程序和通知扩展实际签上的能力（docs/M4.md）：都要有 App Group，主程序还要推送和关联域名。
+          apps=build/Beam.xcarchive/Products/Applications
+          for bundle in "$apps/Beam.app" "$apps/Beam.app/PlugIns/BeamNotificationService.appex"; do
+            ent=$(codesign -d --entitlements :- "$bundle" 2>/dev/null)
+            echo "== ${bundle##*/}"; plutil -p - <<<"$ent"
+            grep -q group.io.awe0.beam <<<"$ent" || { echo "::error::${bundle##*/} 没签上 App Group"; exit 1; }
+          done
+          ent=$(codesign -d --entitlements :- "$apps/Beam.app" 2>/dev/null)
+          grep -q aps-environment <<<"$ent" || { echo "::error::Beam.app 没签上推送"; exit 1; }
+          grep -q webcredentials:beam.awe0.com <<<"$ent" || { echo "::error::Beam.app 没签上关联域名"; exit 1; }
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
