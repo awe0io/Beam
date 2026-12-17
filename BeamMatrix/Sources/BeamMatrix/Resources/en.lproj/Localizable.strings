@@ -1,1 +1,117 @@
 // 英文译文。key 是代码里的中文原句；改了中文要同时改这里的 key。改完跑 scripts/l10n.py sync。
+
+// 聊天列表、会话
+"邀请你聊天" = "Invited you to chat";
+"未命名的聊天" = "Untitled chat";
+"打不开这个聊天，请稍后再试" = "Couldn't open this chat. Try again later.";
+"没打开这个聊天的照片和文件，请稍后再试" = "Couldn't open this chat's photos and files. Try again later.";
+"打不开服务器管理，请稍后再试" = "Couldn't open Server Admin. Try again later.";
+"没能加入和对方的聊天，请稍后再试" = "Couldn't join the chat. Try again later.";
+"没能建立聊天，请稍后再试" = "Couldn't start the chat. Try again later.";
+"暂时连不上服务器，检查一下网络再试" = "Can't reach the server right now. Check your connection and try again.";
+"试得太频繁了，等一会儿再试" = "Too many attempts. Wait a moment and try again.";
+"至少拉一个人进群" = "Add at least one person to the group.";
+"没能建群，请稍后再试" = "Couldn't create the group. Try again later.";
+"私聊和“我的设备”不能加人，另建一个群聊" = "You can't add people to a direct chat or My Devices. Create a group instead.";
+"、" = ", ";
+"%@ 没邀请成功，请稍后再试" = "Couldn't invite %@. Try again later.";
+"没能建立“我的设备”，请稍后再试" = "Couldn't set up My Devices. Try again later.";
+"暂时连不上服务器，请稍后再试" = "Can't reach the server right now. Try again later.";
+"没能加入，请稍后再试" = "Couldn't join. Try again later.";
+"没能拒绝，请稍后再试" = "Couldn't decline. Try again later.";
+"没改成群名，请稍后再试" = "Couldn't rename the group. Try again later.";
+"没能退出，请稍后再试" = "Couldn't leave. Try again later.";
+"没能拉黑，请稍后再试" = "Couldn't block. Try again later.";
+"没能取消拉黑，请稍后再试" = "Couldn't unblock. Try again later.";
+"没能举报，请稍后再试" = "Couldn't send the report. Try again later.";
+"没改成，请稍后再试" = "Couldn't save the change. Try again later.";
+"头像没传上去，请稍后再试" = "Couldn't upload the photo. Try again later.";
+
+// 聊天恢复密码
+"这个账号在别的设备上已经开启过，输入那时保存的聊天恢复密码就行" = "Recovery Key is already on for this account. Enter the recovery key you saved then.";
+"没开成，请稍后再试" = "Couldn't turn it on. Try again later.";
+"没换成，请稍后再试" = "Couldn't change it. Try again later.";
+"正在重置，请稍等" = "Resetting. Please wait.";
+"暂时没法重置，请稍后再试" = "Can't reset right now. Try again later.";
+"重置已经取消了，请重新开始" = "The reset was cancelled. Start again.";
+"输入登录密码" = "Enter your password.";
+"登录密码不对" = "Incorrect password.";
+"没重置成，请稍后再试" = "Couldn't reset. Try again later.";
+
+// 验证
+"没发出验证请求，稍后再试" = "Couldn't send the verification request. Try again later.";
+"先验证你自己的这台设备（或输入聊天恢复密码），才能验证好友身份" = "Verify this device first (or enter your recovery key) before verifying contacts.";
+"还没拿到对方的加密身份，等对方登录发过消息后再试" = "Their encryption identity isn't available yet. Try again after they've signed in and sent a message.";
+"对方的身份已经验证过了" = "You've already verified them.";
+"在另一台设备上重新发起" = "Start it again from your other device.";
+"请对方重新发起" = "Ask them to start it again.";
+"没接上这次验证，可能已经过期了。%@" = "Couldn't continue this verification. It may have expired. %@";
+"没成功，再试一次" = "That didn't work. Try again.";
+"这个聊天没有开启加密，你也没有权限开启。Beam 只在加密的聊天里收发消息。" = "This chat isn't encrypted, and you don't have permission to turn encryption on. Beam only sends and receives messages in encrypted chats.";
+"对方" = "This person";
+"对方的身份刚刚又变了，请再确认一次" = "Their identity just changed again. Please confirm once more.";
+"连不上服务器，连上网后再试" = "Can't reach the server. Try again once you're online.";
+"暂时没法确认，请稍后再试" = "Can't confirm right now. Try again later.";
+"刚核对到对方现在的身份，请再确认一次" = "Their current identity was just checked. Please confirm once more.";
+"没确认成，请稍后再试" = "Couldn't confirm. Try again later.";
+
+// 消息
+"没发出去，请稍后再试" = "Couldn't send. Try again later.";
+"没点上，请稍后再试" = "Couldn't add the reaction. Try again later.";
+"没能撤回，请稍后再试" = "Couldn't delete the message. Try again later.";
+"这条消息还没发到服务器，不能举报" = "This message hasn't reached the server yet, so it can't be reported.";
+"没能重发，请稍后再试" = "Couldn't resend. Try again later.";
+"没删掉，请稍后再试" = "Couldn't delete. Try again later.";
+"这个文件 %@，超过了服务器 %@ 的上限，发不了。" = "This file is %@, over the server's %@ limit, so it can't be sent.";
+"“%@”没发出去，请稍后再试" = "Couldn't send “%@”. Try again later.";
+"“%@”的实况视频 %@，超过了服务器 %@ 的上限。" = "The video in Live Photo “%@” is %@, over the server's %@ limit.";
+"“%@”的实况视频没传上去，请稍后再试" = "Couldn't upload the video in Live Photo “%@”. Try again later.";
+"上传失败（%lld）" = "Upload failed (%lld)";
+"“%@”没下载下来，请稍后再试" = "Couldn't download “%@”. Try again later.";
+"图片没加载出来" = "Couldn't load the image.";
+"文件" = "File";
+"没能加载更早的消息" = "Couldn't load earlier messages.";
+"消息" = "Message";
+"原消息" = "Original message";
+"贴纸" = "Sticker";
+"贴纸 %@" = "Sticker %@";
+"投票 %@" = "Poll: %@";
+"实时位置" = "Live location";
+"对方的加密身份变了，为了安全先没发。在顶上确认后可以重发" = "Not sent because their encryption identity changed. Confirm it at the top, then resend.";
+"对方的设备有变化，为了安全先没发。确认后可以重发" = "Not sent because their devices changed. Confirm, then resend.";
+"登录过期了，重新登录后再重发" = "Your session expired. Sign in again, then resend.";
+"要发的文件已经不在了，只能删掉重新选" = "The file is no longer available. Delete this message and choose the file again.";
+"这个文件类型发不了" = "This file type can't be sent.";
+"没发出去，可以重发" = "Not sent. You can resend it.";
+
+// 会话里有谁（发送前的核对）
+"正在核对这个会话里有谁，稍等一下再发。" = "Checking who's in this chat. Wait a moment before sending.";
+"还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。" = "Can't confirm who's in this chat yet, so sending is paused. Beam will check again once you're online.";
+"“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。" = "Someone else is in My Devices and could see what you send, so sending is paused. Go back to the chat list and open My Devices again to get a new one.";
+"这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。" = "There are now more than two people in this chat, and others could see what you send, so sending is paused.";
+"这个对话里的人换了，不是原来那位，先不让发。" = "The other person in this chat has changed, so sending is paused.";
+"有人的加密身份变了，先在上面确认是本人再发。" = "Someone's encryption identity changed. Confirm it's really them above before sending.";
+
+// 扫码登录（电脑这边）
+"核对码是手机上显示的两位数字" = "The check code is the two-digit number shown on your phone.";
+"手机还没扫码" = "Your phone hasn't scanned the code yet.";
+"连不上服务器，检查网络后重新开始" = "Can't reach the server. Check your connection and start again.";
+"二维码过期了，重新生成一个" = "The QR code expired. Generate a new one.";
+"核对码不对，这次登录已作废。重新开始，照手机上显示的两位数输入" = "Wrong check code, so this sign-in was cancelled. Start again and enter the two digits shown on your phone.";
+"手机上拒绝了这次登录" = "The sign-in was declined on your phone.";
+"手机上的 Beam 还没登录，先在手机上登录" = "Beam isn't signed in on your phone. Sign in there first.";
+"这个服务器不支持扫码登录，用账号密码登录" = "This server doesn't support signing in with a QR code. Sign in with your username and password.";
+"这个服务器版本太旧，Beam 用不了" = "This server's version is too old for Beam.";
+"手机上的 Beam 版本太旧，先更新" = "Beam on your phone is out of date. Update it first.";
+"核对码已经提交过了，重新开始" = "The check code was already submitted. Start again.";
+"没登录成功，重新开始试一次" = "Couldn't sign in. Start again.";
+
+// 扫码登录（手机这边）
+"连不上服务器，检查网络后再扫一次" = "Can't reach the server. Check your connection and scan again.";
+"核对码没对上，这次登录已作废。在电脑上重新生成二维码再扫" = "The check codes didn't match, so this sign-in was cancelled. Generate a new QR code on your computer and scan again.";
+"二维码过期了，在电脑上重新生成一个再扫" = "The QR code expired. Generate a new one on your computer and scan again.";
+"这台手机还没拿到聊天记录的钥匙，不能给电脑授权。先在“我 → 聊天恢复密码”里输入恢复密码" = "This phone doesn't have your message keys yet, so it can't sign in your computer. Enter your recovery key in Me → Recovery Key first.";
+"电脑上的 Beam 版本太旧，先更新" = "Beam on your computer is out of date. Update it first.";
+"电脑没登录成功，在电脑上重新开始" = "Your computer couldn't sign in. Start again on your computer.";
+"这个二维码不是电脑登录用的" = "This QR code isn't for signing in a computer.";
+"没成功，在电脑上重新生成二维码再试一次" = "That didn't work. Generate a new QR code on your computer and try again.";
