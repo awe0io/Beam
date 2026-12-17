@@ -29,6 +29,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 账号：用户名、昵称、头像、密码的哈希值 | 登录，让好友找到你 |
 | 设备：设备名、设备 ID、最近一次使用的时间和 IP 地址 | 在“已登录的设备”里给你看，发现陌生设备 |
 | 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
+| 通行密钥找回记录（开启并用通行密钥保存后才有）：凭据 ID、随机盐、加密后的恢复密码密文 | 换设备时用通行密钥解开恢复密码、找回以前的消息。服务器只见密文，解不开；可随时在“聊天恢复密码”里移除 |
 | 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小、已读到哪一条（已读回执；“我”页关掉后别人看不到，服务器照样记着） | 把消息送到对的人、同步你各台设备的已读状态；这部分不是加密的 |
 | 举报：谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容 | 审核和处理举报。存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志。管理员怎么处理的（时间、动作、对象，比如“锁定了某个账号”）也记在这个房间里 |
 | 推送注册（开了通知才有）：这台手机的推送令牌（Apple 给的设备 token）、App 标识、语言、手机名 | 有新消息时通知你。退出登录时删除 |
@@ -50,6 +51,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 - 扫码登录电脑时用相机读二维码，画面不保存、不上传。
 - 在聊天里，App 只看剪贴板里有没有图片（只看类型，不读内容），有就提示可以一键发送；你点了发送才读出图片，加密发出。
 - 打开应用锁后，Face ID / Touch ID 由系统在设备上验证，App 只知道“通过了没有”，拿不到你的面容或指纹数据。
+- **通行密钥找回聊天记录。** 如果你选择用通行密钥保存聊天恢复密码，系统只在你的设备上算出加密钥匙并把恢复密码加密后存进你的 Matrix 账号数据，服务器和 Beam 都拿不到明文。因为 iOS 通行密钥需要绑定域名，App 统一关联 `beam.awe0.com`（使用自托管 Matrix 服务器时，这一步也会向 Apple 校验 `beam.awe0.com` 的关联文件，但通行密钥不会把你的账号或聊天数据发给 `beam.awe0.com`）。不想依赖这个域名，改用拷贝或存成文件即可。
 - **没有**广告、统计分析、追踪，也没有任何第三方 SDK 收集你的数据。
 
 ### 分享
@@ -101,6 +103,7 @@ To make messaging work, the server has to store the following (as required by th
 | Account: username, display name, avatar, password hash | Signing in, letting friends find you |
 | Devices: device name, device ID, last-seen time and IP address | Showing you your signed-in devices so you can spot unknown ones |
 | Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
+| Passkey recovery records (only if you choose to save your recovery key with a passkey): credential ID, random salt and encrypted recovery key ciphertext | Recovering your past messages on another device with your passkey. The server stores only ciphertext it cannot decrypt; you can remove these records anytime under Recovery Key |
 | Conversation metadata: which conversations you are in, their members, message times and sizes, and how far you have read (read receipts; if you turn them off under "Me", others no longer see them, but the server still records them) | Routing messages to the right people and syncing what you have read across your devices; this part is not encrypted |
 | Reports: who reported, the reported message / user / conversation, the reason and the message content the app attaches | Reviewing and acting on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs. How administrators handled it (time, action and target, such as "locked an account") is recorded in the same room |
 | Push registration (only if you allow notifications): this phone's push token (the device token from Apple), app identifier, language and phone name | Notifying you of new messages. Removed when you sign out |
@@ -122,6 +125,7 @@ We do not ask for a phone number or email address, and we do not collect your co
 - When signing in on a computer by QR code, the camera is used only to read the code; images are not saved or uploaded.
 - In a chat, the app only checks whether the clipboard holds an image (by its type, without reading the content) so it can offer to send it. The image is read, encrypted and sent only when you tap send.
 - If you turn on the app lock, Face ID / Touch ID is checked by the system on your device. The app only learns whether it succeeded and never receives your face or fingerprint data.
+- **Passkey recovery for chat history.** If you choose to save your recovery key with a passkey, the system derives an encryption key only on your device and stores the encrypted recovery key in your Matrix account data; neither Beam nor the server ever sees the plaintext. Because iOS passkeys must be bound to a domain, the app associates with `beam.awe0.com` (even when using a self-hosted Matrix server, iOS verifies the association file on `beam.awe0.com`, though no account or chat data is sent to `beam.awe0.com`). If you prefer not to rely on that domain, copy your recovery key or save it to a file instead.
 - There are **no** ads, analytics or tracking, and no third-party SDKs collecting your data.
 
 ### Sharing

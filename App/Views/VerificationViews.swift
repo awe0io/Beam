@@ -144,7 +144,11 @@ struct VerifyDeviceSheet: View {
                 }
                 .accessibilityIdentifier("verify-with-device")
                 NavigationLink(value: VerifyRoute.recoveryKey) {
-                    IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "开启聊天恢复密码时保存的那串字符")
+                    IconRow(
+                        systemImage: "key.fill",
+                        title: PasskeyService.isSupported ? String(localized: "通行密钥或恢复密码") : String(localized: "输入恢复密码"),
+                        subtitle: PasskeyService.isSupported ? String(localized: "用已保存的通行密钥或恢复密码找回") : String(localized: "开启聊天恢复密码时保存的那串字符")
+                    )
                 }
             } footer: {
                 Text("验证后能看到以前的消息，你的其他设备也会信任它。")

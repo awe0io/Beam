@@ -120,6 +120,12 @@ public protocol MatrixSession: Sendable {
     func devices() async throws -> [AccountDevice]
     /// 改一台设备的显示名（本机或其他已登录设备）。
     func renameDevice(_ deviceID: String, to name: String) async throws
+    /// 直接问服务器读通行密钥找回记录（没存过是 nil，连不上抛错）。
+    func passkeyRecoveryStore() async throws -> PasskeyRecoveryStore?
+    /// 把通行密钥找回记录写回服务器账号数据。
+    func savePasskeyRecoveryStore(_ store: PasskeyRecoveryStore) async throws
+    /// 直接问服务器读当前 4S 默认密钥 ID（没开恢复密码是 nil）。
+    func defaultSecretStorageKeyID() async throws -> String?
     /// 让另一台设备退出。服务器要确认是本人时抛 `DeviceRemovalError`：要密码就带上 `password` 再调一次。
     func removeDevice(_ deviceID: String, password: String?) async throws
     /// 改密码（要当前密码确认）；`signOutOtherDevices` 让别的设备都退出，这台不受影响。
@@ -397,6 +403,18 @@ public actor RESTMatrixSession: MatrixSession {
         try await authorized { try await self.client.renameDevice(deviceID, to: trimmed, credentials: $0) }
     }
 
+    public func passkeyRecoveryStore() async throws -> PasskeyRecoveryStore? {
+        try await authorized { try await self.client.passkeyRecoveryStore($0) }
+    }
+
+    public func savePasskeyRecoveryStore(_ store: PasskeyRecoveryStore) async throws {
+        try await authorized { try await self.client.savePasskeyRecoveryStore(store, credentials: $0) }
+    }
+
+    public func defaultSecretStorageKeyID() async throws -> String? {
+        try await authorized { try await self.client.defaultSecretStorageKeyID($0) }
+    }
+
     public func removeDevice(_ deviceID: String, password: String?) async throws {
         // 本机不从这里退出（那要清本机数据，走 signOut）。
         guard deviceID != current?.deviceID else { throw MatrixSessionError.invalidRequest }
@@ -593,6 +611,10 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func renameDevice(_ deviceID: String, to name: String) async throws {
         guard current != nil else { throw MatrixAccountError.invalidToken }
     }
+
+    public func passkeyRecoveryStore() async throws -> PasskeyRecoveryStore? { nil }
+    public func savePasskeyRecoveryStore(_ store: PasskeyRecoveryStore) async throws {}
+    public func defaultSecretStorageKeyID() async throws -> String? { nil }
 
     public func removeDevice(_ deviceID: String, password: String?) async throws {}
 

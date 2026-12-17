@@ -509,13 +509,36 @@ class Suite:
               f"换了 master key 后应马上回新的：{got}")
 
     def t_account_data(self):
-        """“我的设备”建之前直接问服务器账号数据：没写过是 404（App 据此才新建），写过读得回原样的 room_id。"""
+        """“我的设备”和通行密钥找回直接问服务器账号数据：没写过是 404，写过读得回原样，再写能覆盖清空。"""
         path = f"/_matrix/client/v3/user/{q(self.uid('alice'))}/account_data/{q('io.awe0.beam.my_devices.test')}"
         self.expect(self.call("GET", path, user="alice"), 404, "M_NOT_FOUND", what="没写过的账号数据")
         self.expect(self.call("PUT", path, {"room_id": "!abc:" + SERVER}, "alice"), 200, what="写账号数据")
         got = self.expect(self.call("GET", path, user="alice"), 200, what="读回账号数据")
         check(got == {"room_id": "!abc:" + SERVER}, f"读回来的不对：{got}")
         self.expect(self.call("GET", path, user="bob"), 403, what="别人读 alice 的账号数据")
+
+        # 通行密钥找回记录（io.awe0.beam.passkey_recovery）：读写与清空覆盖。
+        pk_path = f"/_matrix/client/v3/user/{q(self.uid('alice'))}/account_data/{q('io.awe0.beam.passkey_recovery')}"
+        self.expect(self.call("GET", pk_path, user="alice"), 404, "M_NOT_FOUND", what="未保存通行密钥记录")
+        payload = {
+            "version": 1,
+            "records": [{
+                "version": 1,
+                "credential_id": "AQIDBA==",
+                "salt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                "secret_storage_key_id": "key-1",
+                "sealed_box": "BQYHCA==",
+                "created_at": 1700000000000,
+            }],
+        }
+        self.expect(self.call("PUT", pk_path, payload, "alice"), 200, what="写入通行密钥记录")
+        got_pk = self.expect(self.call("GET", pk_path, user="alice"), 200, what="读回通行密钥记录")
+        check(got_pk == payload, f"读回通行密钥记录不对：{got_pk}")
+        cleared = {"version": 1, "records": []}
+        self.expect(self.call("PUT", pk_path, cleared, "alice"), 200, what="清空通行密钥记录")
+        got_cleared = self.expect(self.call("GET", pk_path, user="alice"), 200, what="读回清空后的通行密钥记录")
+        check(got_cleared == cleared, f"清空后不对：{got_cleared}")
+        self.expect(self.call("GET", pk_path, user="bob"), 403, what="别人读 alice 的通行密钥记录")
 
     def t_moderation(self):
         """举报卡片的按钮：核对事件、删消息（管理房间命令）、锁定 / 解锁、看账号状态。"""

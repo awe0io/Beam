@@ -15,6 +15,9 @@ struct RecoveryKeyEntry: View {
     @State private var input = ""
     @State private var error: String?
     @State private var isWorking = false
+    @State private var isUsingPasskey = false
+    @State private var passkeyState: PasskeyRecoveryAvailability = PasskeyService.isSupported ? .checking : .unsupported
+    @State private var passkeyError: String?
     @State private var rejections = 0
     @State private var isImporting = false
     @FocusState private var focused: Bool
@@ -51,7 +54,10 @@ struct RecoveryKeyEntry: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("输入开启聊天恢复密码时保存的那串字符（不是登录密码），这台设备就能看到以前的消息。")
+                if !succeeded {
+                    passkeyBlock
+                }
+                Text(manualPrompt)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +67,7 @@ struct RecoveryKeyEntry: View {
                 if !succeeded {
                     // 不放在键盘上方：那里只留提交，免得两颗大按钮把输入框挤没了。
                     IdentityResetButton()
-                        .disabled(isWorking)
+                        .disabled(isWorking || isUsingPasskey)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 20)
                 }
@@ -76,10 +82,106 @@ struct RecoveryKeyEntry: View {
             submit.padding(.vertical, 12)
         }
         .animation(Motion.snappy(reduceMotion), value: error)
+        .animation(Motion.snappy(reduceMotion), value: passkeyError)
+        .animation(Motion.standard(reduceMotion), value: passkeyState)
         .animation(Motion.standard(reduceMotion), value: succeeded)
         .sensoryFeedback(.error, trigger: rejections)
         .sensoryFeedback(.success, trigger: succeeded) { _, new in new }
-        .onAppear { if !succeeded { focused = true } }
+        .task { await checkPasskey() }
+    }
+
+    private var hasAvailablePasskey: Bool {
+        if case .available = passkeyState { return true }
+        return false
+    }
+
+    private var manualPrompt: LocalizedStringKey {
+        if hasAvailablePasskey, !succeeded {
+            return "或手动输入开启聊天恢复密码时保存的那串字符（不是登录密码）。"
+        }
+        return "输入开启聊天恢复密码时保存的那串字符（不是登录密码），这台设备就能看到以前的消息。"
+    }
+
+    @ViewBuilder private var passkeyBlock: some View {
+        switch passkeyState {
+        case .checking:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在检查通行密钥…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+        case .available(let records):
+            VStack(alignment: .leading, spacing: 12) {
+                Text("这个账号已用通行密钥保存恢复密码，验证后即可找回以前的消息。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                Button {
+                    recoverWithPasskey(records)
+                } label: {
+                    ButtonLabel(title: String(localized: "用通行密钥找回"), systemImage: "person.badge.key.fill", isWorking: isUsingPasskey)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .disabled(isUsingPasskey || isWorking || app.chat == nil || app.isResettingIdentity || app.isChangingRecovery)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("recovery-key-passkey")
+                if let passkeyError {
+                    Text(passkeyError)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .padding(16)
+            .background(Color.beamSurface, in: .beamCard)
+            .padding(.bottom, 4)
+        case .outdated:
+            StatusCard(
+                tone: .danger,
+                title: String(localized: "通行密钥记录已过期"),
+                detail: String(localized: "聊天恢复密码已经换过新的，原来的通行密钥不能再用了。请手动输入新的恢复密码。")
+            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.beamSurface, in: .beamCard)
+        case .newerVersion:
+            StatusCard(
+                tone: .progress,
+                title: String(localized: "通行密钥记录版本较新"),
+                detail: String(localized: "这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 或手动输入恢复密码。")
+            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.beamSurface, in: .beamCard)
+        case .unreachable:
+            HStack(alignment: .center, spacing: 12) {
+                StatusCard(
+                    tone: .progress,
+                    title: String(localized: "暂时没查到通行密钥记录"),
+                    detail: String(localized: "可以重试一次，或直接手动输入恢复密码。")
+                )
+                Spacer(minLength: 0)
+                Button("重试") {
+                    Task { await checkPasskey() }
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.beamSurface, in: .beamCard)
+        case .none, .unsupported:
+            EmptyView()
+        }
     }
 
     private var field: some View {
@@ -171,15 +273,21 @@ struct RecoveryKeyEntry: View {
         .padding(.horizontal, 20)
     }
 
-    private var submit: some View {
-        Button(action: recover) {
+    @ViewBuilder private var submit: some View {
+        let button = Button(action: recover) {
             OnboardingButtonLabel(title: succeeded ? "找回来了" : "找回以前的消息", isWorking: isWorking)
         }
-        .buttonStyle(.glassProminent)
         .buttonBorderShape(.capsule)
         .disabled(!canSubmit)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("recovery-key-submit")
+
+        // 有通行密钥时首位主按钮留给“用通行密钥找回”，输入框没字时不放两颗蓝色主按钮。
+        if hasAvailablePasskey && input.isEmpty && !succeeded {
+            button.buttonStyle(.glass)
+        } else {
+            button.buttonStyle(.glassProminent)
+        }
     }
 
     private var invalid: [Character] { RecoveryKeyFormat.invalidCharacters(input) }
@@ -197,7 +305,7 @@ struct RecoveryKeyEntry: View {
 
     /// 不强求 48 位才让点：万一 SDK 换了格式也不会把人卡死，对不对交给服务器上的备份判断。
     private var canSubmit: Bool {
-        !isWorking && !succeeded && app.chat != nil && !app.isResettingIdentity && !app.isChangingRecovery
+        !isWorking && !isUsingPasskey && !succeeded && app.chat != nil && !app.isResettingIdentity && !app.isChangingRecovery
             && RecoveryKeyFormat.count(input) > 0 && invalid.isEmpty
     }
 
@@ -219,6 +327,45 @@ struct RecoveryKeyEntry: View {
     private func pasted(_ text: String) {
         input = RecoveryKeyFormat.extract(from: text) ?? RecoveryKeyFormat.grouped(text)
         if RecoveryKeyFormat.isComplete(input), canSubmit { recover() }
+    }
+
+    private func checkPasskey() async {
+        guard PasskeyService.isSupported else {
+            if !succeeded { focused = true }
+            return
+        }
+        passkeyState = .checking
+        let state = await app.passkeyRecoveryAvailability()
+        guard !Task.isCancelled else { return }
+        passkeyState = state
+        // 有通行密钥记录（或刚查到异常提示）时不自动弹键盘，免得挡住通行密钥按钮或提示（docs/M4.md）。
+        if !succeeded, state == .none, input.isEmpty {
+            focused = true
+        }
+    }
+
+    private func recoverWithPasskey(_ records: [PasskeyRecoveryRecord]) {
+        guard !isUsingPasskey, !isWorking, !succeeded, app.chat != nil else { return }
+        focused = false
+        isUsingPasskey = true
+        passkeyError = nil
+        error = nil
+        Task {
+            defer { isUsingPasskey = false }
+            do {
+                try await app.recoverWithPasskey(records: records)
+                succeeded = true
+            } catch PasskeyServiceError.cancelled {
+                // 用户取消系统弹窗：静默返回。
+            } catch PasskeyRecoveryError.recoveryKeyRotated {
+                passkeyState = .outdated
+                passkeyError = nil
+                rejections += 1
+            } catch {
+                passkeyError = error.userMessage
+                rejections += 1
+            }
+        }
     }
 
     private func recover() {

@@ -45,6 +45,7 @@
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/AppLock.swift`：应用锁（“我”页的“Face ID 锁”）。开着时退到后台就锁，回来自动弹一次 Face ID（不行用锁屏密码）；iPhone 上不在前台就盖住界面，多任务界面看不到聊天；锁屏放在单独的高层级窗口里，盖得住弹着的面板和全屏看图。
   - `Support/Notifications.swift`：推送（`PushNotifications`）：通知权限（第一次进聊天列表时问，“我 → 通知”一行看状态）、APNs token、点通知等解锁后进会话、前台正在看的会话不弹、角标跟聊天列表未读走。注册 pusher 在 `AppModel.registerPush`（每次启动一次，退出先换掉推送记号再限时删）。只有签了 App Group 的包（TestFlight / App Store）用推送。
+  - `Support/PasskeyService.swift`：通行密钥（WebAuthn PRF，RP ID `beam.awe0.com`），只在本机算出对称钥匙配合 `BeamCore/PasskeyRecovery.swift` 加解密聊天恢复密码，密文存进账号数据 `io.awe0.beam.passkey_recovery`（写前现读、最多 5 条）。只有签了 Associated Domains 的 iOS 包启用。
   - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
