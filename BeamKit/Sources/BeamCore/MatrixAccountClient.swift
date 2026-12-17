@@ -107,8 +107,10 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case deactivationUnsupported
     /// 账号被服务器管理员锁定了（M_USER_LOCKED，举报处置的默认动作）。数据都在，解锁后接着用。
     case accountLocked
-    /// 注销做了一半：服务器上的密钥备份已经删了，注销那一步没成（断网、被拒）。账号还在、能接着用。
+    /// 注销做了一半：服务器上的密钥备份删了（或删到一半），注销那一步服务器明确没做。账号还在、能接着用。
     case deactivationIncomplete
+    /// 备份删了，注销的请求发出去了但没收到回复（断网）：不知道账号注销成了没有。
+    case deactivationUncertain
     /// 这个账号是服务器唯一的管理员，服务器不让注销（tuwunel：Cannot deactivate the last admin）。
     case lastAdmin
     /// 调管理接口，但这个账号不是服务器管理员（403 M_FORBIDDEN）。
@@ -144,7 +146,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .keychainFailed: localized("登录信息没存进钥匙串，请再试一次", locale: locale)
         case .deactivationUnsupported: localized("这个服务器不能在 App 里注销账号，请联系服务器管理员", locale: locale)
         case .accountLocked: localized("这个账号被服务器管理员锁定了，暂时不能用", locale: locale)
-        case .deactivationIncomplete: localized("服务器上的聊天备份已经删了，但账号没注销成（可能是网络断了）。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启", locale: locale)
+        case .deactivationIncomplete: localized("服务器上的聊天备份已经删了（或删了一部分），但账号没注销成。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启", locale: locale)
+        case .deactivationUncertain: localized("服务器上的聊天备份已经删了，注销的请求发出去了但没收到回复，不知道注销成了没有。连上网后：回到登录页就是注销成了；还能用就是没注销，可以再注销一次", locale: locale)
         case .lastAdmin: localized("这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员", locale: locale)
         case .notServerAdmin: localized("这个账号不是服务器管理员", locale: locale)
         case .userNotFound: localized("服务器上没有这个账号，核对一下用户名", locale: locale)
@@ -547,7 +550,19 @@ public struct MatrixAccountClient: Sendable {
     /// 删掉服务器上自己的所有密钥备份版本。没有备份（404 M_NOT_FOUND）就是删完了。
     /// 删过的版本再删服务器也回 200，所以拿到同一个版本号两次就抛错，免得死循环。
     /// 不按固定次数截断（Codex 审查：截在中途会落到“备份删了一半、账号没注销”）；1000 只是防服务器出毛病的兜底。
+    /// 发出过删除请求以后再出错（断网、服务器出错）：备份可能已经删了一部分，抛 `.deactivationIncomplete`，
+    /// 不照原错误报（界面会说“什么都没动”，第二轮审查）。
     func deleteKeyBackups(_ credentials: MatrixCredentials) async throws {
+        var sentDelete = false
+        do {
+            try await deleteKeyBackups(credentials, sentDelete: &sentDelete)
+        } catch {
+            if sentDelete { throw MatrixAccountError.deactivationIncomplete }
+            throw error
+        }
+    }
+
+    private func deleteKeyBackups(_ credentials: MatrixCredentials, sentDelete: inout Bool) async throws {
         let base = credentials.homeserver.appending(path: "_matrix/client/v3/room_keys/version")
         var deleted: Set<String> = []
         for _ in 0...1000 {
@@ -557,6 +572,7 @@ public struct MatrixAccountClient: Sendable {
                 guard let version = (try? JSONDecoder().decode(BackupVersion.self, from: data))?.version,
                       deleted.insert(version).inserted
                 else { throw MatrixAccountError.invalidResponse }
+                sentDelete = true
                 let (data, response) = try await send("DELETE", base.appending(component: version), token: credentials.accessToken)
                 switch response.statusCode {
                 case 200: continue
