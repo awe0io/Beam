@@ -453,6 +453,37 @@ class Suite:
         everyone = members("")
         check(everyone.get(self.uid("adm")) == "leave", f"不带过滤时应看到 adm 已退出：{everyone}")
 
+    def t_master_key_query(self):
+        """确认对方换了的加密身份时直接问服务器（MatrixChatRoom.serverMasterKey）：POST /keys/query 带
+        {"device_keys": {对方: []}}，回 master_keys[对方].keys，里面正好一把、值是公钥；没建交叉签名的人不在
+        master_keys 里；换了 master key 以后马上回新的。"""
+        import base64
+
+        def new_key():
+            return base64.b64encode(os.urandom(32)).decode().rstrip("=")
+
+        def upload(key):
+            master = {"user_id": self.uid("bob"), "usage": ["master"], "keys": {f"ed25519:{key}": key}}
+            self.expect(self.uia("POST", "/_matrix/client/v3/keys/device_signing/upload", {"master_key": master},
+                                 "bob", self.passwords["bob"]), 200, what="bob 上传 master key")
+
+        def query(user):
+            body = self.expect(self.call("POST", "/_matrix/client/v3/keys/query",
+                                         {"device_keys": {self.uid(user): []}}, "alice"), 200, what="/keys/query")
+            return (body.get("master_keys") or {}).get(self.uid(user))
+
+        check(query("carol") is None, "没建交叉签名的人不该出现在 master_keys 里")
+        first = new_key()
+        upload(first)
+        got = query("bob")
+        check(got is not None and got.get("keys") == {f"ed25519:{first}": first},
+              f"master_keys 里应正好是 bob 上传的那一把：{got}")
+        second = new_key()
+        upload(second)
+        got = query("bob")
+        check(got is not None and got.get("keys") == {f"ed25519:{second}": second},
+              f"换了 master key 后应马上回新的：{got}")
+
     def t_account_data(self):
         """“我的设备”建之前直接问服务器账号数据：没写过是 404（App 据此才新建），写过读得回原样的 room_id。"""
         path = f"/_matrix/client/v3/user/{q(self.uid('alice'))}/account_data/{q('io.awe0.beam.my_devices.test')}"
@@ -652,6 +683,7 @@ class Suite:
             ("推送只带事件 ID", self.t_push),
             ("改群名和权限", self.t_room_name),
             ("成员列表排除已退出的", self.t_members_not_left),
+            ("问服务器对方的 master key", self.t_master_key_query),
             ("设备活跃 IP 和改名", self.t_devices),
             ("账号数据读写", self.t_account_data),
             ("举报处理按钮", self.t_moderation),
