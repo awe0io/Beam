@@ -17,7 +17,7 @@ public final class CredentialVault: Sendable {
     private let state: Mutex<MatrixCredentials?>
     private let marker: UnsavedTokensMarker
 
-    public init(store: any CredentialStore, current: MatrixCredentials?, defaults: UserDefaults = .standard) {
+    public init(store: any CredentialStore, current: MatrixCredentials?, defaults: UserDefaults = SharedContainer.defaults) {
         self.store = store
         state = Mutex(current)
         marker = UnsavedTokensMarker(defaults: defaults)

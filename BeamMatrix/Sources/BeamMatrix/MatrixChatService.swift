@@ -3120,9 +3120,40 @@ final class AccountFiles: Sendable {
     }
 }
 
+/// 聊天库放哪：有共享容器（App Group，通知扩展也要开这个库）放共享容器，没有（免签包、Mac）放 App 自己的。
+enum StoreRoots {
+    typealias Roots = (data: URL, cache: URL)
+
+    static var app: Roots {
+        let fileManager = FileManager.default
+        return (
+            fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appending(path: "Matrix", directoryHint: .isDirectory),
+            fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appending(path: "Matrix", directoryHint: .isDirectory)
+        )
+    }
+
+    static var shared: Roots? {
+        SharedContainer.url.map { container in
+            let library = container.appending(path: "Library", directoryHint: .isDirectory)
+            return (
+                library.appending(path: "Application Support/Matrix", directoryHint: .isDirectory),
+                library.appending(path: "Caches/Matrix", directoryHint: .isDirectory)
+            )
+        }
+    }
+
+    static var current: Roots { shared ?? app }
+    /// 两处都算（挪之前的旧库、没挪成的也要能删）。
+    static var all: [Roots] { [app] + (shared.map { [$0] } ?? []) }
+}
+
 struct StorePaths: Sendable {
     let data: URL
     let cache: URL
+    /// 有共享容器时，以前（没有共享容器的版本）放库的地方。
+    private let legacy: StoreRoots.Roots?
     private let versionKey: String
 
     init(credentials: MatrixCredentials) {
@@ -3131,17 +3162,20 @@ struct StorePaths: Sendable {
     }
 
     init(folder: String) {
-        let fileManager = FileManager.default
-        data = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "Matrix", directoryHint: .isDirectory)
-            .appending(path: folder, directoryHint: .isDirectory)
-        cache = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "Matrix", directoryHint: .isDirectory)
-            .appending(path: folder, directoryHint: .isDirectory)
+        let roots = StoreRoots.current
+        data = roots.data.appending(path: folder, directoryHint: .isDirectory)
+        cache = roots.cache.appending(path: folder, directoryHint: .isDirectory)
+        let app = StoreRoots.app
+        legacy = StoreRoots.shared == nil ? nil : (
+            app.data.appending(path: folder, directoryHint: .isDirectory),
+            app.cache.appending(path: folder, directoryHint: .isDirectory)
+        )
         versionKey = "slidingSyncVersion.\(folder)"
     }
 
+    /// 建 Client 之前调：先把旧位置的库挪过来，再建目录。
     func create() throws {
+        try moveFromAppContainer()
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: data, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -3153,6 +3187,29 @@ struct StorePaths: Sendable {
 
     /// 有人换了加密身份、还没确认的会话 ID（见 MembershipGate）。跟着库一起删。
     var identityHeldURL: URL { data.appending(path: "identity-held-rooms.json") }
+
+    /// 以前的库在 App 自己的容器里：整个目录（数据库、WAL、SHM、my-devices-rooms.json、identity-held-rooms.json）原样挪进共享容器。
+    /// 同一个卷上是改名，要么挪成要么没动；数据库没挪成就抛错不建 Client，免得在新地方另起一个空库，
+    /// 下次启动再挪。缓存（下载过的附件）挪不成不要紧。只在主程序建 Client 前调，那时没人开着这个库。
+    private func moveFromAppContainer() throws {
+        guard let legacy else { return }
+        try Self.move(legacy.data, to: data)
+        try? Self.move(legacy.cache, to: cache)
+    }
+
+    private static func move(_ old: URL, to new: URL) throws {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: old.path(percentEncoded: false)) else { return }
+        if fileManager.fileExists(atPath: new.path(percentEncoded: false)) {
+            // SDK 建 Client 时会自己建目录：新地方只是空目录就删了再挪；里面已经有东西，说明库已经在新地方了，
+            // 旧的不动（不删用户数据，账号作废时 MatrixStore.removeAbandoned 两处一起删）。
+            let contents = (try? fileManager.contentsOfDirectory(atPath: new.path(percentEncoded: false))) ?? []
+            guard contents.isEmpty else { return }
+            try fileManager.removeItem(at: new)
+        }
+        try fileManager.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fileManager.moveItem(at: old, to: new)
+    }
 
     /// 当过“我的设备”的会话 ID（见 MatrixChatService.myDevicesHistory）。跟着库一起删。
     private var myDevicesHistoryURL: URL { data.appending(path: "my-devices-rooms.json") }
@@ -3169,13 +3226,21 @@ struct StorePaths: Sendable {
     }
 
     func remove() {
-        try? FileManager.default.removeItem(at: data)
-        try? FileManager.default.removeItem(at: cache)
-        UserDefaults.standard.removeObject(forKey: versionKey)
+        for url in [data, cache] + (legacy.map { [$0.data, $0.cache] } ?? []) {
+            try? FileManager.default.removeItem(at: url)
+        }
+        SharedContainer.defaults.removeObject(forKey: versionKey)
+    }
+
+    /// 两处（共享容器、App 自己的）都没有这个库了。
+    var isRemoved: Bool {
+        let fileManager = FileManager.default
+        return ([data, cache] + (legacy.map { [$0.data, $0.cache] } ?? []))
+            .allSatisfy { !fileManager.fileExists(atPath: $0.path(percentEncoded: false)) }
     }
 
     var savedSlidingSyncVersion: SlidingSyncVersionBuilder? {
-        switch UserDefaults.standard.string(forKey: versionKey) {
+        switch SharedContainer.defaults.string(forKey: versionKey) {
         case "stable": .stable
         case "unstable": .unstable
         default: nil
@@ -3188,21 +3253,18 @@ struct StorePaths: Sendable {
         case .unstable: "unstable"
         case .none: nil
         }
-        if let name { UserDefaults.standard.set(name, forKey: versionKey) }
+        if let name { SharedContainer.defaults.set(name, forKey: versionKey) }
     }
 }
 
 /// 删掉一个已经作废的账号留下的本机聊天库（数据库、下载过的附件），见 `AbandonedStores`。
 public enum MatrixStore {
-    /// 本机现有的所有聊天库目录名（数据和缓存两边 `Matrix/` 下的，合在一起去重）。
+    /// 本机现有的所有聊天库目录名（共享容器和 App 自己的，数据和缓存两边 `Matrix/` 下的，合在一起去重）。
     /// 用户放弃了读不出来的钥匙串时用：那份凭据连库目录名都读不出来（扫码登录的是随机名字），
     /// 而这时没有账号在用，本机的库都是它的，全记成待删（#118）。
     public static func allFolders() -> [String] {
         let fileManager = FileManager.default
-        let roots = [
-            fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
-            fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0],
-        ].map { $0.appending(path: "Matrix", directoryHint: .isDirectory) }
+        let roots = StoreRoots.all.flatMap { [$0.data, $0.cache] }
         var folders = Set<String>()
         for root in roots {
             let names = (try? fileManager.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
@@ -3217,9 +3279,7 @@ public enum MatrixStore {
         guard !folder.isEmpty, folder != ".", folder != "..", !folder.contains("/") else { return true }
         let paths = StorePaths(folder: folder)
         paths.remove()
-        let fileManager = FileManager.default
-        return !fileManager.fileExists(atPath: paths.data.path(percentEncoded: false))
-            && !fileManager.fileExists(atPath: paths.cache.path(percentEncoded: false))
+        return paths.isRemoved
     }
 }
 

@@ -31,7 +31,7 @@ final class AppLock {
     #endif
 
     private init() {
-        let enabled = UserDefaults.standard.bool(forKey: Self.key)
+        let enabled = SharedContainer.defaults.bool(forKey: Self.key)
         isEnabled = enabled
         isLocked = enabled
         #if os(macOS)
@@ -73,7 +73,7 @@ final class AppLock {
                                                         localizedReason: "打开应用锁")) ?? false
         guard passed else { return nil }
         isEnabled = true
-        UserDefaults.standard.set(true, forKey: Self.key)
+        SharedContainer.defaults.set(true, forKey: Self.key)
         return nil
     }
 
@@ -85,7 +85,7 @@ final class AppLock {
     func disable() {
         isEnabled = false
         isLocked = false
-        UserDefaults.standard.removeObject(forKey: Self.key)
+        SharedContainer.defaults.removeObject(forKey: Self.key)
     }
 
     /// 退到后台或锁定时调：开着锁就锁上，键盘和输入焦点也收起来（锁屏盖着时打的字不能进到下面的输入框）。

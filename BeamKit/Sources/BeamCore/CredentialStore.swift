@@ -14,10 +14,14 @@ public protocol CredentialStore: Sendable {
 public struct KeychainCredentialStore: CredentialStore {
     public let service: String
     public let account: String
+    /// 写明的钥匙串访问组（共享的那个，见 `SharedContainer`）。nil：读的时候搜 App 能访问的所有组，
+    /// 删的时候删所有组里的，新存的进 App 默认的组。
+    public let accessGroup: String?
 
-    public init(service: String = "io.awe0.beam", account: String = "matrix-session") {
+    public init(service: String = "io.awe0.beam", account: String = "matrix-session", accessGroup: String? = nil) {
         self.service = service
         self.account = account
+        self.accessGroup = accessGroup
     }
 
     public struct Failure: Error, Equatable {
@@ -31,6 +35,7 @@ public struct KeychainCredentialStore: CredentialStore {
             kSecAttrAccount as String: account,
         ]
         if dataProtection { query[kSecUseDataProtectionKeychain as String] = true }
+        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
         return query
     }
 
@@ -58,6 +63,27 @@ public struct KeychainCredentialStore: CredentialStore {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data else { throw Failure(status: status) }
         return try JSONDecoder().decode(MatrixCredentials.self, from: data)
+    }
+
+    /// 连同它实际所在的访问组一起读（挪到共享访问组时要知道旧的在哪个组）。
+    func loadWithAccessGroup() throws -> (credentials: MatrixCredentials, accessGroup: String?)? {
+        var found: [String: Any]?
+        let status = perform { base in
+            var query = base
+            query[kSecReturnData as String] = true
+            query[kSecReturnAttributes as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            found = item as? [String: Any]
+            return status
+        }
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let found, let data = found[kSecValueData as String] as? Data else {
+            throw Failure(status: status)
+        }
+        let credentials = try JSONDecoder().decode(MatrixCredentials.self, from: data)
+        return (credentials, found[kSecAttrAccessGroup as String] as? String)
     }
 
     public func save(_ credentials: MatrixCredentials) throws {
