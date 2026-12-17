@@ -119,14 +119,17 @@ struct RootView: View {
             switch phase {
             case .active:
                 Task { await app.sceneBecameActive(sceneID) }
+                #if os(iOS)
                 if app.session == nil {
                     lock.release()
-                }
-                #if os(iOS)
-                else if shouldPromptUnlock, lock.isLocked {
+                } else if shouldPromptUnlock, lock.isLocked {
                     Task { await lock.unlock() }
                 }
                 shouldPromptUnlock = false
+                #else
+                if app.session == nil {
+                    lock.release()
+                }
                 #endif
             case .background:
                 #if os(iOS)
