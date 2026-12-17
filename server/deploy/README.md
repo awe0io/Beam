@@ -161,13 +161,25 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
   建法（只做一次，不用重启）：
 
   ```bash
-  # 1. 用固定注册令牌注册，拿到访问令牌（密码随机，不保存）
-  T=$(sudo cat /opt/beam/tuwunel/registration_token); P=$(head -c 24 /dev/urandom | base64)
-  S=$(curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
-      -d "{\"username\":\"beam-ops\",\"password\":\"$P\"}" | jq -r .session)
-  curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
-      -d "{\"username\":\"beam-ops\",\"password\":\"$P\",\"initial_device_display_name\":\"beam-media-cleanup\",\"auth\":{\"type\":\"m.login.registration_token\",\"token\":\"$T\",\"session\":\"$S\"}}" \
-      | jq -r .access_token | sudo install -m 600 /dev/stdin /opt/beam/ops-token
+  # 1. 用固定注册令牌注册，拿到访问令牌（密码随机，不保存）。
+  #    密码和注册令牌只放在 600 的临时文件里、用 --data @文件 交给 curl，不出现在命令行（ps 看不到）；
+  #    每一步都核对结果，注册失败不会写出一个空的 ops-token。
+  ( set -eu; umask 077; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+    sudo cat /opt/beam/tuwunel/registration_token | tr -d '[:space:]' > "$W/token"
+    head -c 24 /dev/urandom | base64 | tr -d '\n' > "$W/pass"
+    jq -n --rawfile p "$W/pass" '{username: "beam-ops", password: $p}' > "$W/req1"
+    S=$(curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
+        --data @"$W/req1" | jq -er .session)
+    jq -n --rawfile p "$W/pass" --rawfile t "$W/token" --arg s "$S" \
+        '{username: "beam-ops", password: $p, initial_device_display_name: "beam-media-cleanup",
+          auth: {type: "m.login.registration_token", token: $t, session: $s}}' > "$W/req2"
+    curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
+        --data @"$W/req2" > "$W/resp"
+    jq -e '.user_id == "@beam-ops:beam.awe0.com" and (.access_token | type) == "string"' "$W/resp" > /dev/null \
+        || { echo "注册失败：$(jq -c '{errcode, error}' "$W/resp")" >&2; exit 1; }
+    jq -j .access_token "$W/resp" > "$W/access"
+    sudo install -m 600 -o root -g root "$W/access" /opt/beam/ops-token
+    echo "ops-token 已写好" )
   # 2. 设成管理员：临时往 admin_signal_execute 加一条，热重载（SIGUSR1）后发 SIGUSR2（顺带多做一次数据库备份），再改回去
   sudo sed -i 's#^admin_signal_execute = .*#admin_signal_execute = ["server backup-database", "users make-user-admin @beam-ops:beam.awe0.com"]#' /opt/beam/tuwunel/tuwunel.toml
   sudo docker kill -s USR1 beam-tuwunel && sleep 2 && sudo docker kill -s USR2 beam-tuwunel && sleep 5
@@ -205,7 +217,7 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
    sudo docker run --rm --network none --name beam-restore \
      -e TUWUNEL_CONFIG=/etc/tuwunel/tuwunel.toml \
      -v /opt/beam/tuwunel:/etc/tuwunel:ro -v /opt/beam/data:/var/lib/tuwunel -v /opt/beam/backup:/var/lib/tuwunel-backup \
-     "$(awk '/image:/ {print $2; exit}' /opt/beam/docker-compose.yml)" \
+     "$(awk '$1 == "image:" && $2 ~ /\/tuwunel:/ {print $2; exit}' /opt/beam/docker-compose.yml)" \
      --restore-backup --maintenance --execute "users clear-one-time-keys" --execute "users list-users" --execute "server shutdown"
    ```
 
