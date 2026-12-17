@@ -133,6 +133,12 @@ final class MacAppLockController {
         sync(signedIn: isSessionActive, locked: false)
     }
 
+    /// 返回当前仍存活的业务主窗口（不含系统面板、Sheet、锁屏覆盖窗），供点通知或点 Dock 恢复窗口。
+    func liveBusinessWindows() -> [NSWindow] {
+        pruneDeadWindows()
+        return registeredWindows.values.compactMap(\.window)
+    }
+
     // MARK: - 系统与窗口生命周期触发
 
     private func installSystemObserversIfNeeded() {

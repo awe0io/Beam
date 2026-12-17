@@ -1,0 +1,236 @@
+import Foundation
+import Testing
+@testable import BeamCore
+
+@Suite struct LocalNotificationPlannerTests {
+    private let baseTime = Date(timeIntervalSince1970: 1_750_000_000)
+
+    @Test func seedingBeforeArmingNeverNotifies() {
+        var planner = LocalNotificationPlanner()
+        let initial = [
+            RoomSummary(
+                id: "!a:b", name: "小林", preview: "昨天的消息", lastSenderName: "小林",
+                lastMessageIsOwn: false, lastActivity: baseTime.addingTimeInterval(-3600),
+                unreadCount: 3, isDirect: true, membership: .joined
+            ),
+            RoomSummary(
+                id: "!inv:b", name: "小王", isDirect: true, membership: .invited, inviterID: "@wang:b"
+            ),
+        ]
+
+        let plan = planner.process(rooms: initial, hideDetails: false, now: baseTime)
+        #expect(plan.post.isEmpty)
+        #expect(plan.clearRoomIDs.isEmpty)
+        #expect(!planner.isArmed)
+
+        // 武装后再收到同一份列表，不重复弹。
+        planner.arm(at: baseTime)
+        #expect(planner.isArmed)
+        let afterArm = planner.process(rooms: initial, hideDetails: false, now: baseTime.addingTimeInterval(1))
+        #expect(afterArm.post.isEmpty)
+        #expect(afterArm.clearRoomIDs.isEmpty)
+    }
+
+    @Test func notifiesOnNewDirectAndGroupMessages() {
+        var planner = LocalNotificationPlanner()
+        let dm = RoomSummary(
+            id: "!dm:b", name: "小林", preview: "早", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime.addingTimeInterval(-60),
+            unreadCount: 0, isDirect: true
+        )
+        let group = RoomSummary(
+            id: "!grp:b", name: "周末爬山", preview: "好", lastSenderName: "小王",
+            lastMessageIsOwn: true, lastActivity: baseTime.addingTimeInterval(-60),
+            unreadCount: 0, isDirect: false
+        )
+        _ = planner.process(rooms: [dm, group], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        var dmNext = dm
+        dmNext.preview = "晚上见"
+        dmNext.unreadCount = 1
+        dmNext.lastActivity = baseTime.addingTimeInterval(10)
+
+        var groupNext = group
+        groupNext.preview = "几点集合"
+        groupNext.lastSenderName = "小李"
+        groupNext.lastMessageIsOwn = false
+        groupNext.unreadCount = 1
+        groupNext.lastActivity = baseTime.addingTimeInterval(12)
+
+        let plan = planner.process(rooms: [dmNext, groupNext], hideDetails: false, now: baseTime.addingTimeInterval(12))
+        #expect(plan.post.count == 2)
+        #expect(plan.post[0].roomID == "!dm:b")
+        #expect(plan.post[0].text == NotificationText(title: "小林", body: "晚上见"))
+        #expect(plan.post[1].roomID == "!grp:b")
+        #expect(plan.post[1].text == NotificationText(title: "周末爬山", subtitle: "小李", body: "几点集合"))
+        #expect(plan.clearRoomIDs.isEmpty)
+    }
+
+    @Test func ignoresOwnMessagesAndUnchangedMetadataUpdates() {
+        var planner = LocalNotificationPlanner()
+        let room = RoomSummary(
+            id: "!r:b", name: "小林", preview: "旧消息", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 1, isDirect: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        // 未读数和时间没变（例如后补解密更新了 preview 或头像加载完毕）：不重复弹。
+        var decrypted = room
+        decrypted.preview = "解出来的正文"
+        let unchanged = planner.process(rooms: [decrypted], hideDetails: false, now: baseTime.addingTimeInterval(2))
+        #expect(unchanged.post.isEmpty)
+
+        // 自己在别的设备发了消息：不弹。
+        var own = decrypted
+        own.preview = "好的"
+        own.lastMessageIsOwn = true
+        own.lastActivity = baseTime.addingTimeInterval(5)
+        own.unreadCount = 2
+        let ownPlan = planner.process(rooms: [own], hideDetails: false, now: baseTime.addingTimeInterval(5))
+        #expect(ownPlan.post.isEmpty)
+    }
+
+    @Test func notifiesWhenActivityAdvancesEvenWithSameUnreadCount() {
+        var planner = LocalNotificationPlanner()
+        let room = RoomSummary(
+            id: "!r:b", name: "小林", preview: "第一条", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 1, isDirect: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        // 例如先在手机上读完归 0，紧接着又来 1 条新消息合并在同一次同步推送里：未读数还是 1，但时间前进了。
+        var next = room
+        next.preview = "第二条"
+        next.lastActivity = baseTime.addingTimeInterval(30)
+        let plan = planner.process(rooms: [next], hideDetails: false, now: baseTime.addingTimeInterval(30))
+        #expect(plan.post.count == 1)
+        #expect(plan.post[0].text.body == "第二条")
+    }
+
+    @Test func suppressesOldPaginatedRoomsButNotifiesBrandNewRooms() {
+        var planner = LocalNotificationPlanner()
+        _ = planner.process(rooms: [], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        // 翻页加载出来的 2 天前的老未读房间：静默纳入基线，不弹窗。
+        let oldRoom = RoomSummary(
+            id: "!old:b", name: "旧群", preview: "前天的消息", lastSenderName: "小张",
+            lastMessageIsOwn: false, lastActivity: baseTime.addingTimeInterval(-172_800),
+            unreadCount: 5, isDirect: false
+        )
+        // 武装后刚新建并收到新消息的房间：正常弹窗。
+        let freshRoom = RoomSummary(
+            id: "!new:b", name: "新朋友", preview: "你好", lastSenderName: "新朋友",
+            lastMessageIsOwn: false, lastActivity: baseTime.addingTimeInterval(5),
+            unreadCount: 1, isDirect: true
+        )
+
+        let plan = planner.process(rooms: [freshRoom, oldRoom], hideDetails: false, now: baseTime.addingTimeInterval(5))
+        #expect(plan.post.count == 1)
+        #expect(plan.post[0].roomID == "!new:b")
+        #expect(plan.post[0].text == NotificationText(title: "新朋友", body: "你好"))
+    }
+
+    @Test func notifiesOnNewInvitesOnceAndClearsWhenDeclinedOrAccepted() {
+        var planner = LocalNotificationPlanner()
+        _ = planner.process(rooms: [], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        let dmInvite = RoomSummary(
+            id: "!inv1:b", name: "小林", isDirect: true, membership: .invited, inviterID: "@lin:b"
+        )
+        let groupInvite = RoomSummary(
+            id: "!inv2:b", name: "设计组", isDirect: false, membership: .invited, inviterID: "@wang:b"
+        )
+
+        let first = planner.process(rooms: [dmInvite, groupInvite], hideDetails: false, now: baseTime.addingTimeInterval(3))
+        #expect(first.post.count == 2)
+        #expect(first.post[0].roomID == "!inv1:b")
+        #expect(first.post[0].text.title == "小林")
+        #expect(first.post[1].roomID == "!inv2:b")
+        #expect(first.post[1].text.title == "设计组")
+        #expect(first.post[1].text.body.contains("@wang:b"))
+
+        // 还在邀请列表里不重复弹。
+        let second = planner.process(rooms: [dmInvite, groupInvite], hideDetails: false, now: baseTime.addingTimeInterval(6))
+        #expect(second.post.isEmpty)
+
+        // 接受了 inv1、拒绝了 inv2：两个房间的旧邀请通知都要清掉。
+        var accepted = dmInvite
+        accepted.membership = .joined
+        accepted.unreadCount = 0
+        let third = planner.process(rooms: [accepted], hideDetails: false, now: baseTime.addingTimeInterval(9))
+        #expect(third.post.isEmpty)
+        #expect(Set(third.clearRoomIDs) == Set(["!inv1:b", "!inv2:b"]))
+    }
+
+    @Test func clearsDeliveredNotificationsWhenReadElsewhereOrLeft() {
+        var planner = LocalNotificationPlanner()
+        let room = RoomSummary(
+            id: "!r:b", name: "小林", preview: "在吗", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 2, isDirect: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        // 在 iPhone 上读完：未读归 0，清理 Mac 上的已送达通知。
+        var read = room
+        read.unreadCount = 0
+        let plan = planner.process(rooms: [read], hideDetails: false, now: baseTime.addingTimeInterval(10))
+        #expect(plan.post.isEmpty)
+        #expect(plan.clearRoomIDs == ["!r:b"])
+    }
+
+    @Test func hidesDetailsWhenAppLockIsEnabled() {
+        var planner = LocalNotificationPlanner()
+        let room = RoomSummary(
+            id: "!r:b", name: "机密群", preview: "旧", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 0, isDirect: false
+        )
+        _ = planner.process(rooms: [room], hideDetails: true, now: baseTime)
+        planner.arm(at: baseTime)
+
+        var next = room
+        next.preview = "绝密正文"
+        next.unreadCount = 1
+        next.lastActivity = baseTime.addingTimeInterval(10)
+        let invite = RoomSummary(id: "!inv:b", name: "秘密邀请", isDirect: true, membership: .invited, inviterID: "@a:b")
+
+        let plan = planner.process(rooms: [next, invite], hideDetails: true, now: baseTime.addingTimeInterval(10))
+        #expect(plan.post.count == 2)
+        #expect(plan.post[0].text == .fallback)
+        #expect(plan.post[1].text == .fallback)
+    }
+
+    @Test func ignoresJoinedServerConsoleAndResetsCleanly() {
+        var planner = LocalNotificationPlanner()
+        let console = RoomSummary(
+            id: "!admin:b", name: "Server Admins", preview: "old", lastSenderName: "server",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 0,
+            isDirect: false, membership: .joined, isServerConsole: true
+        )
+        _ = planner.process(rooms: [console], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        var consoleNext = console
+        consoleNext.preview = "new registration"
+        consoleNext.unreadCount = 1
+        consoleNext.lastActivity = baseTime.addingTimeInterval(5)
+        let plan = planner.process(rooms: [consoleNext], hideDetails: false, now: baseTime.addingTimeInterval(5))
+        #expect(plan.post.isEmpty)
+
+        // 重置（换账号 / 退出登录）后回到未武装，下次更新只建基线不弹窗。
+        planner.reset()
+        #expect(!planner.isArmed)
+        let afterReset = RoomSummary(
+            id: "!other:b", name: "好友", preview: "你好", lastSenderName: "好友",
+            lastMessageIsOwn: false, lastActivity: baseTime.addingTimeInterval(20),
+            unreadCount: 3, isDirect: true
+        )
+        let seeded = planner.process(rooms: [afterReset], hideDetails: false, now: baseTime.addingTimeInterval(20))
+        #expect(seeded.post.isEmpty)
+    }
+}

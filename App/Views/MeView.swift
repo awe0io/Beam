@@ -442,13 +442,11 @@ struct MeView: View {
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
                 MeDivider()
-                #if os(iOS)
-                // 只有能收推送的包才有（TestFlight / App Store；免签包没有 App Group，收不到）。
+                // iPhone 上只有签名包有（免签包没有 App Group，收不到）；Mac 上走本地通知。
                 if PushNotifications.isSupported {
                     NotificationsRow()
                     MeDivider()
                 }
-                #endif
                 MeRow {
                     SettingsRowLabel("\(AppLock.method.name) 锁", systemImage: AppLock.method.systemImage, color: .green)
                 } trailing: {
@@ -728,30 +726,36 @@ private struct MeRowButtonStyle: ButtonStyle {
     }
 }
 
-#if os(iOS)
 /// “我 → 通知”：系统设置里给没给通知权限。没问过就点一下问；关着就去系统设置里开。
 private struct NotificationsRow: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var push = PushNotifications.shared
+    #if os(macOS)
+    @State private var macLifecycle = MacAppLifecycle.shared
+    #endif
 
-    private var isOn: Bool {
-        [.authorized, .provisional, .ephemeral].contains(push.authorization)
+    private var refreshKey: Bool {
+        #if os(iOS)
+        scenePhase == .active
+        #else
+        macLifecycle.isAppActive
+        #endif
     }
 
     var body: some View {
         Button(action: open) {
             MeRow { SettingsRowLabel("通知", systemImage: "bell.badge.fill", color: .red) } trailing: {
-                Text(isOn ? "已开启" : "未开启")
-                    .foregroundStyle(isOn ? Color.green : Color.accentColor)
+                Text(push.isAllowed ? "已开启" : "未开启")
+                    .foregroundStyle(push.isAllowed ? Color.green : Color.accentColor)
                 MeChevron()
             }
         }
         .buttonStyle(MeRowButtonStyle())
         .accessibilityIdentifier("me-notifications")
         // 从系统设置回来时状态可能变了。
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+        .task(id: refreshKey) {
+            guard refreshKey else { return }
             await push.refreshAuthorization()
             push.registerIfAllowed()
         }
@@ -760,12 +764,19 @@ private struct NotificationsRow: View {
     private func open() {
         if push.authorization == .notDetermined {
             Task { await push.requestAuthorizationIfNeeded() }
-        } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-            openURL(url)
+        } else {
+            #if os(iOS)
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                openURL(url)
+            }
+            #else
+            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                openURL(url)
+            }
+            #endif
         }
     }
 }
-#endif
 
 private struct MeChevron: View {
     var body: some View {

@@ -74,6 +74,8 @@ final class AppLock {
         guard passed else { return nil }
         isEnabled = true
         SharedContainer.defaults.set(true, forKey: Self.key)
+        // 开锁前送达的旧通知可能带发送者和正文：顺手清掉，防留在系统通知中心里露内容。
+        PushNotifications.shared.removeAllDelivered()
         return nil
     }
 

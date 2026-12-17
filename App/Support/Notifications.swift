@@ -5,16 +5,26 @@ import UserNotifications
 import UIKit
 #endif
 
-/// 推送通知（docs/M4.md“主程序”）：通知权限、APNs token、点通知进会话、前台时正在看的会话不弹、角标。
+/// 通知（docs/M4.md“主程序”与第 7 步）：通知权限、点通知进会话、前台正在看的会话不弹、角标。
 ///
-/// 只有 iPhone 上签了 App Group 的包（TestFlight / App Store）才用推送：免签包和 Mac 没有通知扩展，
-/// 推来的只能是“新消息”，干脆不注册（Mac 的本地通知另做，见 M4 第 7 步）。
+/// - iPhone 上签了 App Group 的包（TestFlight / App Store）走远程推送（APNs + Sygnal + NSE 解密）；
+///   免签包没有 App Group 和通知扩展，不注册推送。
+/// - Mac 走本机同步触发的本地通知，不经推送网关和 APNs。
 @MainActor @Observable
 final class PushNotifications: NSObject {
     static let shared = PushNotifications()
 
-    /// 这个安装包能不能收推送。
+    /// 这个安装包能不能收通知（iPhone 签名包用远程推送，Mac 用本地通知）。
     static var isSupported: Bool {
+        #if os(iOS)
+        SharedContainer.url != nil
+        #else
+        Bundle.main.bundleURL.pathExtension == "app"
+        #endif
+    }
+
+    /// 这个安装包用不用远程推送（APNs + Sygnal pusher）。Mac 只用本地通知，不注册 pusher。
+    static var supportsRemotePush: Bool {
         #if os(iOS)
         SharedContainer.url != nil
         #else
@@ -45,6 +55,7 @@ final class PushNotifications: NSObject {
     // MARK: 权限
 
     func refreshAuthorization() async {
+        guard Self.isSupported else { return }
         authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         // 用户去系统设置里把通知从关闭改成开启、回到前台时，立刻向 APNs 要 token（Codex 审查）。
         if isAllowed, token == nil { registerIfAllowed() }
@@ -102,6 +113,7 @@ final class PushNotifications: NSObject {
     }
 
     func removeDelivered(roomID: String) {
+        guard Self.isSupported else { return }
         let center = UNUserNotificationCenter.current()
         Task {
             let ids = await center.deliveredNotifications()
@@ -110,6 +122,33 @@ final class PushNotifications: NSObject {
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
     }
+
+    /// 只清掉已送达的通知（保留角标），例如刚打开应用锁时清掉之前带明文的旧通知。
+    func removeAllDelivered() {
+        guard Self.isSupported else { return }
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    #if os(macOS)
+    /// Mac 本地通知：同步收到新消息或新邀请时投递。正在前台未上锁看着的会话不投递；
+    /// 附带 `beam.session` 和 `room_id`，点通知时校验当前登录会话再跳转。
+    func postLocal(_ item: LocalNotificationItem) {
+        guard Self.isSupported, isAllowed else { return }
+        guard !isVisible(item.roomID) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = item.text.title
+        content.subtitle = item.text.subtitle
+        content.body = item.text.body
+        content.sound = .default
+        content.threadIdentifier = item.roomID
+        content.userInfo = [
+            "room_id": item.roomID,
+            "beam": ["session": PushSession.ensure()],
+        ]
+        let request = UNNotificationRequest(identifier: item.identifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+    #endif
 
     /// 角标跟着聊天列表的未读数走（读了别的设备上的、这里读了，推送不一定会来改）。
     func setBadge(_ count: Int) {
@@ -121,6 +160,7 @@ final class PushNotifications: NSObject {
     func clearAll() {
         pendingRoomID = nil
         visibleRooms = [:]
+        guard Self.isSupported else { return }
         let center = UNUserNotificationCenter.current()
         center.removeAllDeliveredNotifications()
         center.setBadgeCount(0)
@@ -141,14 +181,19 @@ extension PushNotifications: UNUserNotificationCenterDelegate {
         return visible ? [] : [.banner, .list, .sound, .badge]
     }
 
-    /// 点了通知：是这次登录的推送才进会话（旧账号的、伪造的只打开 App）。
+    /// 点了通知：是这次登录的推送/本地通知才进会话（旧账号的、伪造的只打开 App）。
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         let payload = PushPayload(userInfo: response.notification.request.content.userInfo)
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              payload.isCurrent(), let roomID = payload.roomID else { return }
-        await MainActor.run { self.open(roomID: roomID) }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        let roomID = payload.isCurrent() ? payload.roomID : nil
+        await MainActor.run {
+            if let roomID { self.open(roomID: roomID) }
+            #if os(macOS)
+            MacAppLifecycle.shared.revealWindowForNotification()
+            #endif
+        }
     }
 }
 

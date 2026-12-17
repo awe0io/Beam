@@ -136,8 +136,16 @@ final class AppModel {
     }
     /// 聊天服务最近报的同步状态（会话页标题下面的连接状态看它）；还没报过、已经退出是 nil。
     private(set) var syncStatus: SyncStatus?
-    /// 现在前台有哪些窗口（Mac / iPad 多窗口）：最后一个退到后台才停同步。
+    /// 现在前台有哪些窗口（iPad 多窗口 / Mac 窗口记账）：iPhone 上最后一个退到后台才停同步。
     @ObservationIgnored private var activeScenes: Set<UUID> = []
+    #if os(macOS)
+    /// Mac 系统是否正在休眠（或 App 正在退出）：只有这时才停同步，最小化、隐藏、全关窗继续同步收本地通知。
+    @ObservationIgnored private var isSystemSleeping = false
+    /// Mac 本地通知规划器：冷启动先建基线不弹窗，首次连上同步后武装。
+    @ObservationIgnored private var localNotifications = LocalNotificationPlanner()
+    /// 首次连上服务器后延迟武装的任务（让正在排队转换的首轮同步批次先落入基线）。
+    @ObservationIgnored private var armNotificationsTask: Task<Void, Never>?
+    #endif
     /// 软退出：令牌被服务器作废了，但本机数据还在，等用户重新输入密码（主界面上盖一层）。
     private(set) var needsPassword = false
     /// 账号被服务器管理员锁定了：聊天服务停着（库不删），整页换成“账号被锁定”，能再检查一次或退出。
@@ -197,8 +205,8 @@ final class AppModel {
         _ = NetworkStatus.shared
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: NetworkStatus.didReconnect) {
-                // 网络回来了：有窗口在前台才马上重连（都在后台时等回到前台再连），再补传昵称。
-                guard let self, self.hasActiveScene else { continue }
+                // 网络回来了：按当前平台同步条件马上重连（iPhone 有前台窗口才连；Mac 未休眠时即使最小化/关窗也连），再补传昵称。
+                guard let self, self.shouldSync else { continue }
                 await self.startChat()
                 await self.pushPendingName()
             }
@@ -286,6 +294,13 @@ final class AppModel {
             prebuiltChat = nil
             storeUnencrypted = credentials.storeKey == nil
             chat = service
+            #if os(macOS)
+            localNotifications.reset()
+            armNotificationsTask?.cancel()
+            armNotificationsTask = nil
+            // 确保这次登录有稳定的推送记号：点 Mac 本地通知时按它校验是不是当前登录会话。
+            _ = PushSession.ensure()
+            #endif
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
                     // 别名像管理房间、已加入的都不放进聊天列表；邀请（比如被提升为管理员）留在列表里，接受后再挪走。
@@ -295,6 +310,9 @@ final class AppModel {
                     self.rooms = rooms.filter { !($0.isServerConsole && $0.membership == .joined) }
                     self.allRooms = rooms
                     self.updateBadge()
+                    #if os(macOS)
+                    self.handleMacNotifications(for: self.rooms)
+                    #endif
                     self.updateServerConsole()
                     if rooms.contains(where: { $0.isServerConsole && $0.membership == .joined }), self.verifiedConsoleID == nil {
                         Task { await self.checkServerConsole() }
@@ -325,6 +343,9 @@ final class AppModel {
                     case .online:
                         self.roomsSettled = true
                         self.chatProblem = nil
+                        #if os(macOS)
+                        self.scheduleArmMacNotifications(for: service)
+                        #endif
                         Task { await self.continueRecoverySetup() }
                         await self.pushPendingName()
                     case .offline:
@@ -351,14 +372,17 @@ final class AppModel {
                 }
             }
         }
-        // 建服务、等凭据期间最后一个窗口退到后台了：sceneWentAway 那时还没有服务可停，这里别再开同步（#118）。
-        // 回到前台 sceneBecameActive 会再叫一次。
-        guard let chat, hasActiveScene else { return }
+        // 建服务、等凭据期间最后一个窗口退到后台了（iOS）或系统进入休眠了（Mac）：这里别再开同步（#118）。
+        guard let chat, shouldSync else { return }
         do {
             try await chat.start()
-            // start 期间退到后台：那边的 suspend 可能比这边先到，补一次。
-            guard hasActiveScene else {
+            // start 期间退到后台（iOS）或进入休眠（Mac）：补停一次。
+            guard shouldSync else {
+                #if os(iOS)
                 await pauseChat()
+                #else
+                await chat.stop()
+                #endif
                 return
             }
             chatProblem = nil
@@ -411,7 +435,7 @@ final class AppModel {
     }
 
     private func reconcilePushOnce() async {
-        guard PushNotifications.isSupported, let chat, session != nil, !isSigningOut, !needsPassword, !accountLocked
+        guard PushNotifications.supportsRemotePush, let chat, session != nil, !isSigningOut, !needsPassword, !accountLocked
         else { return }
         let push = PushNotifications.shared
         if push.authorization == .denied {
@@ -501,6 +525,31 @@ final class AppModel {
         lastBadge = total
         PushNotifications.shared.setBadge(total)
     }
+
+    #if os(macOS)
+    /// 首次同步连上后等首轮列表批次落入基线，再武装本地通知规划器（避免冷启动把历史未读全弹出来）。
+    private func scheduleArmMacNotifications(for service: any ChatService) {
+        guard !localNotifications.isArmed, armNotificationsTask == nil else { return }
+        armNotificationsTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, !Task.isCancelled, self.chat === service, !self.isSigningOut else { return }
+            self.localNotifications.arm()
+            self.armNotificationsTask = nil
+        }
+    }
+
+    /// 按同步到的聊天列表变化投递新消息 / 新邀请的本地通知，并清掉已读或已离开房间的旧通知。
+    private func handleMacNotifications(for rooms: [RoomSummary]) {
+        let hideDetails = AppLock.shared.isEnabled || AppLock.shared.isLocked
+        let plan = localNotifications.process(rooms: rooms, hideDetails: hideDetails)
+        for roomID in plan.clearRoomIDs {
+            PushNotifications.shared.removeDelivered(roomID: roomID)
+        }
+        for item in plan.post {
+            PushNotifications.shared.postLocal(item)
+        }
+    }
+    #endif
 
     /// 等 `work` 做完，最多等 `limit`；超时了它在后台接着做，这里不等了。
     private static func wait(atMost limit: Duration, _ work: @escaping @Sendable () async -> Void) async {
@@ -911,6 +960,11 @@ final class AppModel {
         verificationStatusTask = nil
         verificationEventsTask?.cancel()
         verificationEventsTask = nil
+        #if os(macOS)
+        armNotificationsTask?.cancel()
+        armNotificationsTask = nil
+        localNotifications.reset()
+        #endif
         deviceVerification = .unknown
         incomingVerification = nil
         verification = nil
@@ -1120,6 +1174,15 @@ final class AppModel {
 
     private var hasActiveScene: Bool { !activeScenes.isEmpty }
 
+    /// 当前是否应该保持同步：iPhone 只有有前台窗口才同步；Mac 只要系统未休眠就保持同步（最小化、隐藏、关掉所有窗口仍收本地通知）。
+    private var shouldSync: Bool {
+        #if os(iOS)
+        hasActiveScene
+        #else
+        !isSystemSleeping
+        #endif
+    }
+
     /// 前台窗口数从 0 变 1：核对令牌、开始同步。
     func sceneBecameActive(_ id: UUID) async {
         let wasIdle = activeScenes.isEmpty
@@ -1128,8 +1191,8 @@ final class AppModel {
         // 上次刷新的令牌没存进钥匙串：趁回到前台再存一次。
         matrix.vault?.retryPendingSave()
         await validateSession()
-        // 核对期间又退到后台了：不开同步（sceneWentAway 已经停过了）。
-        guard !activeScenes.isEmpty else { return }
+        // 核对期间又退到后台（iOS）或系统进入休眠（Mac）：不开同步。
+        guard shouldSync else { return }
         // 在系统设置里改过通知权限：变了就经 onChange 注册或删掉推送。
         if PushNotifications.isSupported { await PushNotifications.shared.refreshAuthorization() }
         // 后台延迟送达的旧推送可能把系统角标改旧了，回到前台按当前未读总数重新写一次（Codex 审查）。
@@ -1141,6 +1204,47 @@ final class AppModel {
             Task { await checkServerConsole() }
         }
     }
+
+    #if os(macOS)
+    /// Mac 回到前台活跃：刷新系统通知权限、核对令牌、重刷 Dock 角标，确保同步在跑。
+    func macDidBecomeActive() async {
+        matrix.vault?.retryPendingSave()
+        await validateSession()
+        guard shouldSync else { return }
+        if PushNotifications.isSupported { await PushNotifications.shared.refreshAuthorization() }
+        lastBadge = nil
+        updateBadge()
+        await startChat()
+        if verifiedConsoleID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
+            Task { await checkServerConsole() }
+        }
+    }
+
+    /// Mac 进入系统休眠：停同步（不放开 Client、不重置本地通知基线，醒来后直接续同步）。
+    func macWillSleep() async {
+        isSystemSleeping = true
+        await chat?.stop()
+    }
+
+    /// Mac 从休眠醒来：恢复同步、核对令牌、补传挂起昵称。休眠期间别人发且未读的消息会照常弹本地通知。
+    func macDidWake() async {
+        isSystemSleeping = false
+        matrix.vault?.retryPendingSave()
+        await validateSession()
+        guard shouldSync else { return }
+        if PushNotifications.isSupported { await PushNotifications.shared.refreshAuthorization() }
+        await startChat()
+        await pushPendingName()
+    }
+
+    /// Mac 退出 App：停止同步。
+    func macWillTerminate() {
+        isSystemSleeping = true
+        if let chat {
+            Task { await chat.stop() }
+        }
+    }
+    #endif
 
     /// 钥匙串上次读不出来：再读一次。
     func retryRestore() async {

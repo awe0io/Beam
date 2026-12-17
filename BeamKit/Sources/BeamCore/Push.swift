@@ -192,9 +192,18 @@ public struct NotificationText: Sendable, Equatable {
     public static func message(
         sender: String, room: String, isDirect: Bool, kind: ChatMessage.Kind?
     ) -> NotificationText {
-        let body = kind.map { ChatMessage.preview(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? Push.fallbackBody
+        message(sender: sender, room: room, isDirect: isDirect, preview: kind.map { ChatMessage.preview(of: $0) })
+    }
+
+    /// 已有预览文字（聊天列表摘要里的 `preview`）时的消息通知，Mac 本地通知用。
+    public static func message(
+        sender: String, room: String, isDirect: Bool, preview: String?
+    ) -> NotificationText {
+        let trimmed = preview?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = (trimmed?.isEmpty == false ? trimmed : nil) ?? Push.fallbackBody
         if isDirect || room.isEmpty {
-            return NotificationText(title: sender, body: body)
+            let title = sender.isEmpty ? room : sender
+            return NotificationText(title: title, body: body)
         }
         return NotificationText(title: room, subtitle: sender, body: body)
     }
@@ -202,7 +211,10 @@ public struct NotificationText: Sendable, Equatable {
     /// 别人邀请你进一个聊天。
     public static func invite(sender: String, room: String, isDirect: Bool) -> NotificationText {
         if isDirect || room.isEmpty {
-            return NotificationText(title: sender, body: localized("邀请你开始聊天"))
+            return NotificationText(title: sender.isEmpty ? room : sender, body: localized("邀请你开始聊天"))
+        }
+        if sender.isEmpty {
+            return NotificationText(title: room, body: localized("邀请你加入群聊"))
         }
         return NotificationText(title: room, body: localized("\(sender) 邀请你加入群聊"))
     }
