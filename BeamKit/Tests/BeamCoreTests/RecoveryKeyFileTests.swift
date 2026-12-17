@@ -7,7 +7,8 @@ import Testing
     private let tokyo = TimeZone(identifier: "Asia/Tokyo")!
 
     @Test func fileNameHasAccountAndTime() {
-        #expect(RecoveryKeyFile.fileName(localpart: "alice", date: date, timeZone: tokyo) == "Beam 聊天恢复密码 alice 2026-12-14 1530.txt")
+        #expect(RecoveryKeyFile.fileName(localpart: "alice", date: date, timeZone: tokyo, locale: .zhHans) == "Beam 聊天恢复密码 alice 2026-12-14 1530.txt")
+        #expect(RecoveryKeyFile.fileName(localpart: "alice", date: date, timeZone: tokyo, locale: .english) == "Beam recovery key alice 2026-12-14 1530.txt")
     }
 
     @Test func fileNameHasNoColonsOrSlashes() {

@@ -11,12 +11,14 @@ import Testing
         #expect(VerificationCancel(code: "m.user", reason: "对方取消", cancelledByUs: false) == .other("对方取消"))
     }
 
-    @Test func emojiNamesAreChinese() {
-        #expect(VerificationEmoji(symbol: "🐶", englishName: "Dog").name == "狗")
-        #expect(VerificationEmoji(symbol: "📌", englishName: "Pin").name != "Pin")
+    @Test func emojiNamesFollowTheInterfaceLanguage() {
+        #expect(VerificationEmoji(symbol: "🐶", englishName: "Dog", locale: .zhHans).name == "狗")
+        #expect(VerificationEmoji(symbol: "📌", englishName: "Pin", locale: .zhHans).name != "Pin")
+        // 英文界面用规范的英文原名，和别的客户端一字不差。
+        #expect(VerificationEmoji(symbol: "🔧", englishName: "Spanner", locale: .english).name == "Spanner")
         // 规范里 64 个表情都有中文名。
         #expect(VerificationEmoji.chineseNames.count == 64)
         // 没有翻译的就用原文。
-        #expect(VerificationEmoji(symbol: "?", englishName: "Something").name == "Something")
+        #expect(VerificationEmoji(symbol: "?", englishName: "Something", locale: .zhHans).name == "Something")
     }
 }

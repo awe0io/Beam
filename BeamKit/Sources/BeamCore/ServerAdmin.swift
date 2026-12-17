@@ -82,17 +82,25 @@ public enum InviteKind: String, Sendable, CaseIterable, Identifiable {
     }
 }
 
-/// 发给朋友的那段话：邀请码单独占一行，方便对方长按拷贝。
+/// 发给朋友的那段话：邀请码单独占一行，方便对方长按拷贝。按发的人的界面语言写（朋友多半和他说同一种话），
+/// 粘贴回来时中文、英文两种写法都认（`parse`）。
 public enum InviteShareText {
     /// `server`：不是 App 默认的服务器时传进来（比如 `matrix.example.com`），写明注册时先换服务器，
     /// 不然对方照着默认服务器注册，邀请码对不上（Codex 审查）。
-    public static func text(for token: RegistrationToken, server: String? = nil, calendar: Calendar = .current, now: Date = .now) -> String {
-        var lines = ["来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：", "", token.token, ""]
-        if let server { lines.append("注册时先把服务器改成 \(server)。") }
+    public static func text(for token: RegistrationToken, server: String? = nil, calendar: Calendar = .current, now: Date = .now,
+                            locale: Locale? = nil) -> String {
+        var lines = [localized("来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：", locale: locale), "", token.token, ""]
+        if let server { lines.append(localized("注册时先把服务器改成 \(server)。", locale: locale)) }
         var limits: [String] = []
-        if let expiry = token.expiry { limits.append("\(deadline(expiry, calendar: calendar, now: now))前有效") }
-        if let uses = token.usesAllowed { limits.append(uses == 1 ? "只能用一次" : "最多 \(uses) 个人用") }
-        if !limits.isEmpty { lines.append(limits.joined(separator: "，") + "。") }
+        if let expiry = token.expiry {
+            limits.append(localized("\(deadline(expiry, calendar: calendar, now: now, locale: locale))前有效", locale: locale))
+        }
+        if let uses = token.usesAllowed {
+            limits.append(uses == 1 ? localized("只能用一次", locale: locale) : localized("最多 \(uses) 个人用", locale: locale))
+        }
+        if !limits.isEmpty {
+            lines.append(limits.joined(separator: localized("，", locale: locale)) + localized("。", locale: locale))
+        }
         while lines.last == "" { lines.removeLast() }
         return lines.joined(separator: "\n")
     }
@@ -111,35 +119,47 @@ public enum InviteShareText {
 
     /// 注册填邀请码时整段粘贴了邀请文字：取出邀请码（“…邀请码：”下面那一行，或者“邀请码：xxx”同一行），
     /// 还有要换的服务器。只填了码本身（没有“邀请码”几个字）返回 nil，照原样用。
+    /// 中文、英文两种邀请文字都认，和自己的界面语言无关（朋友可能用另一种语言）。
+    // l10n: 不翻 开始（认邀请文字里的关键词，不是给人看的）
     public static func parse(_ text: String) -> Parsed? {
         let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        let label = "(?:邀请码|invite code)"
+        func hasLabel(_ line: String) -> Bool { line.range(of: label, options: [.regularExpression, .caseInsensitive]) != nil }
         var token: String?
-        if let header = lines.firstIndex(where: { $0.contains("邀请码") && ($0.hasSuffix("：") || $0.hasSuffix(":")) }) {
+        if let header = lines.firstIndex(where: { hasLabel($0) && ($0.hasSuffix("：") || $0.hasSuffix(":")) }) {
             token = lines[(header + 1)...].first { !$0.isEmpty }
-        } else if let line = lines.first(where: { $0.contains("邀请码") }),
-                  let colon = line.range(of: "邀请码[：:]", options: .regularExpression) {
+        } else if let line = lines.first(where: hasLabel),
+                  let colon = line.range(of: label + "\\s*[：:]", options: [.regularExpression, .caseInsensitive]) {
             token = line[colon.upperBound...].trimmingCharacters(in: .whitespaces)
-                .split(whereSeparator: { $0.isWhitespace || $0 == "。" || $0 == "，" }).first.map(String.init)
+                .split(whereSeparator: { $0.isWhitespace || $0 == "。" || $0 == "，" || $0 == "," }).first.map(String.init)
         }
         guard let token, token.range(of: #"^[A-Za-z0-9._~+/=-]{1,128}$"#, options: .regularExpression) != nil else {
             return nil
         }
         let server = lines.lazy.compactMap { line -> String? in
-            guard let range = line.range(of: "注册时先把服务器改成") else { return nil }
+            guard let range = line.range(of: "注册时先把服务器改成")
+                ?? line.range(of: "change the server to", options: .caseInsensitive) else { return nil }
             let rest = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
-            let value = rest.hasSuffix("。") ? String(rest.dropLast()) : rest
+            let value = rest.hasSuffix("。") || rest.hasSuffix(".") ? String(rest.dropLast()) : rest
             return value.isEmpty ? nil : value
         }.first
         return Parsed(token: token, server: server)
     }
+    // l10n: 不翻 结束
 
-    /// “12月23日 21:30”；今年以外的带上年份。
-    public static func deadline(_ date: Date, calendar: Calendar = .current, now: Date = .now) -> String {
+    /// “12月23日 21:30”，今年以外的带上年份；英文界面按系统格式（“Dec 23, 9:30 PM”）。
+    public static func deadline(_ date: Date, calendar: Calendar = .current, now: Date = .now, locale: Locale? = nil) -> String {
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         let sameYear = calendar.component(.year, from: now) == parts.year
-        let day = "\(parts.month ?? 0)月\(parts.day ?? 0)日"
+        guard isChinese(locale) else {
+            var style = Date.FormatStyle(locale: formattingLocale(locale), calendar: calendar, timeZone: calendar.timeZone)
+                .month(.abbreviated).day().hour().minute()
+            if !sameYear { style = style.year() }
+            return date.formatted(style)
+        }
+        let day = "\(parts.month ?? 0)月\(parts.day ?? 0)日" // l10n: 不翻
         let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-        return (sameYear ? "" : "\(parts.year ?? 0)年") + day + " " + time
+        return (sameYear ? "" : "\(parts.year ?? 0)年") + day + " " + time // l10n: 不翻
     }
 }
 
@@ -159,7 +179,7 @@ public enum TemporaryPassword {
     }
 
     /// 转交给对方的那段话：密码单独占一行。
-    public static func shareText(_ password: String) -> String {
-        "你的 Beam 密码重置好了，新密码：\n\n\(password)\n\n登录后在“我 → 登录密码”换一个自己的。"
+    public static func shareText(_ password: String, locale: Locale? = nil) -> String {
+        localized("你的 Beam 密码重置好了，新密码：\n\n\(password)\n\n登录后在“我 → 登录密码”换一个自己的。", locale: locale)
     }
 }

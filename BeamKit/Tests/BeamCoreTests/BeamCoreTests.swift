@@ -36,34 +36,41 @@ import Testing
 
     @Test func relativeWords() {
         let now = date(2026, 12, 10, 9)
-        #expect(RelativeDay.title(for: date(2026, 12, 10, 0, 0), now: now, calendar: calendar) == "今天")
-        #expect(RelativeDay.title(for: date(2026, 12, 10, 23, 59), now: now, calendar: calendar) == "今天")
-        #expect(RelativeDay.title(for: date(2026, 12, 9, 23, 59), now: now, calendar: calendar) == "昨天")
-        #expect(RelativeDay.title(for: date(2026, 12, 11, 0, 1), now: now, calendar: calendar) == "明天")
+        #expect(RelativeDay.title(for: date(2026, 12, 10, 0, 0), now: now, calendar: calendar, locale: .zhHans) == "今天")
+        #expect(RelativeDay.title(for: date(2026, 12, 10, 23, 59), now: now, calendar: calendar, locale: .zhHans) == "今天")
+        #expect(RelativeDay.title(for: date(2026, 12, 9, 23, 59), now: now, calendar: calendar, locale: .zhHans) == "昨天")
+        #expect(RelativeDay.title(for: date(2026, 12, 11, 0, 1), now: now, calendar: calendar, locale: .zhHans) == "明天")
     }
 
     @Test func otherDaysAreMonthDayAndWeekday() {
         let now = date(2026, 12, 10)
         // 2026-12-09 是周三，但它是昨天；往前一天看月日写法。
-        #expect(RelativeDay.title(for: date(2026, 12, 8), now: now, calendar: calendar) == "12月8日 周二")
-        #expect(RelativeDay.title(for: date(2026, 12, 12), now: now, calendar: calendar) == "12月12日 周六")
-        #expect(RelativeDay.title(for: date(2026, 12, 13), now: now, calendar: calendar) == "12月13日 周日")
-        #expect(RelativeDay.title(for: date(2026, 1, 1), now: now, calendar: calendar) == "1月1日 周四")
-        #expect(RelativeDay.title(for: date(2026, 12, 9), now: date(2026, 12, 20), calendar: calendar) == "12月9日 周三")
+        #expect(RelativeDay.title(for: date(2026, 12, 8), now: now, calendar: calendar, locale: .zhHans) == "12月8日 周二")
+        #expect(RelativeDay.title(for: date(2026, 12, 12), now: now, calendar: calendar, locale: .zhHans) == "12月12日 周六")
+        #expect(RelativeDay.title(for: date(2026, 12, 13), now: now, calendar: calendar, locale: .zhHans) == "12月13日 周日")
+        #expect(RelativeDay.title(for: date(2026, 1, 1), now: now, calendar: calendar, locale: .zhHans) == "1月1日 周四")
+        #expect(RelativeDay.title(for: date(2026, 12, 9), now: date(2026, 12, 20), calendar: calendar, locale: .zhHans) == "12月9日 周三")
     }
 
     @Test func otherYearsShowTheYear() {
         let now = date(2026, 12, 10)
-        #expect(RelativeDay.title(for: date(2025, 12, 9), now: now, calendar: calendar) == "2025年12月9日 周二")
-        #expect(RelativeDay.title(for: date(2027, 1, 5), now: now, calendar: calendar) == "2027年1月5日 周二")
+        #expect(RelativeDay.title(for: date(2025, 12, 9), now: now, calendar: calendar, locale: .zhHans) == "2025年12月9日 周二")
+        #expect(RelativeDay.title(for: date(2027, 1, 5), now: now, calendar: calendar, locale: .zhHans) == "2027年1月5日 周二")
         // 跨年的昨天、明天照样写字，不带年份。
-        #expect(RelativeDay.title(for: date(2026, 12, 31), now: date(2027, 1, 1), calendar: calendar) == "昨天")
+        #expect(RelativeDay.title(for: date(2026, 12, 31), now: date(2027, 1, 1), calendar: calendar, locale: .zhHans) == "昨天")
     }
 
     @Test func acrossMonthAndYearEnds() {
-        #expect(RelativeDay.title(for: date(2026, 12, 31), now: date(2027, 1, 1), calendar: calendar) == "昨天")
-        #expect(RelativeDay.title(for: date(2027, 1, 1), now: date(2026, 12, 31), calendar: calendar) == "明天")
-        #expect(RelativeDay.title(for: date(2026, 2, 28), now: date(2026, 3, 1), calendar: calendar) == "昨天")
+        #expect(RelativeDay.title(for: date(2026, 12, 31), now: date(2027, 1, 1), calendar: calendar, locale: .zhHans) == "昨天")
+        #expect(RelativeDay.title(for: date(2027, 1, 1), now: date(2026, 12, 31), calendar: calendar, locale: .zhHans) == "明天")
+        #expect(RelativeDay.title(for: date(2026, 2, 28), now: date(2026, 3, 1), calendar: calendar, locale: .zhHans) == "昨天")
+    }
+
+    @Test func englishUsesTheSystemDateFormat() {
+        let now = date(2026, 12, 10)
+        #expect(RelativeDay.title(for: date(2026, 12, 9), now: now, calendar: calendar, locale: .english) == "Yesterday")
+        #expect(RelativeDay.title(for: date(2026, 12, 8), now: now, calendar: calendar, locale: .english) == "Tue, Dec 8")
+        #expect(RelativeDay.title(for: date(2025, 12, 9), now: now, calendar: calendar, locale: .english) == "Tue, Dec 9, 2025")
     }
 
     @Test func usesTheCalendarsTimeZone() {
@@ -72,8 +79,8 @@ import Testing
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!
         let now = date(2026, 12, 10, 20)
-        #expect(RelativeDay.title(for: instant, now: now, calendar: calendar) == "今天")
-        #expect(RelativeDay.title(for: instant, now: now, calendar: utc) == "昨天")
+        #expect(RelativeDay.title(for: instant, now: now, calendar: calendar, locale: .zhHans) == "今天")
+        #expect(RelativeDay.title(for: instant, now: now, calendar: utc, locale: .zhHans) == "昨天")
     }
 }
 

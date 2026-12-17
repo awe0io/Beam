@@ -21,32 +21,33 @@ public struct AccountDevice: Sendable, Equatable, Identifiable {
     /// 按设备名字挑一个图标：分得清手机、平板和电脑。
     public var systemImage: String {
         let lower = displayName.lowercased()
-        if lower.contains("iphone") || lower.contains("手机") || lower.contains("android") {
+        // 认设备名里的字（别的客户端起的名字可能是中文），不是给人看的。
+        if lower.contains("iphone") || lower.contains("手机") || lower.contains("android") { // l10n: 不翻
             return "iphone"
         }
-        if lower.contains("ipad") || lower.contains("平板") {
+        if lower.contains("ipad") || lower.contains("平板") { // l10n: 不翻
             return "ipad"
         }
         if lower.contains("mac") || lower.contains("windows") || lower.contains("desktop")
-            || lower.contains("linux") || lower.contains("pc") || lower.contains("电脑") {
+            || lower.contains("linux") || lower.contains("pc") || lower.contains("电脑") { // l10n: 不翻
             return "laptopcomputer"
         }
         return "laptopcomputer.and.iphone"
     }
 
     /// 列表第二行：最后活跃时间和最后活跃 IP。
-    public func activityText(now: Date = .now, calendar: Calendar = .current) -> String {
+    public func activityText(now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil) -> String {
         let ip = lastSeenIP?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanIP = (ip?.isEmpty == false) ? ip : nil
         switch (lastSeen, cleanIP) {
         case let (date?, ip?):
-            return "最后活跃 \(Self.lastSeenText(date, now: now, calendar: calendar)) · \(ip)"
+            return localized("最后活跃 \(Self.lastSeenText(date, now: now, calendar: calendar, locale: locale)) · \(ip)", locale: locale)
         case let (date?, nil):
-            return "最后活跃 \(Self.lastSeenText(date, now: now, calendar: calendar))"
+            return localized("最后活跃 \(Self.lastSeenText(date, now: now, calendar: calendar, locale: locale))", locale: locale)
         case let (nil, ip?):
             return "IP \(ip)"
         case (nil, nil):
-            return "没有活跃记录"
+            return localized("没有活跃记录", locale: locale)
         }
     }
 
@@ -58,13 +59,13 @@ public struct AccountDevice: Sendable, Equatable, Identifiable {
 
     /// 名字分不清的设备：两台都叫“Beam iPhone”（同一台手机重装、扫码登录了两次）时，名字后面带上设备 ID（#39）。
     /// - Returns: 设备 ID → 列表里显示的名字。不重名的就是 `displayName`。
-    public static func distinctNames(_ devices: [AccountDevice]) -> [String: String] {
+    public static func distinctNames(_ devices: [AccountDevice], locale: Locale? = nil) -> [String: String] {
         let counts = Dictionary(devices.map { ($0.displayName, 1) }, uniquingKeysWith: +)
         return Dictionary(devices.map { device in
             let name = device.displayName
             // 没起名的显示的本来就是 ID，不用再带一遍。
             let ambiguous = (counts[name] ?? 0) > 1 && name != device.id
-            return (device.id, ambiguous ? "\(name)（\(device.id)）" : name)
+            return (device.id, ambiguous ? localized("\(name)（\(device.id)）", locale: locale) : name)
         }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -82,12 +83,12 @@ public struct AccountDevice: Sendable, Equatable, Identifiable {
     }
 
     /// “刚刚”“5 分钟前”“3 小时前”“昨天”“12月9日 周三”。
-    public static func lastSeenText(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    public static func lastSeenText(_ date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil) -> String {
         let seconds = now.timeIntervalSince(date)
-        if seconds < 60 { return "刚刚" }
-        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
-        if calendar.isDate(date, inSameDayAs: now) { return "\(Int(seconds / 3600)) 小时前" }
-        return RelativeDay.title(for: date, now: now, calendar: calendar)
+        if seconds < 60 { return localized("刚刚", locale: locale) }
+        if seconds < 3600 { return localized("\(Int(seconds / 60)) 分钟前", locale: locale) }
+        if calendar.isDate(date, inSameDayAs: now) { return localized("\(Int(seconds / 3600)) 小时前", locale: locale) }
+        return RelativeDay.title(for: date, now: now, calendar: calendar, locale: locale)
     }
 }
 

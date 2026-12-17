@@ -58,7 +58,7 @@ public struct MatrixCredentials: Codable, Sendable, Equatable {
     public static func makeStoreKey() -> Data {
         var key = Data(count: 32)
         let status = key.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
-        precondition(status == errSecSuccess, "系统随机数不可用")
+        precondition(status == errSecSuccess, "系统随机数不可用") // l10n: 不翻（开发者看的）
         return key
     }
 }
@@ -116,35 +116,38 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     /// 管理员要处理的账号服务器上没有（404）。
     case userNotFound
 
-    public var message: String {
+    public var message: String { message(locale: nil) }
+
+    /// `locale` 为 nil 跟界面语言；测试里显式传。
+    public func message(locale: Locale?) -> String {
         switch self {
-        case .cannotConnect: "连不上服务器，检查一下网络和地址"
-        case .notMatrixServer: "这个地址上没有 Matrix 服务器，检查一下"
-        case .wrongCredentials: "用户名或密码不对"
-        case .accountDeactivated: "这个账号已经停用了"
-        case .usernameTaken: "这个用户名已经有人用了，换一个"
-        case .invalidUsername: "用户名只能有小写字母、数字和 . _ = - / +"
-        case .usernameReserved: "这个用户名不能用，换一个"
-        case .weakPassword: "密码太简单了，换个长一点的"
-        case .invalidRegistrationToken: "邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的"
-        case .registrationTokenRequired: "这个服务器注册要邀请码"
-        case .registrationClosed: "这个服务器现在不开放注册"
-        case .passwordChangeUnsupported: "这个服务器不能在 App 里改密码"
-        case .unsupportedRegistration: "这个服务器的注册方式 Beam 还不支持"
-        case .invalidToken: "登录已失效，请重新登录"
-        case .softLoggedOut: "登录已过期，输入密码继续"
-        case .deviceReplaced: "这台设备已经在服务器上被移除了，要退出后重新登录"
-        case .rateLimited: "试得太频繁了，等一会儿再试"
-        case .invalidResponse: "服务器的回应看不懂，稍后再试"
-        case .server: "服务器出了点问题，稍后再试"
-        case .alreadySignedIn: "已经在另一个窗口登录了"
-        case .keychainFailed: "登录信息没存进钥匙串，请再试一次"
-        case .deactivationUnsupported: "这个服务器不能在 App 里注销账号，请联系服务器管理员"
-        case .accountLocked: "这个账号被服务器管理员锁定了，暂时不能用"
-        case .deactivationIncomplete: "服务器上的聊天备份已经删了，但账号没注销成（可能是网络断了）。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启"
-        case .lastAdmin: "这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员"
-        case .notServerAdmin: "这个账号不是服务器管理员"
-        case .userNotFound: "服务器上没有这个账号，核对一下用户名"
+        case .cannotConnect: localized("连不上服务器，检查一下网络和地址", locale: locale)
+        case .notMatrixServer: localized("这个地址上没有 Matrix 服务器，检查一下", locale: locale)
+        case .wrongCredentials: localized("用户名或密码不对", locale: locale)
+        case .accountDeactivated: localized("这个账号已经停用了", locale: locale)
+        case .usernameTaken: localized("这个用户名已经有人用了，换一个", locale: locale)
+        case .invalidUsername: localized("用户名只能有小写字母、数字和 . _ = - / +", locale: locale)
+        case .usernameReserved: localized("这个用户名不能用，换一个", locale: locale)
+        case .weakPassword: localized("密码太简单了，换个长一点的", locale: locale)
+        case .invalidRegistrationToken: localized("邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的", locale: locale)
+        case .registrationTokenRequired: localized("这个服务器注册要邀请码", locale: locale)
+        case .registrationClosed: localized("这个服务器现在不开放注册", locale: locale)
+        case .passwordChangeUnsupported: localized("这个服务器不能在 App 里改密码", locale: locale)
+        case .unsupportedRegistration: localized("这个服务器的注册方式 Beam 还不支持", locale: locale)
+        case .invalidToken: localized("登录已失效，请重新登录", locale: locale)
+        case .softLoggedOut: localized("登录已过期，输入密码继续", locale: locale)
+        case .deviceReplaced: localized("这台设备已经在服务器上被移除了，要退出后重新登录", locale: locale)
+        case .rateLimited: localized("试得太频繁了，等一会儿再试", locale: locale)
+        case .invalidResponse: localized("服务器的回应看不懂，稍后再试", locale: locale)
+        case .server: localized("服务器出了点问题，稍后再试", locale: locale)
+        case .alreadySignedIn: localized("已经在另一个窗口登录了", locale: locale)
+        case .keychainFailed: localized("登录信息没存进钥匙串，请再试一次", locale: locale)
+        case .deactivationUnsupported: localized("这个服务器不能在 App 里注销账号，请联系服务器管理员", locale: locale)
+        case .accountLocked: localized("这个账号被服务器管理员锁定了，暂时不能用", locale: locale)
+        case .deactivationIncomplete: localized("服务器上的聊天备份已经删了，但账号没注销成（可能是网络断了）。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启", locale: locale)
+        case .lastAdmin: localized("这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员", locale: locale)
+        case .notServerAdmin: localized("这个账号不是服务器管理员", locale: locale)
+        case .userNotFound: localized("服务器上没有这个账号，核对一下用户名", locale: locale)
         }
     }
 

@@ -25,7 +25,7 @@ import Testing
             message("video", .video, at: now.addingTimeInterval(-30)),
             message("sending", .image, at: now, state: .sending(progress: 0.5)),
         ]
-        let sections = MediaLibrary.sections(messages, filter: .all, now: now, calendar: calendar)
+        let sections = MediaLibrary.sections(messages, filter: .all, now: now, calendar: calendar, locale: .zhHans)
         #expect(sections.map(\.title) == ["今天", "昨天"])
         #expect(sections[0].media.map(\.id) == ["video"])
         #expect(sections[0].files.map(\.id) == ["doc"])

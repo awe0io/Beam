@@ -7,12 +7,14 @@ public enum MediaLibrary {
 
         public var id: String { rawValue }
 
-        public var title: String {
+        public var title: String { title(locale: nil) }
+
+        public func title(locale: Locale?) -> String {
             switch self {
-            case .all: "全部"
-            case .photos: "照片"
-            case .videos: "视频"
-            case .documents: "文档"
+            case .all: localized("全部", locale: locale)
+            case .photos: localized("照片", locale: locale)
+            case .videos: localized("视频", locale: locale)
+            case .documents: localized("文档", locale: locale)
             }
         }
 
@@ -29,6 +31,8 @@ public enum MediaLibrary {
     /// 一天：照片和视频排成网格，文档和语音排成列表放在下面。
     public struct Section: Identifiable, Equatable, Sendable {
         public var title: String
+        /// 这一组是哪一天（0 点）。分组按它，不按标题（标题的写法随语言变）。
+        public var day: Date
         public var media: [Item]
         public var files: [Item]
         /// 不用标题：隔年的同一天标题一样。
@@ -46,16 +50,17 @@ public enum MediaLibrary {
 
     /// 发送中、没发出去的不算（还不在服务器上）；撤回的、解不开的本来就不是附件。
     public static func sections(_ messages: [ChatMessage], filter: Filter, now: Date = .now,
-                                calendar: Calendar = .current) -> [Section] {
+                                calendar: Calendar = .current, locale: Locale? = nil) -> [Section] {
         var sections: [Section] = []
         for message in messages.reversed() {
             guard case .attachment(let attachment) = message.kind, message.sendState == .sent,
                   filter.includes(attachment.kind) else { continue }
             let item = Item(messageID: message.id, attachment: attachment, date: message.date,
                             senderName: message.senderName, isOwn: message.isOwn)
-            let title = RelativeDay.title(for: message.date, now: now, calendar: calendar)
-            if sections.last?.title != title {
-                sections.append(Section(title: title, media: [], files: []))
+            let day = calendar.startOfDay(for: message.date)
+            if sections.last?.day != day {
+                let title = RelativeDay.title(for: message.date, now: now, calendar: calendar, locale: locale)
+                sections.append(Section(title: title, day: day, media: [], files: []))
             }
             if attachment.kind == .image || attachment.kind == .video {
                 sections[sections.count - 1].media.append(item)
