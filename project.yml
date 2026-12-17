@@ -56,8 +56,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
-        # 出口合规：端到端加密用的是标准算法（Olm/Megolm、TLS），属美国出口管制的大众市场豁免，
-        # 和 Element X、Signal 一样填 false，TestFlight 和上架就不再每个版本问一次。
+        # 出口合规：走“开源、公开可得的加密”豁免（EAR §742.15(b)），源码全部公开、只用标准算法，
+        # 所以填 false，TestFlight 和上架不再每个版本问一次。依据和通知邮件见 docs/EXPORT_COMPLIANCE.md。
         ITSAppUsesNonExemptEncryption: false
         # 收到的实况照片存回相册（只要“仅添加”权限）。
         NSPhotoLibraryAddUsageDescription: 把聊天里收到的照片和实况照片原样存到你的相册。
