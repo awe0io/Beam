@@ -5,6 +5,9 @@ import SwiftUI
 struct BeamApp: App {
     @State private var app = AppModel.launch()
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
+    #if os(macOS)
+    @State private var lock = AppLock.shared
+    #endif
 
     init() {
         #if DEBUG
@@ -35,6 +38,15 @@ struct BeamApp: App {
         }
         #if os(macOS)
         .defaultSize(width: 960, height: 640)
+        .commands {
+            CommandGroup(after: .appSettings) {
+                Button("锁定 Beam") {
+                    MacAppLockController.shared.lockManually()
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                .disabled(app.session == nil || !lock.isEnabled || lock.isLocked)
+            }
+        }
         #endif
     }
 
@@ -53,9 +65,11 @@ struct RootView: View {
     /// 这个窗口的标识：多窗口时 AppModel 按前台窗口数决定同步的开停。
     @State private var sceneID = UUID()
     @State private var lock = AppLock.shared
+    #if os(iOS)
     /// 刚启动或刚从后台回来：开着应用锁就自动弹一次 Face ID。验证弹窗本身也会让窗口
     /// 变成非活跃再回来，只认从后台回来的那次，取消了就等用户点“解锁”，不反复弹。
     @State private var shouldPromptUnlock = true
+    #endif
 
     /// 盖不盖锁屏。iPhone 上只要不在前台（多任务界面、控制中心）就盖住，多任务界面的截图里看不到聊天。
     private var showsLock: Bool {
@@ -93,6 +107,12 @@ struct RootView: View {
         .animation(Motion.standard(reduceMotion), value: app.restoreProblem)
         .animation(Motion.standard(reduceMotion), value: app.accountLocked)
         .animation(Motion.standard(reduceMotion), value: hasSeenWelcome)
+        #if os(macOS)
+        // Mac 锁着时隐藏底层内容但不销毁视图（保住聊天位置和已打开的 Sheet），同时断掉交互和读屏。
+        .opacity(showsLock ? 0 : 1)
+        .allowsHitTesting(!showsLock)
+        .accessibilityHidden(showsLock)
+        #endif
         .task { await app.validateSession() }
         // initial: 窗口出现时已经在前台也要登记，不然它退到后台时不会停同步。
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -101,14 +121,21 @@ struct RootView: View {
                 Task { await app.sceneBecameActive(sceneID) }
                 if app.session == nil {
                     lock.release()
-                } else if shouldPromptUnlock, lock.isLocked {
+                }
+                #if os(iOS)
+                else if shouldPromptUnlock, lock.isLocked {
                     Task { await lock.unlock() }
                 }
                 shouldPromptUnlock = false
+                #endif
             case .background:
+                #if os(iOS)
                 shouldPromptUnlock = true
+                #endif
                 if app.markSceneInactive(sceneID) {
+                    #if os(iOS)
                     if app.session != nil { lock.lock() }
+                    #endif
                     Task { await app.pauseChat() }
                 }
             default:
@@ -125,6 +152,7 @@ struct RootView: View {
         #if os(iOS)
         .background { AppLockWindow(isShown: showsLock, lock: lock) }
         #else
+        .background { MacAppLockWindowProbe(isSignedIn: app.session != nil, isLocked: showsLock) }
         .overlay { if showsLock { AppLockScreen(lock: lock).transition(.opacity) } }
         .animation(Motion.standard(reduceMotion), value: showsLock)
         #endif
