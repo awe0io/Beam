@@ -58,7 +58,7 @@ jobs:
             echo "::error::版本号格式不对（要 v1.2.3 这样的）"
             exit 1
           fi
-          echo "正式服 $pinned，这次测 $version"
+          echo "正式服 ${pinned}，这次测 $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: 跑
         env:

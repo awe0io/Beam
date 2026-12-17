@@ -56,6 +56,9 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
+        # 出口合规：端到端加密用的是标准算法（Olm/Megolm、TLS），属美国出口管制的大众市场豁免，
+        # 和 Element X、Signal 一样填 false，TestFlight 和上架就不再每个版本问一次。
+        ITSAppUsesNonExemptEncryption: false
         # 收到的实况照片存回相册（只要“仅添加”权限）。
         NSPhotoLibraryAddUsageDescription: 把聊天里收到的照片和实况照片原样存到你的相册。
         # 附件面板里自己画的相册网格（系统的内嵌相册半屏 ↔ 全屏会卡，见 PhotoGridModel）。只在本机读，不上传。
@@ -119,6 +122,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.social-networking
+        ITSAppUsesNonExemptEncryption: false
         NSHumanReadableCopyright: GPL-3.0
   # 截图用的 UI 测试（scripts/screenshots.sh），只在 iPhone 模拟器上跑。
   BeamUITests:
