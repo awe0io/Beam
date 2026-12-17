@@ -5,3 +5,7 @@
 "NSCameraUsageDescription" = "Scan the QR code on your computer to sign it in to your Beam account.";
 "NSFaceIDUsageDescription" = "Confirm it's you when opening Beam (App Lock) and before signing in on a computer.";
 "发给我的设备" = "Send to My Devices";
+
+// 不用翻的（导出时会抽出来）：原样
+"CFBundleDisplayName" = "Beam";
+"NSHumanReadableCopyright" = "GPL-3.0";

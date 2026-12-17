@@ -820,4 +820,17 @@
 "本协议有变化时会更新说明并修改上面的日期；变化后继续使用即表示同意。问题可以在 [GitHub 项目主页](https://github.com/awe0io/Beam/issues) 联系我们。" = "If these terms change, we will update this page and the date above; continuing to use the Service means you accept the changes. For questions, contact us on the [GitHub project page](https://github.com/awe0io/Beam/issues).";
 
 "你" = "You";
-"%@：%@" = "%@: %@";
+// 不用翻、但编译器会抽出来的（Text 里写的非中文字面量）：原样，免得导出时报“没有英文”
+"草稿：" = "Draft: ";
+"%@%@" = "%1$@%2$@";
+"%lld" = "%lld";
+"%lld / %lld" = "%1$lld / %2$lld";
+"%lld%%" = "%lld%%";
+"00" = "00";
+"99+" = "99+";
+"Beam" = "Beam";
+"IP %@" = "IP %@";
+"Matrix SDK" = "Matrix SDK";
+"matrix.example.com" = "matrix.example.com";
+"·" = "·";
+"· %@" = "· %@";

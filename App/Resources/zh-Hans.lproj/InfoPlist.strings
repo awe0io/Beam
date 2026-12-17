@@ -4,3 +4,7 @@
 "NSCameraUsageDescription" = "扫电脑上的二维码，让电脑登录你的 Beam 账号。";
 "NSFaceIDUsageDescription" = "打开 Beam 时确认是你本人（应用锁）；让电脑登录你的账号前，也先确认是你本人。";
 "发给我的设备" = "发给我的设备";
+
+// 不用翻的（导出时会抽出来）：原样
+"CFBundleDisplayName" = "Beam";
+"NSHumanReadableCopyright" = "GPL-3.0";
