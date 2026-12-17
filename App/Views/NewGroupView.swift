@@ -3,16 +3,17 @@ import Observation
 import SwiftUI
 
 // 新建群聊（聊天页右上角“+”→“新建群聊”）和群聊详情里的“邀请成员”。
-// 加人和“添加好友”一样填用户名，加的时候当场问服务器这个人在不在，在了列成一行（名字 + 完整 ID，防冒充），能删。
+// 优先列出已有私聊好友直接勾选，顶部搜索框既可筛选好友，也可输入非好友的用户名按服务器核对后补加；
+// 主操作按钮贴在底部（键盘升起时紧挨键盘上方），打完字大拇指顺手就能点。
 
-/// 核对过的一个人。
+/// 选中的一个人。
 struct PickedMember: Identifiable, Hashable {
     let user: MatrixUserID
     let name: String
     var id: String { user.description }
 }
 
-/// 输用户名、当场核对、攒成名单。
+/// 勾选好友或输用户名核对，攒成名单。
 @MainActor
 @Observable
 final class MemberPickerModel {
@@ -24,13 +25,30 @@ final class MemberPickerModel {
     private(set) var error: String?
     /// 每次没加上加一（输入框晃一下、警告触感）。
     private(set) var rejections = 0
-    /// 每加上一个加一（成功触感）。
+    /// 每通过用户名加上一个加一（成功触感）。
     private(set) var additions = 0
+    /// 每次勾选/取消勾选好友加一（选择触感）。
+    private(set) var selections = 0
 
     /// 已经在群里的人（邀请成员时），不用再加。
     var existing: Set<String> = []
 
-    func add(using app: AppModel) async {
+    func isSelected(_ user: MatrixUserID) -> Bool {
+        members.contains { $0.user == user }
+    }
+
+    func toggle(_ contact: DirectContact) {
+        if let index = members.firstIndex(where: { $0.user == contact.user }) {
+            members.remove(at: index)
+        } else {
+            guard !existing.contains(contact.id) else { return }
+            members.append(PickedMember(user: contact.user, name: contact.name))
+        }
+        error = nil
+        selections += 1
+    }
+
+    func add(using app: AppModel, knownContacts: [DirectContact]) async {
         guard !isChecking, let chat = app.chat else { return }
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -38,8 +56,15 @@ final class MemberPickerModel {
             return reject(MatrixAccountError.invalidUsername.message)
         }
         if user == app.session?.userID { return reject("这是你自己，建群时会自动带上你") }
-        if members.contains(where: { $0.user == user }) { return reject("已经加过了") }
+        if members.contains(where: { $0.user == user }) { return reject("已经选过了") }
         if existing.contains(user.description) { return reject("已经在群里了") }
+        // 已经是已有好友：直接本地选中，不用再走一次网络查昵称。
+        if let known = knownContacts.first(where: { $0.user == user }) {
+            members.append(PickedMember(user: known.user, name: known.name))
+            input = ""
+            additions += 1
+            return
+        }
         isChecking = true
         defer { isChecking = false }
         do {
@@ -55,6 +80,7 @@ final class MemberPickerModel {
 
     func remove(_ member: PickedMember) {
         members.removeAll { $0.id == member.id }
+        selections += 1
     }
 
     private func reject(_ message: String) {
@@ -63,93 +89,208 @@ final class MemberPickerModel {
     }
 }
 
-/// 名单和输入框：放进 Form 里用（两个 Section）。
-struct MemberPickerSections: View {
+/// 选人主体：顶部搜索 / 输用户名框、已选成员胶囊条、已有好友勾选列表。
+private struct MemberPickerBody: View {
     @Bindable var model: MemberPickerModel
-    /// 正在提交（建群、邀请）时不让改名单。
     var isLocked = false
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
 
-    var body: some View {
-        Section {
-            HStack(spacing: 8) {
-                TextField("用户名", text: $model.input)
-                    .focused($focused)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.asciiCapable)
-                    #endif
-                    .submitLabel(.done)
-                    .onSubmit(add)
-                    .accessibilityIdentifier("member-username")
-                if model.isChecking {
-                    ProgressView()
-                } else {
-                    Button("添加", action: add)
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .disabled(model.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("member-add")
-                }
-            }
-            .disabled(isLocked)
-            .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
-        } header: {
-            Text("加人")
-        } footer: {
-            if let error = model.error {
-                Text(error).foregroundStyle(.red)
-            } else if let server = app.session?.userID.server {
-                Text("填对方在 \(server) 上的用户名，别的服务器上的人填完整 ID（比如 @amy:example.com）。")
-            }
-        }
-        if !model.members.isEmpty {
-            Section("要拉进来的人（\(model.members.count)）") {
-                ForEach(model.members) { member in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(member.name)
-                            // 完整 ID 别人改不了，昵称谁都能改：拿不准是不是本人看这个。
-                            Text(member.id)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer(minLength: 8)
-                        Button {
-                            model.remove(member)
-                        } label: {
-                            Image(systemName: "minus.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(.red)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isLocked)
-                        .accessibilityLabel("不拉 \(member.name)")
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
+    private var availableContacts: [DirectContact] {
+        DirectContact.from(rooms: app.rooms).filter { !model.existing.contains($0.id) }
+    }
+
+    private var trimmedInput: String {
+        model.input.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredContacts: [DirectContact] {
+        guard !trimmedInput.isEmpty else { return availableContacts }
+        let needle = trimmedInput.lowercased()
+        return availableContacts.filter {
+            $0.name.lowercased().contains(needle)
+                || $0.user.localpart.lowercased().contains(needle)
+                || $0.id.lowercased().contains(needle)
         }
     }
 
-    private func add() {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                searchBar
+                    .padding(.horizontal, 16)
+
+                if let error = model.error {
+                    Label(error, systemImage: "exclamationmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 20)
+                        .transition(.opacity)
+                }
+
+                if !model.members.isEmpty {
+                    selectedStrip
+                        .transition(.opacity)
+                }
+
+                contactsSection
+                    .padding(.horizontal, 16)
+            }
+            .padding(.top, 12)
+            .padding(.bottom, 20)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .animation(Motion.snappy(reduceMotion), value: model.members)
+            .animation(Motion.snappy(reduceMotion), value: model.error)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.beamBackground)
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索好友或输入用户名", text: $model.input)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.asciiCapable)
+                #endif
+                .submitLabel(.done)
+                .onSubmit(addByUsername)
+                .accessibilityIdentifier("member-username")
+            if model.isChecking {
+                ProgressView()
+                    .controlSize(.small)
+            } else if !trimmedInput.isEmpty {
+                Button("添加", action: addByUsername)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("member-add")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 50)
+        .background(Color.beamSurface, in: .beamCard)
+        .overlay {
+            RoundedRectangle.beamCard
+                .strokeBorder(Color.red.opacity(model.error == nil ? 0 : 1), lineWidth: 1)
+        }
+        .disabled(isLocked)
+        .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
+    }
+
+    /// 横向滚动的已选成员条：贴满屏幕左右边滚，不在卡片留白处截断（DESIGN.md）。
+    private var selectedStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(model.members) { member in
+                    Button {
+                        model.remove(member)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(member.name)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.leading, 12)
+                        .padding(.trailing, 8)
+                        .frame(minHeight: 34)
+                        .background(Color.beamSurface, in: Capsule())
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLocked)
+                    .accessibilityLabel("移除 \(member.name)")
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    @ViewBuilder private var contactsSection: some View {
+        if !filteredContacts.isEmpty {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(trimmedInput.isEmpty ? "好友" : "匹配的好友")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+                VStack(spacing: 0) {
+                    ForEach(Array(filteredContacts.enumerated()), id: \.element.id) { index, contact in
+                        if index > 0 {
+                            HairlineDivider(leading: 68)
+                        }
+                        contactRow(contact)
+                    }
+                }
+                .background(Color.beamSurface, in: .beamCard)
+                .clipShape(.beamCard)
+            }
+        } else if let server = app.session?.userID.server {
+            Text(availableContacts.isEmpty
+                ? "还没有聊过天的好友。在上面输入对方在 \(server) 上的用户名（别的服务器填完整 ID，比如 @amy:example.com），点“添加”即可拉人。"
+                : "没有匹配的好友。如果对方还不是好友，点上面“添加”按用户名查找。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private func contactRow(_ contact: DirectContact) -> some View {
+        let selected = model.isSelected(contact.user)
+        return Button {
+            model.toggle(contact)
+        } label: {
+            HStack(spacing: 12) {
+                Avatar(name: contact.name, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(contact.name)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    // 完整 ID 别人改不了，昵称谁都能改：拿不准是不是本人看这个。
+                    Text(contact.id)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.45))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 20)
+            .frame(minHeight: 58)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(isLocked)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func addByUsername() {
         Task {
-            await model.add(using: app)
-            focused = true
+            await model.add(using: app, knownContacts: availableContacts)
         }
     }
 }
 
-/// 新建群聊：群名（可以不填）+ 拉人，右上角“建群”。建好直接进这个群。
+/// 新建群聊：第一步选好友（或按用户名补加），第二步填可选群名并建群；主按钮贴在底部 / 键盘上方。
 struct NewGroupSheet: View {
     let onCreated: (_ roomID: String, _ name: String) -> Void
 
@@ -157,52 +298,132 @@ struct NewGroupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var picker = MemberPickerModel()
+    @State private var isNamingGroup = false
     @State private var isWorking = false
     @State private var error: String?
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("群名（可以不填）", text: $name)
-                        .disabled(isWorking)
-                        .accessibilityIdentifier("group-name")
-                } footer: {
-                    Text("不填就按成员的名字显示。群里的消息和文件都端到端加密，被拉的人接受邀请后才能看到。")
-                }
-                MemberPickerSections(model: picker, isLocked: isWorking)
-            }
-            .formStyle(.grouped)
-            .navigationTitle("新建群聊")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                #if os(macOS)
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
+            MemberPickerBody(model: picker, isLocked: isWorking)
+                .navigationTitle("新建群聊")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
                 #endif
-                ToolbarItem(placement: .confirmationAction) {
-                    if isWorking {
-                        ProgressView()
-                    } else {
-                        Button("建群", action: create)
-                            .disabled(picker.members.isEmpty || picker.isChecking)
-                            .accessibilityIdentifier("group-create")
+                #if os(macOS)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
                     }
                 }
-            }
+                #endif
+                .safeAreaInset(edge: .bottom) {
+                    Button {
+                        isNamingGroup = true
+                    } label: {
+                        OnboardingButtonLabel(
+                            title: picker.members.isEmpty ? "下一步" : "下一步（已选 \(picker.members.count) 人）"
+                        )
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .disabled(picker.members.isEmpty || picker.isChecking)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("group-next")
+                }
+                .navigationDestination(isPresented: $isNamingGroup) {
+                    nameStep
+                }
         }
+        .sensoryFeedback(.selection, trigger: picker.selections)
         .sensoryFeedback(.success, trigger: picker.additions)
         .sensoryFeedback(.warning, trigger: picker.rejections)
         .topNotice("没建成", message: $error)
         .interactiveDismissDisabled(isWorking)
         #if os(iOS)
-        .presentationDetents([.large])
+        .presentationDetents([.medium, .large])
         #else
-        .frame(minWidth: 440, minHeight: 420)
+        .frame(minWidth: 440, minHeight: 460)
         #endif
+    }
+
+    /// 第二步：可选群名 + 成员确认 + 底部建群按钮。
+    private var nameStep: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("群名（可以不填）", text: $name)
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .submitLabel(.done)
+                        .onSubmit(create)
+                        .disabled(isWorking)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 53)
+                        .background(Color.beamSurface, in: .beamCard)
+                        .accessibilityIdentifier("group-name")
+                    Text("不填就按成员的名字显示。群里的消息和文件都端到端加密，被拉的人接受邀请后才能看到。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("成员（\(picker.members.count)）")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 20)
+                    VStack(spacing: 0) {
+                        ForEach(Array(picker.members.enumerated()), id: \.element.id) { index, member in
+                            if index > 0 {
+                                HairlineDivider(leading: 68)
+                            }
+                            HStack(spacing: 12) {
+                                Avatar(name: member.name, size: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(member.name)
+                                        .font(.body)
+                                        .lineLimit(1)
+                                    Text(member.id)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 58)
+                        }
+                    }
+                    .background(Color.beamSurface, in: .beamCard)
+                    .clipShape(.beamCard)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 20)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.beamBackground)
+        .navigationTitle("群名称")
+        .navigationBarBackButtonHidden(isWorking)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .safeAreaInset(edge: .bottom) {
+            Button(action: create) {
+                OnboardingButtonLabel(title: "建群", isWorking: isWorking)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .disabled(isWorking || picker.members.isEmpty)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("group-create")
+        }
     }
 
     private func create() {
@@ -223,7 +444,7 @@ struct NewGroupSheet: View {
     }
 }
 
-/// 群聊详情里的“邀请成员”。
+/// 群聊详情里的“邀请成员”：共用同一套好友勾选 + 用户名补加组件，按钮贴在底部。
 struct InviteMembersSheet: View {
     let roomID: String
     /// 已经在群里的人的完整 ID。
@@ -238,37 +459,42 @@ struct InviteMembersSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                MemberPickerSections(model: picker, isLocked: isWorking)
-            }
-            .formStyle(.grouped)
-            .navigationTitle("邀请成员")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                #if os(macOS)
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
+            MemberPickerBody(model: picker, isLocked: isWorking)
+                .navigationTitle("邀请成员")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
                 #endif
-                ToolbarItem(placement: .confirmationAction) {
-                    if isWorking {
-                        ProgressView()
-                    } else {
-                        Button("邀请", action: invite)
-                            .disabled(picker.members.isEmpty || picker.isChecking)
+                #if os(macOS)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
                     }
                 }
-            }
+                #endif
+                .safeAreaInset(edge: .bottom) {
+                    Button(action: invite) {
+                        OnboardingButtonLabel(
+                            title: picker.members.isEmpty ? "邀请" : "邀请（\(picker.members.count) 人）",
+                            isWorking: isWorking
+                        )
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .disabled(picker.members.isEmpty || picker.isChecking || isWorking)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+                }
         }
         .onAppear { picker.existing = existing }
+        .sensoryFeedback(.selection, trigger: picker.selections)
         .sensoryFeedback(.success, trigger: picker.additions)
         .sensoryFeedback(.warning, trigger: picker.rejections)
         .topNotice("没邀请成", message: $error)
         .interactiveDismissDisabled(isWorking)
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 360)
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #else
+        .frame(minWidth: 440, minHeight: 420)
         #endif
     }
 

@@ -5,7 +5,7 @@ enum ChatRoute: Hashable {
     /// 自己所有设备共用的私人会话，手机和电脑互传在这里。
     case myDevices
     case room(id: String, name: String, isDirect: Bool)
-    /// 服务器的管理房间（“我 → 高级 → 服务器管理”）：tuwunel 不许它加密，只收发文字。
+    /// 服务器的管理房间（“我 → 服务器管理”）：tuwunel 不许它加密，只收发文字。
     case serverConsole(id: String)
 
     /// 草稿按这个记（`AppModel.drafts`）：会话就是它的 ID，“我的设备”打开前不知道 ID，用固定的名字。
@@ -305,11 +305,13 @@ enum ChatTime {
 }
 
 /// 添加好友：填对方的用户名（同一台服务器只填用户名就行），开一个加密私聊。
+/// 提交按钮贴在底部（键盘升起时紧挨键盘上方，和登录页一样），打完字大拇指顺手就能点。
 private struct AddFriendSheet: View {
     let onOpened: (_ roomID: String, _ name: String) -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var input = ""
     @State private var isWorking = false
     @State private var error: String?
@@ -321,54 +323,88 @@ private struct AddFriendSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("用户名", text: $input)
-                        .focused($focused)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.asciiCapable)
-                        #endif
-                        .submitLabel(.go)
-                        .onSubmit(start)
-                        .disabled(isWorking)
-                        .accessibilityIdentifier("add-friend-username")
-                } footer: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        TextField("用户名", text: $input)
+                            .textFieldStyle(.plain)
+                            .focused($focused)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.asciiCapable)
+                            #endif
+                            .submitLabel(.go)
+                            .onSubmit(start)
+                            .disabled(isWorking)
+                            .accessibilityIdentifier("add-friend-username")
+                        if contact != nil {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(StatusTone.success.color)
+                                .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .font(.body)
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 53)
+                    .background(Color.beamSurface, in: .beamCard)
+                    .overlay {
+                        RoundedRectangle.beamCard
+                            .strokeBorder(Color.red.opacity(error == nil ? 0 : 1), lineWidth: 1)
+                    }
+                    .animation(Motion.snappy(reduceMotion), value: contact != nil)
+
                     if let error {
-                        Text(error).foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 4)
+                            .transition(.opacity)
                     } else if let server = app.session?.userID.server {
                         Text("填对方在 \(server) 上的用户名。别的服务器上的人填完整 ID（比如 @amy:example.com），两边服务器都开了互通才找得到。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .frame(maxWidth: 520, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .animation(Motion.snappy(reduceMotion), value: error)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.beamBackground)
             .navigationTitle("添加好友")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            #if os(macOS)
             .toolbar {
-                #if os(macOS)
                 // Mac 的面板不能往下拉关：给一个“取消”（#67）。
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
-                #endif
-                ToolbarItem(placement: .confirmationAction) {
-                    if isWorking {
-                        ProgressView()
-                    } else {
-                        Button("开始聊天", action: start)
-                            .disabled(contact == nil)
-                    }
+            }
+            #endif
+            .safeAreaInset(edge: .bottom) {
+                Button(action: start) {
+                    OnboardingButtonLabel(title: "开始聊天", isWorking: isWorking)
                 }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .disabled(contact == nil || isWorking)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
             }
             .onChange(of: input) { error = nil }
         }
-        .onAppear { focused = true }
         #if os(iOS)
         .presentationDetents([.medium, .large])
         #else
-        .frame(minWidth: 420, minHeight: 220)
+        .onAppear { focused = true }
+        .frame(minWidth: 420, minHeight: 260)
         #endif
     }
 

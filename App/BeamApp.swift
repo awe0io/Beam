@@ -4,21 +4,34 @@ import SwiftUI
 @main
 struct BeamApp: App {
     @State private var app = AppModel.launch()
+    @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
 
     init() {
         #if DEBUG
-        // UI 测试每次从欢迎页开始。
-        if UITestLaunch.isActive { UserDefaults.standard.removeObject(forKey: WelcomeView.seenKey) }
+        // UI 测试每次从欢迎页和默认外观开始。
+        if UITestLaunch.isActive {
+            UserDefaults.standard.removeObject(forKey: WelcomeView.seenKey)
+            UserDefaults.standard.removeObject(forKey: AppAppearance.storageKey)
+        }
         #endif
+    }
+
+    private var resolvedColorScheme: ColorScheme? {
+        #if DEBUG
+        if let override = UITestLaunch.colorScheme { return override }
+        #endif
+        return appearance.colorScheme
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(app)
-                #if DEBUG
-                .preferredColorScheme(UITestLaunch.colorScheme)
-                #endif
+                .preferredColorScheme(resolvedColorScheme)
+                .onAppear { AppAppearance.apply(resolvedColorScheme) }
+                .onChange(of: resolvedColorScheme) { _, scheme in
+                    AppAppearance.apply(scheme)
+                }
         }
         #if os(macOS)
         .defaultSize(width: 960, height: 640)

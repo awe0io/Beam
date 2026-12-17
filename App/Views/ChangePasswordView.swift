@@ -26,12 +26,14 @@ struct ChangePasswordView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("登录密码")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #else
+        .onAppear { focused = .current }
         #endif
         .hidesTabBarWithTransition()
-        .onAppear { focused = .current }
         .onChange(of: current) { error = nil }
         .onChange(of: new) { error = nil }
         .onChange(of: repeated) { error = nil }

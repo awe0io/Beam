@@ -255,3 +255,20 @@ import Testing
         #expect(RoomSummary.serverConsoleAlias(userID: "nonsense") == nil)
     }
 }
+
+@Suite struct DirectContactTests {
+    @Test func extractsJoinedDirectContactsInOrderAndDeduplicates() {
+        let rooms = [
+            RoomSummary(id: "!1:a", name: "小美", isDirect: true, membership: .joined, directUserID: "@amy:beam.awe0.com"),
+            RoomSummary(id: "!2:a", name: "项目群", isDirect: false, membership: .joined, directUserID: "@bob:beam.awe0.com"),
+            RoomSummary(id: "!3:a", name: "新邀请", isDirect: true, membership: .invited, directUserID: "@carol:beam.awe0.com"),
+            RoomSummary(id: "!4:a", name: "小美旧聊", isDirect: true, membership: .joined, directUserID: "@amy:beam.awe0.com"),
+            RoomSummary(id: "!5:a", name: "服务器管理", isDirect: true, membership: .joined, isServerConsole: true, directUserID: "@admin:beam.awe0.com"),
+            RoomSummary(id: "!6:a", name: "   ", isDirect: true, membership: .joined, directUserID: "@bob:beam.awe0.com"),
+            RoomSummary(id: "!7:a", name: "无效", isDirect: true, membership: .joined, directUserID: "invalid"),
+        ]
+        let contacts = DirectContact.from(rooms: rooms)
+        #expect(contacts.map(\.id) == ["@amy:beam.awe0.com", "@bob:beam.awe0.com"])
+        #expect(contacts.map(\.name) == ["小美", "bob"])
+    }
+}

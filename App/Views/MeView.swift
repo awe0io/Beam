@@ -43,8 +43,10 @@ struct MeView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
     @State private var isEditingName = false
+    @State private var editingName = ""
     @State private var isPickingAvatar = false
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
@@ -143,8 +145,20 @@ struct MeView: View {
         } message: {
             Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用聊天恢复密码找回。")
         }
-        .sheet(isPresented: $isEditingName) {
-            EditNameSheet(original: displayName)
+        .alert("修改昵称", isPresented: $isEditingName) {
+            TextField("昵称", text: $editingName)
+                // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
+                // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
+                .onChange(of: editingName) { _, new in
+                    if new != displayName, new.count > Self.maxNameLength {
+                        editingName = String(new.prefix(Self.maxNameLength))
+                    }
+                }
+            Button("取消", role: .cancel) {}
+            Button("保存", action: saveEditedName)
+                .disabled(editingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("别人在聊天里看到的名字。")
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
@@ -162,7 +176,7 @@ struct MeView: View {
             upload(item)
         }
         #endif
-        // “高级 → 服务器管理”打开的管理房间。
+        // “我 → 服务器管理”打开的管理房间。
         .navigationDestination(for: ChatRoute.self) { route in
             ConversationView(route: route)
         }
@@ -364,13 +378,24 @@ struct MeView: View {
     }
     #endif
 
+    private static let maxNameLength = 64
+
     private var editButton: some View {
-        Button("编辑") { isEditingName = true }
+        Button("编辑") {
+            editingName = displayName
+            isEditingName = true
+        }
             #if os(iOS)
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
             #endif
             .disabled(app.chat == nil)
+    }
+
+    private func saveEditedName() {
+        let trimmed = editingName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != displayName, app.chat != nil else { return }
+        Task { await app.rename(trimmed) }
     }
 
     private var rows: some View {
@@ -457,6 +482,20 @@ struct MeView: View {
             }
 
             MeGroup {
+                // 常用设置放在“我”首页，单选用系统菜单、改了立即生效（硬规则 1、5、10）。
+                MeRow {
+                    SettingsRowLabel("外观", systemImage: "circle.lefthalf.filled", color: .purple)
+                } trailing: {
+                    Picker("外观", selection: $appearance) {
+                        ForEach(AppAppearance.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("me-appearance")
+                }
+                MeDivider()
                 // 单选用系统菜单，改了就生效（硬规则 1、10）。
                 MeRow {
                     SettingsRowLabel("自动下载文件", systemImage: "arrow.down.circle.fill", color: .green)
@@ -483,6 +522,23 @@ struct MeView: View {
                 // 还没算出来（nil）时也不让点，不先弹出“清理”确认框（#67）。
                 .disabled(app.chat == nil || (attachmentCacheSize ?? 0) == 0)
                 .accessibilityHint("清理下载过的原文件")
+                if let console = app.serverConsole {
+                    MeDivider()
+                    NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
+                        MeRow {
+                            SettingsRowLabel("服务器管理", systemImage: "server.rack", color: .blue)
+                        } trailing: {
+                            if console.unreadCount > 0 {
+                                Text("\(console.unreadCount) 条新通知")
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            MeChevron()
+                        }
+                    }
+                    .buttonStyle(MeRowButtonStyle())
+                    .accessibilityIdentifier("me-server-console")
+                }
                 MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
                     MeRow { SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
@@ -686,72 +742,6 @@ private struct SettingsRowLabel: View {
     }
 }
 
-/// 改昵称：改了就保存（硬规则 10），“完成”、键盘上的“完成”、下滑关掉都保存；只有点“取消”（Mac 上按 Esc）不保存。
-private struct EditNameSheet: View {
-    let original: String
-
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    /// 点了“取消”（Mac 上按 Esc）就不保存；下滑关掉照样保存（硬规则 10：离开页面时补存）。
-    @State private var cancelled = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("昵称", text: $name)
-                        .focused($focused)
-                        .submitLabel(.done)
-                        .onSubmit { dismiss() }
-                        // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
-                        // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
-                        .onChange(of: name) { _, new in
-                            if new != original, new.count > Self.maxLength { name = String(new.prefix(Self.maxLength)) }
-                        }
-                } footer: {
-                    Text("别人在聊天里看到的名字。")
-                }
-            }
-            .navigationTitle("昵称")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        cancelled = true
-                        dismiss()
-                    }
-                    .keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .onAppear {
-            name = original
-            focused = true
-        }
-        .onDisappear(perform: save)
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        #else
-        .frame(minWidth: 380, minHeight: 200)
-        #endif
-    }
-
-    private static let maxLength = 64
-
-    private func save() {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cancelled, !trimmed.isEmpty, trimmed != original, app.chat != nil else { return }
-        Task { await app.rename(trimmed) }
-    }
-}
-
 #if os(iOS)
 enum AvatarImage {
     /// 读图片、缩到最长边 512（按拍摄方向转好）、转 JPEG。读不出来、宽高是 0 的返回 nil。
@@ -841,25 +831,19 @@ private struct AdvancedView: View {
                 Text("关掉后，别人不知道你读没读过他的消息；你自己的几台设备照样同步哪些读过了。")
             }
 
-            if let console = app.serverConsole {
-                Section {
-                    NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
-                        LabeledContent("服务器管理") {
-                            if console.unreadCount > 0 {
-                                Text("\(console.unreadCount) 条新通知")
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("你是这台服务器的管理员。新用户注册、举报这类服务器通知发到这里（英文）；发邀请码点里面输入栏左边的按钮。")
-                }
-            }
-
             Section {
-                Link(destination: LegalLinks.privacy) { Text("隐私政策") }
-                Link(destination: LegalLinks.terms) { Text("用户协议") }
+                NavigationLink {
+                    LegalDocumentView(document: .privacy)
+                        .hidesTabBarWithTransition()
+                } label: {
+                    Text("隐私政策")
+                }
+                NavigationLink {
+                    LegalDocumentView(document: .terms)
+                        .hidesTabBarWithTransition()
+                } label: {
+                    Text("用户协议")
+                }
             }
 
             Section {

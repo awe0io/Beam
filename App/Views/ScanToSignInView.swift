@@ -39,14 +39,23 @@ final class ScanToSignInModel {
     /// 每成功一次加一，界面给成功触感。
     private(set) var successes = 0
 
+    @ObservationIgnored let scanner = QRScannerEngine()
     @ObservationIgnored private var grant: (any QRGrant)?
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var rejectedCode: Data?
     @ObservationIgnored private var hasContinued = false
 
+    init() {
+        scanner.onCameraFailed = { [weak self] in self?.cameraFailed() }
+    }
+
     /// 进页面：先确认是机主本人（手机解锁时被别人拿到，也不能顺手把整个账号导到别人电脑上），再要相机权限。
+    /// 已经有相机权限时趁面容验证的空档先把采集管线配好，验证一过立刻开镜头，省去等约一秒才出画面的停顿。
     func start() async {
         phase = .confirmingOwner
+        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+            scanner.prepare()
+        }
         switch await confirmOwner() {
         case .confirmed: break
         case .noPasscode:
@@ -60,6 +69,7 @@ final class ScanToSignInModel {
             phase = .cameraDenied
             return
         }
+        scanner.setScanning(true)
         phase = .scanning
     }
 
@@ -196,11 +206,14 @@ final class ScanToSignInModel {
         scanHint = nil
         hasContinued = false
         approvalURL = nil
+        scanner.setScanning(true)
         phase = .scanning
     }
 
     /// 页面关了、重新扫：停掉进行中的授权，不让它在后台继续等。
     func cancel() {
+        scanner.setScanning(false)
+        scanner.clearViewCallbacks()
         runTask?.cancel()
         runTask = nil
         grant?.cancel()
@@ -250,7 +263,7 @@ struct ScanToSignInView: View {
             .navigationTitle("扫码登录电脑")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(showsCamera ? .hidden : .visible, for: .navigationBar)
-            .animation(Motion.standard(reduceMotion), value: model.phase)
+            .animation(Motion.snappy(reduceMotion), value: model.phase)
         }
         .presentationDragIndicator(showsCamera ? .visible : .automatic)
         .onChange(of: model.phase) { _, phase in
@@ -345,11 +358,11 @@ struct ScanToSignInView: View {
             Color.black
                 .ignoresSafeArea()
             QRScannerView(
+                engine: model.scanner,
                 isScanning: model.phase == .scanning,
                 isConfirmed: model.phase == .connecting,
                 torchOn: torchOn,
-                onTorchFailed: { torchOn = false },
-                onCameraFailed: { model.cameraFailed() }
+                onTorchFailed: { torchOn = false }
             ) { code in
                 model.scanned(code, app: app)
             }
@@ -372,7 +385,7 @@ struct ScanToSignInView: View {
                 HStack {
                     // 是 Sheet，往下拉就关：不再放 ×（界面规范第 14 条）。
                     Spacer()
-                    if QRScannerController.hasTorch {
+                    if QRScannerEngine.hasTorch {
                         cameraButton(
                             symbol: torchOn ? "flashlight.on.fill" : "flashlight.off.fill",
                             label: torchOn ? "关闭手电筒" : "打开手电筒",
