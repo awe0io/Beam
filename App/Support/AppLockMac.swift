@@ -2,22 +2,22 @@
 import AppKit
 import BeamCore
 import Observation
+import Quartz
 import SwiftUI
 
-/// Mac 应用锁的窗口级遮罩与生命周期控制器：
-/// - 覆盖所有已登记的业务主窗口，锁定时隐藏窗口工具栏、收起输入焦点、屏蔽底层交互。
-/// - 递归屏蔽所有挂在主窗口上的独立 Sheet（例如聊天恢复密码、重认证、设备密码、服务器管理），
-///   既隐藏子视图并铺不透明底色（防 Mission Control / 窗口缩略图泄密），又设透明与忽略鼠标事件；
-///   由于 AppKit 在窗口挂着 Sheet 时会拦截主窗口点击，此时在主窗口内容区正上方盖一个同级（`.normal`）
-///   的独立 `LockCoverWindow` 接管点击与回车，绝不高于普通窗口（切去别的 App 时自然退到后面，不霸屏）。
-/// - 覆盖所有 Mac 锁定触发：冷启动、菜单栏手动锁定（⌘L）、隐藏（⌘H）、全部窗口最小化、系统锁屏、
+/// Mac 应用锁的窗口级遮罩与生命周期控制器。锁没锁只看 `AppLock.shared`（进程里唯一的状态），这里只管
+/// 窗口登记、系统事件和把锁屏画到每个窗口里：
+/// - 业务主窗口：`RootView` 自己盖锁屏（SwiftUI overlay），这里隐藏工具栏、收起输入焦点。
+/// - 挂在主窗口上的 Sheet（恢复密码、重认证、验证邀请……，包括 Sheet 上再弹的 Sheet）：在 Sheet 自己的内容区里
+///   原地盖一层锁屏（隐藏原来的子视图，铺不透明的 `AppLockScreen`，带解锁按钮）。AppKit 挂着 Sheet 时父窗口不收点击，
+///   最上面那个 Sheet 的按钮就是能点的那个；全屏、换桌面、拖窗口都由 AppKit 自己管
+///   （第二轮审查：以前另开一个盖在上面的锁屏窗，会被带到别的桌面、`sheets.last` 也不一定是最上面那个）。
+/// - 锁着时关掉快速查看的面板。
+/// - 锁定触发：冷启动、菜单栏手动锁定（⌘L）、隐藏（⌘H）、全部窗口最小化、系统锁屏、
 ///   系统休眠 / 合盖、快速用户切换、以及切走后超时自动锁定（由 `BeamCore.MacLockSchedule` 判定）。
 @MainActor @Observable
 final class MacAppLockController {
     static let shared = MacAppLockController()
-
-    /// 当前正由独立 `LockCoverWindow` 盖住的主窗口 ID（有 Sheet 时才需要；无 Sheet 时主窗口内直接显示锁屏）。
-    private(set) var coveredWindowIDs: Set<ObjectIdentifier> = []
 
     @ObservationIgnored private var isSessionActive = false
     @ObservationIgnored private var isLocked = false
@@ -34,11 +34,9 @@ final class MacAppLockController {
 
     private struct ShieldedSheet {
         weak var sheet: NSWindow?
-        weak var parent: NSWindow?
-        let originalAlpha: CGFloat
-        let originalIgnoresMouseEvents: Bool
-        weak var shieldView: SheetShieldView?
+        weak var shieldView: NSView?
         let hiddenSubviews: [WeakView]
+        let observers: [NSObjectProtocol]
     }
 
     private struct WeakView {
@@ -49,7 +47,6 @@ final class MacAppLockController {
     @ObservationIgnored private var windowObservers: [ObjectIdentifier: [NSObjectProtocol]] = [:]
     @ObservationIgnored private var savedToolbarVisibility: [ObjectIdentifier: Bool] = [:]
     @ObservationIgnored private var shieldedSheets: [ObjectIdentifier: ShieldedSheet] = [:]
-    @ObservationIgnored private var coverWindows: [ObjectIdentifier: LockCoverWindow] = [:]
 
     @ObservationIgnored private var appObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
@@ -67,7 +64,7 @@ final class MacAppLockController {
             cancelPendingTimeout()
             isLocked = false
             shouldPromptUnlock = true
-            if wasLocked || !coverWindows.isEmpty || !shieldedSheets.isEmpty || !savedToolbarVisibility.isEmpty {
+            if wasLocked || !shieldedSheets.isEmpty || !savedToolbarVisibility.isEmpty {
                 removeAllLockPresentations(restoreKeyWindow: false)
             }
             return
@@ -76,14 +73,15 @@ final class MacAppLockController {
         isLocked = locked
         if locked {
             cancelPendingTimeout()
-            reconcileLockedWindows(makeCoverKey: !wasLocked && NSApplication.shared.isActive)
+            reconcileLockedWindows(makeTopKey: !wasLocked && NSApplication.shared.isActive)
+            if !wasLocked { closeQuickLook() }
             // 冷启动时 didBecomeActive 可能早于视图挂载：如果已在前台且需要提示，补弹一次解锁。
             if !wasLocked, shouldPromptUnlock, NSApplication.shared.isActive {
                 Task { @MainActor in
                     MacAppLockController.shared.promptUnlockIfNeeded()
                 }
             }
-        } else if wasLocked || !coverWindows.isEmpty || !shieldedSheets.isEmpty || !savedToolbarVisibility.isEmpty {
+        } else if wasLocked || !shieldedSheets.isEmpty || !savedToolbarVisibility.isEmpty {
             schedule.noteUnlocked(at: Date())
             shouldPromptUnlock = false
             cancelPendingTimeout()
@@ -91,17 +89,16 @@ final class MacAppLockController {
         }
     }
 
-    /// 正向登记 `RootView` 所在的业务主窗口（不碰系统面板、菜单窗口和锁屏覆盖窗自己）。
+    /// 正向登记 `RootView` 所在的业务主窗口（不碰系统面板和 Sheet）。
     func register(_ window: NSWindow) {
         installSystemObserversIfNeeded()
-        guard !(window is LockCoverWindow),
-              !(window is NSOpenPanel),
+        guard !(window is NSOpenPanel),
               !(window is NSSavePanel),
               window.sheetParent == nil else { return }
 
         let id = ObjectIdentifier(window)
         guard registeredWindows[id]?.window == nil else {
-            if isLocked { reconcileLockedWindows(makeCoverKey: false) }
+            if isLocked { reconcileLockedWindows(makeTopKey: false) }
             return
         }
 
@@ -109,7 +106,7 @@ final class MacAppLockController {
         installWindowObservers(for: window, id: id)
 
         if isLocked {
-            reconcileLockedWindows(makeCoverKey: NSApplication.shared.isActive)
+            reconcileLockedWindows(makeTopKey: NSApplication.shared.isActive)
         }
     }
 
@@ -128,12 +125,12 @@ final class MacAppLockController {
         cancelPendingTimeout()
     }
 
-    /// 任意入口解锁成功（包括点独立覆盖窗上的按钮）时立刻还原窗口和 Sheet。
+    /// 任意入口解锁成功（包括点 Sheet 里的解锁按钮）时立刻还原窗口和 Sheet。
     func handleUnlocked() {
         sync(signedIn: isSessionActive, locked: false)
     }
 
-    /// 返回当前仍存活的业务主窗口（不含系统面板、Sheet、锁屏覆盖窗），供点通知或点 Dock 恢复窗口。
+    /// 返回当前仍存活的业务主窗口（不含系统面板、Sheet），供点通知或点 Dock 恢复窗口。
     func liveBusinessWindows() -> [NSWindow] {
         pruneDeadWindows()
         return registeredWindows.values.compactMap(\.window)
@@ -147,6 +144,10 @@ final class MacAppLockController {
 
         let appCenter = NotificationCenter.default
         appObservers = [
+            // will：在系统拍隐藏前的快照之前就盖上；did 再核一次。
+            appCenter.addObserver(forName: NSApplication.willHideNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { MacAppLockController.shared.lockFromSystemEvent() }
+            },
             appCenter.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { MacAppLockController.shared.lockFromSystemEvent() }
             },
@@ -180,32 +181,11 @@ final class MacAppLockController {
 
     private func installWindowObservers(for window: NSWindow, id: ObjectIdentifier) {
         let center = NotificationCenter.default
-        let syncGeometry: @Sendable (Notification) -> Void = { _ in
-            MainActor.assumeIsolated { MacAppLockController.shared.syncCoverGeometry(for: id) }
-        }
-        let reconcileSoon: @Sendable (Notification) -> Void = { _ in
-            MainActor.assumeIsolated {
-                let controller = MacAppLockController.shared
-                guard controller.isLocked else { return }
-                controller.reconcileLockedWindows(makeCoverKey: false)
-                // `willBeginSheet` 时新 Sheet 可能下一帧才进 `window.sheets`，补一帧确认。
-                Task { @MainActor in
-                    guard controller.isLocked else { return }
-                    controller.reconcileLockedWindows(makeCoverKey: NSApplication.shared.isActive)
-                }
-            }
-        }
-
-        windowObservers[id] = [
-            center.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main, using: syncGeometry),
-            center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main, using: syncGeometry),
-            center.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main, using: syncGeometry),
-            center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main, using: syncGeometry),
-            center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main, using: syncGeometry),
-            center.addObserver(forName: NSWindow.willBeginSheetNotification, object: window, queue: .main, using: reconcileSoon),
-            center.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main, using: reconcileSoon),
-            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: reconcileSoon),
-            center.addObserver(forName: NSWindow.didBecomeMainNotification, object: window, queue: .main, using: reconcileSoon),
+        windowObservers[id] = sheetObservers(for: window) + [
+            // will：在最小化动画拍快照之前就盖上（最后一个窗口才锁，见 handleWindowWillMiniaturize）。
+            center.addObserver(forName: NSWindow.willMiniaturizeNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { MacAppLockController.shared.handleWindowWillMiniaturize(id) }
+            },
             center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main) { _ in
                 MainActor.assumeIsolated { MacAppLockController.shared.handleWindowMiniaturized(id) }
             },
@@ -218,18 +198,47 @@ final class MacAppLockController {
         ]
     }
 
+    /// 窗口（主窗口或 Sheet）上开始、结束挂 Sheet，成为焦点：锁着时马上把新 Sheet 也盖上。
+    /// `willBeginSheet` 时新 Sheet 可能还没进 `sheets`，同步做一次、下一帧再补一次。
+    private func sheetObservers(for window: NSWindow) -> [NSObjectProtocol] {
+        let center = NotificationCenter.default
+        let reconcileSoon: @Sendable (Notification) -> Void = { _ in
+            MainActor.assumeIsolated {
+                let controller = MacAppLockController.shared
+                guard controller.isLocked else { return }
+                controller.reconcileLockedWindows(makeTopKey: false)
+                Task { @MainActor in
+                    guard controller.isLocked else { return }
+                    controller.reconcileLockedWindows(makeTopKey: NSApplication.shared.isActive)
+                }
+            }
+        }
+        return [
+            center.addObserver(forName: NSWindow.willBeginSheetNotification, object: window, queue: .main, using: reconcileSoon),
+            center.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main, using: reconcileSoon),
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: reconcileSoon),
+        ]
+    }
+
     private func unregister(_ id: ObjectIdentifier) {
         registeredWindows.removeValue(forKey: id)
         if let tokens = windowObservers.removeValue(forKey: id) {
             for token in tokens { NotificationCenter.default.removeObserver(token) }
         }
         savedToolbarVisibility.removeValue(forKey: id)
-        removeCoverWindow(for: id)
         pruneDeadShieldedSheets()
     }
 
+    /// 最后一个看得见的窗口要最小化了：先锁上（不弹认证，窗口还原时再弹）。
+    private func handleWindowWillMiniaturize(_ id: ObjectIdentifier) {
+        pruneDeadWindows()
+        let others = registeredWindows.filter { $0.key != id }.values.compactMap(\.window)
+        if others.allSatisfy({ $0.isMiniaturized || !$0.isVisible }) {
+            lockFromSystemEvent()
+        }
+    }
+
     private func handleWindowMiniaturized(_ id: ObjectIdentifier) {
-        coverWindows[id]?.orderOut(nil)
         pruneDeadWindows()
         let liveWindows = registeredWindows.values.compactMap(\.window)
         guard !liveWindows.isEmpty else { return }
@@ -240,10 +249,8 @@ final class MacAppLockController {
 
     private func handleWindowDeminiaturized(_ id: ObjectIdentifier) {
         guard isLocked else { return }
-        syncCoverGeometry(for: id)
-        if shouldPromptUnlock, NSApplication.shared.isActive {
-            promptUnlockIfNeeded()
-        }
+        reconcileLockedWindows(makeTopKey: NSApplication.shared.isActive)
+        promptUnlockIfNeeded()
     }
 
     private func lockFromSystemEvent() {
@@ -292,18 +299,30 @@ final class MacAppLockController {
             lockFromSystemEvent()
         }
         guard isSessionActive, AppLock.shared.isEnabled, AppLock.shared.isLocked else { return }
-        reconcileLockedWindows(makeCoverKey: true)
+        reconcileLockedWindows(makeTopKey: true)
         promptUnlockIfNeeded()
     }
 
+    /// 截止时间到了再问 `MacLockSchedule`：还在别的 App 就锁；文件选择器还开着就过一会儿再核。
     private func scheduleTimeout(until deadline: Date) {
         timeoutTask?.cancel()
         let delay = max(0, deadline.timeIntervalSinceNow)
         timeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
-            guard !NSApplication.shared.isActive else { return }
-            self.lockFromSystemEvent()
+            let action = self.schedule.deadlineReached(
+                at: Date(),
+                isActive: NSApplication.shared.isActive,
+                hasSystemPanel: self.hasActiveSystemPanel,
+                isEnabled: AppLock.shared.isEnabled,
+                isSignedIn: self.isSessionActive,
+                isLocked: AppLock.shared.isLocked
+            )
+            switch action {
+            case .ignore: break
+            case .lockNow: self.lockFromSystemEvent()
+            case .recheck(let next): self.scheduleTimeout(until: next)
+            }
         }
     }
 
@@ -313,8 +332,13 @@ final class MacAppLockController {
         schedule.cancelPending()
     }
 
+    /// 自动弹一次认证：只在 App 在前台、没隐藏、有看得见的业务窗口时（第二轮审查：最后一个窗口最小化时 App 还是活跃的，
+    /// 以前会马上弹，把还原窗口时该弹的那次用掉）。
     private func promptUnlockIfNeeded() {
-        guard shouldPromptUnlock, AppLock.shared.isLocked, !AppLock.shared.isAuthenticating else { return }
+        guard shouldPromptUnlock, AppLock.shared.isLocked, !AppLock.shared.isAuthenticating,
+              NSApplication.shared.isActive, !NSApplication.shared.isHidden,
+              liveBusinessWindows().contains(where: { $0.isVisible && !$0.isMiniaturized })
+        else { return }
         shouldPromptUnlock = false
         Task { @MainActor in
             await AppLock.shared.unlock()
@@ -323,13 +347,19 @@ final class MacAppLockController {
         }
     }
 
+    /// 文件选择器开着、而且用户还在用它。沙盒里的选择器由系统另一个进程画，开着时 Beam 自己也不算前台；
+    /// 最前面已经是别的 App 了，就说明用户是开着选择器切走的，照常锁（第二轮审查）。
     private var hasActiveSystemPanel: Bool {
-        NSApplication.shared.windows.contains { ($0 is NSOpenPanel || $0 is NSSavePanel) && $0.isVisible }
+        guard NSApplication.shared.windows.contains(where: { ($0 is NSOpenPanel || $0 is NSSavePanel) && $0.isVisible })
+        else { return false }
+        guard let front = NSWorkspace.shared.frontmostApplication else { return true }
+        return front.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            || front.bundleIdentifier?.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") == true
     }
 
     // MARK: - 窗口与 Sheet 遮罩管理
 
-    private func reconcileLockedWindows(makeCoverKey: Bool) {
+    private func reconcileLockedWindows(makeTopKey: Bool) {
         pruneDeadWindows()
         var activeSheetIDs = Set<ObjectIdentifier>()
 
@@ -339,19 +369,19 @@ final class MacAppLockController {
                 savedToolbarVisibility[id] = window.toolbar?.isVisible ?? false
             }
             window.toolbar?.isVisible = false
-            window.makeFirstResponder(nil)
+            resignFocus(in: window)
 
-            let sheets = allSheets(of: window)
-            for sheet in sheets {
-                let sheetID = ObjectIdentifier(sheet)
-                activeSheetIDs.insert(sheetID)
-                shield(sheet, parent: window)
+            for sheet in allSheets(of: window) {
+                activeSheetIDs.insert(ObjectIdentifier(sheet))
+                shield(sheet)
             }
 
-            if !sheets.isEmpty {
-                showCoverWindow(for: window, id: id, topAnchor: sheets.last ?? window, makeKey: makeCoverKey)
-            } else {
-                removeCoverWindow(for: id)
+            // 最上面正在显示的 Sheet（`attachedSheet` 一层层往上找；`sheets` 里还有排队没显示的）拿焦点，
+            // 回车、空格就是它的解锁按钮。没有 Sheet 时主窗口自己。
+            if makeTopKey, !AppLock.shared.isAuthenticating, window.isVisible, !window.isMiniaturized {
+                var top = window
+                while let next = top.attachedSheet { top = next }
+                top.makeKeyAndOrderFront(nil)
             }
         }
 
@@ -361,16 +391,26 @@ final class MacAppLockController {
         }
     }
 
+    /// 收起输入焦点。`makeFirstResponder(nil)` 可能被正在编辑的控件拒绝：先结束编辑再试一次。
+    private func resignFocus(in window: NSWindow) {
+        if !window.makeFirstResponder(nil) {
+            window.endEditing(for: nil)
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    private func closeQuickLook() {
+        guard QLPreviewPanel.sharedPreviewPanelExists() else { return }
+        let panel = QLPreviewPanel.shared()
+        if panel?.isVisible == true { panel?.close() }
+    }
+
     private func removeAllLockPresentations(restoreKeyWindow: Bool) {
         pruneDeadWindows()
 
-        for id in Array(coverWindows.keys) {
-            removeCoverWindow(for: id)
-        }
-
         var topSheetToFocus: NSWindow?
         for sheetID in Array(shieldedSheets.keys) {
-            if let sheet = shieldedSheets[sheetID]?.sheet, sheet.isVisible {
+            if let sheet = shieldedSheets[sheetID]?.sheet, sheet.isVisible, sheet.attachedSheet == nil {
                 topSheetToFocus = sheet
             }
             unshieldSheet(id: sheetID)
@@ -396,113 +436,39 @@ final class MacAppLockController {
         }
     }
 
-    private func shield(_ sheet: NSWindow, parent: NSWindow) {
+    /// 在 Sheet 自己的内容区里原地盖锁屏：原来的子视图藏起来（窗口缩略图、调度中心里也看不到），
+    /// 铺一层不透明的 `AppLockScreen`（带解锁按钮）。它上面再弹的 Sheet 也盯着，好马上盖上。
+    private func shield(_ sheet: NSWindow) {
         let id = ObjectIdentifier(sheet)
-        if let existing = shieldedSheets[id], existing.sheet != nil {
-            sheet.makeFirstResponder(nil)
-            sheet.alphaValue = 0
-            sheet.ignoresMouseEvents = true
-            return
-        }
-
-        sheet.makeFirstResponder(nil)
-        let originalAlpha = sheet.alphaValue
-        let originalIgnores = sheet.ignoresMouseEvents
+        resignFocus(in: sheet)
+        if let existing = shieldedSheets[id], existing.sheet != nil { return }
+        guard let contentView = sheet.contentView else { return }
 
         var hiddenSubviews: [WeakView] = []
-        var shieldView: SheetShieldView?
-        if let contentView = sheet.contentView {
-            for subview in contentView.subviews where !subview.isHidden {
-                subview.isHidden = true
-                hiddenSubviews.append(WeakView(view: subview))
-            }
-            let shield = SheetShieldView(frame: contentView.bounds)
-            shield.autoresizingMask = [.width, .height]
-            contentView.addSubview(shield, positioned: .above, relativeTo: nil)
-            shieldView = shield
+        for subview in contentView.subviews where !subview.isHidden {
+            subview.isHidden = true
+            hiddenSubviews.append(WeakView(view: subview))
         }
+        let shield = NSHostingView(rootView: AppLockScreen(lock: AppLock.shared))
+        shield.frame = contentView.bounds
+        shield.autoresizingMask = [.width, .height]
+        contentView.addSubview(shield, positioned: .above, relativeTo: nil)
 
-        sheet.alphaValue = 0
-        sheet.ignoresMouseEvents = true
         shieldedSheets[id] = ShieldedSheet(
             sheet: sheet,
-            parent: parent,
-            originalAlpha: originalAlpha,
-            originalIgnoresMouseEvents: originalIgnores,
-            shieldView: shieldView,
-            hiddenSubviews: hiddenSubviews
+            shieldView: shield,
+            hiddenSubviews: hiddenSubviews,
+            observers: sheetObservers(for: sheet)
         )
     }
 
     private func unshieldSheet(id: ObjectIdentifier) {
         guard let record = shieldedSheets.removeValue(forKey: id) else { return }
+        for token in record.observers { NotificationCenter.default.removeObserver(token) }
         record.shieldView?.removeFromSuperview()
         for box in record.hiddenSubviews {
             box.view?.isHidden = false
         }
-        if let sheet = record.sheet {
-            sheet.alphaValue = record.originalAlpha
-            sheet.ignoresMouseEvents = record.originalIgnoresMouseEvents
-        }
-    }
-
-    private func showCoverWindow(for window: NSWindow, id: ObjectIdentifier, topAnchor: NSWindow, makeKey: Bool) {
-        let cover = coverWindows[id] ?? makeCoverWindow(for: window, id: id)
-        cover.appearance = window.effectiveAppearance
-        // 严格同业务主窗口同级（.normal），切去别的 App 时自然退到后面，绝不霸屏。
-        cover.level = window.level
-
-        let targetFrame = window.convertToScreen(window.contentLayoutRect)
-        guard window.isVisible, !window.isMiniaturized, targetFrame.width > 0, targetFrame.height > 0 else {
-            cover.orderOut(nil)
-            return
-        }
-
-        cover.setFrame(targetFrame, display: true)
-        cover.order(.above, relativeTo: topAnchor.windowNumber)
-        if makeKey, !AppLock.shared.isAuthenticating {
-            cover.makeKeyAndOrderFront(nil)
-        }
-    }
-
-    private func makeCoverWindow(for window: NSWindow, id: ObjectIdentifier) -> LockCoverWindow {
-        let frame = window.convertToScreen(window.contentLayoutRect)
-        let cover = LockCoverWindow(
-            contentRect: frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        cover.isOpaque = true
-        cover.backgroundColor = .windowBackgroundColor
-        cover.hasShadow = false
-        cover.isReleasedWhenClosed = false
-        cover.hidesOnDeactivate = false
-        cover.level = window.level
-        cover.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        cover.appearance = window.effectiveAppearance
-        cover.contentView = NSHostingView(rootView: AppLockScreen(lock: AppLock.shared))
-        coverWindows[id] = cover
-        coveredWindowIDs.insert(id)
-        return cover
-    }
-
-    private func removeCoverWindow(for id: ObjectIdentifier) {
-        if let cover = coverWindows.removeValue(forKey: id) {
-            cover.orderOut(nil)
-            cover.close()
-        }
-        coveredWindowIDs.remove(id)
-    }
-
-    private func syncCoverGeometry(for id: ObjectIdentifier) {
-        guard isLocked, let window = registeredWindows[id]?.window else { return }
-        let sheets = allSheets(of: window)
-        guard !sheets.isEmpty else {
-            removeCoverWindow(for: id)
-            return
-        }
-        showCoverWindow(for: window, id: id, topAnchor: sheets.last ?? window, makeKey: false)
     }
 
     private func allSheets(of window: NSWindow) -> [NSWindow] {
@@ -524,41 +490,10 @@ final class MacAppLockController {
 
     private func pruneDeadShieldedSheets() {
         for (id, record) in shieldedSheets where record.sheet == nil {
+            for token in record.observers { NotificationCenter.default.removeObserver(token) }
             shieldedSheets.removeValue(forKey: id)
         }
     }
-}
-
-/// 盖在挂着 Sheet 的主窗口内容区上的独立 `.normal` 级别锁屏窗：
-/// 无边框、可成为 keyWindow 接管点击与回车、禁止 Esc 关闭。
-private final class LockCoverWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    override func cancelOperation(_ sender: Any?) {}
-}
-
-/// 锁定时盖在 Sheet 内容区上的不透明纯色视图，防止 Mission Control 或系统窗口缩略图露出明文。
-private final class SheetShieldView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
 }
 
 /// 挂在 `RootView` 里的零尺寸探针：拿到所在 `NSWindow` 并同步登录态与锁定态。
