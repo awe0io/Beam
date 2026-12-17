@@ -42,9 +42,9 @@ extension Attachment {
 
 /// “我的设备”会话的副标题（#39 创意）：“2 台设备 · iPhone、Mac”，正在传时“加密传送中 · 68%”。
 public enum MyDevicesSubtitle {
-    public static func text(devices: [AccountDevice]?, uploadProgress: Double?) -> String? {
+    public static func text(devices: [AccountDevice]?, uploadProgress: Double?, locale: Locale? = nil) -> String? {
         if let uploadProgress {
-            return "加密传送中 · \(Int((min(max(uploadProgress, 0), 1) * 100).rounded(.down)))%"
+            return localized("加密传送中 · \(Int((min(max(uploadProgress, 0), 1) * 100).rounded(.down)))%", locale: locale)
         }
         guard let devices, !devices.isEmpty else { return nil }
         var kinds: [String] = []
@@ -52,8 +52,9 @@ public enum MyDevicesSubtitle {
             let kind = Self.kind(of: device)
             if !kinds.contains(kind) { kinds.append(kind) }
         }
-        let shown = kinds.prefix(3).joined(separator: "、") + (kinds.count > 3 ? " 等" : "")
-        return "\(devices.count) 台设备 · \(shown)"
+        let shown = kinds.prefix(3).joined(separator: localized("、", locale: locale))
+            + (kinds.count > 3 ? localized(" 等", locale: locale) : "")
+        return localized("\(devices.count) 台设备 · \(shown)", locale: locale)
     }
 
     /// 设备是什么：名字里有 iPhone、iPad、Mac、Windows 的归成这几类，别的用名字本身。

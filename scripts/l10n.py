@@ -12,7 +12,8 @@ zh-Hans.lproj 的表由本脚本从英文表生成（值和 key 一样），不�
     scripts/l10n.py check             核对（CI 的 Plan 任务跑）：中英两表 key 一致、中文表是原样、
                                       英文非空、占位符对得上、英文复数表的 key 都在英文表里
     scripts/l10n.py check --strict    另外要求代码里每一句中文字面量都在本模块的表里，
-                                      或者那一行带 `// l10n: 不翻`（存进服务器、发给别人、协议格式的字）
+                                      或者那一行带 `// l10n: 不翻`（存进服务器、发给别人、协议格式的字）；
+                                      成段的写在 `// l10n: 不翻 开始` 和 `// l10n: 不翻 结束` 两行之间
     scripts/l10n.py missing [模块]    列出代码里还没进表的中文字面量（翻译时用）
 
 插值 `\\(x)` 和表里的 `%@`、`%lld` 等占位符按“同一个位置有一个参数”比对，具体类型
@@ -203,8 +204,16 @@ def code_literals(module):
                 path = os.path.join(base, name)
                 lits, multi = swift_literals(path)
                 rel = os.path.relpath(path, ROOT)
+                ignored_lines, inside = set(), False
+                for no, line in enumerate(open(path, encoding="utf-8").read().split("\n"), 1):
+                    if IGNORE_MARK + " 开始" in line:
+                        inside = True
+                    elif IGNORE_MARK + " 结束" in line:
+                        inside = False
+                    if inside:
+                        ignored_lines.add(no)
                 for no, s, line in lits:
-                    found.append((rel, no, s, IGNORE_MARK in line))
+                    found.append((rel, no, s, IGNORE_MARK in line or no in ignored_lines))
                 for no in multi:
                     found.append((rel, no, '"""多行字符串"""', False))
     return found

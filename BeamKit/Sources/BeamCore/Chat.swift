@@ -93,8 +93,9 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         case undecryptable
         /// 撤回了的消息（自己或对方撤回）。
         case redacted
-        /// Beam 还显示不了的消息（别的客户端发的贴纸、投票这类），参数是一句说明，比如“贴纸”。
-        case unsupported(String)
+        /// Beam 还显示不了的消息（别的客户端发的贴纸、投票这类）：界面上的一句说明（跟界面语言，比如“贴纸”/“Sticker”），
+        /// 和举报时交给服务器的固定中文说明（`report`，不随语言变）。
+        case unsupported(String, report: String)
     }
 
     /// 这条消息回复的是哪条：发的人和那条的一行预览。
@@ -178,18 +179,36 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         Self.preview(of: kind)
     }
 
-    public static func preview(of kind: Kind) -> String {
+    public static func preview(of kind: Kind, locale: Locale? = nil) -> String {
         switch kind {
         case .text(let body):
             body.split(whereSeparator: \.isNewline).first.map(String.init) ?? body
         case .attachment(let attachment):
-            "\(attachment.kind.label) \(attachment.filename)"
+            "\(attachment.kind.label(locale: locale)) \(attachment.filename)"
         case .undecryptable:
-            "无法解密的消息"
+            localized("无法解密的消息", locale: locale)
         case .redacted:
-            "消息已撤回"
-        case .unsupported(let what):
+            localized("消息已撤回", locale: locale)
+        case .unsupported(let what, _):
             "[\(what)]"
+        }
+    }
+
+    /// 举报时附给管理员的内容：文字消息是原文，别的写一句固定的中文（举报理由的格式固定，不随举报人的语言变，
+    /// 见 docs/ARCHITECTURE.md“本地化”）。
+    public var reportContent: String {
+        switch kind {
+        case .text(let body): body
+        case .attachment(let attachment):
+            switch attachment.kind {
+            case .image: "[图片] \(attachment.filename)" // l10n: 不翻
+            case .video: "[视频] \(attachment.filename)" // l10n: 不翻
+            case .audio: "[语音] \(attachment.filename)" // l10n: 不翻
+            case .file: "[文件] \(attachment.filename)" // l10n: 不翻
+            }
+        case .undecryptable: "无法解密的消息" // l10n: 不翻
+        case .redacted: "消息已撤回" // l10n: 不翻
+        case .unsupported(_, let report): "[\(report)]"
         }
     }
 }
@@ -274,12 +293,12 @@ public struct OutgoingFile: Sendable, Equatable {
 }
 
 extension ChatMessage.AttachmentKind {
-    var label: String {
+    func label(locale: Locale? = nil) -> String {
         switch self {
-        case .image: "[图片]"
-        case .video: "[视频]"
-        case .audio: "[语音]"
-        case .file: "[文件]"
+        case .image: localized("[图片]", locale: locale)
+        case .video: localized("[视频]", locale: locale)
+        case .audio: localized("[语音]", locale: locale)
+        case .file: localized("[文件]", locale: locale)
         }
     }
 }
@@ -397,12 +416,12 @@ public enum ChatServiceError: Error, Sendable, Equatable {
 extension ChatServiceError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .unavailable: "这台设备上暂时不能聊天"
-        case .userNotFound: "找不到这个用户，检查一下用户名"
-        case .cannotChatWithSelf: "这是你自己，自己的设备之间用“我的设备”互传"
-        case .roomNotFound: "找不到这个聊天"
-        case .wrongRecoveryKey: "没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次"
-        case .alreadySent: "已经发出去了，没能取消"
+        case .unavailable: localized("这台设备上暂时不能聊天")
+        case .userNotFound: localized("找不到这个用户，检查一下用户名")
+        case .cannotChatWithSelf: localized("这是你自己，自己的设备之间用“我的设备”互传")
+        case .roomNotFound: localized("找不到这个聊天")
+        case .wrongRecoveryKey: localized("没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次")
+        case .alreadySent: localized("已经发出去了，没能取消")
         case .failed(let message): message
         }
     }
@@ -434,9 +453,9 @@ public enum SyncStatus: Sendable, Equatable {
 public enum ConnectionNotice {
     /// 连得上是 nil，照常显示原来的副标题。手机没网优先说没网（连服务器自然也连不上）。
     /// - Parameter sync: 聊天服务报的同步状态；还没报过（刚启动）是 nil，不算断。
-    public static func subtitle(networkAvailable: Bool, sync: SyncStatus?) -> String? {
-        if !networkAvailable { return "没有网络" }
-        if sync == .offline { return "没连上服务器，正在重试" }
+    public static func subtitle(networkAvailable: Bool, sync: SyncStatus?, locale: Locale? = nil) -> String? {
+        if !networkAvailable { return localized("没有网络", locale: locale) }
+        if sync == .offline { return localized("没连上服务器，正在重试", locale: locale) }
         return nil
     }
 }

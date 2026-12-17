@@ -9,3 +9,100 @@
 "没有权限读写这个文件" = "Beam doesn't have permission to access this file.";
 "找不到这个文件了" = "This file can't be found.";
 "出了点问题，请稍后再试" = "Something went wrong. Try again later.";
+
+// Chat：列表预览、错误、连接状态
+"无法解密的消息" = "Unable to decrypt message";
+"消息已撤回" = "Message deleted";
+"[图片]" = "[Photo]";
+"[视频]" = "[Video]";
+"[语音]" = "[Audio]";
+"[文件]" = "[File]";
+"这台设备上暂时不能聊天" = "Chat isn't available on this device right now.";
+"找不到这个用户，检查一下用户名" = "Couldn't find this user. Check the username.";
+"这是你自己，自己的设备之间用“我的设备”互传" = "That's you. To send things between your own devices, use My Devices.";
+"找不到这个聊天" = "Couldn't find this chat.";
+"没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次" = "Couldn't restore your messages. Check your recovery key (the characters you got when you turned it on, not your password), then try again while online.";
+"已经发出去了，没能取消" = "It was already sent and can't be cancelled.";
+"没有网络" = "No internet connection";
+"没连上服务器，正在重试" = "Can't reach the server. Retrying…";
+
+// 已登录的设备
+"最后活跃 %@ · %@" = "Active %@ · %@";
+"最后活跃 %@" = "Active %@";
+"没有活跃记录" = "No recent activity";
+"%@（%@）" = "%@ (%@)";
+"刚刚" = "just now";
+"%lld 分钟前" = "%lld min ago";
+"%lld 小时前" = "%lld hr ago";
+
+// 日期分组
+"今天" = "Today";
+"昨天" = "Yesterday";
+"明天" = "Tomorrow";
+
+// 照片和文件的筛选
+"全部" = "All";
+"照片" = "Photos";
+"视频" = "Videos";
+"文档" = "Docs";
+
+// “我的设备”副标题
+"加密传送中 · %lld%%" = "Sending encrypted · %lld%%";
+"、" = ", ";
+" 等" = ", and more";
+"%lld 台设备 · %@" = "%lld devices · %@";
+
+// 实况照片
+"没法加密实况照片的视频" = "Couldn't encrypt the Live Photo's video.";
+
+// 账号接口的错误
+"连不上服务器，检查一下网络和地址" = "Can't reach the server. Check your connection and the server address.";
+"这个地址上没有 Matrix 服务器，检查一下" = "There's no Matrix server at this address. Check it and try again.";
+"用户名或密码不对" = "Incorrect username or password.";
+"这个账号已经停用了" = "This account has been deactivated.";
+"这个用户名已经有人用了，换一个" = "This username is taken. Try another one.";
+"用户名只能有小写字母、数字和 . _ = - / +" = "Usernames can only contain lowercase letters, numbers, and . _ = - / +";
+"这个用户名不能用，换一个" = "This username isn't available. Try another one.";
+"密码太简单了，换个长一点的" = "This password is too weak. Try a longer one.";
+"邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的" = "This invite code is wrong, used up, or expired. Ask the person who invited you for a new one.";
+"这个服务器注册要邀请码" = "This server needs an invite code to sign up.";
+"这个服务器现在不开放注册" = "This server isn't accepting new accounts right now.";
+"这个服务器不能在 App 里改密码" = "This server doesn't let you change your password in the app.";
+"这个服务器的注册方式 Beam 还不支持" = "Beam doesn't support this server's sign-up method yet.";
+"登录已失效，请重新登录" = "You've been signed out. Sign in again.";
+"登录已过期，输入密码继续" = "Your session has expired. Enter your password to continue.";
+"这台设备已经在服务器上被移除了，要退出后重新登录" = "This device was removed from your account. Sign out, then sign in again.";
+"试得太频繁了，等一会儿再试" = "Too many attempts. Wait a moment and try again.";
+"服务器的回应看不懂，稍后再试" = "The server sent an unexpected response. Try again later.";
+"服务器出了点问题，稍后再试" = "The server ran into a problem. Try again later.";
+"已经在另一个窗口登录了" = "You're already signed in in another window.";
+"登录信息没存进钥匙串，请再试一次" = "Couldn't save your sign-in to the keychain. Try again.";
+"这个服务器不能在 App 里注销账号，请联系服务器管理员" = "This server doesn't let you delete your account in the app. Contact the server admin.";
+"这个账号被服务器管理员锁定了，暂时不能用" = "This account has been locked by the server admin.";
+"服务器上的聊天备份已经删了，但账号没注销成（可能是网络断了）。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启" = "Your chat backup on the server was deleted, but your account wasn't (the connection may have dropped). Your account still exists. You can try deleting it again, or turn Recovery Key back on to keep using it.";
+"这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员" = "This is the server's only admin account, so it can't be deleted. Make another account an admin first.";
+"这个账号不是服务器管理员" = "This account isn't a server admin.";
+"服务器上没有这个账号，核对一下用户名" = "There's no such account on this server. Check the username.";
+
+// 扫码登录
+"这不是电脑登录的二维码。在电脑上打开 Beam，选“用手机扫码登录”" = "This isn't a Beam sign-in code. Open Beam on your computer and choose “Sign in with your phone”.";
+
+// 恢复密码文件
+"Beam 聊天恢复密码 %@ %@.txt" = "Beam recovery key %@ %@.txt";
+"Beam 聊天恢复密码" = "Beam recovery key";
+"账号：%@" = "Account: %@";
+"生成时间：%@" = "Created: %@";
+"换手机、重装或退出后重新登录时，在 Beam 里输入这串字符就能找回以前的消息。它不是登录密码。" = "When you switch phones, reinstall Beam, or sign in again, enter this key in Beam to get your past messages back. It isn't your password.";
+"Beam 和服务器都不保存它。忘了的话，在还登录着的设备上换一个新的；设备都退出了又忘了它，以前的加密消息就找不回了。以后再生成新的，这份就作废了。" = "Neither Beam nor the server keeps a copy. If you lose it, create a new one on a device that's still signed in. If you're signed out everywhere and have lost it, your past encrypted messages can't be recovered. Creating a new key makes this one stop working.";
+"小写字母 o" = "lowercase o";
+"数字 1 或小写字母 i" = "the number 1 or lowercase i";
+
+// 邀请文字（按发的人的语言写；InviteShareText.parse 两种都认，改英文时那边要跟着改）
+"来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：" = "Chat with me on Beam! Download Beam and enter this invite code when you sign up:";
+"注册时先把服务器改成 %@。" = "Before you sign up, change the server to %@.";
+"%@前有效" = "Valid until %@";
+"只能用一次" = "Single use";
+"最多 %lld 个人用" = "Up to %lld people";
+"，" = ". ";
+"。" = ".";
+"你的 Beam 密码重置好了，新密码：\n\n%@\n\n登录后在“我 → 登录密码”换一个自己的。" = "Your Beam password has been reset. Your new password:\n\n%@\n\nAfter you sign in, change it in Me → Password.";

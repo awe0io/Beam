@@ -213,6 +213,8 @@ public enum AdminRecord: Sendable, Equatable {
     case deactivated(String)
     case passwordReset(String, loggedOutDevices: Bool)
 
+    // 发进管理房间的记录，格式固定（用 prefix 认），不随管理员的界面语言变（docs/ARCHITECTURE.md“本地化”）。
+    // l10n: 不翻 开始
     public static let prefix = "处置记录："
 
     public var text: String {
@@ -231,4 +233,5 @@ public enum AdminRecord: Sendable, Equatable {
         }
         return Self.prefix + body
     }
+    // l10n: 不翻 结束
 }

@@ -501,10 +501,10 @@ public actor MatrixChatService: ChatService {
         var lastActivity: Date?
         switch await room.latestEvent() {
         case .remote(let timestamp, _, _, _, let content), .local(let timestamp, _, _, let content, _):
-            preview = MessageMapping.kind(of: content).map(ChatMessage.preview(of:))
+            preview = MessageMapping.kind(of: content).map { ChatMessage.preview(of: $0) }
             lastActivity = MessageMapping.date(timestamp)
         case .remoteInvite:
-            preview = "邀请你聊天"
+            preview = localized("邀请你聊天")
         case .none:
             break
         }
@@ -524,7 +524,7 @@ public actor MatrixChatService: ChatService {
         }
         return RoomSummary(
             id: info.id,
-            name: info.displayName ?? room.displayName() ?? "未命名的聊天",
+            name: info.displayName ?? room.displayName() ?? localized("未命名的聊天"),
             preview: preview,
             lastActivity: lastActivity,
             unreadCount: Int(info.numUnreadMessages),
@@ -627,7 +627,7 @@ public actor MatrixChatService: ChatService {
         } catch let error as ChatServiceError {
             throw error
         } catch {
-            throw ChatServiceError.failed("打不开这个聊天，请稍后再试")
+            throw ChatServiceError.failed(localized("打不开这个聊天，请稍后再试"))
         }
     }
 
@@ -642,7 +642,7 @@ public actor MatrixChatService: ChatService {
         } catch let error as ChatServiceError {
             throw error
         } catch {
-            throw ChatServiceError.failed("没打开这个聊天的照片和文件，请稍后再试")
+            throw ChatServiceError.failed(localized("没打开这个聊天的照片和文件，请稍后再试"))
         }
     }
 
@@ -678,7 +678,7 @@ public actor MatrixChatService: ChatService {
         } catch let error as ChatServiceError {
             throw error
         } catch {
-            throw ChatServiceError.failed("打不开服务器管理，请稍后再试")
+            throw ChatServiceError.failed(localized("打不开服务器管理，请稍后再试"))
         }
     }
 
@@ -693,7 +693,7 @@ public actor MatrixChatService: ChatService {
                       await Self.onlyMembers([credentials.userID, userID], in: room) else { continue }
                 // 对方邀请过、自己还没接受的：先加入再用，不然打开后收发不了（#65）。
                 if room.membership() == .invited {
-                    do { try await room.join() } catch { throw ChatServiceError.failed("没能加入和对方的聊天，请稍后再试") }
+                    do { try await room.join() } catch { throw ChatServiceError.failed(localized("没能加入和对方的聊天，请稍后再试")) }
                 }
                 return room.id()
             }
@@ -709,7 +709,7 @@ public actor MatrixChatService: ChatService {
                 visibility: .private, preset: .trustedPrivateChat, invite: [userID]
             ))
         } catch {
-            throw ChatServiceError.failed("没能建立聊天，请稍后再试")
+            throw ChatServiceError.failed(localized("没能建立聊天，请稍后再试"))
         }
     }
 
@@ -729,9 +729,9 @@ public actor MatrixChatService: ChatService {
     /// 断网、超时、回的不是 Matrix 错误（比如反代 502）说连不上，别让人以为用户名写错了（Gemini 优化审查）。
     static func profileLookupError(_ error: any Error) -> ChatServiceError {
         guard case ClientError.MatrixApi(let kind, _, _, _) = error else {
-            return .failed("暂时连不上服务器，检查一下网络再试")
+            return .failed(localized("暂时连不上服务器，检查一下网络再试"))
         }
-        if case .limitExceeded = kind { return .failed("试得太频繁了，等一会儿再试") }
+        if case .limitExceeded = kind { return .failed(localized("试得太频繁了，等一会儿再试")) }
         return .userNotFound
     }
 
@@ -739,7 +739,7 @@ public actor MatrixChatService: ChatService {
     public func createGroup(name: String?, members: [MatrixUserID]) async throws -> String {
         let client = try await readyClient()
         let ids = Array(Set(members.map(\.description))).filter { $0 != credentials.userID }.sorted()
-        guard !ids.isEmpty else { throw ChatServiceError.failed("至少拉一个人进群") }
+        guard !ids.isEmpty else { throw ChatServiceError.failed(localized("至少拉一个人进群")) }
         let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             return try await client.createRoom(request: CreateRoomParameters(
@@ -747,7 +747,7 @@ public actor MatrixChatService: ChatService {
                 visibility: .private, preset: .privateChat, invite: ids
             ))
         } catch {
-            throw ChatServiceError.failed("没能建群，请稍后再试")
+            throw ChatServiceError.failed(localized("没能建群，请稍后再试"))
         }
     }
 
@@ -755,13 +755,14 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         // 私聊、“我的设备”加了人就不再是私密的了，发送核对也会把它们停住：这里直接不让加。
-        if await memberLimit(of: room) != nil { throw ChatServiceError.failed("私聊和“我的设备”不能加人，另建一个群聊") }
+        if await memberLimit(of: room) != nil { throw ChatServiceError.failed(localized("私聊和“我的设备”不能加人，另建一个群聊")) }
         var failed: [String] = []
         for user in users where user.description != credentials.userID {
             do { try await room.inviteUserById(userId: user.description) } catch { failed.append(user.localpart) }
         }
         if !failed.isEmpty {
-            throw ChatServiceError.failed("\(failed.joined(separator: "、")) 没邀请成功，请稍后再试")
+            let names = failed.joined(separator: localized("、"))
+            throw ChatServiceError.failed(localized("\(names) 没邀请成功，请稍后再试"))
         }
     }
 
@@ -792,7 +793,7 @@ public actor MatrixChatService: ChatService {
         }
         do {
             let id = try await client.createRoom(request: CreateRoomParameters(
-                name: "我的设备", isEncrypted: true, isDirect: false,
+                name: "我的设备", isEncrypted: true, isDirect: false, // l10n: 不翻（房间名存在服务器上，也用来认旧房间）
                 visibility: .private, preset: .privateChat
             ))
             let content = try JSONEncoder().encode(["room_id": id])
@@ -801,14 +802,14 @@ public actor MatrixChatService: ChatService {
             publishRooms()
             return id
         } catch {
-            throw ChatServiceError.failed("没能建立“我的设备”，请稍后再试")
+            throw ChatServiceError.failed(localized("没能建立“我的设备”，请稍后再试"))
         }
     }
 
     /// 本机已加入、加密、只有自己一个人、自己建的、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
     /// 查全部房间，不只聊天列表已经加载的那一页。不是自己建的不认：别人建了同名的、人走光了，不能当成自己的。
     private func existingMyDevicesRoom(_ client: Client) async -> String? {
-        for room in client.rooms() where room.membership() == .joined && room.rawName() == "我的设备" {
+        for room in client.rooms() where room.membership() == .joined && room.rawName() == "我的设备" { // l10n: 不翻
             guard let creators = (try? await room.roomInfo())?.creators, creators == [credentials.userID] else { continue }
             // 人数还没同步到（0）也要问清楚，不然会把别的设备建好的那个跳过、又新建一个。
             // 核对不清（问不到服务器）的也跳过：宁可新建一个，也不往可能有别人的会话里发。
@@ -848,7 +849,7 @@ public actor MatrixChatService: ChatService {
     /// 服务器说没有（404）返回 nil，可以建；连不上、出错就抛，不建。记着的会话本机还没同步到时先加入一下
     /// （本来就在里面，服务器当成已加入），再按“只有自己”核对。
     private func serverMyDevicesRoom(_ client: Client) async throws -> String? {
-        let unreachable = ChatServiceError.failed("暂时连不上服务器，请稍后再试")
+        let unreachable = ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试"))
         guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { throw unreachable }
         // 用户 ID、事件类型各当一段整体转义（和 BeamCore 的接口、server/tests 的 q() 一样）。
         var request = URLRequest(url: base.appending(path: "_matrix/client/v3/user")
@@ -896,13 +897,13 @@ public actor MatrixChatService: ChatService {
     public func acceptInvite(roomID: String) async throws {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do { try await room.join() } catch { throw ChatServiceError.failed("没能加入，请稍后再试") }
+        do { try await room.join() } catch { throw ChatServiceError.failed(localized("没能加入，请稍后再试")) }
     }
 
     public func declineInvite(roomID: String) async throws {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do { try await room.leave() } catch { throw ChatServiceError.failed("没能拒绝，请稍后再试") }
+        do { try await room.leave() } catch { throw ChatServiceError.failed(localized("没能拒绝，请稍后再试")) }
     }
 
     // MARK: 会话详情、拉黑、举报
@@ -935,7 +936,7 @@ public actor MatrixChatService: ChatService {
         }
         return RoomDetails(
             id: roomID,
-            name: info.displayName ?? room.displayName() ?? "未命名的聊天",
+            name: info.displayName ?? room.displayName() ?? localized("未命名的聊天"),
             isDirect: isDirect,
             isEncrypted: await room.isEncrypted(),
             members: members,
@@ -948,25 +949,25 @@ public actor MatrixChatService: ChatService {
     public func renameRoom(roomID: String, to name: String) async throws {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do { try await room.setName(name: name) } catch { throw ChatServiceError.failed("没改成群名，请稍后再试") }
+        do { try await room.setName(name: name) } catch { throw ChatServiceError.failed(localized("没改成群名，请稍后再试")) }
     }
 
     public func leave(roomID: String) async throws {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do { try await room.leave() } catch { throw ChatServiceError.failed("没能退出，请稍后再试") }
+        do { try await room.leave() } catch { throw ChatServiceError.failed(localized("没能退出，请稍后再试")) }
         // 退出后再“忘掉”，列表里就不再有它；失败了也只是还留着一条已退出的记录。
         try? await room.forget()
     }
 
     public func block(userID: String) async throws {
         let client = try await readyClient()
-        do { try await client.ignoreUser(userId: userID) } catch { throw ChatServiceError.failed("没能拉黑，请稍后再试") }
+        do { try await client.ignoreUser(userId: userID) } catch { throw ChatServiceError.failed(localized("没能拉黑，请稍后再试")) }
     }
 
     public func unblock(userID: String) async throws {
         let client = try await readyClient()
-        do { try await client.unignoreUser(userId: userID) } catch { throw ChatServiceError.failed("没能取消拉黑，请稍后再试") }
+        do { try await client.unignoreUser(userId: userID) } catch { throw ChatServiceError.failed(localized("没能取消拉黑，请稍后再试")) }
     }
 
     public func blockedUsers() async -> [String] {
@@ -976,13 +977,13 @@ public actor MatrixChatService: ChatService {
 
     public func report(userID: String, reason: String) async throws {
         let client = try await readyClient()
-        do { try await client.reportUser(userId: userID, reason: reason) } catch { throw ChatServiceError.failed("没能举报，请稍后再试") }
+        do { try await client.reportUser(userId: userID, reason: reason) } catch { throw ChatServiceError.failed(localized("没能举报，请稍后再试")) }
     }
 
     public func report(roomID: String, reason: String) async throws {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do { try await room.reportRoom(reason: reason) } catch { throw ChatServiceError.failed("没能举报，请稍后再试") }
+        do { try await room.reportRoom(reason: reason) } catch { throw ChatServiceError.failed(localized("没能举报，请稍后再试")) }
     }
 
     // MARK: 自己的资料
@@ -993,13 +994,13 @@ public actor MatrixChatService: ChatService {
 
     public func setDisplayName(_ name: String) async throws {
         let client = try await readyClient()
-        do { try await client.setDisplayName(name: name) } catch { throw ChatServiceError.failed("没改成，请稍后再试") }
+        do { try await client.setDisplayName(name: name) } catch { throw ChatServiceError.failed(localized("没改成，请稍后再试")) }
         await refreshProfile()
     }
 
     public func setAvatar(_ data: Data, mimeType: String) async throws {
         let client = try await readyClient()
-        do { try await client.uploadAvatar(mimeType: mimeType, data: data) } catch { throw ChatServiceError.failed("头像没传上去，请稍后再试") }
+        do { try await client.uploadAvatar(mimeType: mimeType, data: data) } catch { throw ChatServiceError.failed(localized("头像没传上去，请稍后再试")) }
         await refreshProfile()
     }
 
@@ -1089,9 +1090,9 @@ public actor MatrixChatService: ChatService {
             return try await encryption.enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: RecoveryProgress())
         } catch {
             if String(describing: error).contains("BackupExistsOnServer") {
-                throw ChatServiceError.failed("这个账号在别的设备上已经开启过，输入那时保存的聊天恢复密码就行")
+                throw ChatServiceError.failed(localized("这个账号在别的设备上已经开启过，输入那时保存的聊天恢复密码就行"))
             }
-            throw ChatServiceError.failed("没开成，请稍后再试")
+            throw ChatServiceError.failed(localized("没开成，请稍后再试"))
         }
     }
 
@@ -1100,7 +1101,7 @@ public actor MatrixChatService: ChatService {
         do {
             return try await encryption.resetRecoveryKey()
         } catch {
-            throw ChatServiceError.failed("没换成，请稍后再试")
+            throw ChatServiceError.failed(localized("没换成，请稍后再试"))
         }
     }
 
@@ -1113,7 +1114,7 @@ public actor MatrixChatService: ChatService {
             // 新设备还没拿到以前的钥匙，删了就再也找不回以前的消息。
             try await encryption.recover(recoveryKey: trimmed)
         } catch RecoveryError.Client {
-            throw ChatServiceError.failed("暂时连不上服务器，请稍后再试")
+            throw ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试"))
         } catch {
             // 密钥库的错误里既有密码不对，也有网络问题（SDK 包在一起），不敢断定是密码错。
             throw ChatServiceError.wrongRecoveryKey
@@ -1134,7 +1135,7 @@ public actor MatrixChatService: ChatService {
     private var identityResetBusy = false
 
     public func startIdentityReset() async throws -> IdentityResetAuth {
-        guard !identityResetBusy else { throw ChatServiceError.failed("正在重置，请稍等") }
+        guard !identityResetBusy else { throw ChatServiceError.failed(localized("正在重置，请稍等")) }
         identityResetBusy = true
         defer { identityResetBusy = false }
         let encryption = try await readyClient().encryption()
@@ -1144,7 +1145,7 @@ public actor MatrixChatService: ChatService {
         do {
             handle = try await encryption.resetIdentity()
         } catch {
-            throw ChatServiceError.failed("暂时没法重置，请稍后再试")
+            throw ChatServiceError.failed(localized("暂时没法重置，请稍后再试"))
         }
         try checkAlive()
         let pending = PendingIdentityReset(handle: handle)
@@ -1156,7 +1157,7 @@ public actor MatrixChatService: ChatService {
         case .oAuth(let info):
             guard let url = URL(string: info.approvalUrl) else {
                 await dropIdentityReset()
-                throw ChatServiceError.failed("暂时没法重置，请稍后再试")
+                throw ChatServiceError.failed(localized("暂时没法重置，请稍后再试"))
             }
             return .browser(url)
         }
@@ -1164,15 +1165,15 @@ public actor MatrixChatService: ChatService {
 
     public func finishIdentityReset(password: String?) async throws -> String {
         // 没开始过、或者已经取消了：不能直接开新的恢复密码（旧身份还在，开出来的密码对不上）。
-        guard !identityResetBusy else { throw ChatServiceError.failed("正在重置，请稍等") }
-        guard let pending = identityReset else { throw ChatServiceError.failed("重置已经取消了，请重新开始") }
+        guard !identityResetBusy else { throw ChatServiceError.failed(localized("正在重置，请稍等")) }
+        guard let pending = identityReset else { throw ChatServiceError.failed(localized("重置已经取消了，请重新开始")) }
         identityResetBusy = true
         defer { identityResetBusy = false }
         if let handle = pending.handle {
             let auth: AuthData
             switch handle.authType() {
             case .uiaa(let info):
-                guard let password, !password.isEmpty else { throw ChatServiceError.failed("输入登录密码") }
+                guard let password, !password.isEmpty else { throw ChatServiceError.failed(localized("输入登录密码")) }
                 auth = .password(passwordDetails: AuthDataPasswordDetails(
                     identifier: String(describing: credentials.userID), password: password, session: info.session))
             case .oAuth(let info):
@@ -1184,14 +1185,14 @@ public actor MatrixChatService: ChatService {
             } catch {
                 let text = String(describing: error)
                 if text.contains("M_FORBIDDEN") || text.localizedCaseInsensitiveContains("forbidden") {
-                    throw ChatServiceError.failed("登录密码不对")
+                    throw ChatServiceError.failed(localized("登录密码不对"))
                 }
-                throw ChatServiceError.failed("没重置成，请稍后再试")
+                throw ChatServiceError.failed(localized("没重置成，请稍后再试"))
             }
         }
         // 等服务器的时候退出了、或者这一次被取消（SDK 取消后 reset 也照样返回成功）：不再往下开。
         try checkAlive()
-        guard identityReset?.id == pending.id else { throw ChatServiceError.failed("重置已经取消了，请重新开始") }
+        guard identityReset?.id == pending.id else { throw ChatServiceError.failed(localized("重置已经取消了，请重新开始")) }
         // 身份已经换好，只差开新的恢复密码（旧的已经作废）。开失败了（比如断网）留着这一步：
         // 再提交一次直接重试开恢复密码，不用再走一遍重置。
         let resetDone = PendingIdentityReset(handle: nil)
@@ -1287,27 +1288,27 @@ public actor MatrixChatService: ChatService {
         do {
             try await controller.requestDeviceVerification()
         } catch {
-            throw ChatServiceError.failed("没发出验证请求，稍后再试")
+            throw ChatServiceError.failed(localized("没发出验证请求，稍后再试"))
         }
     }
 
     public func requestUserVerification(userID: String) async throws {
         let client = try await readyClient()
         guard client.encryption().verificationState() == .verified else {
-            throw ChatServiceError.failed("先验证你自己的这台设备（或输入聊天恢复密码），才能验证好友身份")
+            throw ChatServiceError.failed(localized("先验证你自己的这台设备（或输入聊天恢复密码），才能验证好友身份"))
         }
         guard let identity = try? await client.encryption().userIdentity(userId: userID, fallbackToServer: true) else {
-            throw ChatServiceError.failed("还没拿到对方的加密身份，等对方登录发过消息后再试")
+            throw ChatServiceError.failed(localized("还没拿到对方的加密身份，等对方登录发过消息后再试"))
         }
         if identity.isVerified() {
-            throw ChatServiceError.failed("对方的身份已经验证过了")
+            throw ChatServiceError.failed(localized("对方的身份已经验证过了"))
         }
         let controller = try await readyVerificationController()
         verificationDelegate?.beginFlow()
         do {
             try await controller.requestUserVerification(userId: userID)
         } catch {
-            throw ChatServiceError.failed("没发出验证请求，稍后再试")
+            throw ChatServiceError.failed(localized("没发出验证请求，稍后再试"))
         }
     }
 
@@ -1321,8 +1322,8 @@ public actor MatrixChatService: ChatService {
             try await controller.acknowledgeVerificationRequest(senderId: request.senderID, flowId: request.flowID)
             try await controller.acceptVerificationRequest()
         } catch {
-            let hint = request.isOwnDevice ? "在另一台设备上重新发起" : "请对方重新发起"
-            throw ChatServiceError.failed("没接上这次验证，可能已经过期了。\(hint)")
+            let hint = request.isOwnDevice ? localized("在另一台设备上重新发起") : localized("请对方重新发起")
+            throw ChatServiceError.failed(localized("没接上这次验证，可能已经过期了。\(hint)"))
         }
         // 发起的一方一般会自己开始比对（Beam 是自动的，有的客户端要用户点一下）；
         // 3 秒还没开始就由这边开始。对方已经开始了的话 SDK 什么也不做。
@@ -1353,7 +1354,7 @@ public actor MatrixChatService: ChatService {
                 try await controller.declineVerification()
             }
         } catch {
-            throw ChatServiceError.failed("没成功，再试一次")
+            throw ChatServiceError.failed(localized("没成功，再试一次"))
         }
     }
 
@@ -1412,16 +1413,16 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         await client.encryption().waitForE2eeInitializationTasks()
         await setUpVerificationController()
-        guard let verificationController else { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
+        guard let verificationController else { throw ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试")) }
         return verificationController
     }
 
     /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
     private func readyClient() async throws -> Client {
         if client == nil {
-            do { try await start() } catch { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
+            do { try await start() } catch { throw ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试")) }
         }
-        guard let client else { throw ChatServiceError.failed("暂时连不上服务器，请稍后再试") }
+        guard let client else { throw ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试")) }
         return client
     }
 }
@@ -1511,7 +1512,7 @@ final class MatrixChatRoom: ChatRoom {
             do {
                 try await room.enableEncryption()
             } catch {
-                throw ChatServiceError.failed("这个聊天没有开启加密，你也没有权限开启。Beam 只在加密的聊天里收发消息。")
+                throw ChatServiceError.failed(localized("这个聊天没有开启加密，你也没有权限开启。Beam 只在加密的聊天里收发消息。"))
             }
         }
         let chat = MatrixChatRoom(
@@ -1621,7 +1622,7 @@ final class MatrixChatRoom: ChatRoom {
             for userID in added {
                 let name = (try? await room.memberDisplayName(userId: userID)) ?? nil
                 violations.withLock { violations in
-                    violations[userID]?.name = name.flatMap { $0.isEmpty ? nil : $0 } ?? "对方"
+                    violations[userID]?.name = name.flatMap { $0.isEmpty ? nil : $0 } ?? localized("对方")
                 }
             }
             publishViolations()
@@ -1662,7 +1663,7 @@ final class MatrixChatRoom: ChatRoom {
             // 不认，把新的推给界面让用户再看一眼（#118：以前只传 userID，会顺手认下用户没看到的那次）。
             guard violation.round == change.round else {
                 publishViolations()
-                throw ChatServiceError.failed("对方的身份刚刚又变了，请再确认一次")
+                throw ChatServiceError.failed(localized("对方的身份刚刚又变了，请再确认一次"))
             }
             // 报来时没记上 key（异步读还没完或本地读失败）：先读本地现在存的那个，再去服务器拿最新的。
             // 顺序不能反：去服务器拿会把本地库刷成最新的，再读本地就永远“一致”，挡不住确认期间又变了（#64）。
@@ -1674,10 +1675,10 @@ final class MatrixChatRoom: ChatRoom {
             do {
                 identity = try await client.encryption().userIdentity(userId: userID, fallbackToServer: true)
             } catch {
-                throw ChatServiceError.failed("连不上服务器，连上网后再试")
+                throw ChatServiceError.failed(localized("连不上服务器，连上网后再试"))
             }
             guard let identity else {
-                throw ChatServiceError.failed("暂时没法确认，请稍后再试")
+                throw ChatServiceError.failed(localized("暂时没法确认，请稍后再试"))
             }
             // 用户看到提示后对方又换了身份：拿到的已经是新的，不能认。留着新的那次让用户再确认。
             // 本地一直读不到当时的 key（shownKey 是 nil）也不认：记下现在这个，让用户再点一次确认的就是它。
@@ -1696,7 +1697,7 @@ final class MatrixChatRoom: ChatRoom {
                     violations[userID]?.masterKey = latestKey
                 }
                 publishViolations()
-                throw ChatServiceError.failed(shownKey == nil ? "刚核对到对方现在的身份，请再确认一次" : "对方的身份刚刚又变了，请再确认一次")
+                throw ChatServiceError.failed(shownKey == nil ? localized("刚核对到对方现在的身份，请再确认一次") : localized("对方的身份刚刚又变了，请再确认一次"))
             }
             do {
                 if violation.state == .verificationViolation {
@@ -1705,7 +1706,7 @@ final class MatrixChatRoom: ChatRoom {
                     try await identity.pin()
                 }
             } catch {
-                throw ChatServiceError.failed("没确认成，请稍后再试")
+                throw ChatServiceError.failed(localized("没确认成，请稍后再试"))
             }
             // 确认期间对方又变了一次（round 变了）：留着新的那次，让用户再确认。
             violations.withLock { violations in
@@ -1736,7 +1737,7 @@ final class MatrixChatRoom: ChatRoom {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
             _ = try await timeline.send(msg: content)
         } catch {
-            throw ChatServiceError.failed("没发出去，请稍后再试")
+            throw ChatServiceError.failed(localized("没发出去，请稍后再试"))
         }
     }
 
@@ -1747,7 +1748,7 @@ final class MatrixChatRoom: ChatRoom {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
             _ = try await timeline.sendReply(msg: content, eventId: eventID)
         } catch {
-            throw ChatServiceError.failed("没发出去，请稍后再试")
+            throw ChatServiceError.failed(localized("没发出去，请稍后再试"))
         }
     }
 
@@ -1758,7 +1759,7 @@ final class MatrixChatRoom: ChatRoom {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
             try await timeline.edit(eventOrTransactionId: id, newContent: .roomMessage(content: content))
         } catch {
-            throw ChatServiceError.failed("没改成，请稍后再试")
+            throw ChatServiceError.failed(localized("没改成，请稍后再试"))
         }
     }
 
@@ -1768,7 +1769,7 @@ final class MatrixChatRoom: ChatRoom {
         do {
             _ = try await timeline.toggleReaction(itemId: id, key: key)
         } catch {
-            throw ChatServiceError.failed("没点上，请稍后再试")
+            throw ChatServiceError.failed(localized("没点上，请稍后再试"))
         }
     }
 
@@ -1777,18 +1778,18 @@ final class MatrixChatRoom: ChatRoom {
         do {
             try await timeline.redactEvent(eventOrTransactionId: id, reason: nil)
         } catch {
-            throw ChatServiceError.failed("没能撤回，请稍后再试")
+            throw ChatServiceError.failed(localized("没能撤回，请稍后再试"))
         }
     }
 
     func report(messageID: String, reason: String) async throws {
         guard case .eventId(let eventID) = state.sendID(for: messageID) else {
-            throw ChatServiceError.failed("这条消息还没发到服务器，不能举报")
+            throw ChatServiceError.failed(localized("这条消息还没发到服务器，不能举报"))
         }
         do {
             try await room.reportContent(eventId: eventID, reason: reason)
         } catch {
-            throw ChatServiceError.failed("没能举报，请稍后再试")
+            throw ChatServiceError.failed(localized("没能举报，请稍后再试"))
         }
     }
 
@@ -1801,7 +1802,7 @@ final class MatrixChatRoom: ChatRoom {
             // 等重发的时候可能有人进来、成员检查停了队列：交给 gate 判断，不无条件打开。
             gate.enableIfAllowed(room)
         } catch {
-            throw ChatServiceError.failed("没能重发，请稍后再试")
+            throw ChatServiceError.failed(localized("没能重发，请稍后再试"))
         }
     }
 
@@ -1814,7 +1815,7 @@ final class MatrixChatRoom: ChatRoom {
             // 人数不对、还没核对完、断线后还没收到新数据的都不打开。
             gate.enableIfAllowed(room)
         } catch {
-            throw ChatServiceError.failed("没删掉，请稍后再试")
+            throw ChatServiceError.failed(localized("没删掉，请稍后再试"))
         }
         // SDK 说没东西可撤：这期间已经发出去了。不报的话界面以为取消成功了（#118）。
         if !aborted { throw ChatServiceError.alreadySent }
@@ -1829,7 +1830,7 @@ final class MatrixChatRoom: ChatRoom {
         try ensureAllowedToSend()
         if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
             throw ChatServiceError.failed(
-                "这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限，发不了。")
+                localized("这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限，发不了。"))
         }
         // 实况照片：先把配对的视频加密传上去，照片消息里带上它（见 LivePhotoContent）。
         var extraContent: String?
@@ -1872,7 +1873,7 @@ final class MatrixChatRoom: ChatRoom {
             }
             try await handle.join()
         } catch {
-            throw ChatServiceError.failed("“\(file.filename)”没发出去，请稍后再试")
+            throw ChatServiceError.failed(localized("“\(file.filename)”没发出去，请稍后再试"))
         }
     }
 
@@ -1887,7 +1888,7 @@ final class MatrixChatRoom: ChatRoom {
         if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
            let limit = try? await client.getMaxMediaUploadSize(), UInt64(size) > limit {
             throw ChatServiceError.failed(
-                "“\(photoName)”的实况视频 \(FileSize.string(bytes: Int64(size)))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。")
+                localized("“\(photoName)”的实况视频 \(FileSize.string(bytes: Int64(size)))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。"))
         }
         let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
         let encrypted = temp.appending(path: "\(UUID().uuidString).live")
@@ -1901,7 +1902,7 @@ final class MatrixChatRoom: ChatRoom {
             let mxc = try await uploadEncryptedFile(encrypted)
             return try LivePhotoContent.extraContentJSON(video: keys, url: mxc, mimeType: "video/quicktime")
         } catch {
-            throw ChatServiceError.failed("“\(photoName)”的实况视频没传上去，请稍后再试")
+            throw ChatServiceError.failed(localized("“\(photoName)”的实况视频没传上去，请稍后再试"))
         }
     }
 
@@ -1922,7 +1923,7 @@ final class MatrixChatRoom: ChatRoom {
                let uri = body["content_uri"] as? String, uri.hasPrefix("mxc://") {
                 return uri
             }
-            guard status == 401 else { throw ChatServiceError.failed("上传失败（\(status)）") }
+            guard status == 401 else { throw ChatServiceError.failed(localized("上传失败（\(status)）")) }
         }
         let data = try Data(contentsOf: file, options: .alwaysMapped)
         return try await client.uploadMedia(mimeType: "application/octet-stream", data: data, progressWatcher: nil)
@@ -1977,18 +1978,18 @@ final class MatrixChatRoom: ChatRoom {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw ChatServiceError.failed("“\(attachment.filename)”没下载下来，请稍后再试")
+            throw ChatServiceError.failed(localized("“\(attachment.filename)”没下载下来，请稍后再试"))
         }
     }
 
     func imageData(for attachment: Attachment) async throws -> Data {
         // 没有预览小图的视频：原视频不是图片，也可能很大，不下。
-        guard attachment.hasImagePreview else { throw ChatServiceError.failed("图片没加载出来") }
+        guard attachment.hasImagePreview else { throw ChatServiceError.failed(localized("图片没加载出来")) }
         do {
             let source = try MediaSource.fromJson(json: attachment.thumbnailSource ?? attachment.source)
             return try await client.getMediaContent(mediaSource: source, progressWatcher: nil)
         } catch {
-            throw ChatServiceError.failed("图片没加载出来")
+            throw ChatServiceError.failed(localized("图片没加载出来"))
         }
     }
 
@@ -1999,14 +2000,14 @@ final class MatrixChatRoom: ChatRoom {
     /// 文件名里去掉路径分隔符，空的叫“文件”。
     private static func safeFilename(_ name: String) -> String {
         let cleaned = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "文件" : cleaned
+        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? localized("文件") : cleaned
     }
 
     func loadOlder() async throws -> Bool {
         do {
             return try await timeline.paginateBackwards(numEvents: 40)
         } catch {
-            throw ChatServiceError.failed("没能加载更早的消息")
+            throw ChatServiceError.failed(localized("没能加载更早的消息"))
         }
     }
 
@@ -2142,9 +2143,9 @@ enum MessageMapping {
         if case .ready(let replied, let sender, let profile, _, _) = details.event() {
             return ChatMessage.Reply(
                 senderName: name(of: sender, profile: profile),
-                preview: kind(of: replied).map(ChatMessage.preview(of:)) ?? "消息")
+                preview: kind(of: replied).map { ChatMessage.preview(of: $0) } ?? localized("消息"))
         }
-        return ChatMessage.Reply(senderName: "", preview: "原消息")
+        return ChatMessage.Reply(senderName: "", preview: localized("原消息"))
     }
 
     /// 只认消息类的事件；进群退群、改名这些状态事件现在不显示。
@@ -2180,11 +2181,14 @@ enum MessageMapping {
         case .redacted:
             return .redacted
         case .sticker(let body, _, _):
-            return .unsupported(body.isEmpty ? "贴纸" : "贴纸 \(body)")
+            return .unsupported(body.isEmpty ? localized("贴纸") : localized("贴纸 \(body)"),
+                                report: body.isEmpty ? "贴纸" : "贴纸 \(body)") // l10n: 不翻
         case .poll(let question, _, _, _, _, _, _):
-            return .unsupported("投票 \(question)")
+            return .unsupported(localized("投票 \(question)"),
+                                report: "投票 \(question)") // l10n: 不翻
         case .liveLocation:
-            return .unsupported("实时位置")
+            return .unsupported(localized("实时位置"),
+                                report: "实时位置") // l10n: 不翻
         case .other:
             return nil
         }
@@ -2194,13 +2198,13 @@ enum MessageMapping {
     static func reason(_ error: QueueWedgeError) -> String {
         switch error {
         case .identityViolations:
-            "对方的加密身份变了，为了安全先没发。在顶上确认后可以重发"
+            localized("对方的加密身份变了，为了安全先没发。在顶上确认后可以重发")
         case .insecureDevices, .crossVerificationRequired:
-            "对方的设备有变化，为了安全先没发。确认后可以重发"
-        case .expiredAccessToken: "登录过期了，重新登录后再重发"
-        case .missingMediaContent: "要发的文件已经不在了，只能删掉重新选"
-        case .invalidMimeType: "这个文件类型发不了"
-        case .genericApiError: "没发出去，可以重发"
+            localized("对方的设备有变化，为了安全先没发。确认后可以重发")
+        case .expiredAccessToken: localized("登录过期了，重新登录后再重发")
+        case .missingMediaContent: localized("要发的文件已经不在了，只能删掉重新选")
+        case .invalidMimeType: localized("这个文件类型发不了")
+        case .genericApiError: localized("没发出去，可以重发")
         }
     }
 
@@ -2377,12 +2381,12 @@ final class MembershipGate: Sendable {
     /// 先拿它再拿 state。
     private let queueLock = Mutex(())
 
-    static let checkingText = "正在核对这个会话里有谁，稍等一下再发。"
-    static let unknownText = "还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。"
-    static let myDevicesText = "“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。"
-    static let crowdText = "这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。"
-    static let swappedText = "这个对话里的人换了，不是原来那位，先不让发。"
-    static let identityText = "有人的加密身份变了，先在上面确认是本人再发。"
+    static let checkingText = localized("正在核对这个会话里有谁，稍等一下再发。")
+    static let unknownText = localized("还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。")
+    static let myDevicesText = localized("“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。")
+    static let crowdText = localized("这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。")
+    static let swappedText = localized("这个对话里的人换了，不是原来那位，先不让发。")
+    static let identityText = localized("有人的加密身份变了，先在上面确认是本人再发。")
     /// 窗口关了、身份还没确认：留一条记录挡住队列里没发的，下次打开核对清楚再放。
     private static let closedInstance = "closed"
 
@@ -2724,7 +2728,7 @@ final class VaultSessionDelegate: ClientSessionDelegate {
 
     func retrieveSessionFromKeychain(userId: String) throws -> Session {
         guard let credentials = vault.current, credentials.userID == userId else {
-            throw ClientError.Generic(msg: "没有这个账号的凭据", details: nil)
+            throw ClientError.Generic(msg: "没有这个账号的凭据", details: nil) // l10n: 不翻（给 SDK 的内部错误）
         }
         return Session(
             accessToken: credentials.accessToken,

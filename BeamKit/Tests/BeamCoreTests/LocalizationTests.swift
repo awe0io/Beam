@@ -2,6 +2,12 @@ import Foundation
 import Testing
 @testable import BeamCore
 
+extension Locale {
+    /// 测试里显式指定语言，结果不随测试机的系统语言变。
+    static let zhHans = Locale(identifier: "zh-Hans")
+    static let english = Locale(identifier: "en_US")
+}
+
 /// 翻译表编进了 BeamCore 的资源包、两种语言都查得到（不靠测试机的系统语言，显式指定语言查）。
 /// App 主程序的表由 CI 在编好的 .app 里核对（.github/workflows/apple.yml“Check localizations”）。
 ///

@@ -36,10 +36,10 @@ public enum RecoveryKeyFormat {
 
     /// 输错字符时具体说可能是哪个（#39 创意）：Base58 去掉了容易看混的 0、O、I、l。
     /// 别的字符（标点、中文）没有建议，返回 nil。
-    public static func suggestion(for character: Character) -> String? {
+    public static func suggestion(for character: Character, locale: Locale? = nil) -> String? {
         switch character {
-        case "0", "O": return "小写字母 o"
-        case "I", "l": return "数字 1 或小写字母 i"
+        case "0", "O": return localized("小写字母 o", locale: locale)
+        case "I", "l": return localized("数字 1 或小写字母 i", locale: locale)
         default: return nil
         }
     }

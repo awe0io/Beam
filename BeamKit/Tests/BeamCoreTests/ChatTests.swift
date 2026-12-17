@@ -83,10 +83,10 @@ import Testing
         #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: .online) == nil)
         #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: nil) == nil)
         #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: .connecting) == nil)
-        #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: .offline) == "没连上服务器，正在重试")
+        #expect(ConnectionNotice.subtitle(networkAvailable: true, sync: .offline, locale: .zhHans) == "没连上服务器，正在重试")
         // 手机没网优先：服务器那边还没来得及报断也先说没网。
-        #expect(ConnectionNotice.subtitle(networkAvailable: false, sync: .online) == "没有网络")
-        #expect(ConnectionNotice.subtitle(networkAvailable: false, sync: .offline) == "没有网络")
+        #expect(ConnectionNotice.subtitle(networkAvailable: false, sync: .online, locale: .zhHans) == "没有网络")
+        #expect(ConnectionNotice.subtitle(networkAvailable: false, sync: .offline, locale: .zhHans) == "没有网络")
     }
 }
 
@@ -119,11 +119,16 @@ import Testing
     }
 
     @Test func attachmentsAndUndecryptable() {
-        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "IMG_0001.HEIC", source: "{}"))) == "[图片] IMG_0001.HEIC")
-        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "合同.pdf", source: "{}"))) == "[文件] 合同.pdf")
-        #expect(ChatMessage.preview(of: .undecryptable) == "无法解密的消息")
-        #expect(ChatMessage.preview(of: .redacted) == "消息已撤回")
-        #expect(ChatMessage.preview(of: .unsupported("贴纸")) == "[贴纸]")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "IMG_0001.HEIC", source: "{}")), locale: .zhHans) == "[图片] IMG_0001.HEIC")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "合同.pdf", source: "{}")), locale: .zhHans) == "[文件] 合同.pdf")
+        #expect(ChatMessage.preview(of: .undecryptable, locale: .zhHans) == "无法解密的消息")
+        #expect(ChatMessage.preview(of: .redacted, locale: .zhHans) == "消息已撤回")
+        #expect(ChatMessage.preview(of: .unsupported("Sticker", report: "贴纸")) == "[Sticker]")
+        // 举报交给服务器的说明固定中文，不随界面语言变。
+        let sticker = ChatMessage(id: "$1", senderID: "@a:x", senderName: "A", isOwn: false,
+                                  kind: .unsupported("Sticker", report: "贴纸"), date: .now)
+        #expect(sticker.reportContent == "[贴纸]")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "a.heic", source: "{}")), locale: .english) == "[Photo] a.heic")
     }
 }
 

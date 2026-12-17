@@ -114,10 +114,10 @@ public final class MatrixQRLogin: Sendable {
     /// 把手机上显示的两位数核对码交给 SDK。只能交一次：不对的话这次登录作废，要重新开始。
     public func sendCheckCode(_ text: String) async throws {
         guard text.count == 2, text.allSatisfy(\.isASCII), let code = UInt8(text) else {
-            throw QRLoginError("核对码是手机上显示的两位数字")
+            throw QRLoginError(localized("核对码是手机上显示的两位数字"))
         }
         guard let sender = progress.checkCodeSender.withLock({ $0 }) else {
-            throw QRLoginError("手机还没扫码")
+            throw QRLoginError(localized("手机还没扫码"))
         }
         do {
             try await sender.send(code: code)
@@ -140,19 +140,19 @@ public final class MatrixQRLogin: Sendable {
         if let error = error as? QRLoginError { return error }
         if error is CancellationError { return .cancelled }
         guard let error = error as? HumanQrLoginError else {
-            return QRLoginError("连不上服务器，检查网络后重新开始")
+            return QRLoginError(localized("连不上服务器，检查网络后重新开始"))
         }
         return switch error {
         case .Cancelled: .cancelled
-        case .Expired, .NotFound: QRLoginError("二维码过期了，重新生成一个")
-        case .ConnectionInsecure: QRLoginError("核对码不对，这次登录已作废。重新开始，照手机上显示的两位数输入")
-        case .Declined: QRLoginError("手机上拒绝了这次登录")
-        case .OtherDeviceNotSignedIn: QRLoginError("手机上的 Beam 还没登录，先在手机上登录")
-        case .LinkingNotSupported, .OAuthMetadataInvalid: QRLoginError("这个服务器不支持扫码登录，用账号密码登录")
-        case .SlidingSyncNotAvailable: QRLoginError("这个服务器版本太旧，Beam 用不了")
-        case .UnsupportedQrCodeType: QRLoginError("手机上的 Beam 版本太旧，先更新")
-        case .CheckCodeAlreadySent, .CheckCodeCannotBeSent: QRLoginError("核对码已经提交过了，重新开始")
-        case .Unknown, .ContinuationAlreadySent, .ContinuationCannotBeSent: QRLoginError("没登录成功，重新开始试一次")
+        case .Expired, .NotFound: QRLoginError(localized("二维码过期了，重新生成一个"))
+        case .ConnectionInsecure: QRLoginError(localized("核对码不对，这次登录已作废。重新开始，照手机上显示的两位数输入"))
+        case .Declined: QRLoginError(localized("手机上拒绝了这次登录"))
+        case .OtherDeviceNotSignedIn: QRLoginError(localized("手机上的 Beam 还没登录，先在手机上登录"))
+        case .LinkingNotSupported, .OAuthMetadataInvalid: QRLoginError(localized("这个服务器不支持扫码登录，用账号密码登录"))
+        case .SlidingSyncNotAvailable: QRLoginError(localized("这个服务器版本太旧，Beam 用不了"))
+        case .UnsupportedQrCodeType: QRLoginError(localized("手机上的 Beam 版本太旧，先更新"))
+        case .CheckCodeAlreadySent, .CheckCodeCannotBeSent: QRLoginError(localized("核对码已经提交过了，重新开始"))
+        case .Unknown, .ContinuationAlreadySent, .ContinuationCannotBeSent: QRLoginError(localized("没登录成功，重新开始试一次"))
         }
     }
 }
@@ -237,19 +237,19 @@ final class MatrixQRGrant: QRGrant {
         if let error = error as? QRLoginError { return error }
         if error is CancellationError { return .cancelled }
         guard let error = error as? HumanQrGrantLoginError else {
-            return QRLoginError("连不上服务器，检查网络后再扫一次")
+            return QRLoginError(localized("连不上服务器，检查网络后再扫一次"))
         }
         return switch error {
         case .Cancelled: .cancelled
         case .InvalidCheckCode, .ConnectionInsecure:
-            QRLoginError("核对码没对上，这次登录已作废。在电脑上重新生成二维码再扫")
-        case .Expired, .NotFound: QRLoginError("二维码过期了，在电脑上重新生成一个再扫")
+            QRLoginError(localized("核对码没对上，这次登录已作废。在电脑上重新生成二维码再扫"))
+        case .Expired, .NotFound: QRLoginError(localized("二维码过期了，在电脑上重新生成一个再扫"))
         case .MissingSecretsBackup:
-            QRLoginError("这台手机还没拿到聊天记录的钥匙，不能给电脑授权。先在“我 → 聊天恢复密码”里输入恢复密码")
-        case .UnsupportedProtocol: QRLoginError("电脑上的 Beam 版本太旧，先更新")
-        case .DeviceIdAlreadyInUse, .DeviceNotFound: QRLoginError("电脑没登录成功，在电脑上重新开始")
-        case .OtherDeviceAlreadySignedIn, .UnsupportedQrCodeType: QRLoginError("这个二维码不是电脑登录用的")
-        case .Unknown: QRLoginError("没成功，在电脑上重新生成二维码再试一次")
+            QRLoginError(localized("这台手机还没拿到聊天记录的钥匙，不能给电脑授权。先在“我 → 聊天恢复密码”里输入恢复密码"))
+        case .UnsupportedProtocol: QRLoginError(localized("电脑上的 Beam 版本太旧，先更新"))
+        case .DeviceIdAlreadyInUse, .DeviceNotFound: QRLoginError(localized("电脑没登录成功，在电脑上重新开始"))
+        case .OtherDeviceAlreadySignedIn, .UnsupportedQrCodeType: QRLoginError(localized("这个二维码不是电脑登录用的"))
+        case .Unknown: QRLoginError(localized("没成功，在电脑上重新生成二维码再试一次"))
         }
     }
 }

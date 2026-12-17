@@ -875,13 +875,8 @@ final class ConversationModel {
     /// 举报一条。服务器看不到加密的内容，文字消息把内容写进理由里交给管理员。
     func report(_ message: ChatMessage, reason: ReportReason) {
         guard let room else { return }
-        let content: String
-        switch message.kind {
-        case .text(let body): content = body
-        default: content = message.preview
-        }
-        // 服务器限理由 2000 字节，长消息截断（ReportText）。
-        let text = ReportText.message(reason: reason.rawValue, content: content)
+        // 服务器限理由 2000 字节，长消息截断（ReportText）。附件等写固定的中文，不随界面语言变（reportContent）。
+        let text = ReportText.message(reason: reason.rawValue, content: message.reportContent)
         Task {
             do {
                 try await room.report(messageID: message.id, reason: text)
@@ -1944,7 +1939,7 @@ private struct MessageBubble: View {
             .accessibilityHint("看看怎么解开")
         case .redacted:
             hintBubble(Label("消息已撤回", systemImage: "arrow.uturn.backward"))
-        case .unsupported(let what):
+        case .unsupported(let what, _):
             hintBubble(Text("\(what)（Beam 还显示不了）"))
         }
     }

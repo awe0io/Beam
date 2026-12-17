@@ -104,7 +104,7 @@ public struct EncryptedMedia: Sendable {
         let reader = try FileHandle(forReadingFrom: input)
         defer { try? reader.close() }
         guard FileManager.default.createFile(atPath: output.path(percentEncoded: false), contents: nil) else {
-            throw ChatServiceError.failed("没法加密实况照片的视频")
+            throw ChatServiceError.failed(localized("没法加密实况照片的视频"))
         }
         let writer = try FileHandle(forWritingTo: output)
         defer { try? writer.close() }
@@ -126,7 +126,7 @@ public struct EncryptedMedia: Sendable {
         let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         var iv = Data(count: 16)
         let status = iv.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 8, $0.baseAddress!) }
-        guard status == errSecSuccess else { throw ChatServiceError.failed("没法加密实况照片的视频") }
+        guard status == errSecSuccess else { throw ChatServiceError.failed(localized("没法加密实况照片的视频")) }
         return (key, iv)
     }
 
@@ -146,7 +146,7 @@ public struct EncryptedMedia: Sendable {
                     ivBytes.baseAddress, keyBytes.baseAddress, key.count, nil, 0, 0, 0, &cryptor)
             }
         }
-        guard created == kCCSuccess, let cryptor else { throw ChatServiceError.failed("没法加密实况照片的视频") }
+        guard created == kCCSuccess, let cryptor else { throw ChatServiceError.failed(localized("没法加密实况照片的视频")) }
         return cryptor
     }
 
@@ -159,7 +159,7 @@ public struct EncryptedMedia: Sendable {
                 CCCryptorUpdate(cryptor, inBytes.baseAddress, input.count, outBytes.baseAddress, input.count, &moved)
             }
         }
-        guard updated == kCCSuccess, moved == input.count else { throw ChatServiceError.failed("没法加密实况照片的视频") }
+        guard updated == kCCSuccess, moved == input.count else { throw ChatServiceError.failed(localized("没法加密实况照片的视频")) }
         return output
     }
 
