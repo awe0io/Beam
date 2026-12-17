@@ -701,34 +701,62 @@ final class ConversationModel {
     }
 
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
+    /// 现在的会话；退到后台时放开了（room 是 nil）就等它重新打开，最多两分钟，打开失败了不等。
+    private func reopenedRoom() async -> (any ChatRoom)? {
+        let deadline = ContinuousClock.now + .seconds(120)
+        while room == nil, ContinuousClock.now < deadline {
+            if case .failed = phase { return nil }
+            // 用户取消了这批（cancelPreparing）：马上不等了，不在主线程上空转到超时（Codex 审查）。
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return nil }
+        }
+        return Task.isCancelled ? nil : room
+    }
+
+    /// 消息流自己结束了（退到后台时聊天服务放开了 SDK，docs/M4.md）：回到前台重新打开，消息先留着旧的。
     func run(_ route: ChatRoute, chat: (any ChatService)?) async {
         if case .myDevices = route { isMyDevices = true }
         if case .room(_, _, let isDirect) = route { isGroup = !isDirect }
-        if room == nil {
-            guard let chat else {
-                phase = .failed("还在连接服务器，请稍后再试")
-                return
-            }
-            do {
-                let roomID: String = switch route {
-                case .myDevices: try await chat.myDevicesRoom()
-                case .room(let id, _, _), .serverConsole(let id): id
+        while !Task.isCancelled {
+            if room == nil {
+                guard let chat else {
+                    phase = .failed("还在连接服务器，请稍后再试")
+                    return
                 }
-                if mediaOnly {
-                    room = try await chat.openMedia(roomID: roomID)
-                } else if case .serverConsole = route {
-                    room = try await chat.openServerConsole(roomID: roomID)
-                } else {
-                    room = try await chat.open(roomID: roomID)
+                do {
+                    let roomID: String = switch route {
+                    case .myDevices: try await chat.myDevicesRoom()
+                    case .room(let id, _, _), .serverConsole(let id): id
+                    }
+                    if mediaOnly {
+                        room = try await chat.openMedia(roomID: roomID)
+                    } else if case .serverConsole = route {
+                        room = try await chat.openServerConsole(roomID: roomID)
+                    } else {
+                        room = try await chat.open(roomID: roomID)
+                    }
+                    phase = .ready
+                } catch {
+                    // 页面离开时等着重新打开的那次被取消，不算失败。
+                    guard !Task.isCancelled else { return }
+                    phase = .failed(error.userMessage)
+                    return
                 }
-                phase = .ready
-            } catch {
-                phase = .failed(error.userMessage)
-                return
             }
+            guard let room else { return }
+            await receive(from: room)
+            guard !Task.isCancelled else { return }
+            self.room = nil
+            // 重建时间线后只会先回到最新一页：重设翻页状态，旧会话还没跑完的 loadOlder 结果也不再算数（Codex 审查）。
+            roomGeneration += 1
+            reachedStart = false
+            olderFailed = false
+            isLoadingOlder = false
         }
-        guard let room else { return }
-        // 成员警告另开一个任务收，页面离开（这个函数返回）时一起停。
+    }
+
+    /// 接收消息、成员警告、身份变化，直到消息流结束（页面离开或聊天服务放开了 SDK）。
+    private func receive(from room: any ChatRoom) async {
+        // 成员警告另开一个任务收，返回时一起停。
         // 不用 TaskGroup：两个 @MainActor 子任务各自捕获 weak self，编译器的隔离检查认不出来。
         let warnings = room.membershipWarning()
         let warningTask = Task { [weak self] in
@@ -1104,8 +1132,15 @@ final class ConversationModel {
     }
 
     private func send(_ prepared: [PreparedFile], removingLocation: Bool) async {
-        guard let room else {
+        // 准备期间退到后台、聊天服务放开了 SDK：会话回到前台重新打开前 room 是 nil，等它回来再发，
+        // 不把选好的文件悄悄删掉（Codex 审查）。等不回来（页面关了、打不开了）就说一声。
+        guard let room = await reopenedRoom() else {
             prepared.forEach { OutgoingFiles.discard($0.file) }
+            // 用户自己取消的不提示。
+            guard !Task.isCancelled else { return }
+            error = prepared.count == 1
+                ? "“\(prepared[0].file.filename)”没发出去：聊天没重新连上，请重新选择"
+                : "\(prepared.count) 个文件没发出去：聊天没重新连上，请重新选择"
             return
         }
         let generation = sendGeneration
@@ -1509,15 +1544,26 @@ final class ConversationModel {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(DecodedImage.init)
     }
 
+    @ObservationIgnored private var roomGeneration = 0
+
     func loadOlder() {
         guard let room, !isLoadingOlder, !reachedStart else { return }
         isLoadingOlder = true
         olderFailed = false
+        let generation = roomGeneration
         Task {
-            defer { isLoadingOlder = false; olderPages += 1 }
+            defer {
+                if roomGeneration == generation {
+                    isLoadingOlder = false
+                    olderPages += 1
+                }
+            }
             do {
-                reachedStart = try await room.loadOlder()
+                let reached = try await room.loadOlder()
+                guard roomGeneration == generation else { return }
+                reachedStart = reached
             } catch {
+                guard roomGeneration == generation else { return }
                 // 先停在这里不反复转圈，但不当作到头了：显示重试。
                 olderFailed = true
             }
