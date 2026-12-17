@@ -248,7 +248,7 @@ struct ConversationView: View {
                             .onAppear { model.loadOlder() }
                     }
                 }
-                ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames)) { row in
+                ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames, now: DayClock.shared.today)) { row in
                     MessageRowView(row: row, model: model)
                 }
                 // 最底下的这条线露出来，才算用户看到了最后一条消息（已读回执看它）。
@@ -1577,14 +1577,16 @@ struct MessageRow: Identifiable {
     /// 一段连着发的消息（同一人、5 分钟内）的最后一条：气泡下面写时间（#39）。
     var showsTime = false
 
-    static func rows(for messages: [ChatMessage], showsSenderNames: Bool, calendar: Calendar = .current) -> [MessageRow] {
+    /// `now` 只用来算日期分隔写“今天”还是“昨天”，界面传 `DayClock.shared.today`，过了零点会重画。
+    static func rows(for messages: [ChatMessage], showsSenderNames: Bool, now: Date = .now,
+                     calendar: Calendar = .current) -> [MessageRow] {
         var rows: [MessageRow] = []
         var previous: ChatMessage?
         var lastMessageIndex: Int?
         for message in messages {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             if newDay {
-                rows.append(MessageRow(id: "day-\(message.id)", content: .day(RelativeDay.title(for: message.date, calendar: calendar))))
+                rows.append(MessageRow(id: "day-\(message.id)", content: .day(RelativeDay.title(for: message.date, now: now, calendar: calendar))))
             }
             let sameSender = !newDay && previous?.senderID == message.senderID
                 && message.date.timeIntervalSince(previous?.date ?? .distantPast) < 300

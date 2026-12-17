@@ -248,7 +248,8 @@ private struct RoomRow: View {
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     if let date = room.lastActivity {
-                        Text(ChatTime.listLabel(for: date))
+                        // 今天的写钟点、昨天的写“昨天”：过了零点要跟着变（DayClock）。
+                        Text(ChatTime.listLabel(for: date, now: max(DayClock.shared.today, .now)))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
