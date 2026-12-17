@@ -45,16 +45,21 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 }
 
+/// 系统给的 contentHandler 不是 @Sendable，但苹果允许在任意线程调一次；放进 Mutex 保证最多调一次。
+private struct ContentHandler: @unchecked Sendable {
+    let call: (UNNotificationContent) -> Void
+}
+
 /// 交给系统的那一下：只能一次（正常、出错、超时谁先到用谁）。
 private final class Delivery: @unchecked Sendable {
     private let original: UNNotificationContent
     private let payload: PushPayload
-    private let handler: Mutex<((UNNotificationContent) -> Void)?>
+    private let handler: Mutex<ContentHandler?>
 
     init(original: UNNotificationContent, payload: PushPayload, handler: @escaping (UNNotificationContent) -> Void) {
         self.original = original
         self.payload = payload
-        self.handler = Mutex(handler)
+        self.handler = Mutex(ContentHandler(call: handler))
     }
 
     func deliver(_ text: NotificationText) {
@@ -62,7 +67,7 @@ private final class Delivery: @unchecked Sendable {
             defer { handler = nil }
             return handler
         }
-        handler?(content(text))
+        handler?.call(content(text))
     }
 
     /// 从系统给的内容改：保留声音、userInfo（点通知时主程序要房间 ID），字全部换成自己的。
