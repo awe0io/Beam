@@ -729,42 +729,66 @@ public actor MatrixChatService: ChatService {
         if syncedSinceReconnect { gate.markFresh(confirmWithServer: confirmWithServer) } else { gate.check(unchecked) }
     }
 
+    /// 检查打开会话期间 client 有没有被后台放开或换掉；正在放开就等它收手再判断（Codex 审查）。
+    private func isCurrentClient(_ client: Client) async throws -> Bool {
+        if let suspending { await suspending.value }
+        try checkAlive()
+        return self.client === client
+    }
+
     public func open(roomID: String) async throws -> any ChatRoom {
-        let client = try await readyClient()
-        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do {
-            await room.prepareSendQueue()
-            let limit = await memberLimit(of: room)
-            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
-            try checkAlive()
-            remember(chat)
-            if let limit {
-                gate.watch(room, limit: limit, me: credentials.userID, client: client)
-            } else {
-                // 发送队列整体关着（见 bootstrap）：不用核对成员的会话打开时开它自己的。
-                enableUnwatchedQueue(room)
+        while true {
+            let client = try await readyClient()
+            guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+            do {
+                await room.prepareSendQueue()
+                let limit = await memberLimit(of: room)
+                guard try await isCurrentClient(client) else { continue }
+                let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
+                guard try await isCurrentClient(client) else {
+                    chat.detach()
+                    continue
+                }
+                remember(chat)
+                if let limit {
+                    gate.watch(room, limit: limit, me: credentials.userID, client: client)
+                } else {
+                    // 发送队列整体关着（见 bootstrap）：不用核对成员的会话打开时开它自己的。
+                    enableUnwatchedQueue(room)
+                }
+                return chat
+            } catch let error as ChatServiceError {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if try await !isCurrentClient(client) { continue }
+                throw ChatServiceError.failed(localized("打不开这个聊天，请稍后再试"))
             }
-            return chat
-        } catch let error as ChatServiceError {
-            throw error
-        } catch {
-            throw ChatServiceError.failed(localized("打不开这个聊天，请稍后再试"))
         }
     }
 
     public func openMedia(roomID: String) async throws -> any ChatRoom {
-        let client = try await readyClient()
-        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do {
-            let chat = try await MatrixChatRoom.open(
-                room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false, mediaOnly: true)
-            try checkAlive()
-            remember(chat)
-            return chat
-        } catch let error as ChatServiceError {
-            throw error
-        } catch {
-            throw ChatServiceError.failed(localized("没打开这个聊天的照片和文件，请稍后再试"))
+        while true {
+            let client = try await readyClient()
+            guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+            do {
+                let chat = try await MatrixChatRoom.open(
+                    room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false, mediaOnly: true)
+                guard try await isCurrentClient(client) else {
+                    chat.detach()
+                    continue
+                }
+                remember(chat)
+                return chat
+            } catch let error as ChatServiceError {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if try await !isCurrentClient(client) { continue }
+                throw ChatServiceError.failed(localized("没打开这个聊天的照片和文件，请稍后再试"))
+            }
         }
     }
 
@@ -785,23 +809,34 @@ public actor MatrixChatService: ChatService {
     }
 
     public func openServerConsole(roomID: String) async throws -> any ChatRoom {
-        let client = try await readyClient()
-        // 以服务器解析的别名为准（Codex / Gemini 审查：房间自己写的别名谁都能伪造，伪造的会被当成不加密的管理房间打开）。
-        guard await serverConsoleRoomID() == roomID, let room = try? client.getRoom(roomId: roomID)
-        else { throw ChatServiceError.roomNotFound }
-        do {
-            // 同 open(roomID:)：同步的 enableSendQueue 第一次碰这个会话会起 tokio 任务，不先准备好会闪退（#65）。
-            await room.prepareSendQueue()
-            let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
-            try checkAlive()
-            remember(chat)
-            // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
-            room.enableSendQueue(enable: true)
-            return chat
-        } catch let error as ChatServiceError {
-            throw error
-        } catch {
-            throw ChatServiceError.failed(localized("打不开服务器管理，请稍后再试"))
+        while true {
+            let client = try await readyClient()
+            // 以服务器解析的别名为准（Codex / Gemini 审查：房间自己写的别名谁都能伪造，伪造的会被当成不加密的管理房间打开）。
+            let resolved = await serverConsoleRoomID()
+            guard try await isCurrentClient(client) else { continue }
+            guard resolved == roomID, let room = try? client.getRoom(roomId: roomID)
+            else { throw ChatServiceError.roomNotFound }
+            do {
+                // 同 open(roomID:)：同步的 enableSendQueue 第一次碰这个会话会起 tokio 任务，不先准备好会闪退（#65）。
+                await room.prepareSendQueue()
+                guard try await isCurrentClient(client) else { continue }
+                let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
+                guard try await isCurrentClient(client) else {
+                    chat.detach()
+                    continue
+                }
+                remember(chat)
+                // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
+                room.enableSendQueue(enable: true)
+                return chat
+            } catch let error as ChatServiceError {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if try await !isCurrentClient(client) { continue }
+                throw ChatServiceError.failed(localized("打不开服务器管理，请稍后再试"))
+            }
         }
     }
 
