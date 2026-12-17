@@ -64,6 +64,9 @@ public actor MatrixChatService: ChatService {
     /// 断线、退到后台以后收到过服务器的新数据了没有。没有时本机的成员列表可能是旧的（离线期间有人被拉进来），
     /// 要核对成员的会话一律不放行（见 `MembershipGate.markFresh`）。
     private var syncedSinceReconnect = false
+    /// 服务器上一共有几个会话（聊天列表的 loading state 给的）。超过 SDK 一批同步的数量时，
+    /// 重连后第一次 running 还没同步到排在后面的会话，核对成员要直接问服务器（#118）。
+    private var roomCount: UInt32?
     /// 人数不对的会话：服务一直盯着（会话关了也盯），停掉它们的发送队列。
     private let gate = MembershipGate()
     /// 现在该不该同步（退到后台、退出登录后是 false），出错后的自动重来看它。
@@ -193,6 +196,11 @@ public actor MatrixChatService: ChatService {
         handles.append(roomListService.state(listener: RoomListStateListener { [weak self] state in
             Task { await self?.roomListStateChanged(state) }
         }))
+        let loading = try roomList.loadingState(listener: RoomListLoadingListener { [weak self] state in
+            Task { await self?.roomCountChanged(state) }
+        })
+        handles.append(loading.stateStream)
+        roomCountChanged(loading.state)
 
         let (updates, continuation) = AsyncStream<[RoomListEntriesUpdate]>.makeStream()
         roomPages = 1
@@ -538,17 +546,30 @@ public actor MatrixChatService: ChatService {
         gate.markStale()
     }
 
+    /// 重连后要等 running 才算“本机的会话状态是新的”：matrix-sdk-ui 的聊天列表（room_list_service/state.rs）
+    /// 刚启动和断线后先进 settingUp / recovering，那一轮只同步按最近活动排的前 20 个会话；下一轮切到
+    /// 每批 100 个往下长，收到它的回应才进 running。以前 recovering 就核对，排在 20 名以后的私聊
+    /// 拿的是断线前的成员缓存（离线期间被拉进来的人看不到），核对通过就放行了发送队列（#118，对照 SDK 源码核实）。
     private func roomListStateChanged(_ state: RoomListServiceState) async {
         guard !tornDown else { return }
         switch state {
-        case .settingUp, .recovering, .running:
+        case .running:
             guard !syncedSinceReconnect else { return }
             syncedSinceReconnect = true
             await refreshSendQueues()
+        case .settingUp, .recovering:
+            break
         case .initial, .error, .terminated:
             markStale()
         }
     }
+
+    private func roomCountChanged(_ state: RoomListLoadingState) {
+        if case .loaded(maximumNumberOfRooms: let count) = state { roomCount = count }
+    }
+
+    /// running 那一轮同步到了前多少个会话（SDK 的 ALL_ROOMS_DEFAULT_GROWING_BATCH_SIZE）。
+    private static let firstGrowingBatch: UInt32 = 100
 
     /// 收到新数据后打开发送：发送队列从不整体打开（整体打开再把不该发的关回去，中间有空当会发出去）。
     /// 要核对成员的会话交给 `MembershipGate`：重连后一律重新核对，不拿断线前的结果直接放行。
@@ -570,7 +591,9 @@ public actor MatrixChatService: ChatService {
             }
         }
         // 中途断了（markStale）就不会有 markFresh：先按本机数据核对，给“发送前查”一个结果。
-        if syncedSinceReconnect { gate.markFresh() } else { gate.check(unchecked) }
+        // 会话多于第一批同步的数量（或者还不知道有多少）：排在后面的还没同步到，这一轮核对直接问服务器。
+        let confirmWithServer = roomCount.map { $0 > Self.firstGrowingBatch } ?? true
+        if syncedSinceReconnect { gate.markFresh(confirmWithServer: confirmWithServer) } else { gate.check(unchecked) }
     }
 
     public func open(roomID: String) async throws -> any ChatRoom {
@@ -2431,7 +2454,8 @@ final class MembershipGate: Sendable {
 
     /// 重连后收到了新数据：每个盯着的会话重新核对一遍，核对完没问题才开（不拿断线前的结果直接放行）。
     /// 先在锁里把所有旧结果作废（包括还没回来的旧核对），再标成“新的”：中间不会有人拿断线前的结果开队列。
-    func markFresh() {
+    /// - Parameter confirmWithServer: 本机的成员缓存可能还没同步到（会话太多），这一轮直接问服务器。
+    func markFresh(confirmWithServer: Bool = false) {
         let started = queueLock.withLock { _ -> [(String, Watched, Int)] in
             let started = state.withLock { state -> [(String, Watched, Int)] in
                 var started: [(String, Watched, Int)] = []
@@ -2447,7 +2471,9 @@ final class MembershipGate: Sendable {
             for (_, watched, _) in started { watched.room.enableSendQueue(enable: false) }
             return started
         }
-        for (id, watched, generation) in started { runCheck(id, watched, generation: generation, attempt: 0) }
+        for (id, watched, generation) in started {
+            runCheck(id, watched, generation: generation, attempt: 0, server: confirmWithServer)
+        }
     }
 
     /// 重发、删掉没发出去的消息之后要打开会话的发送（断网这类失败 SDK 会停住整个会话）：
@@ -2551,10 +2577,10 @@ final class MembershipGate: Sendable {
     }
 
     /// 核对一轮（`generation` 已经在锁里登记好），回来时还是最新一轮才算数。
-    private func runCheck(_ id: String, _ watched: Watched, generation: Int, attempt: Int) {
+    private func runCheck(_ id: String, _ watched: Watched, generation: Int, attempt: Int, server: Bool = false) {
         Task { [weak self] in
             guard let self else { return }
-            let text = await Self.check(watched)
+            let text = await Self.check(watched, server: server)
             let broadcast = queueLock.withLock { _ -> Broadcast<String?>? in
                 let result = state.withLock { state -> (Broadcast<String?>, Bool)? in
                     guard var current = state.watched[id], current.generation == generation else { return nil }
@@ -2580,10 +2606,13 @@ final class MembershipGate: Sendable {
     }
 
     /// 核对成员：先看本机记着的成员列表，里面连自己都没有（还没拉过）就问服务器。
-    private static func check(_ watched: Watched) async -> String? {
-        var result = await others(in: watched, network: false)
+    /// `server` 时先直接问服务器的 `/members`（绕过 SDK 的成员缓存：缓存拉过一次就不会再拉），
+    /// 问不到再照常走本机。
+    private static func check(_ watched: Watched, server: Bool = false) async -> String? {
+        var result = server ? await serverOthers(in: watched) : nil
+        if result == nil { result = await others(in: watched, network: false) }
         // 本机的成员列表可能不全（有自己、但少了别人）：和会话报的人数（已加入 + 被邀请）对不上就问服务器。
-        if let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
+        if !server, let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
         if result == nil { result = await others(in: watched, network: true) }
         guard let others = result else { return unknownText }
         if watched.limit == 1 { return others.isEmpty ? nil : myDevicesText }
@@ -2594,6 +2623,33 @@ final class MembershipGate: Sendable {
             if !rooms.contains(where: { $0.id() == watched.room.id() }) { return swappedText }
         }
         return nil
+    }
+
+    /// 直接问服务器（`GET /rooms/{id}/members?not_membership=leave`）：除了自己以外已加入或被邀请的人。
+    /// 拿不到（断网、令牌过期）或者里面没有自己时是 nil，调用方退回本机的。
+    private static func serverOthers(in watched: Watched) async -> Set<String>? {
+        guard let session = try? watched.client.session(), let base = URL(string: session.homeserverUrl) else { return nil }
+        var url = base.appending(path: "_matrix/client/v3/rooms").appending(component: watched.room.id())
+            .appending(path: "members")
+        url.append(queryItems: [URLQueryItem(name: "not_membership", value: "leave")])
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let chunk = body["chunk"] as? [[String: Any]]
+        else { return nil }
+        var others: Set<String> = []
+        var sawMe = false
+        for event in chunk where event["type"] as? String == "m.room.member" {
+            guard let user = event["state_key"] as? String,
+                  let membership = (event["content"] as? [String: Any])?["membership"] as? String,
+                  membership == "join" || membership == "invite"
+            else { continue }
+            if user == watched.me { sawMe = true } else { others.insert(user) }
+        }
+        return sawMe ? others : nil
     }
 
     /// 除了自己以外，已加入或被邀请的人。拿不到、或者列表里没有自己（不完整）时是 nil。
@@ -2706,6 +2762,18 @@ private final class RoomListStateListener: RoomListServiceStateListener {
     }
 
     func onUpdate(state: RoomListServiceState) {
+        handler(state)
+    }
+}
+
+private final class RoomListLoadingListener: RoomListLoadingStateListener {
+    private let handler: @Sendable (RoomListLoadingState) -> Void
+
+    init(_ handler: @escaping @Sendable (RoomListLoadingState) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(state: RoomListLoadingState) {
         handler(state)
     }
 }

@@ -796,14 +796,16 @@ final class AppModel {
     }
 
     /// 启动、回到前台时在后台核对令牌。服务器明确说失效才退回登录页；连不上就保持登录，下次再验。
-    func validateSession() async {
-        guard let checking = session, !isValidating, !isSigningOut else { return }
+    /// 返回这次核对的结果；没核对（已经在核对、正在退出）或结果作废时是 nil。
+    @discardableResult
+    func validateSession() async -> SessionValidation? {
+        guard let checking = session, !isValidating, !isSigningOut else { return nil }
         isValidating = true
         defer { isValidating = false }
         let generation = sessionGeneration
         let result = await matrix.validate()
         // 核对期间换了账号或重新输入密码换了令牌（SessionInfo 不变，看 sessionGeneration）：结果作废。
-        guard session == checking, sessionGeneration == generation else { return }
+        guard session == checking, sessionGeneration == generation else { return nil }
         switch result {
         case .invalid:
             await expireSession(notice: "登录已失效，请重新登录")
@@ -814,6 +816,7 @@ final class AppModel {
         case .valid, .unreachable, .signedOut:
             break
         }
+        return result
     }
 
     /// 账号被锁：和软退出一样停掉聊天服务、放开数据库（不删），等解锁。锁着时 SDK 同步也会报
@@ -878,10 +881,34 @@ final class AppModel {
             return
         }
         // 软退出也先问一次：被管理员锁定时服务器回的也是 soft_logout，但输密码没用，要换成“账号被锁定”。
-        await validateSession()
+        let result = await validateSession()
         guard session != nil, chat === service, !accountLocked else { return }
+        // 服务器说这个令牌好好的：SDK 那次多半是一时的（服务器重启、反代抖了一下）。以前照样弹“输入密码”，
+        // 令牌明明能用还要用户输密码（#118）。重建聊天服务接着用；10 分钟内又来一次就不再重建，免得来回重启，
+        // 按软退出处理。
+        if result == .valid, lastAuthRebuild.map({ Date.now.timeIntervalSince($0) > 600 }) ?? true {
+            lastAuthRebuild = .now
+            // 另起一个任务：这里跑在 authTask 里，cancelSubscriptions 会把它取消，后面建服务的 await 会被打断。
+            Task { [weak self] in await self?.rebuildChat(after: service) }
+            return
+        }
         await enterSoftLogout()
     }
+
+    /// 关掉报错的那个聊天服务，用同一份凭据和库重建一个（不删数据）。
+    private func rebuildChat(after service: any ChatService) async {
+        guard session != nil, chat === service, !needsPassword, !isSigningOut, !accountLocked else { return }
+        cancelSubscriptions()
+        await service.close()
+        guard session != nil, chat === service, !needsPassword, !isSigningOut, !accountLocked else { return }
+        chat = nil
+        sessionGeneration += 1
+        guard hasActiveScene else { return }
+        await startChat()
+    }
+
+    /// 上次因为 SDK 报令牌失效、服务器却说没事而重建聊天服务的时间（见 `handleAuthError`）。
+    @ObservationIgnored private var lastAuthRebuild: Date?
 
     /// 软退出：停掉聊天服务、放开数据库（不删），主界面上盖一层“输入密码继续”。
     private func enterSoftLogout() async {
