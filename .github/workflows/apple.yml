@@ -330,7 +330,7 @@ jobs:
           rm -f "$key"
           {
             echo "### TestFlight"
-            echo "传上去了：Beam $APP_VERSION（build $BUILD_NUMBER）。苹果处理十几分钟后在 TestFlight 里出现。"
+            echo "传上去了：Beam ${APP_VERSION}（build ${BUILD_NUMBER}）。苹果处理十几分钟后在 TestFlight 里出现。"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: TestFlight failed
         if: steps.testflight.outcome == 'failure'
@@ -386,7 +386,7 @@ jobs:
               notice "main 已经到 ${head:0:7}，它的 App 代码已经在 v$latest 里发过了，这一轮（${GITHUB_SHA:0:7}）不再发。"
               exit 0
             elif [ "$since_this" = 0 ]; then
-              echo "main 已经到 $head，但 App 相关代码和这一轮 $GITHUB_SHA 一样，照常发。"
+              echo "main 已经到 ${head}，但 App 相关代码和这一轮 $GITHUB_SHA 一样，照常发。"
             else
               gh workflow run apple.yml --repo "$GITHUB_REPOSITORY" --ref main
               notice "构建期间 main 有新的 App 改动（${GITHUB_SHA:0:7} → ${head:0:7}），这一轮不发，已在 main 最新提交上重新排了一轮发版。"

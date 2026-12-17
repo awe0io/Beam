@@ -39,7 +39,7 @@ install_binary() {
   name="$(asset)"
   url="https://github.com/matrix-construct/tuwunel/releases/download/$VERSION"
   tmp="$(mktemp -d)"
-  echo "下载 tuwunel $VERSION（$name）" >&2
+  echo "下载 tuwunel ${VERSION}（${name}）" >&2
   curl -fsSL --retry 3 -o "$tmp/$name" "$url/$name"
   curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$url/SHA256SUMS"
   expected="$(awk -v n="$name" '$2 == n { print $1 }' "$tmp/SHA256SUMS")"
@@ -113,7 +113,7 @@ EOF
   echo $! > "$PID_FILE"
   for _ in $(seq 1 150); do
     if curl -fsS -o /dev/null "$BASE_URL/_matrix/client/versions" 2>/dev/null; then
-      echo "tuwunel $VERSION 已在 $BASE_URL（server_name $SERVER_NAME，注册令牌 $TOKEN，日志 $ROOT/tuwunel.log）" >&2
+      echo "tuwunel $VERSION 已在 ${BASE_URL}（server_name ${SERVER_NAME}，注册令牌 ${TOKEN}，日志 $ROOT/tuwunel.log）" >&2
       return
     fi
     if ! running; then break; fi
@@ -128,7 +128,7 @@ EOF
 case "${1:-}" in
   start) start ;;
   stop) stop ;;
-  status) if running; then echo "在跑：$BASE_URL（pid $(cat "$PID_FILE")）"; else echo "没在跑"; exit 1; fi ;;
+  status) if running; then echo "在跑：${BASE_URL}（pid $(cat "$PID_FILE")）"; else echo "没在跑"; exit 1; fi ;;
   url) echo "$BASE_URL" ;;
   *) echo "用法：$0 start|stop|status|url" >&2; exit 2 ;;
 esac
