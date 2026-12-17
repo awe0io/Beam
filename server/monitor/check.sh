@@ -13,6 +13,7 @@
 #   - 备份超过 26 小时没成功（每天日本时间 04:00 跑）
 #   - 异地备份没配（正式服已经配了 R2，没了就是 restic.env 丢了），或超过 26 小时没成功
 #   - 最近一次恢复演练失败（当场报，不等 35 天），或超过 35 天没成功（每月 2 号跑）
+#   - 已停用账号的文件超过 26 小时没清成功（beam-media-cleanup.timer 每小时跑；隐私政策写“一般一天之内”）
 #   - 媒体 24 小时涨了 5 GB 以上（有人刷上传）；磁盘到 92% 服务器自己暂停上传，也报
 #   - 有新举报：报一次（发一封邮件），提醒去 Beam 里的管理员房间看。上次见过的最新举报时间记在
 #     REPORTS_SEEN_FILE（工作流用 Actions 缓存存它）；没设这个变量（本机跑）只显示、不报。
@@ -139,6 +140,20 @@ else
                 fail "最近一次恢复演练失败（失败在 $d_step；原因看服务器上 journalctl -u beam-restore-drill）"
             else
                 ok "恢复演练 $((d_age / 86400)) 天前成功"
+            fi
+        fi
+
+        # 已停用账号的文件。没有这一项是服务器上的 beam-health.sh 还是旧的，只提醒不报错。
+        if [ "$(jq -r '.media_cleanup // "null"' <<<"$health")" = null ]; then
+            warn "健康数据里没有“清理已停用账号的文件”，服务器上的 beam-health.sh 还没更新"
+        else
+            c_age=$(age_seconds "$(jq -r '.media_cleanup.last_ok' <<<"$health")")
+            c_status=$(jq -r '.media_cleanup.last_run.status // "没跑过"' <<<"$health")
+            case "$c_status" in ok|failed|not_configured|没跑过) ;; *) c_status=unknown ;; esac
+            if [ "$c_age" -gt 93600 ]; then
+                fail "已停用账号的文件超过 26 小时没清成功（上次：$c_status；原因看服务器上 journalctl -u beam-media-cleanup）"
+            else
+                ok "已停用账号的文件 $((c_age / 3600)) 小时前清过"
             fi
         fi
 

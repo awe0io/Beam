@@ -486,7 +486,7 @@ public struct MatrixAccountClient: Sendable {
     /// 1. 先核对密码（`POST /delete_devices` 带空列表，交互式认证；密码对了什么也不删），密码不对抛 `.wrongCredentials`；
     /// 2. 自己是管理员、又没有别的管理员，服务器不让注销（抛 `.lastAdmin`），这时什么都不动；
     /// 3. 删密钥备份：`GET /room_keys/version` 只给最新一版，删了它旧的那版就露出来，一直删到 404。
-    /// 之后再调 `deactivate`。上传的文件客户端删不了，由管理员的 App 定期清（`deleteUserMedia`）。
+    /// 之后再调 `deactivate`。上传的文件客户端删不了，由服务器每小时清一次（`server/deploy/beam-media-cleanup.sh`）。
     public func prepareDeactivation(password: String, credentials: MatrixCredentials) async throws {
         try await verifyPassword(password, credentials: credentials)
         // 管理接口问不到（别的服务器的反代没开放 `/_synapse/admin`：404 或 M_UNRECOGNIZED）就当不是管理员，
@@ -500,8 +500,10 @@ public struct MatrixAccountClient: Sendable {
             isAdmin = false
         }
         if isAdmin {
+            // 维护账号 @beam-ops 也是管理员，但它不会处理举报，不算“还有别的管理员”。
+            let ops = MatrixUserID(credentials.userID).map { AdminReport.opsID(server: $0.server) }
             let others = try await adminUsers(deactivated: false, credentials: credentials)
-                .filter { $0.admin && $0.name != credentials.userID }
+                .filter { $0.admin && $0.name != credentials.userID && $0.name != ops }
             if others.isEmpty { throw MatrixAccountError.lastAdmin }
         }
         try await deleteKeyBackups(credentials)
@@ -748,29 +750,6 @@ public struct MatrixAccountClient: Sendable {
         throw MatrixAccountError.invalidResponse
     }
 
-    /// `DELETE /_synapse/admin/v1/users/{userId}/media`：删掉这个人传过的所有文件（数据库和磁盘），返回删了几个。
-    /// 服务器一次只删一页（默认 100 个），这里循环到删不出来为止；删不掉的文件（比如磁盘上已经没了）服务器跳过，
-    /// 所以一轮删了 0 个就停。没这个人（404）算 0 个。
-    public func deleteUserMedia(_ userID: String, credentials: MatrixCredentials) async throws -> Int {
-        let url = credentials.homeserver.appending(path: "_synapse/admin/v1/users").appending(component: userID)
-            .appending(component: "media")
-        var total = 0
-        for _ in 0..<100 {
-            let (data, response) = try await send("DELETE", url, token: credentials.accessToken)
-            switch response.statusCode {
-            case 200:
-                guard let body = try? JSONDecoder().decode(DeletedMedia.self, from: data) else { throw MatrixAccountError.invalidResponse }
-                guard !body.deletedMedia.isEmpty else { return total }
-                total += body.deletedMedia.count
-            case 404 where Self.errcode(in: data) == "M_NOT_FOUND":
-                return total
-            default:
-                throw Self.adminError(from: data, status: response.statusCode)
-            }
-        }
-        return total
-    }
-
     /// `GET /_synapse/admin/v1/rooms/{roomId}/context/{eventId}?limit=0`：被举报的那条是什么、谁发的、删了没有。
     /// 不存在（404）是 nil。接口还会返回房间的部分状态，这里只读要的三项，别的不留。
     public func reportedEvent(roomID: String, eventID: String, credentials: MatrixCredentials) async throws -> ReportedEvent? {
@@ -902,11 +881,6 @@ extension MatrixAccountClient {
         var users: [AdminUserEntry]
         var nextToken: String?
         enum CodingKeys: String, CodingKey { case users, nextToken = "next_token" }
-    }
-
-    private struct DeletedMedia: Decodable {
-        var deletedMedia: [String]
-        enum CodingKeys: String, CodingKey { case deletedMedia = "deleted_media" }
     }
 
     private struct BackupVersion: Decodable {

@@ -1,0 +1,9 @@
+[Unit]
+Description=Delete files uploaded by deactivated beam.awe0.com accounts
+After=docker.service
+
+[Service]
+Type=oneshot
+# 用维护账号 @beam-ops 的令牌调管理接口，见 beam-media-cleanup.sh 开头。
+ExecStart=/opt/beam/beam-media-cleanup.sh
+TimeoutStartSec=1800

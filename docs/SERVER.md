@@ -22,7 +22,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 按顺序：
 1. **举报能送到人**（上架硬要求）：做完（2026-12-16）。举报发到管理员房间（tuwunel 默认，不另配 `report_room`），新举报由外部巡检发邮件提醒；举报理由不再写进容器日志；App 把太长的举报理由截到 2000 字节（服务器上限，超了整条被拒）。
 2. **邀请码按人发、能收回**：做完（2026-12-16）。用 tuwunel 自带的动态令牌，走管理接口 `/_synapse/admin/v1/registration_tokens`（不在不加密的管理员房间里发 `!admin token ...`：`token list` 会把固定令牌明文留在房间历史里），用法写在 `server/deploy/README.md`“发邀请码”；App 的“服务器管理”接着做成按钮。配置文件里的固定令牌留作保底、不外发。
-3. **注销真删干净**：做完（2026-12-16）。App 注销前先删服务器上的密钥备份；已停用账号上传的文件由管理员的 App 每 6 小时在后台清一遍（tuwunel 停用账号不删这两样，也没有配置项）；隐私政策按实际改了，写清备份最多再留 5 周。
+3. **注销真删干净**：做完（2026-12-16）。App 注销前先删服务器上的密钥备份；已停用账号上传的文件由服务器每小时清一遍（`beam-media-cleanup.timer`，2026-12-17 从管理员的 App 挪过来）（tuwunel 停用账号不删这两样，也没有配置项）；隐私政策按实际改了，写清备份最多再留 5 周。
 4. **协议测试 + 升级 tuwunel**：做完（2026-12-16）。`server/tests/`（`run.sh` 用正式配置在 Docker 里起 tuwunel，`protocol.py` 逐条核对），CI `server-protocol.yml`；正式服升到 v2.1.1。
 5. 运维收尾：部署脚本、R2 桶锁定。
 6. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。用户定的（2026-12-16）：**放到最后做**，付费开发者账号还没开；没有 APNs 钥匙（.p8、Key ID、Team ID）服务器发不出推送，通知扩展和 App Group 也要正式签名才生效，所以服务器和 App 两边都等账号下来一起做。注意 Sygnal 已从 matrix-org（Apache-2.0，已归档）搬到 element-hq，新版本是 AGPL-3.0：原样部署不改代码没问题，改了要公开改动。
@@ -57,7 +57,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 |---|---|---|
 | M3 | `apple-app-site-association` | tuwunel 不提供，由 OpenResty 静态返回 `application/json`，不跳转、不限流 |
 | 已做 | 动态邀请码 | 不自己写：`!admin token issue --max-uses N --max-age 7d`，能列出、能撤销。配置文件里的令牌留一个当保底（撤销不了，妥善保管）。TestFlight 和审核员各发一个。管理员账号先于演示账号建好 |
-| 已做 | 注销真删干净 | 客户端注销前先核对密码、确认不是唯一的管理员，再删光服务端密钥备份（`DELETE /room_keys/version/{v}`），最后注销。已停用账号的文件：原计划服务器每天跑一次，但那要在服务器上放管理员令牌，改成管理员的 App 确认身份时、隔 6 小时以上在后台删（`DELETE /_synapse/admin/v1/users/{id}/media`）。`PRIVACY.md` 已按实际改，见 `server/deploy/README.md`“注销和已停用账号的文件” |
+| 已做 | 注销真删干净 | 客户端注销前先核对密码、确认不是唯一的管理员，再删光服务端密钥备份（`DELETE /room_keys/version/{v}`），最后注销。已停用账号的文件：服务器每小时跑 `beam-media-cleanup.sh`，用维护账号 `@beam-ops` 的令牌列已停用账号、逐个删（`DELETE /_synapse/admin/v1/users/{id}/media`）。原先放在管理员的 App 里，管理员不开 App 就一直不删（#118）；令牌只有 root 能读，能读它的人本来就能读数据库，不多给权限。`PRIVACY.md` 已按实际改，见 `server/deploy/README.md`“注销和已停用账号的文件” |
 | M4 | Sygnal + APNs | `.p8` 认证（钥匙放进离线钥匙清单），pusher 用 `format: event_id_only`。隐私政策写清推送仍带房间 ID 和未读数 |
 | 已做 | 举报处理 | 举报发到管理员房间（tuwunel 默认；第一个注册的账号自动在里面，带 @room 提醒），不另配 `report_room`（建专门的房间要用管理员账号，收益不大）；App 的“服务器管理”里每条举报是一张卡片，按钮“删掉这条”“锁定账号”“停用账号”（锁定可恢复，是默认；对象和事件都先问管理接口核对，详见 `server/deploy/README.md`“处理举报”）。**不做持 admin 令牌的常驻机器人**（攻击面大，转发举报文本还可能被拿来注入 `!admin` 命令）。新举报用 A3 的带外渠道提醒（反代单独记 `reports.log`，只有时间和状态码；`beam-health.sh` 数成功的，`check.sh` 见到新的就失败一次发邮件），保证 24 小时内处理（`TERMS.md` 的承诺）。处置记录：App 每办成一件事往管理房间发一行“处置记录：锁定了 @xx”（时间、动作、对象，不含内容）|
 | 以后 | tusd 离线中转（附加功能） | 客户端用 Matrix OpenID token 换短期上传票据，不把 access token 交给 tusd；`pre-create` 钩子校验票据、预占配额；**下载也要鉴权**；过期清理自己写定时任务；中转文件**不进备份** |

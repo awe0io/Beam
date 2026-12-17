@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -141,6 +142,24 @@ class Suite:
         got = self.call("PUT", f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/{txn}",
                         {"msgtype": msgtype, "body": text}, user)
         return self.expect(got, 200, what="发消息")["event_id"]
+
+    def run_media_cleanup(self):
+        """跑一次 server/deploy/beam-media-cleanup.sh，返回它写的 media-cleanup.json。"""
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "deploy", "beam-media-cleanup.sh")
+        with tempfile.TemporaryDirectory() as work:
+            token_file = os.path.join(work, "ops-token")
+            with open(token_file, "w") as f:
+                f.write(self.users["adm"])
+            env = dict(os.environ, BEAM_API=self.s.base, BEAM_SERVER=SERVER,
+                       BEAM_OPS_TOKEN_FILE=token_file, BEAM_STATUS_DIR=work)
+            done = subprocess.run(["sh", script], env=env, capture_output=True, text=True, timeout=300)
+            path = os.path.join(work, "media-cleanup.json")
+            check(os.path.exists(path), f"清理脚本没写结果：{done.stderr[-300:]}")
+            with open(path) as f:
+                result = json.load(f)
+            check((done.returncode == 0) == (result["status"] == "ok"),
+                  f"退出码 {done.returncode} 和结果 {result['status']} 对不上")
+            return result
 
     # ---------- 用例 ----------
 
@@ -392,7 +411,7 @@ class Suite:
                     "M_NOT_FOUND", what="给不存在的账号重置")
 
     def t_deactivation(self):
-        """注销真删干净（RESTMatrixSession.deactivate + 管理员 App 的 purgeDeactivatedMedia）。"""
+        """注销真删干净（RESTMatrixSession.deactivate + 服务器的 beam-media-cleanup.sh）。"""
         user = "carol"
         for key in ("a", "b"):
             self.expect(self.call("POST", "/_matrix/client/v3/room_keys/version",
@@ -438,7 +457,7 @@ class Suite:
         check(code == 403 and got.get("errcode") in ("M_USER_DEACTIVATED", "M_FORBIDDEN"),
               f"注销后登录应为 403 M_USER_DEACTIVATED 或 M_FORBIDDEN，实际 {code} {got}")
 
-        # 4. 管理员 App 清已停用账号的文件。
+        # 4. 服务器定时清已停用账号的文件（server/deploy/beam-media-cleanup.sh，正式服用维护账号的令牌，这里用 adm 的）。
         listed = self.expect(self.call("GET", "/_synapse/admin/v3/users?deactivated=true&limit=100", user="adm"),
                              200, what="列已停用账号")
         names = [u["name"] for u in listed["users"]]
@@ -450,15 +469,18 @@ class Suite:
         own = self.expect(self.call("GET", f"/_synapse/admin/v1/users/{q(self.uid(user))}/media", user="adm"), 200,
                           what="列 carol 的文件")
         if own.get("total", 0) == 0:
-            print("    注意：这个版本注销时已经自己删了上传的文件，App 的定期清理可以考虑去掉")
-        deleted = self.expect(self.call("DELETE", f"/_synapse/admin/v1/users/{q(self.uid(user))}/media", user="adm"),
-                              200, what="删 carol 的文件")
-        check(own.get("total", 0) == 0 or media_id in deleted.get("deleted_media", []), f"没删到 carol 的文件：{deleted}")
+            print("    注意：这个版本注销时已经自己删了上传的文件，定时清理可以考虑去掉")
+        result = self.run_media_cleanup()
+        check(result["status"] == "ok" and result["unfinished"] == 0, f"清理脚本没成功：{result}")
+        check(own.get("total", 0) == 0 or result["deleted"] >= 1, f"清理脚本没删到 carol 的文件：{result}")
         again = self.expect(self.call("DELETE", f"/_synapse/admin/v1/users/{q(self.uid(user))}/media", user="adm"),
-                            200, what="再删一次")
-        check(again.get("deleted_media") == [], f"删完应为空：{again}")
+                            200, what="清理后再删一次")
+        check(again.get("deleted_media") == [], f"清理后应已删光：{again}")
         got = self.call("GET", f"/_matrix/client/v1/media/download/{SERVER}/{media_id}", user="adm")
         check(got[0] == 404, f"删掉的文件下载应为 404，实际 {got[0]}")
+        # 再跑一轮：没东西可删也算成功，机器人 @conduit（已停用的管理员）不算进去。
+        result = self.run_media_cleanup()
+        check(result["status"] == "ok" and result["deleted"] == 0, f"第二轮应成功且一个不删：{result}")
 
         # 5. 唯一的管理员不能注销（App 先自己判断，服务器也拒）。
         got = self.uia("POST", "/_matrix/client/v3/account/deactivate", {"erase": True}, "adm", self.passwords["adm"])

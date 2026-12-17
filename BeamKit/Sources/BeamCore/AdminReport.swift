@@ -45,6 +45,10 @@ public enum AdminReport: Sendable, Equatable {
     /// 服务器机器人的 ID。tuwunel 的 `server_user_localpart` 默认 conduit，已有的库改不了，Beam 只认默认的。
     public static func botID(server: String) -> String { "@conduit:\(server)" }
 
+    /// 维护账号的 ID：服务器上定时清已停用账号文件的脚本用它的令牌（`server/deploy/beam-media-cleanup.sh`）。
+    /// 它是管理员，但不算“别的管理员”：注销时只剩它的话，就没有人能在 App 里处理举报了。
+    public static func opsID(server: String) -> String { "@beam-ops:\(server)" }
+
     /// `sender` 不是 `botID` 的一律不认。
     public static func parse(body: String, sender: String, server: String) -> AdminReport? {
         guard sender == botID(server: server) else { return nil }
@@ -174,21 +178,6 @@ public struct AdminUserEntry: Sendable, Equatable, Decodable {
         name = try container.decode(String.self, forKey: .name)
         admin = try container.decodeIfPresent(Bool.self, forKey: .admin) ?? false
         deactivated = try container.decodeIfPresent(Bool.self, forKey: .deactivated) ?? false
-    }
-}
-
-/// 已注销账号留下的文件：管理员的 App 隔一阵清一次（服务器停用账号不删上传的文件，tuwunel 也没有这项配置）。
-public enum DeactivatedMediaCleanup {
-    /// 多久清一次。注销到文件删掉最多隔这么久（前提是管理员打开了 App），隐私政策按这个写。
-    public static let interval: TimeInterval = 6 * 60 * 60
-
-    /// 要清的账号：本服务器的、已停用的，去掉服务器自己的机器人。
-    public static func targets(_ users: [AdminUserEntry], server: String) -> [String] {
-        let bot = AdminReport.botID(server: server)
-        return users.filter { user in
-            user.deactivated && user.name != bot
-                && MatrixUserID(user.name)?.server == server
-        }.map(\.name)
     }
 }
 

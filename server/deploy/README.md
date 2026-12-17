@@ -48,9 +48,10 @@ BEAM_HEALTH_TOKEN=$(sudo cat /opt/beam/health-token) server/monitor/check.sh
 sudo install -m 755 server/deploy/beam-backup.sh /opt/beam/beam-backup.sh
 sudo install -m 755 server/deploy/beam-health.sh /opt/beam/beam-health.sh
 sudo install -m 755 server/deploy/beam-restore-drill.sh /opt/beam/beam-restore-drill.sh
+sudo install -m 755 server/deploy/beam-media-cleanup.sh /opt/beam/beam-media-cleanup.sh
 sudo cp server/deploy/logrotate-beam /etc/logrotate.d/beam && sudo logrotate -d /etc/logrotate.d/beam
 sudo cp server/deploy/beam-*.service server/deploy/beam-*.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer beam-health.timer beam-restore-drill.timer
+sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.timer beam-backup.timer beam-health.timer beam-restore-drill.timer beam-media-cleanup.timer
 
 # 自检
 curl -s https://beam.awe0.com/.well-known/matrix/client
@@ -135,9 +136,27 @@ Beam 不收邮箱，忘了密码只能找管理员。在 App 的“我 → 服�
 tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删设备、令牌、资料、账号数据，退出所有聊天，但**不删上传的文件，也不删服务器上的密钥备份**（读源码 `src/service/deactivate` 和本机实测核实，2026-12-16），也没有这项配置。所以：
 
 - **密钥备份**：用户在 App 里注销时，App 先核对密码、确认不是唯一的管理员，再删光他的所有备份版本（`DELETE /_matrix/client/v3/room_keys/version/{v}`），最后才注销。管理员停用别人时删不了他的备份（没有管理接口），备份本来就用他的恢复密码加密，服务器解不开。有人发邮件要求删号，先请他自己在 App 里注销（这样备份会删）；他登不进了才由管理员停用，隐私政策写明了这种情况备份会留下。
-- **文件**：管理员的 App 每次确认管理员身份时（打开 App、回到前台），离上次清超过 6 小时就在后台清一遍：列出所有已停用账号（`GET /_synapse/admin/v3/users?deactivated=true`，去掉机器人 `@conduit`），逐个删他上传的文件（`DELETE /_synapse/admin/v1/users/{userId}/media`，一次 100 个，删到删不出来）。不用点、不发处置记录。隐私政策写的“一般一天之内”靠管理员每天打开一次 App。
-- 不在服务器上放管理员令牌跑定时任务（和举报一样，不留常驻的管理员令牌）。
-- 整台服务器从备份恢复后，已停用账号的文件会回来，管理员的 App 下次清的时候会再删一遍；本机快照 7 天、R2 最多 5 周后自然过期。
+- **文件**：`beam-media-cleanup.timer` 每小时跑 `/opt/beam/beam-media-cleanup.sh`（本目录同名文件）：列出所有已停用账号（`GET /_synapse/admin/v3/users?deactivated=true`，去掉机器人 `@conduit` 和维护账号），逐个删他上传的文件（`DELETE /_synapse/admin/v1/users/{userId}/media`，一次 100 个，删到删不出来）。一个账号失败不影响别的，下一轮再试。结果在 `/opt/beam/status/media-cleanup.json`（只有数字），外部巡检看最近一次成功是否在 26 小时内（隐私政策写“一般一天之内”）。2026-12-17 以前是管理员的 App 打开时顺手清，管理员不开 App 就一直不删。
+- **维护账号 `@beam-ops`**：脚本用它的令牌调管理接口，令牌在 `/opt/beam/ops-token`（root 600），密码建完就扔了（要换令牌就在 App 的“服务器管理”里给它重置密码再登录）。tuwunel 认管理员看的是在不在管理员房间，所以它会一直在管理员房间里（能看到举报，和令牌一样只有 root 碰得到）。它不进别的聊天，别人搜不到；App 注销时不把它算作“还有别的管理员”。能读这个令牌的人本来就能读数据库和备份，放在这台机器上不多给权限；举报不交给常驻机器人处理的理由（转发举报文本可能被拿来注入 `!admin` 命令）在这里不适用，脚本不读任何用户写的内容。
+  建法（只做一次，不用重启）：
+
+  ```bash
+  # 1. 用固定注册令牌注册，拿到访问令牌（密码随机，不保存）
+  T=$(sudo cat /opt/beam/tuwunel/registration_token); P=$(head -c 24 /dev/urandom | base64)
+  S=$(curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
+      -d "{\"username\":\"beam-ops\",\"password\":\"$P\"}" | jq -r .session)
+  curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
+      -d "{\"username\":\"beam-ops\",\"password\":\"$P\",\"initial_device_display_name\":\"beam-media-cleanup\",\"auth\":{\"type\":\"m.login.registration_token\",\"token\":\"$T\",\"session\":\"$S\"}}" \
+      | jq -r .access_token | sudo install -m 600 /dev/stdin /opt/beam/ops-token
+  # 2. 设成管理员：临时往 admin_signal_execute 加一条，热重载（SIGUSR1）后发 SIGUSR2（顺带多做一次数据库备份），再改回去
+  sudo sed -i 's#^admin_signal_execute = .*#admin_signal_execute = ["server backup-database", "users make-user-admin @beam-ops:beam.awe0.com"]#' /opt/beam/tuwunel/tuwunel.toml
+  sudo docker kill -s USR1 beam-tuwunel && sleep 2 && sudo docker kill -s USR2 beam-tuwunel && sleep 5
+  sudo docker logs --since 1m beam-tuwunel 2>&1 | grep 'granted admin'
+  sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker kill -s USR1 beam-tuwunel
+  ```
+
+  也可以由管理员在 App 的管理员房间里发 `!admin users make-user-admin @beam-ops:beam.awe0.com` 代替第 2 步。
+- 整台服务器从备份恢复后，已停用账号的文件会回来，下一轮清理会再删一遍；本机快照 7 天、R2 最多 5 周后自然过期。
 
 ## 谁在占空间
 

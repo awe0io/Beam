@@ -1402,7 +1402,7 @@ extension MatrixAccountClientTests {
         #expect(deletes == ["/_matrix/client/v3/room_keys/version/103", "/_matrix/client/v3/room_keys/version/101"])
     }
 
-    /// 唯一的管理员：服务器不让注销，备份一个都不能先删。
+    /// 唯一的管理员：服务器不让注销，备份一个都不能先删。维护账号 @beam-ops 不算别的管理员。
     @Test func lastAdminKeepsBackup() async throws {
         let client = makeClient { request in
             switch (request.method, request.path.removingPercentEncoding ?? "") {
@@ -1412,7 +1412,7 @@ extension MatrixAccountClientTests {
                 return .json(200, #"{"admin":true}"#)
             case ("GET", "/_synapse/admin/v3/users"):
                 #expect(request.query?.contains("deactivated=false") == true)
-                return .json(200, #"{"users":[{"name":"@lin:beam.example.com","is_guest":false,"admin":true,"deactivated":false,"shadow_banned":false,"displayname":"lin","creation_ts":0,"erased":false,"last_seen_ts":1,"locked":false},{"name":"@bob:beam.example.com","admin":false,"deactivated":false}],"next_token":null,"total":2}"#)
+                return .json(200, #"{"users":[{"name":"@lin:beam.example.com","is_guest":false,"admin":true,"deactivated":false,"shadow_banned":false,"displayname":"lin","creation_ts":0,"erased":false,"last_seen_ts":1,"locked":false},{"name":"@bob:beam.example.com","admin":false,"deactivated":false},{"name":"@beam-ops:beam.example.com","admin":true,"deactivated":false}],"next_token":null,"total":3}"#)
             default:
                 return notFound
             }
@@ -1507,26 +1507,6 @@ extension MatrixAccountClientTests {
         }
         let users = try await client.adminUsers(deactivated: true, credentials: credentials)
         #expect(users.map(\.name) == ["@alice:beam.example.com", "@conduit:beam.example.com"])
-        #expect(DeactivatedMediaCleanup.targets(users, server: "beam.example.com") == ["@alice:beam.example.com"])
-    }
-
-    /// 一次删一页，删到删不出来为止。
-    @Test func deletesUserMediaPageByPage() async throws {
-        let remaining = Locked(3)
-        let client = makeClient { request in
-            guard request.method == "DELETE",
-                  request.path.removingPercentEncoding == "/_synapse/admin/v1/users/@alice:beam.example.com/media"
-            else { return .json(404, #"{"errcode":"M_NOT_FOUND","error":"M_NOT_FOUND: User not found"}"#) }
-            let batch = remaining.withLock { left in
-                let n = min(left, 2)
-                left -= n
-                return n
-            }
-            let ids = (0..<batch).map { #""m\#($0)""# }.joined(separator: ",")
-            return .json(200, #"{"deleted_media":[\#(ids)],"total":\#(batch)}"#)
-        }
-        #expect(try await client.deleteUserMedia("@alice:beam.example.com", credentials: credentials) == 3)
-        #expect(try await client.deleteUserMedia("@nobody:beam.example.com", credentials: credentials) == 0)
     }
 }
 
@@ -1535,20 +1515,6 @@ private final class Locked<Value: Sendable>: Sendable {
     private let mutex: Mutex<Value>
     init(_ value: Value) { mutex = Mutex(value) }
     func withLock<T: Sendable>(_ body: (inout sending Value) -> sending T) -> T { mutex.withLock(body) }
-}
-
-/// 已注销账号的文件该清谁。
-@Suite struct DeactivatedMediaCleanupTests {
-    @Test func skipsBotActiveAndRemoteUsers() {
-        let users = [
-            AdminUserEntry(name: "@alice:beam.test", deactivated: true),
-            AdminUserEntry(name: "@conduit:beam.test", admin: true, deactivated: true),
-            AdminUserEntry(name: "@bob:beam.test"),
-            AdminUserEntry(name: "@eve:elsewhere.test", deactivated: true),
-            AdminUserEntry(name: "not-an-id", deactivated: true),
-        ]
-        #expect(DeactivatedMediaCleanup.targets(users, server: "beam.test") == ["@alice:beam.test"])
-    }
 }
 
 @Suite struct TemporaryPasswordTests {

@@ -52,5 +52,8 @@ expect "旧格式的报错原文不外泄"           1 "$(health true 3 3 ok ok 
 expect "演练失败也不外泄原文"             1 "$(health true 3 3 ok ok ok '' | jq '.drill = {last_ok: "", last_run: {status: "failed", failed_step: "restore", error: "SECRET_MARKER"}}')"
 expect "演练刚失败、上个月成功过"         1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 600)" '.drill = {last_ok: $t, last_run: {status: "failed", failed_step: "media", error: "SECRET_MARKER"}}')"
 expect "演练 25 天前成功、最近没再跑"      0 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 600)" '.drill = {last_ok: $t, last_run: {status: "ok", failed_step: null}}')"
+expect "清理文件 30 小时没成功"           1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 30)" '.media_cleanup = {last_ok: $t, last_run: {status: "failed", failed_step: "list"}}')"
+expect "维护令牌没配"                     1 "$(health true 3 3 ok ok ok '' | jq '.media_cleanup = {last_ok: "", last_run: {status: "not_configured", failed_step: "token"}}')"
+expect "清理文件 1 小时前成功"            0 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 1)" '.media_cleanup = {last_ok: $t, last_run: {status: "ok", failed_step: null}}')"
 
 [ "$failures" -eq 0 ] && echo "全部通过" || { echo "$failures 项不对"; exit 1; }
