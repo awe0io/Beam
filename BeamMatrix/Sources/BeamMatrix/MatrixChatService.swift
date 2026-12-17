@@ -2610,9 +2610,11 @@ final class MembershipGate: Sendable {
     /// 问不到再照常走本机。
     private static func check(_ watched: Watched, server: Bool = false) async -> String? {
         var result = server ? await serverOthers(in: watched) : nil
+        let fromServer = result != nil
         if result == nil { result = await others(in: watched, network: false) }
         // 本机的成员列表可能不全（有自己、但少了别人）：和会话报的人数（已加入 + 被邀请）对不上就问服务器。
-        if !server, let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
+        // 服务器给的不用核对；问服务器失败、退回本机缓存的照样核对。
+        if !fromServer, let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
         if result == nil { result = await others(in: watched, network: true) }
         guard let others = result else { return unknownText }
         if watched.limit == 1 { return others.isEmpty ? nil : myDevicesText }
