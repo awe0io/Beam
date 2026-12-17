@@ -146,8 +146,8 @@ struct VerifyDeviceSheet: View {
                 NavigationLink(value: VerifyRoute.recoveryKey) {
                     IconRow(
                         systemImage: "key.fill",
-                        title: PasskeyService.isSupported ? "通行密钥或恢复密码" : "输入恢复密码",
-                        subtitle: PasskeyService.isSupported ? "用已保存的通行密钥或恢复密码找回" : "开启聊天恢复密码时保存的那串字符"
+                        title: PasskeyService.isSupported ? String(localized: "通行密钥或恢复密码") : String(localized: "输入恢复密码"),
+                        subtitle: PasskeyService.isSupported ? String(localized: "用已保存的通行密钥或恢复密码找回") : String(localized: "开启聊天恢复密码时保存的那串字符")
                     )
                 }
             } footer: {

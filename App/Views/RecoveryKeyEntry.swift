@@ -95,7 +95,7 @@ struct RecoveryKeyEntry: View {
         return false
     }
 
-    private var manualPrompt: String {
+    private var manualPrompt: LocalizedStringKey {
         if hasAvailablePasskey, !succeeded {
             return "或手动输入开启聊天恢复密码时保存的那串字符（不是登录密码）。"
         }
@@ -123,7 +123,7 @@ struct RecoveryKeyEntry: View {
                 Button {
                     recoverWithPasskey(records)
                 } label: {
-                    ButtonLabel(title: "用通行密钥找回", systemImage: "person.badge.key.fill", isWorking: isUsingPasskey)
+                    ButtonLabel(title: String(localized: "用通行密钥找回"), systemImage: "person.badge.key.fill", isWorking: isUsingPasskey)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
@@ -144,8 +144,8 @@ struct RecoveryKeyEntry: View {
         case .outdated:
             StatusCard(
                 tone: .danger,
-                title: "通行密钥记录已过期",
-                detail: "聊天恢复密码已经换过新的，原来的通行密钥不能再用了。请手动输入新的恢复密码。"
+                title: String(localized: "通行密钥记录已过期"),
+                detail: String(localized: "聊天恢复密码已经换过新的，原来的通行密钥不能再用了。请手动输入新的恢复密码。")
             )
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -154,8 +154,8 @@ struct RecoveryKeyEntry: View {
         case .newerVersion:
             StatusCard(
                 tone: .progress,
-                title: "通行密钥记录版本较新",
-                detail: "这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 或手动输入恢复密码。"
+                title: String(localized: "通行密钥记录版本较新"),
+                detail: String(localized: "这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 或手动输入恢复密码。")
             )
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -165,8 +165,8 @@ struct RecoveryKeyEntry: View {
             HStack(alignment: .center, spacing: 12) {
                 StatusCard(
                     tone: .progress,
-                    title: "暂时没查到通行密钥记录",
-                    detail: "可以重试一次，或直接手动输入恢复密码。"
+                    title: String(localized: "暂时没查到通行密钥记录"),
+                    detail: String(localized: "可以重试一次，或直接手动输入恢复密码。")
                 )
                 Spacer(minLength: 0)
                 Button("重试") {

@@ -78,12 +78,12 @@ struct RecoveryKeyView: View {
         }
         .sheet(isPresented: $isShowingSavePasskeySheet) {
             SavePasskeyRecoverySheet {
-                passkeySuccess = "已保存，换设备时可以用通行密钥找回聊天记录。"
+                passkeySuccess = String(localized: "已保存，换设备时可以用通行密钥找回聊天记录。")
                 Task { await refreshPasskey() }
             }
         }
-        .topNotice("通行密钥", message: $passkeyError, tone: .danger)
-        .topNotice("已用通行密钥保存", message: $passkeySuccess, tone: .success)
+        .topNotice(String(localized: "通行密钥"), message: $passkeyError, tone: .danger)
+        .topNotice(String(localized: "已用通行密钥保存"), message: $passkeySuccess, tone: .success)
         .onChange(of: app.recovery) { error = nil }
         .onChange(of: justRecovered) { _, done in
             guard done else { return }
@@ -167,8 +167,8 @@ struct RecoveryKeyView: View {
                 }
             case .available(let records):
                 StatusValueRow(
-                    title: "通行密钥",
-                    value: records.count == 1 ? "已保存" : "已保存 \(records.count) 个",
+                    title: String(localized: "通行密钥"),
+                    value: records.count == 1 ? String(localized: "已保存") : String(localized: "已保存 \(records.count) 个"),
                     tone: .success
                 )
                 if records.count < PasskeyRecovery.maxRecords {
@@ -193,7 +193,7 @@ struct RecoveryKeyView: View {
                 }
                 .disabled(isBusy || isRemovingPasskeys)
             case .none:
-                StatusValueRow(title: "通行密钥", value: "未保存", tone: .neutral)
+                StatusValueRow(title: String(localized: "通行密钥"), value: String(localized: "未保存"), tone: .neutral)
                 Button {
                     isShowingSavePasskeySheet = true
                 } label: {
@@ -203,7 +203,7 @@ struct RecoveryKeyView: View {
                 }
                 .disabled(isBusy || app.chat == nil)
             case .outdated:
-                StatusValueRow(title: "通行密钥", value: "已过期", tone: .danger)
+                StatusValueRow(title: String(localized: "通行密钥"), value: String(localized: "已过期"), tone: .danger)
                 Button {
                     isShowingSavePasskeySheet = true
                 } label: {
@@ -224,9 +224,9 @@ struct RecoveryKeyView: View {
                 }
                 .disabled(isBusy || isRemovingPasskeys)
             case .newerVersion:
-                StatusValueRow(title: "通行密钥", value: "版本较新", tone: .progress)
+                StatusValueRow(title: String(localized: "通行密钥"), value: String(localized: "版本较新"), tone: .progress)
             case .unreachable:
-                StatusValueRow(title: "通行密钥", value: "暂时查不到", tone: .progress)
+                StatusValueRow(title: String(localized: "通行密钥"), value: String(localized: "暂时查不到"), tone: .progress)
                 Button("重试") {
                     Task { await refreshPasskey() }
                 }
@@ -240,7 +240,7 @@ struct RecoveryKeyView: View {
         }
     }
 
-    private var passkeySectionFooter: String {
+    private var passkeySectionFooter: LocalizedStringKey {
         switch passkeyState {
         case .available:
             "换设备时可以用通行密钥找回聊天记录。移除记录只会清掉通行密钥找回方式，不会让拷贝或存成文件的恢复密码失效。"
@@ -317,7 +317,7 @@ struct RecoveryKeyView: View {
                         Button {
                             saveWithPasskey(key)
                         } label: {
-                            ButtonLabel(title: "用通行密钥保存", systemImage: "person.badge.key.fill", width: nil, isWorking: isSavingPasskey)
+                            ButtonLabel(title: String(localized: "用通行密钥保存"), systemImage: "person.badge.key.fill", width: nil, isWorking: isSavingPasskey)
                         }
                         .buttonStyle(.glassProminent)
                         .buttonBorderShape(.capsule)
@@ -491,12 +491,12 @@ private struct SavePasskeyRecoverySheet: View {
 
     private var invalidMessage: String {
         let hints = invalid.compactMap { character in
-            RecoveryKeyFormat.suggestion(for: character).map { "“\(character)”可能是\($0)" }
+            RecoveryKeyFormat.suggestion(for: character).map { String(localized: "“\(String(character))”可能是\($0)") }
         }
         guard hints.count == invalid.count else {
-            return "恢复密码里没有“\(String(invalid))”，看看是不是看错了"
+            return String(localized: "恢复密码里没有“\(String(invalid))”，看看是不是看错了")
         }
-        return "恢复密码里没有容易看混的字符：" + hints.joined(separator: "，")
+        return String(localized: "恢复密码里没有容易看混的字符：\(hints.joined(separator: String(localized: "，")))")
     }
 
     private var canSubmit: Bool {
@@ -593,7 +593,7 @@ private struct SavePasskeyRecoverySheet: View {
             .background(Color.beamBackground)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Button(action: submit) {
-                    OnboardingButtonLabel(title: "核对并保存", isWorking: isWorking)
+                    OnboardingButtonLabel(title: String(localized: "核对并保存"), isWorking: isWorking)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
@@ -634,11 +634,11 @@ private struct SavePasskeyRecoverySheet: View {
             OutgoingFiles.discardImported(url)
         }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            error = "这个文件读不出来"
+            error = String(localized: "这个文件读不出来")
             return
         }
         guard RecoveryKeyFormat.extract(from: text) != nil else {
-            error = "这个文件里没找到恢复密码"
+            error = String(localized: "这个文件里没找到恢复密码")
             return
         }
         pasted(text)
