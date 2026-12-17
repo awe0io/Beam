@@ -19,7 +19,13 @@ import Testing
         (5_400_000_000_000_000, "5.4 PB"),
     ])
     func formats(bytes: Int64, expected: String) {
-        #expect(FileSize.string(bytes: bytes) == expected)
+        #expect(FileSize.string(bytes: bytes, locale: Locale(identifier: "en_US")) == expected)
+    }
+
+    @Test func decimalSeparatorFollowsTheRegion() {
+        #expect(FileSize.string(bytes: 1_234, locale: Locale(identifier: "de_DE")) == "1,2 KB")
+        #expect(FileSize.string(bytes: 1_234, locale: Locale(identifier: "zh_Hans_CN")) == "1.2 KB")
+        #expect(FileSize.string(bytes: 48_000_000, locale: Locale(identifier: "de_DE")) == "48 MB")
     }
 }
 
@@ -70,7 +76,8 @@ import Testing
         let now = date(2026, 12, 10, 9)
         #expect(RelativeDay.shortTitle(for: date(2026, 12, 9, 23, 59), now: now, calendar: calendar, locale: .zhHans) == "昨天")
         #expect(RelativeDay.shortTitle(for: date(2026, 12, 8), now: now, calendar: calendar, locale: .zhHans) == "12月8日")
-        #expect(RelativeDay.shortTitle(for: date(2025, 1, 5), now: now, calendar: calendar, locale: .zhHans) == "1月5日")
+        #expect(RelativeDay.shortTitle(for: date(2025, 1, 5), now: now, calendar: calendar, locale: .zhHans) == "2025年1月5日")
+        #expect(RelativeDay.shortTitle(for: date(2025, 1, 5), now: now, calendar: calendar, locale: .english) == "Jan 5, 2025")
         #expect(RelativeDay.shortTitle(for: date(2026, 12, 9), now: now, calendar: calendar, locale: .english) == "Yesterday")
         #expect(RelativeDay.shortTitle(for: date(2026, 12, 8), now: now, calendar: calendar, locale: .english) == "Dec 8")
     }

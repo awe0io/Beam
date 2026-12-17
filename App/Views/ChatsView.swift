@@ -360,14 +360,15 @@ private struct RoomRow: View {
 
 /// 聊天里的时间写法。
 enum ChatTime {
-    /// 列表里：今天写“14:05”，昨天写“昨天”，更早写“12月9日”。
+    /// 列表里：今天写“14:05”（跟系统的 12 / 24 小时制，和会话里一样），昨天写“昨天”，更早写“12月9日”，往年的带年份。
     static func listLabel(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return clock(date) }
         return RelativeDay.shortTitle(for: date, now: now, calendar: calendar)
     }
 
     static func clock(_ date: Date) -> String {
-        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        // 以前写死两位小时、不带上下午：12 小时制的人看到“03:15”分不清上午下午（第二轮审查）。
+        date.formatted(.dateTime.hour().minute())
     }
 }
 

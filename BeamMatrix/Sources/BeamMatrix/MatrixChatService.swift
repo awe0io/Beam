@@ -1473,6 +1473,11 @@ public actor MatrixChatService: ChatService {
         return URL(string: text)
     }
 
+    public func accountDeactivationURL() async -> URL? {
+        guard let client, let text = try? await client.accountUrl(action: .accountDeactivate) else { return nil }
+        return URL(string: text)
+    }
+
     public func canVerifyWithOtherDevice() async -> Bool? {
         guard let client else { return nil }
         return try? await client.encryption().hasDevicesToVerifyAgainst()
@@ -1989,6 +1994,25 @@ final class MatrixChatRoom: ChatRoom {
         } catch {
             throw ChatServiceError.failed(localized("没改成，请稍后再试"))
         }
+    }
+
+    func retryEdit(messageID: String, text: String?) async throws {
+        try ensureAllowedToSend()
+        guard let id = state.sendID(for: messageID) else { return }
+        guard let text else {
+            do {
+                // 不可恢复的失败停在队列里，要 retrySend 解开；可恢复的（断网）等会话的发送重新打开。
+                _ = try await timeline.retrySend(itemId: id, target: .edit)
+                gate.enableIfAllowed(room)
+            } catch {
+                throw ChatServiceError.failed(localized("没改成，请稍后再试"))
+            }
+            return
+        }
+        // 先扔掉卡住的那次修改（已经发出去了就返回 false，不要紧），再按新的字改。
+        _ = try? await timeline.abortSend(itemId: id, target: .edit)
+        try await edit(messageID: messageID, text: text)
+        gate.enableIfAllowed(room)
     }
 
     func toggleReaction(_ key: String, messageID: String) async throws {
@@ -3413,10 +3437,14 @@ struct StorePaths: Sendable {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: data, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: cache, withIntermediateDirectories: true)
+        // 库和缓存（解密后的附件）都不进 iCloud 备份。Caches 本来就不备份，挪进 App Group 容器后也显式标上，
+        // 不靠目录位置的约定（第二轮审查）。
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        var dataURL = data
-        try? dataURL.setResourceValues(values)
+        for url in [data, cache] {
+            var url = url
+            try? url.setResourceValues(values)
+        }
     }
 
     /// 有人换了加密身份、还没确认的会话 ID（见 MembershipGate）。跟着库一起删。

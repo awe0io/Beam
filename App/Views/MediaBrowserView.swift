@@ -62,7 +62,7 @@ struct MediaBrowserView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 filterBar
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 3)
                 if let note {
                     Text(note)
                         .font(.footnote)
@@ -99,11 +99,14 @@ struct MediaBrowserView: View {
                                 .foregroundStyle(selected ? Color.accentColor : .primary)
                                 .padding(.horizontal, 14)
                                 .frame(minHeight: 34)
-                                .contentShape(Capsule())
+                                .glassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
+                                             in: Capsule())
+                                // 胶囊 34 高，上下各补 5 的透明边到 44 好点（第二轮审查）。在横向 ScrollView 里，
+                                // 补出去的点不到，所以真占排版：外面的上下边距相应减 5，整体位置不变。
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
-                                     in: Capsule())
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }

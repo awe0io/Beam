@@ -866,17 +866,20 @@ final class ConversationModel {
 
     private func saveEdit(_ message: ChatMessage) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let room, !text.isEmpty else { return }
-        // 没改就当不改了。
-        guard case .text(let old) = message.kind, text != old.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            return cancelEditing()
-        }
+        guard let room, !text.isEmpty, case .text(let old) = message.kind else { return }
+        let unchanged = text == old.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 没改就当不改了。上次没改成的除外：气泡上已经是那次的新字（SDK 本机先换上的），原样再发一次。
+        guard !unchanged || message.editFailed else { return cancelEditing() }
         cancelEditing()
         // 改之前打了一半的字这时放回了输入框；改失败时输入框还是它，就说明没在打别的。
         let restored = draft
         Task {
             do {
-                try await room.edit(messageID: message.id, text: text)
+                if message.editFailed {
+                    try await room.retryEdit(messageID: message.id, text: unchanged ? nil : text)
+                } else {
+                    try await room.edit(messageID: message.id, text: text)
+                }
             } catch {
                 // 没改成：改好的字放回去接着改，原来打了一半的字照样收着（这时又在打别的就不动，只报错）。
                 if editing == nil, draft == restored {
@@ -1404,12 +1407,15 @@ final class ConversationModel {
     }
 
     #if os(iOS)
-    /// 看图页能左右滑到的：这个聊天里已经加载的全部图片（含实况照片的照片），按时间先后。
+    /// 看图页能左右滑到的：这个聊天里已经加载的全部图片（含实况照片的照片）。会话里按时间先后，
+    /// “照片和文件”里按网格的顺序（从新到旧）。
     private func gallery(startingAt messageID: String, attachment: Attachment, url: URL) -> ImageGallery {
         var pages = messages.compactMap { message -> ImageGallery.Page? in
             guard case .attachment(let attachment) = message.kind, attachment.kind == .image else { return nil }
             return ImageGallery.Page(id: message.id, attachment: attachment)
         }
+        // “照片和文件”的网格从新到旧排：往左滑要到网格里的下一格（更早的），和网格同向（第二轮审查）。
+        if mediaOnly { pages.reverse() }
         // 点的那条不在列表里（下载期间被撤回、时间线重排）：只看这一张。
         if !pages.contains(where: { $0.id == messageID }) {
             pages = [ImageGallery.Page(id: messageID, attachment: attachment)]
@@ -1706,7 +1712,8 @@ private struct SwipeToReply: ViewModifier {
     }
 }
 
-/// 只在往左、横向速度明显大于竖向时才开始的拖动；别的方向交给列表滚动和系统返回手势。
+/// 只在往左、横向速度明显大于竖向、而且横着够快时才开始的拖动；别的方向交给列表滚动和系统返回手势。
+/// 竖着滑列表时手指走弧线，刚起手那一下横向速度可能比竖向大，但很慢：加个最小横向速度挡掉（第二轮审查）。
 private struct LeftPan: UIGestureRecognizerRepresentable {
     let onChange: (CGFloat) -> Void
     let onEnd: (Bool) -> Void
@@ -1732,8 +1739,11 @@ private struct LeftPan: UIGestureRecognizerRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: pan.view)
-            return velocity.x < 0 && abs(velocity.x) > abs(velocity.y) * 1.5
+            return velocity.x < -Self.minimumSpeed && abs(velocity.x) > abs(velocity.y) * 1.5
         }
+
+        /// 起手时最少每秒往左 120pt。有意左滑一般在几百以上，竖滑带出来的横向分量多在几十。
+        static let minimumSpeed: CGFloat = 120
     }
 }
 #endif
@@ -2710,7 +2720,7 @@ private struct ReactionCapsule: View {
     private var border: Color { reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1) }
     private var countColor: Color { reaction.includesMe ? Color.accentColor : Color.secondary }
     private var shortKey: String {
-        reaction.key.count > 8 ? String(reaction.key.prefix(8)) + "…" : reaction.key
+        reaction.key.count > 8 ? String(reaction.key.prefix(8)) + "…" : reaction.key // l10n: 不翻
     }
     private var label: String {
         reaction.includesMe
@@ -2737,7 +2747,8 @@ private struct ReactionCapsule: View {
             .frame(minHeight: 28)
             .background(fill, in: Capsule())
             .overlay { Capsule().strokeBorder(border, lineWidth: 1) }
-            .contentShape(Capsule())
+            // 胶囊 28 高：上下各补 8 到 44 好点（第二轮审查），看着、排版都不变。
+            .verticalHitPadding(8)
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)

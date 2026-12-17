@@ -147,6 +147,16 @@ struct ButtonLabel: View {
     }
 }
 
+extension View {
+    /// 可点区域往上下各补 `amount`，看着和排版都不变（规范：可点区域至少 44×44，小按钮用透明内边距补足）。
+    /// 补出来的那圈在父视图外面也点得到；放在会裁剪点击的容器（横向 ScrollView）里时补不出去，那里改排版。
+    func verticalHitPadding(_ amount: CGFloat) -> some View {
+        padding(.vertical, amount)
+            .contentShape(Rectangle())
+            .padding(.vertical, -amount)
+    }
+}
+
 /// 列表里带圆形图标的一行：圆形彩底白图标 + 标题 + 一行说明。“我的设备”和聊天页顶部的提醒共用，
 /// 行高、字号一致（用户 2026-12-14 嫌提醒写了一大段、和“我的设备”大小不一样）。
 struct IconRow: View {
