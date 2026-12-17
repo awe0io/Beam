@@ -33,7 +33,7 @@ struct MediaBrowserView: View {
         content
             .background(Color.beamBackground)
             .task(id: openAttempt) { await model.run(route, chat: app.chat) }
-            .quickLookPreview($model.previewURL)
+            .quickLookPreviewUnlessLocked($model.previewURL)
             #if os(iOS)
             .fullScreenCover(item: $model.viewedImage) { ImageViewer(gallery: $0) }
             #endif

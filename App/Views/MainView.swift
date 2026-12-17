@@ -80,7 +80,9 @@ struct MainView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .onChange(of: quickActions.token, initial: true) {
+        // 锁着时先不跳（Gemini 第二轮审查：别人长按图标点快捷入口，没解锁就把原来开着的会话换掉了），解锁后再跳。
+        .onChange(of: QuickActionTrigger(token: quickActions.token, locked: lock.isLocked), initial: true) { _, trigger in
+            guard !trigger.locked else { return }
             if quickActions.consumeRecent() == .sendToMyDevices {
                 tab = .chats
                 open(.myDevices)
@@ -342,3 +344,11 @@ private struct RecoverySetupPrompt: ViewModifier {
             }
     }
 }
+
+#if os(iOS)
+/// 快捷入口的触发和锁的状态一起看：锁着时来的，解锁后再处理。
+private struct QuickActionTrigger: Equatable {
+    let token: Int
+    let locked: Bool
+}
+#endif

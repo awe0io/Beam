@@ -192,7 +192,7 @@ struct ConversationView: View {
                     onFiles: { model.send(files: $0) }
                 )
             }
-            .quickLookPreview($model.previewURL)
+            .quickLookPreviewUnlessLocked($model.previewURL)
             #if os(iOS)
             .fullScreenCover(item: $model.viewedImage) { ImageViewer(gallery: $0) }
             #endif

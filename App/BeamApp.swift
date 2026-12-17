@@ -86,6 +86,15 @@ struct RootView: View {
         #endif
     }
 
+    /// 锁着时不弹新的面板。
+    private var sheetsBlockedByLock: Bool {
+        #if os(macOS)
+        return showsLock
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         ZStack {
             if app.restoreProblem == .keychainUnreadable {
@@ -129,15 +138,17 @@ struct RootView: View {
             switch phase {
             case .active:
                 Task { await app.sceneBecameActive(sceneID) }
+                // 钥匙串暂时读不出来（开机后还没解锁过）时 session 也是空的：那不是退出登录，别把锁放掉，
+                // 不然等钥匙串能读、会话回来时就没锁了（第二轮审查）。
                 #if os(iOS)
                 if app.session == nil {
-                    lock.release()
+                    if app.restoreProblem != .keychainUnreadable { lock.release() }
                 } else if shouldPromptUnlock, lock.isLocked {
                     Task { await lock.unlock() }
                 }
                 shouldPromptUnlock = false
                 #else
-                if app.session == nil {
+                if app.session == nil, app.restoreProblem != .keychainUnreadable {
                     lock.release()
                 }
                 #endif
@@ -167,16 +178,20 @@ struct RootView: View {
             #endif
         }
         // 退出登录后不锁；重新登录也不会马上被锁住。
-        .onChange(of: app.session == nil) { _, signedOut in if signedOut { lock.release() } }
+        .onChange(of: app.session == nil) { _, signedOut in
+            if signedOut, app.restoreProblem != .keychainUnreadable { lock.release() }
+        }
         #if os(iOS)
         .background { AppLockWindow(isShown: showsLock, lock: lock) }
         #else
         .background { MacAppLockWindowProbe(isSignedIn: app.session != nil, isLocked: showsLock) }
         .overlay { if showsLock { AppLockScreen(lock: lock).transition(.opacity) } }
-        .animation(Motion.standard(reduceMotion), value: showsLock)
+        // 上锁不带动画，一下盖住（淡出的那几帧里聊天还看得见）；解锁才淡入。
+        .animation(showsLock ? nil : Motion.standard(reduceMotion), value: showsLock)
         #endif
         // 软退出：盖一层“输入密码继续”，关不掉，只能输密码或退出这个账号。
-        .sheet(isPresented: Binding(get: { app.needsPassword && app.session != nil }, set: { _ in })) {
+        // Mac 锁着时先收起，解锁后再弹（iPhone 上锁屏窗口盖得住面板）。
+        .sheet(isPresented: Binding(get: { app.needsPassword && app.session != nil && !sheetsBlockedByLock }, set: { _ in })) {
             ReauthenticateSheet()
                 .interactiveDismissDisabled()
         }

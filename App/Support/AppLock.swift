@@ -1,6 +1,7 @@
 import BeamCore
 import LocalAuthentication
 import Observation
+import QuickLook
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -19,6 +20,10 @@ final class AppLock {
     private(set) var isEnabled: Bool
     private(set) var isLocked: Bool
     private(set) var isAuthenticating = false
+    /// 每锁一次加一。认证回来时代次变了（认证途中又休眠、锁屏、手动锁了）就不算数（第二轮审查）。
+    @ObservationIgnored private var lockGeneration = 0
+    /// 正在进行的那次认证：重新锁时作废它，系统的认证框跟着收起。
+    @ObservationIgnored private var unlockContext: LAContext?
     #if os(macOS)
     /// Mac 切走后多久自动锁定（改了立即生效并存 UserDefaults）。
     var macTimeout: MacLockTimeout {
@@ -94,6 +99,9 @@ final class AppLock {
     func lock() {
         guard isEnabled else { return }
         isLocked = true
+        lockGeneration += 1
+        unlockContext?.invalidate()
+        unlockContext = nil
         #if os(iOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #else
@@ -103,19 +111,26 @@ final class AppLock {
         #endif
     }
 
-    /// 回到前台、点“解锁”时调。设备后来把锁屏密码关了：没法验证，锁也就没意义了，直接关掉。
+    /// 回到前台、点“解锁”时调。设备后来把锁屏密码关了：没法验证，锁也就没意义了，直接关掉
+    /// （关锁屏密码要先输入它，等于已经验过本人）。别的原因暂时验不了：照样锁着，等用户再点
+    /// （第二轮审查：以前一律关掉，等于一失败就放行）。
+    /// 认证期间又锁了一次（休眠、锁屏、⌘L）：这次认证作废，成功了也不解锁。
     func unlock() async {
         guard isLocked, !isAuthenticating else { return }
         isAuthenticating = true
         defer { isAuthenticating = false }
         let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            disable()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            if (error as? LAError)?.code == .passcodeNotSet { disable() }
             return
         }
+        let generation = lockGeneration
+        unlockContext = context
         let passed = (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
                                                         localizedReason: "解锁 Beam")) ?? false
-        if passed {
+        if unlockContext === context { unlockContext = nil }
+        if passed, generation == lockGeneration, isLocked {
             isLocked = false
             #if os(macOS)
             MacAppLockController.shared.handleUnlocked()
@@ -125,12 +140,24 @@ final class AppLock {
 }
 
 /// 锁屏：系统的空状态样式，一个小胶囊按钮（规范硬规则 11、19）。
+/// 没锁、只是暂时不在前台（多任务界面、App 里弹了系统的粘贴确认、权限框）时只盖一层底色，
+/// 不写“已锁定”、不放解锁按钮（Gemini 第二轮审查：开了应用锁后，弹系统框会闪一下“Beam 已锁定”）。
 struct AppLockScreen: View {
     let lock: AppLock
 
     var body: some View {
+        if lock.isLocked {
+            lockedView
+        } else {
+            Color.beamBackground
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var lockedView: some View {
         let method = AppLock.method
-        ContentUnavailableView {
+        return ContentUnavailableView {
             Label("Beam 已锁定", systemImage: "lock.fill")
         } description: {
             Text("解锁后才能看聊天。")
@@ -151,6 +178,26 @@ struct AppLockScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.beamBackground)
+    }
+}
+
+extension View {
+    /// 跟 `.quickLookPreview` 一样，只是锁着时不弹，正开着的也收起，解锁后回到原来那个文件
+    /// （第二轮审查：锁着时下载完的附件会直接弹出快速查看，盖在锁屏上面）。
+    func quickLookPreviewUnlessLocked(_ url: Binding<URL?>) -> some View {
+        modifier(LockAwareQuickLook(url: url))
+    }
+}
+
+private struct LockAwareQuickLook: ViewModifier {
+    @Binding var url: URL?
+    @State private var lock = AppLock.shared
+
+    func body(content: Content) -> some View {
+        content.quickLookPreview(Binding(
+            get: { lock.isLocked ? nil : url },
+            set: { if !lock.isLocked { url = $0 } }
+        ))
     }
 }
 
