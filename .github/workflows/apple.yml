@@ -1,10 +1,11 @@
 name: Apple
 
 # PR 上编译和测试：BeamKit 的 swift test，再用 XcodeGen 生成工程，给模拟器编译
-# iOS（连 UI 测试）、编译 macOS。打了标签「🚀 预览包」的 PR 合在一起试：
-# preview-batch.yml 把它们都合到 main 上、推到分支 preview-batch，在那个分支上
-# 带 preview_batch 跑这个工作流，打一个免签 IPA，发成预发布 preview，正文是每个
-# PR 要试什么（scripts/preview-batch.sh）。
+# iOS（连 UI 测试）、编译 macOS。不打预览包（2026-12-17 用户定，有 TestFlight 了）：
+# PR 要给用户先试，就在它的分支上手动传一个 TestFlight 包：
+#
+#   gh workflow run apple.yml --ref <分支> -f testflight=true
+#
 # 发版攒着发，不是每合一个发一版：每天日本时间 21:00，main 上 App 自上一个
 # 正式版以来有改动才发；要马上出一版就手动：
 #
@@ -29,12 +30,8 @@ on:
     - cron: "0 12 * * *"
   workflow_dispatch:
     inputs:
-      preview_batch:
-        description: 合集预览包（preview-batch.yml 在分支 preview-batch 上开的）
-        type: boolean
-        default: false
       testflight:
-        description: 在这个分支上签名并传一个 TestFlight 包（试签名流程用；main 上发版那轮本来就传）
+        description: 在这个分支上签名并传一个 TestFlight 包（PR 给用户先试用；main 上发版那轮本来就传）
         type: boolean
         default: false
 
@@ -43,7 +40,7 @@ permissions:
 
 concurrency:
   group: apple-${{ github.ref }}
-  # 同一分支推了新提交，取消还在跑的旧一轮，把 mac 腾出来（preview-batch 也是：新的一包顶掉在打的）。
+  # 同一分支推了新提交，取消还在跑的旧一轮，把 mac 腾出来。
   # main 上一轮接一轮：每轮都可能发版。
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -64,7 +61,6 @@ jobs:
       # 给模拟器编译 iOS 和 UI 测试、编译 macOS。
       simulator: ${{ steps.plan.outputs.simulator }}
       release: ${{ steps.plan.outputs.release }}
-      preview: ${{ steps.plan.outputs.preview }}
       # 签名、传 TestFlight：发版那轮，或者手动带 testflight。
       testflight: ${{ steps.plan.outputs.testflight }}
     steps:
@@ -77,18 +73,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          PREVIEW_BATCH: ${{ inputs.preview_batch == true }}
           TESTFLIGHT: ${{ inputs.testflight == true }}
         run: |
           set -euo pipefail
-          build=false ipa=false simulator=false release=false preview=false testflight=false
+          build=false ipa=false simulator=false release=false testflight=false
           if [ "$EVENT" = pull_request ]; then
             build=true simulator=true
-          elif [ "$PREVIEW_BATCH" = true ] && [ "$REF" = refs/heads/preview-batch ]; then
-            # 合集预览包：只打 IPA（各 PR 自己那轮已经编译测试过）。
-            build=true ipa=true preview=true
           elif [ "$TESTFLIGHT" = true ] && [ "$REF" != refs/heads/main ]; then
-            # 手动试签名：只打包、传 TestFlight，不发 GitHub Release。
+            # PR 分支上手动传 TestFlight 给用户先试：只打包、传 TestFlight，不发 GitHub Release。
             build=true ipa=true testflight=true
           elif [ "$REF" != refs/heads/main ]; then
             # 在别的分支上手动跑：只编译和测试。
@@ -96,7 +88,7 @@ jobs:
           else
             release=true
             if [ "$EVENT" = schedule ]; then
-              # 晚上那轮：App 自上一个正式版以来有改动才发。查正式版时排除预发布（预览包）。
+              # 晚上那轮：App 自上一个正式版以来有改动才发。查正式版时排除预发布。
               latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
                 | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
               if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App BeamKit BeamMatrix NotificationService project.yml VERSION; then
@@ -106,13 +98,12 @@ jobs:
             fi
             if [ "$release" = true ]; then build=true ipa=true testflight=true; fi
           fi
-          echo "build=$build ipa=$ipa simulator=$simulator release=$release preview=$preview testflight=$testflight"
+          echo "build=$build ipa=$ipa simulator=$simulator release=$release testflight=$testflight"
           {
             echo "build=$build"
             echo "ipa=$ipa"
             echo "simulator=$simulator"
             echo "release=$release"
-            echo "preview=$preview"
             echo "testflight=$testflight"
           } >> "$GITHUB_OUTPUT"
 
@@ -163,7 +154,6 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: BeamKit tests
-        if: needs.plan.outputs.preview != 'true'
         run: swift test --package-path BeamKit
       # PR 上测试挂了也照样编译 App，一轮看全两边的错。
       - name: Install XcodeGen
@@ -456,36 +446,3 @@ jobs:
               --generate-notes \
               --latest
           fi
-
-  preview:
-    name: Preview build
-    if: needs.plan.outputs.preview == 'true'
-    needs: [plan, build]
-    runs-on: ubuntu-latest
-    # 一次发一个；preview-batch.sh 只在分支还指着这次构建时才发。
-    concurrency:
-      group: preview-batch-publish
-      cancel-in-progress: false
-    permissions:
-      contents: write
-      pull-requests: write
-      # 发完发现分支变了，要重排合集（preview-batch.yml）。
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.build.outputs.version }}
-    steps:
-      # 脚本从 main 取，不用合集分支上的：合集里是各个 PR 的代码，PR 能改这个脚本，
-      # 而这个任务有写 Release、PR 评论、触发工作流的权限（#118）。合集排除改了工作流的 PR，
-      # 所以这份工作流本身和 main 一样；IPA 里是 PR 的代码，那是预览包本来就要的。
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: scripts/preview-batch.sh
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: beam-ipa
-          path: preview
-      - name: Publish the batch preview
-        run: scripts/preview-batch.sh publish preview/*.ipa "$VERSION"
