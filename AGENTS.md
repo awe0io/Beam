@@ -10,7 +10,7 @@
 - **大文件、局域网直连以后再说**：现在文件都走 Matrix 加密附件（单个 100 MiB 以内）。自研传输引擎（iroh 局域网直连、打洞）和 tusd 离线中转，等聊天稳定、上架以后真有需要再做。
 - 中文优先，另有英文版（2026-12-17 起做）：代码照旧写中文，英文写进各模块的 `en.lproj/Localizable.strings`，改完跑 `scripts/l10n.py sync`；存进服务器、发给别人的字不翻，那一行标 `// l10n: 不翻`。做法和原因见 `docs/ARCHITECTURE.md`“本地化”。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
 - 最低 iOS 26 / macOS 26，液态玻璃直接用，不做低版本退回。
-- **要上架 App Store，全球除中国大陆**（用户 2026-12-14 定的，不用办备案）。用户准备开付费开发者账号（个人，按实际居住地区注册）：签名在 GitHub Actions 的 Mac 上用 App Store Connect API 钥匙自动做，先走 TestFlight 内部测试（不审核）。上架审核要满足：聊天里能举报、拉黑；App 内注销账号（“我 → 注销账号”，`DeactivateAccountView`）；去掉占位页；隐私政策网址；给审核员的演示账号；出口合规（端到端加密）；欧盟要声明是否为交易者。
+- **要上架 App Store，全球除中国大陆**（用户 2026-12-14 定的，不用办备案）。付费开发者账号（个人）2026-12-17 开通：App Store Connect 里的 App 叫“Beam: Encrypted Chat”（主要语言英文，bundle ID `io.awe0.beam`，iOS + macOS）；签名在 GitHub Actions 的 Mac 上用 App Store Connect API 钥匙自动做，先走 TestFlight 内部测试（不审核）。上架审核要满足：聊天里能举报、拉黑；App 内注销账号（“我 → 注销账号”，`DeactivateAccountView`）；去掉占位页；隐私政策网址；给审核员的演示账号；出口合规（端到端加密）；欧盟要声明是否为交易者。
 - 许可和法律文档（用户 2026-12-14 定的）：Beam 保持 GPL-3.0（用户是唯一版权人，可以上架；收外部贡献前再议）。“我”页灵动岛头像（Yohaku 移植、遮罩关键帧来自 Telegram）先保留，用户去问原作者要许可。隐私政策、用户协议在 `docs/PRIVACY.md`、`docs/TERMS.md`（中英），App 里链 GitHub 上的这两页；内容要和服务器实际存的、App 实际做的一致，改功能时顺手核对；隐私清单 `App/Resources/PrivacyInfo.xcprivacy`（用到的“要说明原因”的接口、收集的数据）也一起核对。不另设联系邮箱（用户 2026-12-16 定的）：Beam 是可以自托管的开源项目，App 里能自己注销账号；App Store Connect 的隐私政策网址、技术支持网址填 GitHub 上的这两页和仓库。
 
 ## 先看
@@ -98,5 +98,5 @@
 - squash 合并。CI 绿、Codex 意见看过就合（不等它重审）；动效、手感类等用户点头。合并后删分支。
 - 攒着发版：每天日本时间 21:00 跑一轮，main 上 App 相关代码自上一个正式版以来有改动才打免签 IPA、发 Release；要马上出版就 `gh workflow run apple.yml --ref main`。
 - 版本号 `x.y.z`，每位一位数，在最新正式 Release 上加一，9 往前进位；`VERSION` 是起点。预览包不算。
-- 签名：用户没有付费开发者账号，但有一张证书（第三方分发证书）。先发免签 IPA；之后把证书和描述文件放进仓库 Secrets 做正式签名。推送（APNs）能不能用取决于那张证书的描述文件带不带 `aps-environment`，接入前先核实。
+- 签名和 TestFlight：发版那轮（定时或手动）打完免签 IPA 后，`apple.yml` 的 “Upload to TestFlight” 用 App Store Connect API 钥匙让 Xcode 自动签名（发布证书苹果云端管，runner 上不放证书），传 TestFlight；版本号同 GitHub Release，build 号是 run_number。钥匙在仓库 Secrets（`ASC_KEY_P8`、`ASC_KEY_ID`、`ASC_ISSUER_ID`、`APPLE_TEAM_ID`），本机副本在 `~/.config/appstoreconnect/`。在别的分支上试签名：`gh workflow run apple.yml --ref <分支> -f testflight=true`（只传 TestFlight，不发 Release）。这一步暂时失败只出警告、不挡发版。Mac 版、推送（`aps-environment`）、出口合规以后接。
 - Release 一出来就把版本号和下载链接发给用户。

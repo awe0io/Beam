@@ -32,6 +32,10 @@ on:
         description: 合集预览包（preview-batch.yml 在分支 preview-batch 上开的）
         type: boolean
         default: false
+      testflight:
+        description: 在这个分支上签名并传一个 TestFlight 包（试签名流程用；main 上发版那轮本来就传）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,6 +64,8 @@ jobs:
       simulator: ${{ steps.plan.outputs.simulator }}
       release: ${{ steps.plan.outputs.release }}
       preview: ${{ steps.plan.outputs.preview }}
+      # 签名、传 TestFlight：发版那轮，或者手动带 testflight。
+      testflight: ${{ steps.plan.outputs.testflight }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'schedule'
@@ -71,14 +77,18 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           PREVIEW_BATCH: ${{ inputs.preview_batch == true }}
+          TESTFLIGHT: ${{ inputs.testflight == true }}
         run: |
           set -euo pipefail
-          build=false ipa=false simulator=false release=false preview=false
+          build=false ipa=false simulator=false release=false preview=false testflight=false
           if [ "$EVENT" = pull_request ]; then
             build=true simulator=true
           elif [ "$PREVIEW_BATCH" = true ] && [ "$REF" = refs/heads/preview-batch ]; then
             # 合集预览包：只打 IPA（各 PR 自己那轮已经编译测试过）。
             build=true ipa=true preview=true
+          elif [ "$TESTFLIGHT" = true ] && [ "$REF" != refs/heads/main ]; then
+            # 手动试签名：只打包、传 TestFlight，不发 GitHub Release。
+            build=true ipa=true testflight=true
           elif [ "$REF" != refs/heads/main ]; then
             # 在别的分支上手动跑：只编译和测试。
             build=true simulator=true
@@ -93,15 +103,16 @@ jobs:
                 release=false
               fi
             fi
-            if [ "$release" = true ]; then build=true ipa=true; fi
+            if [ "$release" = true ]; then build=true ipa=true testflight=true; fi
           fi
-          echo "build=$build ipa=$ipa simulator=$simulator release=$release preview=$preview"
+          echo "build=$build ipa=$ipa simulator=$simulator release=$release preview=$preview testflight=$testflight"
           {
             echo "build=$build"
             echo "ipa=$ipa"
             echo "simulator=$simulator"
             echo "release=$release"
             echo "preview=$preview"
+            echo "testflight=$testflight"
           } >> "$GITHUB_OUTPUT"
 
   # 翻译表（Linux 上几秒）：中英两表 key 一致、中文表是原样、英文非空、占位符对得上；
@@ -256,6 +267,75 @@ jobs:
           path: Beam-*-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
+      # 签名并传 TestFlight（2026-12-17 起，用户开了付费开发者账号）。用 App Store Connect API 钥匙
+      # 让 Xcode 自动签名：发布证书由苹果在云端管（cloud-managed），描述文件按需生成，runner 上不放证书。
+      # 钥匙在仓库 Secrets：ASC_KEY_P8、ASC_KEY_ID、ASC_ISSUER_ID、APPLE_TEAM_ID（本机副本见 ~/.config/appstoreconnect/）。
+      # 编号：版本号同 GitHub Release，build 号用 run_number（只增不减，同一版本号传第二次也不撞）。
+      # 先不挡发版：这一步失败只出警告，免签 IPA 和 GitHub Release 照发，跑稳了再去掉 continue-on-error。
+      - name: Upload to TestFlight
+        id: testflight
+        if: needs.plan.outputs.testflight == 'true'
+        continue-on-error: true
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ASC_KEY_P8" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$TEAM_ID" ]; then
+            echo "::warning::没有 App Store Connect 钥匙（Secrets），不传 TestFlight"
+            exit 0
+          fi
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          chmod 600 "$key"
+          auth=(-allowProvisioningUpdates
+                -authenticationKeyPath "$key"
+                -authenticationKeyID "$ASC_KEY_ID"
+                -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild archive \
+            -project Beam.xcodeproj \
+            -scheme Beam \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            -archivePath build/Beam.xcarchive \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            "${auth[@]}" | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath build/Beam.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath build/export \
+            "${auth[@]}" 2>&1 | tail -n 60
+          rm -f "$key"
+          {
+            echo "### TestFlight"
+            echo "传上去了：Beam $APP_VERSION（build $BUILD_NUMBER）。苹果处理十几分钟后在 TestFlight 里出现。"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: TestFlight failed
+        if: steps.testflight.outcome == 'failure'
+        run: |
+          echo "::warning title=TestFlight 没传上去::签名或上传失败，看 Upload to TestFlight 这一步的日志；免签 IPA 和 GitHub Release 不受影响。"
 
   release:
     name: GitHub Release
