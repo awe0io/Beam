@@ -580,7 +580,15 @@ final class AppModel {
     private var allRooms: [RoomSummary] = []
 
     private func updateServerConsole() {
-        serverConsole = verifiedConsoleID.flatMap { id in allRooms.first { $0.id == id && $0.membership == .joined } }
+        guard let id = verifiedConsoleID else {
+            serverConsole = nil
+            return
+        }
+        // 列表里暂时没有这个会话（退到后台放开 SDK 后列表分批重新加载，管理房间可能在后面几批）：
+        // 留着上次的，不让“服务器管理”一会有一会没有。列表里明确不是已加入了才收起。
+        if let room = allRooms.first(where: { $0.id == id }) {
+            serverConsole = room.membership == .joined ? room : nil
+        }
     }
 
     /// 问服务器：管理房间是哪个、自己是不是管理员。两样都确认了才显示“服务器管理”。
@@ -597,12 +605,18 @@ final class AppModel {
         consoleCheckedAt = .now
         let generation = sessionGeneration
         let roomID = await chat.serverConsoleRoomID()
-        let isAdmin = roomID == nil ? false : ((try? await matrix.isServerAdmin()) ?? false)
+        // nil：问不到（断网、刚回到前台网络还没好），不是“不是管理员”。
+        let isAdmin: Bool? = roomID == nil ? nil : try? await matrix.isServerAdmin()
         guard sessionGeneration == generation, self.chat === chat else { return }
-        verifiedConsoleID = isAdmin ? roomID : nil
+        // 只按服务器明确的回答改：确认了是管理员就记下；服务器说不是才收起。问不到的留着上次确认的结果，
+        // 不然一次网络抖动就把已经确认过的“服务器管理”藏掉。离开了管理房间由列表里的成员状态收起。
+        if let roomID, let isAdmin {
+            verifiedConsoleID = isAdmin ? roomID : nil
+        }
         updateServerConsole()
         // 有像管理房间的却没确认成（多半是断网），过一会儿再问；真不是管理员的，冷却期满问一次就不再排。
-        if verifiedConsoleID == nil, roomID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
+        if verifiedConsoleID == nil, roomID == nil || isAdmin == nil,
+           allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
             scheduleConsoleRetry(after: Self.consoleCooldown)
         }
     }
