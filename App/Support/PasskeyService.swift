@@ -78,11 +78,11 @@ final class PasskeyService: NSObject {
         for record in records {
             perCredential[record.credentialID] = .init(saltInput1: record.salt, saltInput2: nil)
         }
-        let defaultValues = records.count == 1 ? perCredential[records[0].credentialID] : nil
-        request.prf = ASAuthorizationPublicKeyCredentialPRFAssertionInput(
-            inputValues: defaultValues,
-            perCredentialInputValues: perCredential
-        )
+        if records.count == 1, let values = perCredential[records[0].credentialID] {
+            request.prf = .inputValues(values, perCredentialInputValues: perCredential)
+        } else {
+            request.prf = .perCredentialInputValues(perCredential)
+        }
 
         let outcome = try await perform([request])
         guard case .assertion(let credentialID, let prfFirst) = outcome else {
@@ -103,10 +103,7 @@ final class PasskeyService: NSObject {
         let request = provider.createCredentialAssertionRequest(challenge: challenge)
         request.allowedCredentials = [ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: credentialID)]
         let values = ASAuthorizationPublicKeyCredentialPRFAssertionInput.InputValues(saltInput1: salt, saltInput2: nil)
-        request.prf = ASAuthorizationPublicKeyCredentialPRFAssertionInput(
-            inputValues: values,
-            perCredentialInputValues: [credentialID: values]
-        )
+        request.prf = .inputValues(values, perCredentialInputValues: [credentialID: values])
         let outcome = try await perform([request])
         guard case .assertion(let returnedID, let prfFirst) = outcome, returnedID == credentialID else {
             throw PasskeyServiceError.noMatchingCredential
