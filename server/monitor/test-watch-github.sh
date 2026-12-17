@@ -41,12 +41,16 @@ case_() {
     [ -n "$minutes" ] && date -u -d "@$(( $(date +%s) - minutes * 60 ))" +%Y-%m-%dT%H:%M:%SZ > "$FAKE/last-run"
     [ "$fail_writes" = yes ] && touch "$FAKE/fail-writes"
     local out code calls
-    out=$(./watch-github.sh 2>&1); code=$?
+    out=$(BEAM_WATCH_STATUS="$FAKE/stamp" ./watch-github.sh 2>&1); code=$?
     calls=$(cat "$FAKE/calls" 2>/dev/null)
-    if [ "$code" = "$want_code" ] && [ "$calls" = "$want_calls" ]; then
+    # 成功才写时间戳（巡检靠它知道这一路还活着），失败不写。
+    local stamped=no want_stamped=no
+    [ -s "$FAKE/stamp" ] && stamped=yes
+    [ "$want_code" = 0 ] && want_stamped=yes
+    if [ "$code" = "$want_code" ] && [ "$calls" = "$want_calls" ] && [ "$stamped" = "$want_stamped" ]; then
         echo "PASS $name"
     else
-        echo "FAIL $name：退出码 $code（要 $want_code），写操作：
+        echo "FAIL $name：退出码 $code（要 $want_code），时间戳 $stamped（要 $want_stamped），写操作：
 $calls
 （要：
 $want_calls）

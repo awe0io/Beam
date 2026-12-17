@@ -8,6 +8,8 @@ set -eu
 
 OUT_DIR=/opt/1panel/www/sites/beam/health
 STATUS_DIR=/opt/beam/status
+# 盯 GitHub 的用户级定时器（server/monitor/watch-github.sh，ubuntu 用户跑）每次成功写的时间。
+WATCH_STAMP=/home/ubuntu/.local/state/beam/watch-github-last-ok
 mkdir -p "$OUT_DIR"
 
 read_or_empty() { cat "$1" 2>/dev/null || true; }
@@ -67,6 +69,7 @@ jq -n \
     --argjson last_drill "$drill_json" \
     --arg cleanup_last_ok "$(read_or_empty "$STATUS_DIR/media-cleanup-last-ok")" \
     --argjson last_cleanup "$cleanup_json" \
+    --arg watch_last_ok "$(read_or_empty "$WATCH_STAMP")" \
     --argjson reports_7d "$reports_7d" --argjson reports_last "$reports_last" \
     '{generated: $generated, tuwunel_running: $running, sygnal_ok: $sygnal,
       disk: {used_pct: $disk_pct, avail_bytes: $disk_avail},
@@ -75,6 +78,7 @@ jq -n \
       reports: {count_7d: $reports_7d, last_epoch: $reports_last},
       drill: {last_ok: $drill_last_ok, last_run: $last_drill},
       media_cleanup: {last_ok: $cleanup_last_ok, last_run: $last_cleanup},
+      watch_github: {last_ok: $watch_last_ok},
       backup: {last_ok: $backup_last_ok, offsite_configured: $offsite_configured,
                offsite_last_ok: $offsite_last_ok, last_run: $last_backup}}' \
     > "$OUT_DIR/health.json.tmp"

@@ -8,6 +8,8 @@
 #    （媒体文件写完就不再改，没变的文件各快照共用同一份）。防不了整块盘坏，那靠第 3 步。
 # 3. 异地：有 /opt/beam/restic.env 才做，用 restic 把数据库备份、当天的媒体快照、配置（不含注册令牌）
 #    推到 Cloudflare R2（加密、去重、增量），留 7 天 + 4 周。没有这个文件就跳过并记为“未配置”。
+#    配置包括推送网关 /opt/beam/sygnal（sygnal.yaml 和 APNs 钥匙 apns-key.p8：钥匙在苹果后台只能下载一次，
+#    丢了只能吊销重建、所有设备重新注册推送；restic 仓库是加密的）。
 #    媒体推的是第 2 步拍下的那份，不是正在写的媒体目录：和第 1 步的数据库备份前后只差几秒，
 #    不会出现“数据库里有、媒体里已经被删了”。快照目录每天换名字，restic 认不出昨天那份、每天要把所有
 #    文件重读一遍，所以再用硬链接同步一份到固定路径 media-snapshots/offsite 给 restic 推。
@@ -130,7 +132,7 @@ run_offsite() {
     # restic 每天都要把所有媒体重读一遍。媒体写完就不再改，大小、修改时间、inode 没变就是没变。
     restic backup --quiet --tag daily --tag "media-$today" --ignore-ctime \
         --exclude /opt/beam/tuwunel/registration_token \
-        "$BACKUP" "$OFFSITE_MEDIA" /opt/beam/tuwunel /opt/beam/docker-compose.yml || return 3
+        "$BACKUP" "$OFFSITE_MEDIA" /opt/beam/tuwunel /opt/beam/sygnal /opt/beam/docker-compose.yml || return 3
     # 每周日清一次旧的（prune 要读写不少对象，没必要天天跑）。
     # --group-by host：默认还按路径分组，2026-12 以前的快照推的是 data/media，单独成组就永远不过期。
     if [ "$(date -u +%u)" = 7 ]; then

@@ -13,7 +13,10 @@
 #   - 备份超过 26 小时没成功（每天日本时间 04:00 跑）
 #   - 异地备份没配（正式服已经配了 R2，没了就是 restic.env 丢了），或超过 26 小时没成功
 #   - 最近一次恢复演练失败（当场报，不等 35 天），或超过 35 天没成功（每月 2 号跑）
-#   - 已停用账号的文件超过 26 小时没清成功（beam-media-cleanup.timer 每小时跑；隐私政策写“一般一天之内”）
+#   - 已停用账号的文件：维护令牌没配当场报；最近一次失败、而且 3 小时内没成功过就报（每小时跑，偶尔一次失败不报）；
+#     超过 26 小时没清成功也报（隐私政策写“一般一天之内”）
+#   - 服务器上盯 GitHub 的定时器（watch-github.sh）超过 1 小时没成功（gh 登录失效、定时器停了）
+#   - 通行密钥要的 apple-app-site-association 不是 200 或内容不对
 #   - 媒体 24 小时涨了 5 GB 以上（有人刷上传）；磁盘到 92% 服务器自己暂停上传，也报
 #   - 有新举报：报一次（发一封邮件），提醒去 Beam 里的管理员房间看。上次见过的最新举报时间记在
 #     REPORTS_SEEN_FILE（工作流用 Actions 缓存存它）；没设这个变量（本机跑）只显示、不报。
@@ -63,6 +66,14 @@ if [ -z "$end" ]; then
 else
     days=$(( ($(date -u -d "$end" +%s) - $(date -u +%s)) / 86400 ))
     if [ "$days" -lt 14 ]; then fail "证书还剩 $days 天就过期（$end），自动续期可能坏了"; else ok "证书还剩 $days 天"; fi
+fi
+
+# 2b. 通行密钥：iPhone 按 apple-app-site-association 认 beam.awe0.com 和 Beam 的关系，坏了就存不了、用不了通行密钥。
+aasa=$(curl -sf --max-time 15 "https://$HOST/.well-known/apple-app-site-association") || aasa=""
+if jq -e '.webcredentials.apps | index("DFDM2GAHXQ.io.awe0.beam")' >/dev/null 2>&1 <<<"$aasa"; then
+    ok "apple-app-site-association 正常"
+else
+    fail "https://$HOST/.well-known/apple-app-site-association 打不开或内容不对，通行密钥会用不了"
 fi
 
 fi
@@ -155,10 +166,27 @@ else
             c_age=$(age_seconds "$(jq -r '.media_cleanup.last_ok' <<<"$health")")
             c_status=$(jq -r '.media_cleanup.last_run.status // "没跑过"' <<<"$health")
             case "$c_status" in ok|failed|not_configured|没跑过) ;; *) c_status=unknown ;; esac
-            if [ "$c_age" -gt 93600 ]; then
+            # 以前一律等 26 小时才报：令牌丢了、接口一直失败要一天多才知道（第二轮审查）。
+            if [ "$c_status" = not_configured ]; then
+                fail "清理已停用账号文件的维护令牌没配（/opt/beam/ops-token），文件不会被删；建法见 server/deploy/README.md"
+            elif [ "$c_status" != ok ] && [ "$c_status" != 没跑过 ] && [ "$c_age" -gt 10800 ]; then
+                fail "清理已停用账号的文件连续失败超过 3 小时（上次：$c_status；原因看服务器上 journalctl -u beam-media-cleanup）"
+            elif [ "$c_age" -gt 93600 ]; then
                 fail "已停用账号的文件超过 26 小时没清成功（上次：$c_status；原因看服务器上 journalctl -u beam-media-cleanup）"
             else
                 ok "已停用账号的文件 $((c_age / 3600)) 小时前清过"
+            fi
+        fi
+
+        # 盯 GitHub 的定时器。没有这一项是服务器上的 beam-health.sh 还是旧的，只提醒不报错。
+        if [ "$(jq -r '.watch_github // "null"' <<<"$health")" = null ]; then
+            warn "健康数据里没有“盯 GitHub 的定时器”，服务器上的 beam-health.sh 还没更新"
+        else
+            w_age=$(age_seconds "$(jq -r '.watch_github.last_ok' <<<"$health")")
+            if [ "$w_age" -gt 3600 ]; then
+                fail "服务器上盯 GitHub 的定时器超过 1 小时没成功（gh 登录失效或定时器停了；看 journalctl --user -u beam-watch-github）"
+            else
+                ok "盯 GitHub 的定时器 $((w_age / 60)) 分钟前成功"
             fi
         fi
 
