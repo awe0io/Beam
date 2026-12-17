@@ -501,7 +501,7 @@ public actor MatrixChatService: ChatService {
         var lastActivity: Date?
         switch await room.latestEvent() {
         case .remote(let timestamp, _, _, _, let content), .local(let timestamp, _, _, let content, _):
-            preview = MessageMapping.kind(of: content).map(ChatMessage.preview(of:))
+            preview = MessageMapping.kind(of: content).map { ChatMessage.preview(of: $0) }
             lastActivity = MessageMapping.date(timestamp)
         case .remoteInvite:
             preview = localized("邀请你聊天")
@@ -2143,7 +2143,7 @@ enum MessageMapping {
         if case .ready(let replied, let sender, let profile, _, _) = details.event() {
             return ChatMessage.Reply(
                 senderName: name(of: sender, profile: profile),
-                preview: kind(of: replied).map(ChatMessage.preview(of:)) ?? localized("消息"))
+                preview: kind(of: replied).map { ChatMessage.preview(of: $0) } ?? localized("消息"))
         }
         return ChatMessage.Reply(senderName: "", preview: localized("原消息"))
     }
