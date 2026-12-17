@@ -13,18 +13,18 @@ struct CredentialsUnavailableView: View {
             Label("读不出登录信息", systemImage: "key.slash")
         } description: {
             Text(app.restoreRetryFailed > 0
-                 ? "还是读不出来。可以重启手机后再打开 Beam 试试。"
-                 : "系统钥匙串暂时读不出来。再试一次一般就好了；直接重新登录的话，这台设备上以前的聊天记录会打不开。")
+                 ? String(localized: "还是读不出来。可以重启手机后再打开 Beam 试试。")
+                 : String(localized: "系统钥匙串暂时读不出来。再试一次一般就好了；直接重新登录的话，这台设备上以前的聊天记录会打不开。"))
         } actions: {
             VStack(spacing: 12) {
                 Button(action: retry) {
-                    OnboardingButtonLabel(title: "再试一次", isWorking: isRetrying)
+                    OnboardingButtonLabel(title: String(localized: "再试一次"), isWorking: isRetrying)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .disabled(isRetrying)
                 Button { isConfirmingDiscard = true } label: {
-                    OnboardingButtonLabel(title: "重新登录")
+                    OnboardingButtonLabel(title: String(localized: "重新登录"))
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)

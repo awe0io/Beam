@@ -19,8 +19,8 @@ final class SignInModel {
 
         var label: String {
             switch self {
-            case .signIn: "登录"
-            case .register: "注册"
+            case .signIn: String(localized: "登录")
+            case .register: String(localized: "注册")
             }
         }
     }
@@ -35,11 +35,11 @@ final class SignInModel {
         /// 收成小条时的名字。
         var label: String {
             switch self {
-            case .server: "服务器"
-            case .mode: "方式"
-            case .username: "用户名"
-            case .password: "密码"
-            case .invite: "邀请码"
+            case .server: String(localized: "服务器")
+            case .mode: String(localized: "方式")
+            case .username: String(localized: "用户名")
+            case .password: String(localized: "密码")
+            case .invite: String(localized: "邀请码")
             }
         }
     }
@@ -88,37 +88,45 @@ final class SignInModel {
 
     var question: String {
         switch step {
-        case .server: "你的服务器"
+        case .server: String(localized: "你的服务器")
         case .mode: Self.modeQuestion
-        case .username: mode == .register ? "起个用户名" : "你的用户名"
-        case .password: mode == .register ? "设个密码" : "输入密码"
-        case .invite: "填邀请码"
+        case .username: mode == .register ? String(localized: "起个用户名") : String(localized: "你的用户名")
+        case .password: mode == .register ? String(localized: "设个密码") : String(localized: "输入密码")
+        case .invite: String(localized: "填邀请码")
         }
     }
 
     var hint: String {
         switch step {
-        case .server: "填你自己搭的 Matrix 服务器的域名"
+        case .server: String(localized: "填你自己搭的 Matrix 服务器的域名")
         case .mode: Self.modeHint
-        case .username: mode == .register ? "小写字母、数字和 . _ = - / +，注册后不能改" : "不用带 @ 和服务器，例如 lin"
-        case .password: mode == .register ? "至少 8 位，只发给你的服务器" : "密码只发给你的服务器"
-        case .invite: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行"
+        case .username: mode == .register ? String(localized: "小写字母、数字和 . _ = - / +，注册后不能改") : String(localized: "不用带 @ 和服务器，例如 lin")
+        case .password: mode == .register ? String(localized: "至少 8 位，只发给你的服务器") : String(localized: "密码只发给你的服务器")
+        case .invite: String(localized: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行")
         }
     }
 
     #if os(macOS)
-    private static let modeQuestion = "怎么登录"
-    private static let modeHint = "手机上已经登录了 Beam 就扫码；注册要是需要邀请码，找邀请你的人要"
+    private static let modeQuestion = String(localized: "怎么登录")
+    private static let modeHint = String(localized: "手机上已经登录了 Beam 就扫码；注册要是需要邀请码，找邀请你的人要")
     #else
-    private static let modeQuestion = "登录还是注册"
-    private static let modeHint = "注册要是需要邀请码，找邀请你的人要"
+    private static let modeQuestion = String(localized: "登录还是注册")
+    private static let modeHint = String(localized: "注册要是需要邀请码，找邀请你的人要")
     #endif
 
     var submitTitle: String {
         switch step {
-        case .password: mode == .signIn ? "登录" : "注册"
-        case .invite: "注册"
-        default: "继续"
+        case .password: mode == .signIn ? String(localized: "登录") : String(localized: "注册")
+        case .invite: String(localized: "注册")
+        default: String(localized: "继续")
+        }
+    }
+
+    /// 这一步交出去就是登录 / 注册（键盘的回车键写“前往”，不是“下一步”）。
+    var submitsForm: Bool {
+        switch step {
+        case .password, .invite: true
+        default: false
         }
     }
 
@@ -146,7 +154,7 @@ final class SignInModel {
             items.append(CompletedStep(step: .username, value: localpart))
         }
         if step > .password {
-            items.append(CompletedStep(step: .password, value: "已填好"))
+            items.append(CompletedStep(step: .password, value: String(localized: "已填好")))
         }
         return items
     }
@@ -175,7 +183,7 @@ final class SignInModel {
         inviteServerHint = nil
         guard let wanted = parsed.server, let wantedURL = HomeserverAddress.normalize(wanted),
               wantedURL.host() != server?.host(), wantedURL.host() != HomeserverAddress.normalize(serverText)?.host() else { return }
-        inviteServerHint = "这个邀请码是 \(wanted) 上的：点上面的“方式”回到开头，选“用自己的服务器”填 \(wanted)，再注册。"
+        inviteServerHint = String(localized: "这个邀请码是 \(wanted) 上的：点上面的“方式”回到开头，选“用自己的服务器”填 \(wanted)，再注册。")
     }
 
     /// 服务器地址变了：停下来 0.5 秒就在后台找一次。
@@ -254,7 +262,7 @@ final class SignInModel {
 
     private func submitServer(_ app: AppModel) async {
         guard HomeserverAddress.normalize(serverText) != nil else {
-            return reject(serverText.isEmpty ? "先填服务器地址" : "地址不对，填服务器的域名，例如 beam.awe0.com")
+            return reject(serverText.isEmpty ? String(localized: "先填服务器地址") : String(localized: "地址不对，填服务器的域名，例如 beam.awe0.com"))
         }
         if case .found(let url) = serverCheck {
             adopt(url)
@@ -285,7 +293,7 @@ final class SignInModel {
 
     private func submitUsername(_ app: AppModel) async {
         guard let parsed = MatrixUserID.signInName(fromInput: usernameText) else {
-            return reject(usernameText.isEmpty ? "先填用户名" : MatrixAccountError.invalidUsername.message)
+            return reject(usernameText.isEmpty ? String(localized: "先填用户名") : MatrixAccountError.invalidUsername.message)
         }
         let name = parsed.localpart
         // 填了别的服务器上的完整 ID（@alice:example.org）：换到那台服务器，服务器那一行亮出来，
@@ -302,7 +310,7 @@ final class SignInModel {
                 switched = true
             } onError: { error in
                 if let failure = error as? MatrixAccountError, failure == .cannotConnect || failure == .notMatrixServer {
-                    self.reject("找不到 \(idServer) 上的 Matrix 服务器，核对一下账号")
+                    self.reject(String(localized: "找不到 \(idServer) 上的 Matrix 服务器，核对一下账号"))
                 } else {
                     self.fail(error)
                 }
@@ -324,9 +332,9 @@ final class SignInModel {
     }
 
     private func submitPassword(_ app: AppModel) async {
-        guard !password.isEmpty else { return reject("先填密码") }
+        guard !password.isEmpty else { return reject(String(localized: "先填密码")) }
         if mode == .register {
-            guard password.count >= 8 else { return reject("密码至少 8 位") }
+            guard password.count >= 8 else { return reject(String(localized: "密码至少 8 位")) }
             // 先不带邀请码注册：开放注册的服务器（自建的常这样）直接注册好；要邀请码的才进下一步。
             return await register(app, token: nil)
         }
@@ -339,7 +347,7 @@ final class SignInModel {
 
     private func submitInvite(_ app: AppModel) async {
         let code = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty else { return reject("先填邀请码") }
+        guard !code.isEmpty else { return reject(String(localized: "先填邀请码")) }
         await register(app, token: code)
     }
 
@@ -383,7 +391,7 @@ final class SignInModel {
     }
 
     private func fail(_ error: any Error) {
-        reject((error as? MatrixAccountError)?.message ?? "没成功，稍后再试")
+        reject((error as? MatrixAccountError)?.message ?? String(localized: "没成功，稍后再试"))
     }
 
     private func reject(_ message: String) {

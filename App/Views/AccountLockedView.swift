@@ -12,19 +12,19 @@ struct AccountLockedView: View {
             Label("账号被锁定了", systemImage: "lock.trianglebadge.exclamationmark")
         } description: {
             Text(app.lockCheckFailed > 0
-                 ? "还是锁着的。服务器管理员解锁后再试。"
-                 : "服务器管理员锁定了这个账号，暂时不能收发消息。这台设备上的聊天记录都还在，解锁后就能接着用。")
+                 ? String(localized: "还是锁着的。服务器管理员解锁后再试。")
+                 : String(localized: "服务器管理员锁定了这个账号，暂时不能收发消息。这台设备上的聊天记录都还在，解锁后就能接着用。"))
         } actions: {
             VStack(spacing: 12) {
                 Button(action: recheck) {
-                    OnboardingButtonLabel(title: "再检查一次", isWorking: isChecking)
+                    OnboardingButtonLabel(title: String(localized: "再检查一次"), isWorking: isChecking)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .disabled(isChecking || app.isSigningOut)
                 .accessibilityIdentifier("account-locked-recheck")
                 Button { isConfirmingSignOut = true } label: {
-                    OnboardingButtonLabel(title: "退出登录")
+                    OnboardingButtonLabel(title: String(localized: "退出登录"))
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)

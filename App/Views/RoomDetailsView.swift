@@ -21,7 +21,7 @@ struct RoomDetailsView: View {
     @State private var isChoosingReportReason = false
     @State private var copied = false
     @State private var isInviting = false
-    @State private var noticeTitle = "已举报"
+    @State private var noticeTitle = String(localized: "已举报")
     @State private var isRenaming = false
     @State private var newName = ""
     @State private var verifyingPeer: RoomDetails.Member?
@@ -38,7 +38,7 @@ struct RoomDetailsView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(details?.name ?? "聊天详情")
+            .navigationTitle(details?.name ?? String(localized: "聊天详情"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -54,8 +54,8 @@ struct RoomDetailsView: View {
             }
             .sheet(isPresented: $isInviting) {
                 InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) {
-                    noticeTitle = "已邀请"
-                    notice = "邀请发出去了，对方接受后就会出现在成员里。"
+                    noticeTitle = String(localized: "已邀请")
+                    notice = String(localized: "邀请发出去了，对方接受后就会出现在成员里。")
                 }
             }
             .sheet(item: $verifyingPeer, onDismiss: { Task { await load() } }) { peer in
@@ -68,7 +68,7 @@ struct RoomDetailsView: View {
         .frame(minWidth: 420, minHeight: 420)
         #endif
         .topNotice(noticeTitle, message: Binding(get: { error == nil ? notice : nil }, set: { if $0 == nil { notice = nil } }), tone: .success)
-        .topNotice("没成功", message: $error)
+        .topNotice(String(localized: "没成功"), message: $error)
     }
 
     @ViewBuilder private func content(_ details: RoomDetails) -> some View {
@@ -80,7 +80,7 @@ struct RoomDetailsView: View {
                     copied = true
                 } label: {
                     LabeledContent("账号") {
-                        Text(copied ? "已拷贝" : other.id)
+                        Text(copied ? String(localized: "已拷贝") : other.id)
                             .foregroundStyle(copied ? StatusTone.success.color : .secondary)
                             .textSelection(.enabled)
                     }
@@ -144,7 +144,7 @@ struct RoomDetailsView: View {
                 Text("点一个人可以拷贝账号或拉黑。")
             }
             .confirmationDialog(
-                blockingMember.map { "拉黑 \($0.name)？" } ?? "",
+                blockingMember.map { String(localized: "拉黑 \($0.name)？") } ?? "",
                 isPresented: Binding(get: { blockingMember != nil }, set: { if !$0 { blockingMember = nil } }),
                 titleVisibility: .visible,
                 presenting: blockingMember
@@ -170,15 +170,15 @@ struct RoomDetailsView: View {
         }
 
         Section {
-            Label(details.isEncrypted ? "端到端加密" : "没有加密",
+            Label(details.isEncrypted ? String(localized: "端到端加密") : String(localized: "没有加密"),
                   systemImage: details.isEncrypted ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(details.isEncrypted ? StatusTone.success.color : StatusTone.danger.color)
             if details.isEncrypted, let other = details.otherUser {
                 switch details.peerVerification {
                 case .verified:
-                    StatusValueRow(title: "对方身份", value: "已验证", tone: .success)
+                    StatusValueRow(title: String(localized: "对方身份"), value: String(localized: "已验证"), tone: .success)
                 case .violation:
-                    StatusValueRow(title: "对方身份", value: "身份已变化", tone: .danger)
+                    StatusValueRow(title: String(localized: "对方身份"), value: String(localized: "身份已变化"), tone: .danger)
                     Button {
                         verifyingPeer = other
                     } label: {
@@ -217,8 +217,8 @@ struct RoomDetailsView: View {
                 Text("服务器能看到这里的内容。")
             } else if let other = details.otherUser {
                 Text(details.peerVerification == .verified
-                     ? "消息和文件只有你们能看到。你们已核对过表情，以后对方的加密身份要是变了会立刻提醒你。"
-                     : "消息和文件只有你们能看到。当面或语音比对一次 7 个表情，就能确认对面是 \(other.name) 本人。")
+                     ? String(localized: "消息和文件只有你们能看到。你们已核对过表情，以后对方的加密身份要是变了会立刻提醒你。")
+                     : String(localized: "消息和文件只有你们能看到。当面或语音比对一次 7 个表情，就能确认对面是 \(other.name) 本人。"))
             } else {
                 Text("消息和文件只有这个聊天里的人能看到，服务器也看不到。")
             }
@@ -228,7 +228,7 @@ struct RoomDetailsView: View {
             Button("举报", role: .destructive) { isChoosingReportReason = true }
                 .confirmationDialog("举报的原因", isPresented: $isChoosingReportReason, titleVisibility: .visible) {
                     ForEach(ReportReason.allCases) { reason in
-                        Button(reason.rawValue) { report(details, reason: reason) }
+                        Button(reason.title) { report(details, reason: reason) }
                     }
                 } message: {
                     Text("举报会发给服务器管理员。要举报某一条消息，在消息上长按。")
@@ -241,10 +241,10 @@ struct RoomDetailsView: View {
                         Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 高级 → 拉黑的人”里取消。")
                     }
             }
-            Button(details.isDirect ? "删除聊天" : "退出群聊", role: .destructive) { isConfirmingLeave = true }
-                .confirmationDialog(details.isDirect ? "删除这个聊天？" : "退出这个群聊？",
+            Button(details.isDirect ? String(localized: "删除聊天") : String(localized: "退出群聊"), role: .destructive) { isConfirmingLeave = true }
+                .confirmationDialog(details.isDirect ? String(localized: "删除这个聊天？") : String(localized: "退出这个群聊？"),
                                     isPresented: $isConfirmingLeave, titleVisibility: .visible) {
-                    Button(details.isDirect ? "删除" : "退出", role: .destructive) { leave() }
+                    Button(details.isDirect ? String(localized: "删除") : String(localized: "退出"), role: .destructive) { leave() }
                 } message: {
                     Text("聊天记录会从你的设备上删掉，对方那边还在。")
                 }
@@ -269,8 +269,8 @@ struct RoomDetailsView: View {
             do {
                 try await chat.renameRoom(roomID: details.id, to: name)
                 self.details?.name = name
-                noticeTitle = "已改名"
-                notice = "群里的人会看到新名字“\(name)”。"
+                noticeTitle = String(localized: "已改名")
+                notice = String(localized: "群里的人会看到新名字“\(name)”。")
             } catch {
                 self.error = error.userMessage
             }
@@ -288,8 +288,8 @@ struct RoomDetailsView: View {
                 } else {
                     try await chat.report(roomID: details.id, reason: reason.rawValue)
                 }
-                noticeTitle = "已举报"
-                notice = "服务器管理员会看到。需要的话也可以拉黑对方。"
+                noticeTitle = String(localized: "已举报")
+                notice = String(localized: "服务器管理员会看到。需要的话也可以拉黑对方。")
             } catch {
                 self.error = error.userMessage
             }
@@ -307,7 +307,7 @@ struct RoomDetailsView: View {
                 do {
                     try await chat.leave(roomID: roomID)
                 } catch {
-                    self.error = "已拉黑对方，但没能删掉这个聊天：\(error.userMessage)"
+                    self.error = String(localized: "已拉黑对方，但没能删掉这个聊天：\(error.userMessage)")
                     return
                 }
                 dismiss()
@@ -326,8 +326,8 @@ struct RoomDetailsView: View {
             defer { isWorking = false }
             do {
                 try await chat.block(userID: member.id)
-                noticeTitle = "已拉黑"
-                notice = "\(member.name) 的消息和邀请都不会再收到了。"
+                noticeTitle = String(localized: "已拉黑")
+                notice = String(localized: "\(member.name) 的消息和邀请都不会再收到了。")
             } catch {
                 self.error = error.userMessage
             }

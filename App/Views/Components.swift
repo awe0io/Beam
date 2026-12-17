@@ -295,7 +295,7 @@ private struct TopNoticeModifier: ViewModifier {
                     card(message)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .task(id: message) {
-                            AccessibilityNotification.Announcement("\(title)。\(message)").post()
+                            AccessibilityNotification.Announcement(String(localized: "\(title)。\(message)")).post()
                             try? await Task.sleep(for: .seconds(voiceOver ? 10 : 5))
                             guard !Task.isCancelled else { return }
                             self.message = nil

@@ -11,9 +11,9 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .chats: "聊天"
-        case .files: "文件"
-        case .me: "我"
+        case .chats: String(localized: "聊天")
+        case .files: String(localized: "文件")
+        case .me: String(localized: "我")
         }
     }
 

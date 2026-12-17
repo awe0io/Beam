@@ -25,9 +25,9 @@ enum AutoDownload: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .wifi: "仅无线局域网"
-        case .always: "总是"
-        case .never: "从不"
+        case .wifi: String(localized: "仅无线局域网")
+        case .always: String(localized: "总是")
+        case .never: String(localized: "从不")
         }
     }
 }
@@ -118,7 +118,7 @@ struct MeView: View {
         }
         #endif
         .confirmationDialog(
-            "退出登录？",
+            String(localized: "退出登录？"),
             isPresented: Binding(get: { signOutWarning != nil }, set: { if !$0 { signOutWarning = nil } }),
             titleVisibility: .visible,
             presenting: signOutWarning
@@ -195,7 +195,7 @@ struct MeView: View {
                 DeactivateAccountView()
             }
         }
-        .topNotice("没打开", message: $appLockProblem)
+        .topNotice(String(localized: "没打开"), message: $appLockProblem)
     }
 
     // MARK: 滚动带动的参数（原项目 ProfileViewModel 的算法）
@@ -296,7 +296,7 @@ struct MeView: View {
             isPickingAvatar = true
         }
         .accessibilityElement()
-        .accessibilityLabel(app.profile.avatar == nil ? "设置头像" : "更换头像")
+        .accessibilityLabel(app.profile.avatar == nil ? String(localized: "设置头像") : String(localized: "更换头像"))
         .accessibilityAddTraits(.isButton)
         #else
         .accessibilityElement()
@@ -320,7 +320,7 @@ struct MeView: View {
                     Clipboard.copy(session.userID.description)
                     copiedAccount += 1
                 } label: {
-                    Text(copiedAccount > 0 && showsCopied ? "已拷贝账号" : session.userID.description)
+                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝账号") : session.userID.description)
                         .font(.system(size: subtitleFontSize))
                         .foregroundStyle(copiedAccount > 0 && showsCopied ? StatusTone.success.color : .secondary)
                         .lineLimit(1)
@@ -409,7 +409,7 @@ struct MeView: View {
                     } label: {
                         MeRow {
                             Label {
-                                Text(app.profile.avatar == nil ? "设置头像" : "更换头像")
+                                Text(app.profile.avatar == nil ? String(localized: "设置头像") : String(localized: "更换头像"))
                             } icon: {
                                 Image(systemName: "camera").frame(width: 28)
                             }
@@ -432,12 +432,12 @@ struct MeView: View {
 
             MeGroup {
                 NavigationLink(value: MeRoute.devices) {
-                    MeRow { SettingsRowLabel("已登录的设备", systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 MeDivider()
                 NavigationLink(value: MeRoute.password) {
-                    MeRow { SettingsRowLabel("登录密码", systemImage: "lock.rotation", color: .teal) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation", color: .teal) } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
@@ -448,7 +448,7 @@ struct MeView: View {
                     MeDivider()
                 }
                 MeRow {
-                    SettingsRowLabel("\(AppLock.method.name) 锁", systemImage: AppLock.method.systemImage, color: .green)
+                    SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage, color: .green)
                 } trailing: {
                     AppLockToggle(problem: $appLockProblem)
                 }
@@ -478,7 +478,7 @@ struct MeView: View {
                 // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
                 if app.supportsQRLogin {
                     Button { isScanningToSignIn = true } label: {
-                        MeRow { SettingsRowLabel("扫码登录电脑", systemImage: "qrcode.viewfinder", color: .indigo) } trailing: { MeChevron() }
+                        MeRow { SettingsRowLabel(String(localized: "扫码登录电脑"), systemImage: "qrcode.viewfinder", color: .indigo) } trailing: { MeChevron() }
                     }
                     .buttonStyle(MeRowButtonStyle())
                     .accessibilityIdentifier("me-scan-to-sign-in")
@@ -486,7 +486,7 @@ struct MeView: View {
                 }
                 #endif
                 NavigationLink(value: MeRoute.recoveryKey) {
-                    MeRow { SettingsRowLabel("聊天恢复密码", systemImage: "key.fill", color: .blue) } trailing: {
+                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key.fill", color: .blue) } trailing: {
                         recoveryStatus
                         MeChevron()
                     }
@@ -496,7 +496,7 @@ struct MeView: View {
                 if app.storeUnencrypted {
                     MeDivider()
                     Button { isExplainingStoreEncryption = true } label: {
-                        MeRow { SettingsRowLabel("本机数据加密", systemImage: "lock.fill", color: .gray) } trailing: {
+                        MeRow { SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock.fill", color: .gray) } trailing: {
                             Text("未加密").foregroundStyle(Color.accentColor)
                             MeChevron()
                         }
@@ -510,7 +510,7 @@ struct MeView: View {
             MeGroup {
                 // 常用设置放在“我”首页，单选用系统菜单、改了立即生效（硬规则 1、5、10）。
                 MeRow {
-                    SettingsRowLabel("外观", systemImage: "circle.lefthalf.filled", color: .purple)
+                    SettingsRowLabel(String(localized: "外观"), systemImage: "circle.lefthalf.filled", color: .purple)
                 } trailing: {
                     Picker("外观", selection: $appearance) {
                         ForEach(AppAppearance.allCases) { option in
@@ -524,7 +524,7 @@ struct MeView: View {
                 MeDivider()
                 // 单选用系统菜单，改了就生效（硬规则 1、10）。
                 MeRow {
-                    SettingsRowLabel("自动下载文件", systemImage: "arrow.down.circle.fill", color: .green)
+                    SettingsRowLabel(String(localized: "自动下载文件"), systemImage: "arrow.down.circle.fill", color: .green)
                 } trailing: {
                     Picker("自动下载文件", selection: $autoDownload) {
                         ForEach(AutoDownload.allCases) { option in
@@ -536,9 +536,9 @@ struct MeView: View {
                 }
                 MeDivider()
                 Button { isConfirmingCacheClear = true } label: {
-                    MeRow { SettingsRowLabel("附件缓存", systemImage: "internaldrive.fill", color: .gray) } trailing: {
+                    MeRow { SettingsRowLabel(String(localized: "附件缓存"), systemImage: "internaldrive.fill", color: .gray) } trailing: {
                         if let attachmentCacheSize {
-                            Text(attachmentCacheSize == 0 ? "空" : FileSize.string(bytes: attachmentCacheSize))
+                            Text(attachmentCacheSize == 0 ? String(localized: "空") : FileSize.string(bytes: attachmentCacheSize))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
@@ -552,7 +552,7 @@ struct MeView: View {
                     MeDivider()
                     NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
                         MeRow {
-                            SettingsRowLabel("服务器管理", systemImage: "server.rack", color: .blue)
+                            SettingsRowLabel(String(localized: "服务器管理"), systemImage: "server.rack", color: .blue)
                         } trailing: {
                             if console.unreadCount > 0 {
                                 Text("\(console.unreadCount) 条新通知")
@@ -567,7 +567,7 @@ struct MeView: View {
                 }
                 MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
-                    MeRow { SettingsRowLabel("高级", systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "高级"), systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
             }
@@ -615,7 +615,7 @@ struct MeView: View {
                     let data = try await item.loadTransferable(type: Data.self),
                     let jpeg = await AvatarImage.jpeg(from: data)
                 else {
-                    avatarError = "这张图片读不出来，换一张试试"
+                    avatarError = String(localized: "这张图片读不出来，换一张试试")
                     return
                 }
                 try await chat.setAvatar(jpeg, mimeType: "image/jpeg")
@@ -628,11 +628,11 @@ struct MeView: View {
 
     static func signOutMessage(_ risk: SignOutRisk) -> String {
         switch risk {
-        case .losesHistory: "这是你最后一台登录着的设备，又没开启聊天恢复密码。退出后以前的消息就再也看不到了。"
-        case .noRecovery: "你没开启聊天恢复密码。别的设备不一定能解开这台收到的所有消息，退出后有些以前的消息可能就看不到了。先开启恢复密码再退更稳妥。"
-        case .unsavedRecoveryKey: "刚给你的聊天恢复密码还没确认存好。退出后它就看不到了，没存的话换设备找不回以前的消息。先去“聊天恢复密码”存好再退出。"
-        case .backupNotUploaded: "这台设备上还有一些聊天钥匙没传到服务器（可能是没网）。现在退出，最近的一些消息以后可能解不开。连上网等一会儿再退更稳妥。"
-        case .unknown, .none: "现在连不上服务器，不确定还有没有别的设备登录着。没开启聊天恢复密码的话，退出后可能看不到以前的消息。"
+        case .losesHistory: String(localized: "这是你最后一台登录着的设备，又没开启聊天恢复密码。退出后以前的消息就再也看不到了。")
+        case .noRecovery: String(localized: "你没开启聊天恢复密码。别的设备不一定能解开这台收到的所有消息，退出后有些以前的消息可能就看不到了。先开启恢复密码再退更稳妥。")
+        case .unsavedRecoveryKey: String(localized: "刚给你的聊天恢复密码还没确认存好。退出后它就看不到了，没存的话换设备找不回以前的消息。先去“聊天恢复密码”存好再退出。")
+        case .backupNotUploaded: String(localized: "这台设备上还有一些聊天钥匙没传到服务器（可能是没网）。现在退出，最近的一些消息以后可能解不开。连上网等一会儿再退更稳妥。")
+        case .unknown, .none: String(localized: "现在连不上服务器，不确定还有没有别的设备登录着。没开启聊天恢复密码的话，退出后可能看不到以前的消息。")
         }
     }
 
@@ -859,17 +859,17 @@ private struct Acknowledgement: Identifiable {
     var id: String { what }
 
     static let all = [
-        Acknowledgement(what: "聊天和加密", who: "matrix-rust-sdk", license: "Apache-2.0",
+        Acknowledgement(what: String(localized: "聊天和加密"), who: "matrix-rust-sdk", license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-rust-sdk")!),
-        Acknowledgement(what: "matrix-rust-sdk 的 Swift 包", who: "matrix-rust-components-swift", license: "Apache-2.0",
+        Acknowledgement(what: String(localized: "matrix-rust-sdk 的 Swift 包"), who: "matrix-rust-components-swift", license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-rust-components-swift")!),
-        Acknowledgement(what: "验证表情的中文名", who: "Matrix 规范", license: "Apache-2.0",
+        Acknowledgement(what: String(localized: "验证表情的中文名"), who: String(localized: "Matrix 规范"), license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-spec")!),
-        Acknowledgement(what: "头像吸进灵动岛", who: "Innei / Yohaku", license: "参照 Telegram iOS",
+        Acknowledgement(what: String(localized: "头像吸进灵动岛"), who: "Innei / Yohaku", license: String(localized: "参照 Telegram iOS"),
                         url: URL(string: "https://github.com/Innei/Yohaku")!),
-        Acknowledgement(what: "“我”页头部结构", who: "Konstantin Stolyarenko", license: "MIT",
+        Acknowledgement(what: String(localized: "“我”页头部结构"), who: "Konstantin Stolyarenko", license: "MIT",
                         url: URL(string: "https://github.com/stolyarenkoks/Dynamic-Island-SwiftUI-Demo")!),
-        Acknowledgement(what: "扫码读取的做法", who: "Element X iOS", license: "参考做法",
+        Acknowledgement(what: String(localized: "扫码读取的做法"), who: "Element X iOS", license: String(localized: "参考做法"),
                         url: URL(string: "https://github.com/element-hq/element-x-ios")!),
     ]
 }
@@ -882,7 +882,7 @@ private struct AdvancedView: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(version)（\(build)）"
+        return String(localized: "\(version)（\(build)）")
     }
 
     var body: some View {
@@ -985,7 +985,7 @@ private struct BlockedUsersView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { users = await app.chat?.blockedUsers() ?? [] }
-        .topNotice("没成功", message: $error)
+        .topNotice(String(localized: "没成功"), message: $error)
     }
 
     private func unblock(_ user: String) {

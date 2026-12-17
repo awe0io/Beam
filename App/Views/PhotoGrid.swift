@@ -74,9 +74,9 @@ struct PhotoGrid: View {
         .overlay {
             if let assets = model.assets, assets.count == 0 {
                 EmptyState(
-                    title: model.access == .limited ? "还没有选照片" : "相册是空的",
+                    title: model.access == .limited ? String(localized: "还没有选照片") : String(localized: "相册是空的"),
                     systemImage: "photo.on.rectangle",
-                    message: model.access == .limited ? "点上面的“选更多照片”，选几张给 Beam。" : "拍了照片、录了视频后会出现在这里。"
+                    message: model.access == .limited ? String(localized: "点上面的“选更多照片”，选几张给 Beam。") : String(localized: "拍了照片、录了视频后会出现在这里。")
                 )
             }
         }
@@ -121,7 +121,7 @@ struct PhotoGrid: View {
     private var denied: some View {
         VStack(spacing: 16) {
             ContentUnavailableView(
-                "没有相册权限",
+                String(localized: "没有相册权限"),
                 systemImage: "photo.on.rectangle",
                 description: Text("在“设置 → Beam → 照片”里打开，就能在这里直接选。也可以先用系统的照片选择器。")
             )
@@ -186,7 +186,7 @@ private struct PhotoCell: View {
             }
         }
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(order.map { "已选，第 \($0) 个" } ?? "")
+        .accessibilityValue(order.map { String(localized: "已选，第 \($0) 个") } ?? "")
         .accessibilityAddTraits(order != nil ? .isSelected : [])
     }
 
@@ -222,9 +222,9 @@ private struct PhotoCell: View {
     }
 
     private var accessibilityLabel: String {
-        let kind = asset.mediaType == .video ? "视频" : (asset.mediaSubtypes.contains(.photoLive) ? "实况照片" : "照片")
+        let kind = asset.mediaType == .video ? String(localized: "视频") : (asset.mediaSubtypes.contains(.photoLive) ? String(localized: "实况照片") : String(localized: "照片"))
         guard let date = asset.creationDate else { return kind }
-        return "\(kind)，\(date.formatted(date: .abbreviated, time: .shortened))"
+        return String(localized: "\(kind)，\(date.formatted(date: .abbreviated, time: .shortened))")
     }
 }
 

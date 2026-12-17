@@ -26,9 +26,9 @@ struct WelcomeView: View {
     }
 
     private let features = [
-        Feature(systemImage: "lock.shield", title: "端到端加密", detail: "消息和文件只有你和对方能看到，服务器也看不到。"),
-        Feature(systemImage: "photo.on.rectangle.angled", title: "原画质互传", detail: "照片、视频、文件原样传送，一个像素都不压缩。"),
-        Feature(systemImage: "laptopcomputer.and.iphone", title: "手机电脑互通", detail: "聊天列表顶上就是“我的设备”，自己的手机和电脑之间随手互传。"),
+        Feature(systemImage: "lock.shield", title: String(localized: "端到端加密"), detail: String(localized: "消息和文件只有你和对方能看到，服务器也看不到。")),
+        Feature(systemImage: "photo.on.rectangle.angled", title: String(localized: "原画质互传"), detail: String(localized: "照片、视频、文件原样传送，一个像素都不压缩。")),
+        Feature(systemImage: "laptopcomputer.and.iphone", title: String(localized: "手机电脑互通"), detail: String(localized: "聊天列表顶上就是“我的设备”，自己的手机和电脑之间随手互传。")),
     ]
 
     var body: some View {
@@ -134,7 +134,7 @@ struct WelcomeView: View {
                 continued += 1
                 onContinue()
             } label: {
-                OnboardingButtonLabel(title: "继续")
+                OnboardingButtonLabel(title: String(localized: "继续"))
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)

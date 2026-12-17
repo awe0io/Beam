@@ -17,8 +17,8 @@ struct ReauthenticateSheet: View {
                 Section {
                     StatusCard(
                         tone: .progress,
-                        title: "登录已过期",
-                        detail: "服务器要求重新输入密码。这台设备上的聊天记录都还在，输入后接着用。"
+                        title: String(localized: "登录已过期"),
+                        detail: String(localized: "服务器要求重新输入密码。这台设备上的聊天记录都还在，输入后接着用。")
                     )
                 }
                 Section {
@@ -40,7 +40,7 @@ struct ReauthenticateSheet: View {
                 // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17），不是一行灰字。
                 Section {
                     Button(action: submit) {
-                        OnboardingButtonLabel(title: "继续", isWorking: isWorking)
+                        OnboardingButtonLabel(title: String(localized: "继续"), isWorking: isWorking)
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)

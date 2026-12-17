@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 enum LocationPrivacy {
     struct Failure: UserFacingError {
         let filename: String
-        var errorDescription: String? { "“\(filename)”的位置信息去不掉，这一项没有发。" }
+        var errorDescription: String? { String(localized: "“\(filename)”的位置信息去不掉，这一项没有发。") }
     }
 
     /// 查位置的结果。读不出元数据的算 `unknown`：问用户时当作可能带位置，选了“去掉位置”就一定走去除，

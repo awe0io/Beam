@@ -87,7 +87,7 @@ final class QRSignInModel {
         guard phase == .checkCode, let login, !isSendingCode else { return }
         if automatic, !codeIsComplete || submittedCode == checkCode { return }
         guard codeIsComplete else {
-            codeError = "输入手机上显示的两位数字"
+            codeError = String(localized: "输入手机上显示的两位数字")
             rejections += 1
             return
         }
@@ -123,7 +123,7 @@ final class QRSignInModel {
         switch error {
         case let error as QRLoginError: error.message
         case let error as MatrixAccountError: error.message
-        default: "没登录成功，重新开始试一次"
+        default: String(localized: "没登录成功，重新开始试一次")
         }
     }
 
@@ -187,8 +187,8 @@ struct QRSignInView: View {
             VStack(spacing: 12) {
                 ProgressView()
                     .controlSize(.large)
-                title("手机已同意")
-                detail("正在取回聊天记录的钥匙，马上就好…")
+                title(String(localized: "手机已同意"))
+                detail(String(localized: "正在取回聊天记录的钥匙，马上就好…"))
             }
             .padding(.top, 100)
         case .failed(let message):
@@ -218,9 +218,9 @@ struct QRSignInView: View {
                     .background(.white, in: .beamMedium)
             }
             VStack(alignment: .leading, spacing: 6) {
-                step(1, "在 iPhone 上打开 Beam")
-                step(2, "点“我”→“扫码登录电脑”")
-                step(3, "对准这个二维码")
+                step(1, String(localized: "在 iPhone 上打开 Beam"))
+                step(2, String(localized: "点“我”→“扫码登录电脑”"))
+                step(3, String(localized: "对准这个二维码"))
             }
             .frame(maxWidth: 260, alignment: .leading)
         }
@@ -242,8 +242,8 @@ struct QRSignInView: View {
 
     private var checkCode: some View {
         VStack(spacing: 12) {
-            title("输入手机上的两位数")
-            detail("手机扫到后会显示一个两位数，对上了说明连的是你自己的手机。")
+            title(String(localized: "输入手机上的两位数"))
+            detail(String(localized: "手机扫到后会显示一个两位数，对上了说明连的是你自己的手机。"))
             // 绿勾叠在右边，不占位：数字始终居中，不会被挤偏。
             TextField("00", text: $model.checkCode)
                 .textFieldStyle(.plain)
@@ -285,7 +285,7 @@ struct QRSignInView: View {
                     .foregroundStyle(.red)
             }
             Button(action: submit) {
-                OnboardingButtonLabel(title: "确认", isWorking: model.isSendingCode)
+                OnboardingButtonLabel(title: String(localized: "确认"), isWorking: model.isSendingCode)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
@@ -299,8 +299,8 @@ struct QRSignInView: View {
         VStack(spacing: 12) {
             ProgressView()
                 .controlSize(.large)
-            title("在手机上点“允许”")
-            detail("手机会打开一个审批页，核对上面的设备码和这里一样：")
+            title(String(localized: "在手机上点“允许”"))
+            detail(String(localized: "手机会打开一个审批页，核对上面的设备码和这里一样："))
             Text(userCode)
                 .font(.system(.title, design: .monospaced, weight: .bold))
                 .textSelection(.enabled)

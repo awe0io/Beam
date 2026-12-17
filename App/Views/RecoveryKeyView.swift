@@ -19,7 +19,7 @@ struct RecoveryKeyView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// 嵌在“验证这台设备”里时用那边的标题，不让标题跳。
-    var title = "聊天恢复密码"
+    var title = String(localized: "聊天恢复密码")
     /// 刚找回来：输入页多停一会儿，让用户看到绿勾（见 `RecoveryKeyEntry`）。
     @State private var justRecovered = false
     @State private var isWorking = false
@@ -124,20 +124,20 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private var disabled: some View {
         Section {
-            StatusValueRow(title: "状态", value: "未开启", tone: .danger)
+            StatusValueRow(title: String(localized: "状态"), value: String(localized: "未开启"), tone: .danger)
         } footer: {
             Text("现在换手机、重装或退出登录后，以前的消息就看不到了。")
         }
         Section {
-            actionRow("开启聊天恢复密码") { try await $0.enableRecovery() }
+            actionRow(String(localized: "开启聊天恢复密码")) { try await $0.enableRecovery() }
         } footer: {
-            footer("开启后会给你一串恢复密码，只显示这一次，记得存好。")
+            footer(String(localized: "开启后会给你一串恢复密码，只显示这一次，记得存好。"))
         }
     }
 
     @ViewBuilder private var enabled: some View {
         Section {
-            StatusValueRow(title: "状态", value: "已开启", tone: .success)
+            StatusValueRow(title: String(localized: "状态"), value: String(localized: "已开启"), tone: .success)
         } footer: {
             Text("换手机或重装后，输入聊天恢复密码就能找回以前的消息。")
         }
@@ -148,11 +148,11 @@ struct RecoveryKeyView: View {
             Button {
                 isConfirmingReset = true
             } label: {
-                rowLabel("换一个新的恢复密码")
+                rowLabel(String(localized: "换一个新的恢复密码"))
             }
             .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
         } footer: {
-            footer("忘了恢复密码时用：旧的作废，给你一个新的。")
+            footer(String(localized: "忘了恢复密码时用：旧的作废，给你一个新的。"))
         }
     }
 
@@ -283,8 +283,8 @@ struct RecoveryKeyView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("第 \(index + 1) 组，\(group.map(String.init).joined(separator: " "))")
-                    .accessibilityValue(checked ? "已核对" : "未核对")
-                    .accessibilityHint(checked ? "取消核对标记" : "标为已核对")
+                    .accessibilityValue(checked ? String(localized: "已核对") : String(localized: "未核对"))
+                    .accessibilityHint(checked ? String(localized: "取消核对标记") : String(localized: "标为已核对"))
                 }
             }
             .padding(.vertical, 8)
@@ -329,10 +329,10 @@ struct RecoveryKeyView: View {
                     Button {
                         copy(key)
                     } label: {
-                        ButtonLabel(title: copied ? "已拷贝" : "拷贝", systemImage: copied ? "checkmark" : "doc.on.doc", width: nil)
+                        ButtonLabel(title: copied ? String(localized: "已拷贝") : String(localized: "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc", width: nil)
                     }
-                    ShareLink(item: export(key), preview: SharePreview("Beam 聊天恢复密码")) {
-                        ButtonLabel(title: "存成文件", systemImage: "square.and.arrow.up", width: nil)
+                    ShareLink(item: export(key), preview: SharePreview(String(localized: "Beam 聊天恢复密码"))) {
+                        ButtonLabel(title: String(localized: "存成文件"), systemImage: "square.and.arrow.up", width: nil)
                     }
                 }
                 .buttonStyle(.glass)
@@ -353,7 +353,7 @@ struct RecoveryKeyView: View {
             RecoveryKeyExport.cleanUp()
             app.recoveryKeySaved()
         } label: {
-            ButtonLabel(title: "我已经存好了", width: nil)
+            ButtonLabel(title: String(localized: "我已经存好了"), width: nil)
         }
         .buttonBorderShape(.capsule)
         .disabled(isSavingPasskey)
@@ -694,11 +694,11 @@ struct RecoveryReminder: View {
     var body: some View {
         DisclosureButtonRow(action: action) {
             if unsaved {
-                IconRow(systemImage: "key.fill", tint: .red, title: "存好聊天恢复密码", subtitle: "还没存，换手机会丢聊天记录", iconSize: iconSize)
+                IconRow(systemImage: "key.fill", tint: .red, title: String(localized: "存好聊天恢复密码"), subtitle: String(localized: "还没存，换手机会丢聊天记录"), iconSize: iconSize)
             } else if status == .needsRecoveryKey {
-                IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "找回以前的消息", iconSize: iconSize)
+                IconRow(systemImage: "key.fill", title: String(localized: "输入恢复密码"), subtitle: String(localized: "找回以前的消息"), iconSize: iconSize)
             } else {
-                IconRow(systemImage: "key.fill", tint: .red, title: "开启聊天恢复密码", subtitle: "聊天记录还没备份，换手机会丢", iconSize: iconSize)
+                IconRow(systemImage: "key.fill", tint: .red, title: String(localized: "开启聊天恢复密码"), subtitle: String(localized: "聊天记录还没备份，换手机会丢"), iconSize: iconSize)
             }
         }
         .accessibilityIdentifier("recovery-reminder")

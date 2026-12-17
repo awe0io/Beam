@@ -41,11 +41,11 @@ struct RecoveryKeyEntry: View {
             OutgoingFiles.discardImported(url)
         }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            error = "这个文件读不出来"
+            error = String(localized: "这个文件读不出来")
             return
         }
         guard RecoveryKeyFormat.extract(from: text) != nil else {
-            error = "这个文件里没找到恢复密码"
+            error = String(localized: "这个文件里没找到恢复密码")
             return
         }
         pasted(text)
@@ -275,7 +275,7 @@ struct RecoveryKeyEntry: View {
 
     @ViewBuilder private var submit: some View {
         let button = Button(action: recover) {
-            OnboardingButtonLabel(title: succeeded ? "找回来了" : "找回以前的消息", isWorking: isWorking)
+            OnboardingButtonLabel(title: succeeded ? String(localized: "找回来了") : String(localized: "找回以前的消息"), isWorking: isWorking)
         }
         .buttonBorderShape(.capsule)
         .disabled(!canSubmit)
@@ -295,12 +295,12 @@ struct RecoveryKeyEntry: View {
     /// 输错的字符具体说可能是哪个（0 → 小写 o，I / l → 1 或 i），别的字符只说没有（#39）。
     private var invalidMessage: String {
         let hints = invalid.compactMap { character in
-            RecoveryKeyFormat.suggestion(for: character).map { "“\(character)”可能是\($0)" }
+            RecoveryKeyFormat.suggestion(for: character).map { String(localized: "“\(String(character))”可能是\($0)") }
         }
         guard hints.count == invalid.count else {
-            return "恢复密码里没有“\(String(invalid))”，看看是不是看错了"
+            return String(localized: "恢复密码里没有“\(String(invalid))”，看看是不是看错了")
         }
-        return "恢复密码里没有容易看混的字符：" + hints.joined(separator: "，")
+        return String(localized: "恢复密码里没有容易看混的字符：") + hints.joined(separator: String(localized: "，"))
     }
 
     /// 不强求 48 位才让点：万一 SDK 换了格式也不会把人卡死，对不对交给服务器上的备份判断。
@@ -391,10 +391,10 @@ struct RecoveryKeyEntry: View {
 /// 新的恢复密码照“开启”一样亮出来给用户存（`AppModel.unsavedRecoveryKey`）。
 /// 输恢复密码的页面、没路可走的“验证这台设备”都用它。
 struct IdentityResetButton: View {
-    var title = "忘了恢复密码？"
+    var title = String(localized: "忘了恢复密码？")
     /// 页面上唯一的出路时用蓝色主按钮，否则普通玻璃。
     var prominent = false
-    var message = "以前的加密消息在这台设备上就再也看不到了（还登录着的其他设备上能看的不受影响），联系人会看到你的安全身份变了。以后的新消息照常。"
+    var message = String(localized: "以前的加密消息在这台设备上就再也看不到了（还登录着的其他设备上能看的不受影响），联系人会看到你的安全身份变了。以后的新消息照常。")
 
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
@@ -544,7 +544,7 @@ private struct IdentityResetPasswordSheet: View {
                 .font(.footnote)
                 .padding(.horizontal, 20)
                 Button(action: submit) {
-                    OnboardingButtonLabel(title: "重置", isWorking: isWorking)
+                    OnboardingButtonLabel(title: String(localized: "重置"), isWorking: isWorking)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)

@@ -11,7 +11,7 @@ struct VerifyDeviceReminder: View {
 
     var body: some View {
         DisclosureButtonRow(action: action) {
-            IconRow(systemImage: "checkmark.shield.fill", title: "验证这台设备", subtitle: "验证后才能看到以前的消息", iconSize: iconSize)
+            IconRow(systemImage: "checkmark.shield.fill", title: String(localized: "验证这台设备"), subtitle: String(localized: "验证后才能看到以前的消息"), iconSize: iconSize)
         }
         .accessibilityIdentifier("verify-device-reminder")
     }
@@ -68,7 +68,7 @@ struct VerifyDeviceSheet: View {
                 case .flow:
                     VerificationFlowView(onFinish: { dismiss() })
                 case .keyEntry, .newKey:
-                    RecoveryKeyView(title: "验证这台设备")
+                    RecoveryKeyView(title: String(localized: "验证这台设备"))
                         .onAppear { if route == .keyEntry { keyEntryShown = true } }
                 case .checking, .onlyOtherDevice:
                     ProgressView()
@@ -85,7 +85,7 @@ struct VerifyDeviceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .navigationDestination(for: VerifyRoute.self) { _ in
-                RecoveryKeyView(title: "验证这台设备")
+                RecoveryKeyView(title: String(localized: "验证这台设备"))
             }
             #if os(macOS)
             .toolbar {
@@ -140,7 +140,7 @@ struct VerifyDeviceSheet: View {
                 DisclosureButtonRow {
                     Task { await app.startVerification() }
                 } label: {
-                    IconRow(systemImage: "laptopcomputer.and.iphone", title: "用另一台设备验证", subtitle: "在已经登录的设备上点接受，比对表情")
+                    IconRow(systemImage: "laptopcomputer.and.iphone", title: String(localized: "用另一台设备验证"), subtitle: String(localized: "在已经登录的设备上点接受，比对表情"))
                 }
                 .accessibilityIdentifier("verify-with-device")
                 NavigationLink(value: VerifyRoute.recoveryKey) {
@@ -160,20 +160,20 @@ struct VerifyDeviceSheet: View {
     /// 没有别的设备、也没开恢复密码：唯一的出路是重置加密身份（这台设备成了已验证，顺便开好恢复密码）。
     private var noWay: some View {
         ContentUnavailableView {
-            Label(queryFailed ? "没查到能验证的设备" : "没有能用来验证的设备", systemImage: "lock.shield")
+            Label(queryFailed ? String(localized: "没查到能验证的设备") : String(localized: "没有能用来验证的设备"), systemImage: "lock.shield")
         } description: {
             Text(queryFailed
-                 ? "可能是网络不好。可以再找一次；确定没有别的设备了，就重置加密身份。"
-                 : "这个账号没有别的设备，也没开启聊天恢复密码。重置加密身份后这台设备就验证好了，以后的新消息照常，以前的加密消息看不到了。")
+                 ? String(localized: "可能是网络不好。可以再找一次；确定没有别的设备了，就重置加密身份。")
+                 : String(localized: "这个账号没有别的设备，也没开启聊天恢复密码。重置加密身份后这台设备就验证好了，以后的新消息照常，以前的加密消息看不到了。"))
         } actions: {
             VStack(spacing: 12) {
                 IdentityResetButton(
-                    title: "重置并开启恢复密码",
+                    title: String(localized: "重置并开启恢复密码"),
                     prominent: true,
-                    message: "以前的加密消息在这台设备上看不到了，联系人会看到你的安全身份变了。重置后会给你一个新的聊天恢复密码，记得存好。"
+                    message: String(localized: "以前的加密消息在这台设备上看不到了，联系人会看到你的安全身份变了。重置后会给你一个新的聊天恢复密码，记得存好。")
                 )
                 Button { Task { await query() } } label: {
-                    ButtonLabel(title: "再找一次", isWorking: isQuerying)
+                    ButtonLabel(title: String(localized: "再找一次"), isWorking: isQuerying)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
@@ -221,19 +221,19 @@ struct VerificationFlowView: View {
         switch app.verification {
         case .waitingForOtherDevice:
             if let peerName {
-                progress("等 \(peerName) 点“接受”", detail: "请对方打开 Beam，在弹窗里点“接受”。")
+                progress(String(localized: "等 \(peerName) 点“接受”"), detail: String(localized: "请对方打开 Beam，在弹窗里点“接受”。"))
             } else {
-                progress("在另一台设备上点“接受”", detail: "打开 Beam 的那台手机或电脑会弹出验证请求。")
+                progress(String(localized: "在另一台设备上点“接受”"), detail: String(localized: "打开 Beam 的那台手机或电脑会弹出验证请求。"))
             }
         case .preparing, nil:
-            progress("正在准备比对…", detail: peerName.map { "正在和 \($0) 交换加密信息。" } ?? "两台设备正在交换钥匙。")
+            progress(String(localized: "正在准备比对…"), detail: peerName.map { String(localized: "正在和 \($0) 交换加密信息。") } ?? String(localized: "两台设备正在交换钥匙。"))
         case .comparing(let codes):
             comparing(codes)
         case .confirming:
             if let peerName {
-                progress("等 \(peerName) 确认…", detail: "让对方也点“一样”。")
+                progress(String(localized: "等 \(peerName) 确认…"), detail: String(localized: "让对方也点“一样”。"))
             } else {
-                progress("等另一台设备确认…", detail: "在另一台设备上也点“一样”。")
+                progress(String(localized: "等另一台设备确认…"), detail: String(localized: "在另一台设备上也点“一样”。"))
             }
         case .done:
             done
@@ -255,7 +255,7 @@ struct VerificationFlowView: View {
                             }
                         }
                     } label: {
-                        ButtonLabel(title: "重试")
+                        ButtonLabel(title: String(localized: "重试"))
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
@@ -265,7 +265,7 @@ struct VerificationFlowView: View {
                     app.closeVerification()
                     onFinish()
                 } label: {
-                    ButtonLabel(title: "关闭")
+                    ButtonLabel(title: String(localized: "关闭"))
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
@@ -298,9 +298,9 @@ struct VerificationFlowView: View {
     private func comparing(_ codes: VerificationCodes) -> some View {
         VStack(spacing: 20) {
             VStack(spacing: 6) {
-                Text("两边的\(codes.noun)一样吗？")
+                Text(codes.matchQuestion)
                     .font(.title2.bold())
-                Text(peerName.map { "当面或语音核对 \($0) 屏幕上显示的，顺序也要一样。" } ?? "看另一台设备上显示的，顺序也要一样。")
+                Text(peerName.map { String(localized: "当面或语音核对 \($0) 屏幕上显示的，顺序也要一样。") } ?? String(localized: "看另一台设备上显示的，顺序也要一样。"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -344,7 +344,7 @@ struct VerificationFlowView: View {
                 Button {
                     Task { await app.answerVerification(matches: true) }
                 } label: {
-                    OnboardingButtonLabel(title: "一样")
+                    OnboardingButtonLabel(title: String(localized: "一样"))
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
@@ -352,7 +352,7 @@ struct VerificationFlowView: View {
                 Button(role: .destructive) {
                     Task { await app.answerVerification(matches: false) }
                 } label: {
-                    ButtonLabel(title: "不一样")
+                    ButtonLabel(title: String(localized: "不一样"))
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
@@ -368,18 +368,18 @@ struct VerificationFlowView: View {
                 .font(.system(size: 56))
                 .foregroundStyle(StatusTone.success.color)
                 .accessibilityHidden(true)
-            Text(peerName.map { "已确认是 \($0) 本人" } ?? "验证好了")
+            Text(peerName.map { String(localized: "已确认是 \($0) 本人") } ?? String(localized: "验证好了"))
                 .font(.title2.bold())
             Text(peerName != nil
-                 ? "以后如果对方的加密身份变了，聊天顶部会立刻提醒你。"
-                 : "两台设备互相信任了，以前的消息会陆续出现。")
+                 ? String(localized: "以后如果对方的加密身份变了，聊天顶部会立刻提醒你。")
+                 : String(localized: "两台设备互相信任了，以前的消息会陆续出现。"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button {
                 app.closeVerification()
                 onFinish()
             } label: {
-                OnboardingButtonLabel(title: "完成")
+                OnboardingButtonLabel(title: String(localized: "完成"))
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
@@ -410,14 +410,14 @@ struct IncomingVerificationPrompt: ViewModifier {
                     }
                 )
             ) {
-                Button(isOwnDeviceRequest ? "是我，接受" : "接受") { app.acceptIncomingVerification() }
-                Button(isOwnDeviceRequest ? "不是我" : "拒绝", role: .cancel) { app.declineIncomingVerification() }
+                Button(isOwnDeviceRequest ? String(localized: "是我，接受") : String(localized: "接受")) { app.acceptIncomingVerification() }
+                Button(isOwnDeviceRequest ? String(localized: "不是我") : String(localized: "拒绝"), role: .cancel) { app.declineIncomingVerification() }
             } message: {
                 if let request = app.incomingVerification, !request.isOwnDevice {
                     Text("对方账号：\(request.senderID)。接受后两边会显示同一组 7 个表情，当面或语音核对一致就能确认是本人。")
                 } else {
                     // 设备 ID 一起给：两台同名（“Beam iPhone”）时，可以到那台的“我 → 已登录的设备”里核对是哪一台（#39）。
-                    let deviceID = app.incomingVerification.map { "设备 ID：\($0.deviceID)。" } ?? ""
+                    let deviceID = app.incomingVerification.map { String(localized: "设备 ID：\($0.deviceID)。") } ?? ""
                     Text("\(deviceID)接受后两边会显示 7 个表情，比对一样就验证好了。不是你本人的设备就点“不是我”。")
                 }
             }
@@ -449,17 +449,17 @@ struct IncomingVerificationPrompt: ViewModifier {
     }
 
     private var incomingSheetTitle: String {
-        if case .peer = app.verificationTarget { return "验证身份" }
-        return "验证设备"
+        if case .peer = app.verificationTarget { return String(localized: "验证身份") }
+        return String(localized: "验证设备")
     }
 
     private var title: String {
         if let request = app.incomingVerification, !request.isOwnDevice {
             let fallback = MatrixUserID(request.senderID)?.localpart ?? request.senderID
-            return "“\(request.senderName ?? fallback)”想和你核对身份"
+            return String(localized: "“\(request.senderName ?? fallback)”想和你核对身份")
         }
-        let name = app.incomingVerification?.deviceName ?? "你的另一台设备"
-        return "“\(name)”想验证身份"
+        let name = app.incomingVerification?.deviceName ?? String(localized: "你的另一台设备")
+        return String(localized: "“\(name)”想验证身份")
     }
 }
 
@@ -496,11 +496,11 @@ struct VerifyPeerSheet: View {
 }
 
 extension VerificationCodes {
-    /// 界面上怎么叫：比对表情，还是比对数字（对方客户端不支持表情时）。
-    var noun: String {
+    /// 比对表情，还是比对数字（对方客户端不支持表情时）。
+    var matchQuestion: String {
         switch self {
-        case .emojis: "表情"
-        case .decimals: "数字"
+        case .emojis: String(localized: "两边的表情一样吗？")
+        case .decimals: String(localized: "两边的数字一样吗？")
         }
     }
 }
