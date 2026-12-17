@@ -26,7 +26,13 @@ final class PushNotifications: NSObject {
         didSet { if authorization != oldValue { onChange?() } }
     }
     /// 给没给通知权限（允许、临时允许都算）。
-    var isAllowed: Bool { [.authorized, .provisional, .ephemeral].contains(authorization) }
+    var isAllowed: Bool {
+        #if os(iOS)
+        [.authorized, .provisional, .ephemeral].contains(authorization)
+        #else
+        [.authorized, .provisional].contains(authorization)
+        #endif
+    }
     /// APNs 给的设备 token；没拿到是 nil。
     private(set) var token: Data?
     /// 点了通知要进的会话：`MainView` 解锁后、列表里有这个会话了才打开，打开后清掉。
