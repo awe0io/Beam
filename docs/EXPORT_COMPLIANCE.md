@@ -39,9 +39,9 @@ Pursuant to 15 CFR §742.15(b) and §734.3(b)(3) of the Export Administration Re
 - **Description:** An open-source, end-to-end encrypted messaging app for iOS and macOS, based on the Matrix protocol. Distributed free of charge on the Apple App Store.
 - **Source code location (publicly available, GPL-3.0):** https://github.com/awe0io/Beam
 - **Third-party encryption source code used (publicly available, Apache-2.0):**
-  - matrix-rust-sdk: https://github.com/matrix-org/matrix-rust-sdk
+  - matrix-rust-sdk: https://github.com/matrix-org/matrix-rust-sdk (Beam public fork for encrypted reactions: https://github.com/awe0io/matrix-rust-sdk)
   - vodozemac: https://github.com/matrix-org/vodozemac
-  - matrix-rust-components-swift: https://github.com/matrix-org/matrix-rust-components-swift
+  - matrix-rust-components-swift: https://github.com/matrix-org/matrix-rust-components-swift (Beam public fork: https://github.com/awe0io/matrix-rust-components-swift)
 - **Cryptographic functionality (standard algorithms only, no non-standard cryptography):**
   - End-to-end message encryption: Olm and Megolm (X25519, Ed25519, AES-256-CBC, HMAC-SHA-256, HKDF-SHA-256)
   - Encrypted attachments: AES-256-CTR with SHA-256 integrity hashes

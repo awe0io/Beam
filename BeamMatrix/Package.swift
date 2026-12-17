@@ -3,12 +3,12 @@ import PackageDescription
 
 // 连 Matrix 的那一层（M1 起：登录、同步、会话、密钥备份），实现 BeamCore 的 MatrixSession。
 //
-// 官方预编译的 Matrix SDK：matrix-org/matrix-rust-components-swift（模块 MatrixRustSDK，Apache-2.0）。
-// 26.12.07 对应 matrix-rust-sdk 190527d7f31d5b5b75b23f3fc03ef9210a4c50ae。它的 xcframework 有
-// iOS 真机、模拟器（arm64 + x86_64）和 macOS（arm64 + x86_64），iOS 和 Mac 都用它，静态链接。
-// （M0/M1 用的 element-hq 那个是 Element X 专用的，只有 iOS 切片。）
+// Matrix SDK：基于官方 matrix-org/matrix-rust-components-swift（模块 MatrixRustSDK，Apache-2.0）
+// 的公开分支 awe0io/matrix-rust-components-swift（对应 awe0io/matrix-rust-sdk 分支 beam-26.12.07，
+// 在上游 190527d7f31d5b5b75b23f3fc03ef9210a4c50ae 基础上加上加密表情回应与加密取消表情回应）。
+// 它的 xcframework 有 iOS 真机、模拟器（arm64 + x86_64）和 macOS（arm64 + x86_64），iOS 和 Mac 都用它，静态链接。
 // 仍和 BeamKit 分开：BeamKit 的 `swift test` 不用拉 100 多 MB 的二进制。
-let matrixSDK: Version = "26.12.07"
+let matrixSDK: Version = "26.12.17"
 
 let package = Package(
     name: "BeamMatrix",
@@ -20,7 +20,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../BeamKit"),
-        .package(url: "https://github.com/matrix-org/matrix-rust-components-swift", exact: matrixSDK),
+        .package(url: "https://github.com/awe0io/matrix-rust-components-swift", exact: matrixSDK),
     ],
     targets: [
         .target(

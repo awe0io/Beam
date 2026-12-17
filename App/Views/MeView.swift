@@ -896,7 +896,7 @@ private struct Acknowledgement: Identifiable {
         Acknowledgement(what: String(localized: "聊天和加密"), who: "matrix-rust-sdk", license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-rust-sdk")!),
         Acknowledgement(what: String(localized: "matrix-rust-sdk 的 Swift 包"), who: "matrix-rust-components-swift", license: "Apache-2.0",
-                        url: URL(string: "https://github.com/matrix-org/matrix-rust-components-swift")!),
+                        url: URL(string: "https://github.com/awe0io/matrix-rust-components-swift")!),
         Acknowledgement(what: String(localized: "验证表情的中文名"), who: String(localized: "Matrix 规范"), license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-spec")!),
         Acknowledgement(what: String(localized: "头像吸进灵动岛"), who: "Innei / Yohaku", license: String(localized: "参照 Telegram iOS"),

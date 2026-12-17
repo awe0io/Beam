@@ -12,13 +12,12 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 
 ### 我们看不到的
 
-- **消息和文件的内容。** 消息、照片、视频、文件在你的设备上加密后才发出去，只有聊天里的设备能解开。我们的服务器只存加密后的数据，没有解开的钥匙。
+- **消息和文件的内容。** 消息、表情回应、照片、视频、文件在你的设备上加密后才发出去，只有聊天里的设备能解开。我们的服务器只存加密后的数据，没有解开的钥匙。
 - **你的聊天备份钥匙。** 聊天记录的加密备份由你的通行密钥在本机保护后存在服务器上，解开的钥匙只在你的设备与通行密钥里，不落盘、也不给我们。
 
 例外：
 - **举报时你主动交给我们的内容。** 举报一条消息时，App 会把那条的内容（太长的截到约 2000 字节）随举报一起发给我们审核（见用户协议）。
 - **服务器管理房间。** 只有服务器管理员能看到的“服务器管理”会话按服务器的要求不加密，App 里会标明“这里不加密”。普通用户不会遇到。
-- **表情回应。** 对消息点的表情回应（比如 👍）现在不加密（Beam 用的 Matrix SDK 不加密表情回应），服务器能看到你对哪条消息回应了哪个表情，看不到那条消息的内容。
 
 ### 我们的服务器存了什么
 
@@ -89,13 +88,12 @@ Beam is an end-to-end encrypted messaging and file-transfer app built on the ope
 
 ### What we cannot see
 
-- **The content of your messages and files.** Messages, photos, videos and files are encrypted on your device before they are sent, and only the devices in the conversation can decrypt them. Our server stores only encrypted data and has no keys to decrypt it.
+- **The content of your messages and files.** Messages, emoji reactions, photos, videos and files are encrypted on your device before they are sent, and only the devices in the conversation can decrypt them. Our server stores only encrypted data and has no keys to decrypt it.
 - **Your chat backup key.** The encrypted backup of your message keys is protected on your device by your passkey before it is stored on the server; the unlocking key stays with your device and passkey, and we never have it.
 
 Exceptions:
 - **Content you hand to us when reporting.** When you report a message, the app sends that message's content (cut to about 2000 bytes if longer) to us with the report for review (see the Terms).
 - **The server admin room.** The "server admin" conversation, visible only to server administrators, is unencrypted as the server requires, and the app labels it as not encrypted. Regular users never see it.
-- **Reactions.** Emoji reactions you add to messages (such as 👍) are currently not encrypted (the Matrix SDK Beam uses does not encrypt reactions). The server can see which emoji you reacted with and to which message, but not the message's content.
 
 ### What our server stores
 
