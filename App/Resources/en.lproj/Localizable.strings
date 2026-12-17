@@ -903,3 +903,11 @@
 "在设置里允许 Beam 使用相机，才能扫恢复密码。" = "Allow Beam to use the camera in Settings to scan your recovery key.";
 "把恢复密码放进取景框" = "Fit Your Recovery Key in the Frame";
 "认出完整的 48 位就自动填好，打印的、写在纸上的、别的设备屏幕上的都行。" = "It fills in automatically once all 48 characters are recognized. Printed, handwritten or on another screen all work.";
+
+/* #162：网页注销、看图 */
+"到账号管理网页注销" = "Delete on Account Management Page";
+"这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的恢复密码加密，服务器解不开）。" = "This account has to be deleted on your server's account management page. When you come back to Beam afterwards, this device signs out automatically. Deleting there doesn't remove your key backup from the server first (it's encrypted with your recovery key, which the server can't read).";
+"这个服务器没给出账号管理网页，请联系服务器管理员注销。" = "This server doesn't provide an account management page. Ask the server admin to delete your account.";
+"没有登录密码？到账号管理网页注销" = "No password? Delete on the account management page";
+"正在存到相册" = "Saving to Photos";
+"下载没成功。" = "Download failed.";

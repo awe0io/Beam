@@ -2720,7 +2720,7 @@ private struct ReactionCapsule: View {
     private var border: Color { reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1) }
     private var countColor: Color { reaction.includesMe ? Color.accentColor : Color.secondary }
     private var shortKey: String {
-        reaction.key.count > 8 ? String(reaction.key.prefix(8)) + "…" : reaction.key
+        reaction.key.count > 8 ? String(reaction.key.prefix(8)) + "…" : reaction.key // l10n: 不翻
     }
     private var label: String {
         reaction.includesMe
