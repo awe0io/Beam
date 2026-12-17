@@ -701,6 +701,16 @@ final class ConversationModel {
     }
 
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
+    /// 现在的会话；退到后台时放开了（room 是 nil）就等它重新打开，最多两分钟，打开失败了不等。
+    private func reopenedRoom() async -> (any ChatRoom)? {
+        let deadline = ContinuousClock.now + .seconds(120)
+        while room == nil, ContinuousClock.now < deadline {
+            if case .failed = phase { return nil }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        return room
+    }
+
     /// 消息流自己结束了（退到后台时聊天服务放开了 SDK，docs/M4.md）：回到前台重新打开，消息先留着旧的。
     func run(_ route: ChatRoute, chat: (any ChatService)?) async {
         if case .myDevices = route { isMyDevices = true }
@@ -1116,8 +1126,13 @@ final class ConversationModel {
     }
 
     private func send(_ prepared: [PreparedFile], removingLocation: Bool) async {
-        guard let room else {
+        // 准备期间退到后台、聊天服务放开了 SDK：会话回到前台重新打开前 room 是 nil，等它回来再发，
+        // 不把选好的文件悄悄删掉（Codex 审查）。等不回来（页面关了、打不开了）就说一声。
+        guard let room = await reopenedRoom() else {
             prepared.forEach { OutgoingFiles.discard($0.file) }
+            error = prepared.count == 1
+                ? "“\(prepared[0].file.filename)”没发出去：聊天没重新连上，请重新选择"
+                : "\(prepared.count) 个文件没发出去：聊天没重新连上，请重新选择"
             return
         }
         let generation = sendGeneration

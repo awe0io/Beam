@@ -424,7 +424,11 @@ public actor MatrixChatService: ChatService {
         while !sending.isEmpty, !wantsSync, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(300))
         }
-        guard !wantsSync, !tornDown, let client else { return }
+        // 正在重置加密身份（等用户输密码、去浏览器批准，或正在交给服务器）：这次重置跟着 Client，
+        // 放开就作废了，界面上开着的密码框、浏览器里批准的都对不上（Codex 审查）。去浏览器批准本身就要切出去，
+        // 重新开始也只会再切出去一次。这种时候只停同步、不放开（很少见，同 Mac 和免签包的做法）。
+        // 身份已经换好、只差开恢复密码的那一步（handle 是 nil）不依赖 Client，照常放开。
+        guard !wantsSync, !tornDown, !identityResetBusy, identityReset?.handle == nil, let client else { return }
         try? await client.pause()
         for handle in handles { handle.cancel() }
         handles = []
@@ -445,7 +449,6 @@ public actor MatrixChatService: ChatService {
         verificationController = nil
         verificationDelegate?.detach()
         verificationDelegate = nil
-        await dropIdentityReset()
         for chat in openChats { chat.value?.detach() }
         openChats = []
         suspended = true
@@ -2850,8 +2853,8 @@ final class MembershipGate: Sendable {
         return state.fresh && watched.verified && state.warnings[id] == nil
     }
 
-    /// 服务拆掉、或者启动半途失败：取消所有订阅。“有人没确认”的会话留成没有订阅撑着的记录（文件里也还在），
-    /// 启动失败后重试用的还是这个 gate，不能把它们当成没问题。
+    /// 服务拆掉、后台放开 Client、或者启动半途失败：取消所有订阅。“有人没确认”的会话留成没有订阅撑着的记录（文件里也还在），
+    /// 启动失败或回到前台重建后用的还是这个 gate，不能把它们当成没问题。
     func stopAll() {
         let (handles, tasks) = state.withLock { state -> ([TaskHandle], [Task<Void, Never>]) in
             let handles = Array(state.handles.values) + Array(state.serviceHandles.values)
