@@ -75,6 +75,17 @@ public actor MatrixChatService: ChatService {
     /// 退出登录后这个服务就作废了，不再启动任何东西。
     private var tornDown = false
 
+    /// 退到后台时放开了 Client（见 `suspend`）：回到前台 `start()` 重建，这期间要打开会话的等着。
+    private var suspended = false
+    /// 正在放开 Client（等正在发的发完、关数据库）。回到前台的 `start()` 先等它收手。
+    private var suspending: Task<Void, Never>?
+    /// 发送队列里正在发的本地消息（事务 ID）。退到后台先等它们发完：Client 一 pause 发送就停了。
+    private var sending = Set<String>()
+    /// 打开着的会话：放开 Client 时结束它们的消息流，界面回到前台重新打开。
+    private var openChats: [WeakChat] = []
+    /// 放开 Client 以后、新的聊天列表来之前：界面上留着旧列表，不推空的过去（不然回到前台列表闪一下空）。
+    private var awaitingRoomList = false
+
     /// 凭据的读写口（见 CredentialVault）：扫码登录的会话由 SDK 刷新令牌，新令牌经它写回；
     /// 重建 Client 时也从它取最新的，绝不拿旧的 refresh token 去刷新（服务器会删掉整台设备）。
     private let vault: CredentialVault?
@@ -102,6 +113,9 @@ public actor MatrixChatService: ChatService {
     public func start() async throws {
         guard !tornDown, !authFailed else { throw ChatServiceError.unavailable }
         wantsSync = true
+        // 刚退到后台又回来、还在放开 Client：等它收手（它看到 wantsSync 就不放开了；已经 pause 了就放开，下面重建）。
+        if let suspending { await suspending.value }
+        suspended = false
         if let syncService {
             await syncService.start()
             return
@@ -188,6 +202,12 @@ public actor MatrixChatService: ChatService {
         await client.enableAllSendQueues(enable: false)
         // 发送队列：订阅错误。
         handles.append(client.subscribeToSendQueueStatus(listener: SendQueueErrors()))
+        // 正在发的（退到后台先等它们发完再放开 Client）。
+        if let handle = try? await client.subscribeToSendQueueUpdates(listener: SendQueueTracker { [weak self] update in
+            Task { await self?.track(update) }
+        }) {
+            handles.append(handle)
+        }
 
         // 离线模式：断网时 SDK 进 offline 并自己探测网络，回来了自动回到 running。
         let syncService = try await client.syncService().withOfflineMode().finish()
@@ -271,7 +291,7 @@ public actor MatrixChatService: ChatService {
         let credentials = vault?.current.flatMap {
             $0.userID == self.credentials.userID && $0.deviceID == self.credentials.deviceID ? $0 : nil
         } ?? self.credentials
-        let sessionDelegate = credentials.usesOAuth ? vault.map(VaultSessionDelegate.init) : nil
+        let sessionDelegate = vault.map(VaultSessionDelegate.init)
         func builder(_ version: SlidingSyncVersionBuilder) -> ClientBuilder {
             let dataPath = paths.data.path(percentEncoded: false)
             let cachePath = paths.cache.path(percentEncoded: false)
@@ -281,10 +301,8 @@ public actor MatrixChatService: ChatService {
             } else {
                 ClientBuilder().sessionPaths(dataPath: dataPath, cachePath: cachePath)
             }
-            var configured = base
-            // 扫码登录的会话：SDK 刷新令牌后通过它写回钥匙串。密码登录的没有 refresh token，不用。
-            if let sessionDelegate { configured = configured.setSessionDelegate(sessionDelegate: sessionDelegate) }
-            return configured
+            // 扫码登录的会话：SDK 刷新令牌后通过委托写回钥匙串；多进程模式下所有会话都要装（见 beamSession）。
+            return base.beamSession(sessionDelegate)
                 .homeserverUrl(url: credentials.homeserver.absoluteString)
                 .slidingSyncVersionBuilder(versionBuilder: version)
                 // 聊天恢复密码要求交叉签名已经建好（SDK 默认不建）：不开的话开启恢复后状态停在 incomplete，
@@ -387,6 +405,70 @@ public actor MatrixChatService: ChatService {
         await syncService?.stop()
     }
 
+    public func suspend() async {
+        await stop()
+        // 库不在共享容器里（免签包、Mac）挂起时不会被杀，照旧留着 Client，回来接着同步。
+        guard StoreRoots.shared != nil, !tornDown, suspending == nil else { return }
+        let task = Task { await self.releaseClient() }
+        suspending = task
+        await task.value
+        suspending = nil
+    }
+
+    /// 等正在发的发完（最多 20 秒，后台一般给 30 秒），pause（关发送队列、等正在写的写完、关掉所有数据库连接
+    /// 和文件锁），再整个放开。不用 SDK 的 resume：它会把所有会话的发送队列一起打开，还会重新排上次没发完的，
+    /// 绕过“核对完成员和身份再逐个开队列”（docs/M4.md，Codex 审查）。回到前台照冷启动的流程重建。
+    private func releaseClient() async {
+        if let pending = starting { _ = try? await pending.value }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !sending.isEmpty, !wantsSync, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        guard !wantsSync, !tornDown, let client else { return }
+        try? await client.pause()
+        for handle in handles { handle.cancel() }
+        handles = []
+        gate.stopAll()
+        roomUpdatesTask?.cancel()
+        roomUpdatesTask = nil
+        roomListEntries = nil
+        syncService = nil
+        self.client = nil
+        roomEntries = []
+        roomSummaries = []
+        roomListGeneration += 1
+        awaitingRoomList = true
+        sending = []
+        verificationSetupTask?.cancel()
+        verificationSetupTask = nil
+        verificationController?.setDelegate(delegate: nil)
+        verificationController = nil
+        verificationDelegate?.detach()
+        verificationDelegate = nil
+        await dropIdentityReset()
+        for chat in openChats { chat.value?.detach() }
+        openChats = []
+        suspended = true
+    }
+
+    /// 发送队列的变化：记下正在发的。
+    private func track(_ update: RoomSendQueueUpdate) {
+        switch update {
+        case .newLocalEvent(let id), .retryEvent(let id):
+            sending.insert(id)
+        case .cancelledLocalEvent(let id), .sentEvent(let id, _), .sendError(let id, _, _):
+            sending.remove(id)
+        default:
+            break
+        }
+    }
+
+    /// 打开的会话记下来（弱引用），顺手清掉已经关了的。
+    private func remember(_ chat: MatrixChatRoom) {
+        openChats.removeAll { $0.value == nil }
+        openChats.append(WeakChat(value: chat))
+    }
+
     public nonisolated func authErrors() -> AsyncStream<Bool> {
         authBroadcast.subscribe()
     }
@@ -475,11 +557,13 @@ public actor MatrixChatService: ChatService {
         guard generation == roomListGeneration else { return }
         roomEntries.apply(diffs)
         roomSummaries.apply(summaryDiffs)
+        awaitingRoomList = false
         publishRooms()
     }
 
     /// 推给界面：“我的设备”不在列表里（它固定在顶上）。只用算好的摘要，不碰 SDK。
     private func publishRooms() {
+        if awaitingRoomList, roomSummaries.isEmpty { return }
         roomsBroadcast.send(roomSummaries.compactMap { $0 }.filter { $0.id != myDevicesRoomID })
     }
 
@@ -642,6 +726,7 @@ public actor MatrixChatService: ChatService {
             let limit = await memberLimit(of: room)
             let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
             try checkAlive()
+            remember(chat)
             if let limit {
                 gate.watch(room, limit: limit, me: credentials.userID, client: client)
             } else {
@@ -663,6 +748,7 @@ public actor MatrixChatService: ChatService {
             let chat = try await MatrixChatRoom.open(
                 room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false, mediaOnly: true)
             try checkAlive()
+            remember(chat)
             return chat
         } catch let error as ChatServiceError {
             throw error
@@ -697,6 +783,7 @@ public actor MatrixChatService: ChatService {
             await room.prepareSendQueue()
             let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
             try checkAlive()
+            remember(chat)
             // 发送队列可能整体关着（#35：核对成员前不发），管理房间不用核对，打开它自己的。
             room.enableSendQueue(enable: true)
             return chat
@@ -1458,6 +1545,11 @@ public actor MatrixChatService: ChatService {
 
     /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
     private func readyClient() async throws -> Client {
+        // 退到后台放开了 Client：等回到前台 start() 重建，不在后台建（页面离开时这里跟着取消）。
+        while suspended {
+            try await Task.sleep(for: .milliseconds(300))
+            try checkAlive()
+        }
         if client == nil {
             do { try await start() } catch { throw ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试")) }
         }
@@ -2102,9 +2194,20 @@ final class MatrixChatRoom: ChatRoom {
         if gatesIdentity { gate.setIdentity(room, instance: identityInstance, nil) }
     }
 
+    /// 聊天服务退到后台放开了 Client：停掉订阅，结束消息流和身份变化流，界面回到前台重新打开。
+    func detach() {
+        close()
+        state.broadcast.finish()
+        identityBroadcast.finish()
+    }
+
     deinit {
         close()
     }
+}
+
+struct WeakChat {
+    weak var value: MatrixChatRoom?
 }
 
 /// 时间线的增量回调：在 SDK 的线程上按顺序来，记下整份条目，换算成消息推出去。
@@ -2937,10 +3040,37 @@ private final class SendQueueErrors: SendQueueRoomErrorListener {
     func onError(roomId: String, error: ClientError) {}
 }
 
+private final class SendQueueTracker: SendQueueRoomUpdateListener {
+    private let handler: @Sendable (RoomSendQueueUpdate) -> Void
+
+    init(_ handler: @escaping @Sendable (RoomSendQueueUpdate) -> Void) {
+        self.handler = handler
+    }
+
+    func onUpdate(roomId: String, update: RoomSendQueueUpdate) {
+        handler(update)
+    }
+}
+
+extension ClientBuilder {
+    /// 会话委托和跨进程锁（docs/M4.md）。
+    ///
+    /// 有共享容器（iOS，通知扩展也开这个库）就切多进程模式，主程序的锁名叫 `main`；多进程模式下 SDK 要求
+    /// 一定装了会话委托，不然建不出 Client，所以密码登录的会话也装（它没有 refresh token，委托只是原样过一遍）。
+    /// 令牌只由主程序刷新，通知扩展不刷新（`disableAutomaticTokenRefresh`）。
+    func beamSession(_ delegate: VaultSessionDelegate?) -> ClientBuilder {
+        guard let delegate else { return self }
+        let builder = setSessionDelegate(sessionDelegate: delegate)
+        guard StoreRoots.shared != nil else { return builder }
+        return builder.crossProcessLockConfig(crossProcessLockConfig: .multiProcess(holderName: "main"))
+    }
+}
+
 /// SDK 刷新了扫码登录（OAuth）会话的令牌：经 vault 先改内存再写钥匙串（见 CredentialVault）。
+/// 主程序是唯一刷新令牌的进程，内存里的就是最新的，`retrieveSessionFromKeychain` 直接给它。
 final class VaultSessionDelegate: ClientSessionDelegate {
     private let vault: CredentialVault
-    /// 只在 retrieveSessionFromKeychain 里用（多进程刷新锁才会调，M4 加推送扩展时）。
+    /// 只在 retrieveSessionFromKeychain 里用（多进程模式下库里的令牌指纹和进程里的对不上时 SDK 才调）。
     let slidingSyncVersion = Mutex<SlidingSyncVersion>(.stable)
 
     init(_ vault: CredentialVault) {
@@ -3054,6 +3184,7 @@ final class Broadcast<Value: Sendable>: Sendable {
     private struct State {
         var latest: Value?
         var subscribers: [UUID: AsyncStream<Value>.Continuation] = [:]
+        var finished = false
     }
 
     private let state = Mutex(State())
@@ -3067,18 +3198,32 @@ final class Broadcast<Value: Sendable>: Sendable {
         continuation.onTermination = { [weak self] _ in
             _ = self?.state.withLock { $0.subscribers.removeValue(forKey: id) }
         }
-        state.withLock { state in
+        let finished = state.withLock { state in
+            guard !state.finished else { return true }
             state.subscribers[id] = continuation
             if let value = state.latest ?? initial { continuation.yield(value) }
+            return false
         }
+        if finished { continuation.finish() }
         return stream
     }
 
     func send(_ value: Value) {
         state.withLock { state in
+            guard !state.finished else { return }
             state.latest = value
             for continuation in state.subscribers.values { continuation.yield(value) }
         }
+    }
+
+    /// 结束所有订阅；之后再订的直接结束。
+    func finish() {
+        let subscribers = state.withLock { state in
+            defer { state.subscribers = [:] }
+            state.finished = true
+            return Array(state.subscribers.values)
+        }
+        for continuation in subscribers { continuation.finish() }
     }
 }
 

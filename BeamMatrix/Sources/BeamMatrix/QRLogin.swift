@@ -64,7 +64,7 @@ public final class MatrixQRLogin: Sendable {
                 dataPath: paths.data.path(percentEncoded: false),
                 cachePath: paths.cache.path(percentEncoded: false)
             ).key(key: storeKey))
-            if let sessionDelegate { builder = builder.setSessionDelegate(sessionDelegate: sessionDelegate) }
+            builder = builder.beamSession(sessionDelegate)
             let client = try await builder
                 .homeserverUrl(url: homeserver.absoluteString)
                 .slidingSyncVersionBuilder(versionBuilder: .discover)

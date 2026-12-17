@@ -328,9 +328,9 @@ final class AppModel {
         guard let chat, hasActiveScene else { return }
         do {
             try await chat.start()
-            // start 期间退到后台：那边的 stop 可能比这边先到，补停一次。
+            // start 期间退到后台：那边的 suspend 可能比这边先到，补一次。
             guard hasActiveScene else {
-                await chat.stop()
+                await pauseChat()
                 return
             }
             chatProblem = nil
@@ -718,8 +718,14 @@ final class AppModel {
     }
 
     /// 退到后台时停止同步，回到前台再开始。
+    /// 最后一个窗口退到后台：停同步，等正在发的发完，放开 SDK 和数据库（见 ChatService.suspend）。
+    /// iPhone 上向系统要一段后台时间做完这些（最多等 20 秒发送，系统一般给 30 秒）。
     func pauseChat() async {
-        await chat?.stop()
+        #if os(iOS)
+        let background = BackgroundTime(name: "Beam.suspendChat")
+        defer { background.end() }
+        #endif
+        await chat?.suspend()
     }
 
     private static func makeChatService(_ credentials: MatrixCredentials, vault: CredentialVault?) -> any ChatService {
@@ -1166,3 +1172,23 @@ final class AppModel {
         signInNotice = nil
     }
 }
+
+#if os(iOS)
+/// 退到后台时向系统要的一段时间；做完或时间到了都结束。
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+#endif

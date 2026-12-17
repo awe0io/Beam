@@ -701,34 +701,46 @@ final class ConversationModel {
     }
 
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
+    /// 消息流自己结束了（退到后台时聊天服务放开了 SDK，docs/M4.md）：回到前台重新打开，消息先留着旧的。
     func run(_ route: ChatRoute, chat: (any ChatService)?) async {
         if case .myDevices = route { isMyDevices = true }
         if case .room(_, _, let isDirect) = route { isGroup = !isDirect }
-        if room == nil {
-            guard let chat else {
-                phase = .failed("还在连接服务器，请稍后再试")
-                return
-            }
-            do {
-                let roomID: String = switch route {
-                case .myDevices: try await chat.myDevicesRoom()
-                case .room(let id, _, _), .serverConsole(let id): id
+        while !Task.isCancelled {
+            if room == nil {
+                guard let chat else {
+                    phase = .failed("还在连接服务器，请稍后再试")
+                    return
                 }
-                if mediaOnly {
-                    room = try await chat.openMedia(roomID: roomID)
-                } else if case .serverConsole = route {
-                    room = try await chat.openServerConsole(roomID: roomID)
-                } else {
-                    room = try await chat.open(roomID: roomID)
+                do {
+                    let roomID: String = switch route {
+                    case .myDevices: try await chat.myDevicesRoom()
+                    case .room(let id, _, _), .serverConsole(let id): id
+                    }
+                    if mediaOnly {
+                        room = try await chat.openMedia(roomID: roomID)
+                    } else if case .serverConsole = route {
+                        room = try await chat.openServerConsole(roomID: roomID)
+                    } else {
+                        room = try await chat.open(roomID: roomID)
+                    }
+                    phase = .ready
+                } catch {
+                    // 页面离开时等着重新打开的那次被取消，不算失败。
+                    guard !Task.isCancelled else { return }
+                    phase = .failed(error.userMessage)
+                    return
                 }
-                phase = .ready
-            } catch {
-                phase = .failed(error.userMessage)
-                return
             }
+            guard let room else { return }
+            await receive(from: room)
+            guard !Task.isCancelled else { return }
+            self.room = nil
         }
-        guard let room else { return }
-        // 成员警告另开一个任务收，页面离开（这个函数返回）时一起停。
+    }
+
+    /// 接收消息、成员警告、身份变化，直到消息流结束（页面离开或聊天服务放开了 SDK）。
+    private func receive(from room: any ChatRoom) async {
+        // 成员警告另开一个任务收，返回时一起停。
         // 不用 TaskGroup：两个 @MainActor 子任务各自捕获 weak self，编译器的隔离检查认不出来。
         let warnings = room.membershipWarning()
         let warningTask = Task { [weak self] in
