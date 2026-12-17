@@ -145,14 +145,27 @@ private struct TextScanner: UIViewControllerRepresentable {
             parent.onUnavailable()
         }
 
-        /// 按行排：先按左上角的纵坐标分行（差不到 12 点算同一行），同一行从左到右。
+        /// 按行排：按竖直中线从上往下排，中线落在当前这一行高度一半以内的算同一行
+        /// （同一行被认成几段时上下会差几个点，固定分格会把它们切到两行），同一行从左到右。
         private func report(_ items: [RecognizedItem]) {
-            let texts = items.compactMap { item -> (row: Int, x: CGFloat, text: String)? in
+            let texts = items.compactMap { item -> (midY: CGFloat, height: CGFloat, x: CGFloat, text: String)? in
                 guard case .text(let text) = item else { return nil }
-                return (Int(text.bounds.topLeft.y / 12), text.bounds.topLeft.x, text.transcript)
+                let bounds = text.bounds
+                let top = min(bounds.topLeft.y, bounds.topRight.y)
+                let bottom = max(bounds.bottomLeft.y, bounds.bottomRight.y)
+                return ((top + bottom) / 2, max(bottom - top, 1), bounds.topLeft.x, text.transcript)
             }
-            let lines = texts
-                .sorted { ($0.row, $0.x) < ($1.row, $1.x) }
+            var rows: [(midY: CGFloat, height: CGFloat, items: [(x: CGFloat, text: String)])] = []
+            for text in texts.sorted(by: { $0.midY < $1.midY }) {
+                if let last = rows.indices.last,
+                   abs(text.midY - rows[last].midY) <= max(rows[last].height, text.height) / 2 {
+                    rows[last].items.append((text.x, text.text))
+                } else {
+                    rows.append((text.midY, text.height, [(text.x, text.text)]))
+                }
+            }
+            let lines = rows
+                .flatMap { $0.items.sorted { $0.x < $1.x } }
                 .flatMap { $0.text.components(separatedBy: .newlines) }
             parent.onLines(lines)
         }
