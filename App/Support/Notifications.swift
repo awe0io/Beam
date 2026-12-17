@@ -40,6 +40,8 @@ final class PushNotifications: NSObject {
 
     func refreshAuthorization() async {
         authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        // 用户去系统设置里把通知从关闭改成开启、回到前台时，立刻向 APNs 要 token（Codex 审查）。
+        if isAllowed, token == nil { registerIfAllowed() }
     }
 
     /// 第一次进聊天列表时问（不和“存恢复密码”的面板撞在一起，见 MainView）。已经问过的不再问，

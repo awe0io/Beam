@@ -73,6 +73,25 @@ import Testing
         #expect(PushRegistration.last(defaults) == nil)
     }
 
+    @Test func queuesAndDrainsPendingPusherDeletions() {
+        let (defaults, name) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(PushRegistration.pendingDeletions(defaults).isEmpty)
+        PushRegistration.queueDeletion(pushkey: "old1", appID: Push.productionAppID, defaults)
+        PushRegistration.queueDeletion(pushkey: "old1", appID: Push.productionAppID, defaults)
+        PushRegistration.queueDeletion(pushkey: "old2", appID: Push.developmentAppID, defaults)
+        #expect(PushRegistration.pendingDeletions(defaults) == [
+            .init(pushkey: "old1", appID: Push.productionAppID),
+            .init(pushkey: "old2", appID: Push.developmentAppID),
+        ])
+        PushRegistration.removePendingDeletion(pushkey: "old1", appID: Push.productionAppID, defaults)
+        #expect(PushRegistration.pendingDeletions(defaults) == [
+            .init(pushkey: "old2", appID: Push.developmentAppID),
+        ])
+        PushRegistration.clearPendingDeletions(defaults)
+        #expect(PushRegistration.pendingDeletions(defaults).isEmpty)
+    }
+
     @Test func directMessageTitleIsTheSender() {
         let text = NotificationText.message(sender: "小林", room: "小林", isDirect: true, kind: .text("晚上见\n带伞"))
         #expect(text == NotificationText(title: "小林", body: "晚上见 带伞"))

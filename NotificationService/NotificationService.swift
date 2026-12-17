@@ -71,12 +71,18 @@ private final class Delivery: @unchecked Sendable {
         content.title = text.title
         content.subtitle = text.subtitle
         content.body = text.body
-        if let unread = payload.unreadCount {
-            content.badge = NSNumber(value: unread)
-        }
-        // 同一个聊天的通知叠在一起；主程序读了这个聊天时按它清掉。
-        if let roomID = payload.roomID {
-            content.threadIdentifier = roomID
+        if payload.isCurrent() {
+            if let unread = payload.unreadCount {
+                content.badge = NSNumber(value: unread)
+            }
+            // 同一个聊天的通知叠在一起；主程序读了这个聊天时按它清掉。
+            if let roomID = payload.roomID {
+                content.threadIdentifier = roomID
+            }
+        } else {
+            // 退出登录或换号后晚到的旧推送：不动当前角标（连载荷里自带的也清掉），也不归进当前账号的分组（Codex 审查）。
+            content.badge = nil
+            content.threadIdentifier = ""
         }
         return content
     }

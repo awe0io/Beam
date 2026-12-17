@@ -54,6 +54,18 @@ public struct PushRegistration: Sendable, Equatable, Codable {
 
     /// 上次注册成功的是哪一条（pushkey + appID），token 换了或换了推送环境时删旧的。
     static let lastKey = "push.registered"
+    /// 换 token / 换环境后删旧 pusher 失败的待删清单，下次回前台或重连时补删（Codex 审查）。
+    static let pendingDeletionsKey = "push.pendingDeletions"
+
+    public struct Target: Sendable, Equatable, Hashable, Codable {
+        public var pushkey: String
+        public var appID: String
+
+        public init(pushkey: String, appID: String) {
+            self.pushkey = pushkey
+            self.appID = appID
+        }
+    }
 
     public static func last(_ defaults: UserDefaults = SharedContainer.defaults) -> (pushkey: String, appID: String)? {
         guard let pair = defaults.stringArray(forKey: lastKey), pair.count == 2 else { return nil }
@@ -66,6 +78,40 @@ public struct PushRegistration: Sendable, Equatable, Codable {
 
     public static func forget(_ defaults: UserDefaults = SharedContainer.defaults) {
         defaults.removeObject(forKey: lastKey)
+    }
+
+    public static func pendingDeletions(_ defaults: UserDefaults = SharedContainer.defaults) -> [Target] {
+        guard let data = defaults.data(forKey: pendingDeletionsKey),
+              let targets = try? JSONDecoder().decode([Target].self, from: data) else { return [] }
+        return targets
+    }
+
+    public static func queueDeletion(pushkey: String, appID: String, _ defaults: UserDefaults = SharedContainer.defaults) {
+        let target = Target(pushkey: pushkey, appID: appID)
+        var list = pendingDeletions(defaults)
+        guard !list.contains(target) else { return }
+        list.append(target)
+        savePendingDeletions(list, defaults)
+    }
+
+    public static func removePendingDeletion(pushkey: String, appID: String, _ defaults: UserDefaults = SharedContainer.defaults) {
+        let target = Target(pushkey: pushkey, appID: appID)
+        var list = pendingDeletions(defaults)
+        let before = list.count
+        list.removeAll { $0 == target }
+        if list.count != before { savePendingDeletions(list, defaults) }
+    }
+
+    public static func clearPendingDeletions(_ defaults: UserDefaults = SharedContainer.defaults) {
+        defaults.removeObject(forKey: pendingDeletionsKey)
+    }
+
+    private static func savePendingDeletions(_ list: [Target], _ defaults: UserDefaults) {
+        if list.isEmpty {
+            defaults.removeObject(forKey: pendingDeletionsKey)
+        } else if let data = try? JSONEncoder().encode(list) {
+            defaults.set(data, forKey: pendingDeletionsKey)
+        }
     }
 }
 

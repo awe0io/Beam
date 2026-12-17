@@ -394,13 +394,11 @@ final class AppModel {
         let push = PushNotifications.shared
         if push.authorization == .denied {
             registeredPush = nil
-            guard let last = PushRegistration.last() else { return }
-            do {
-                try await chat.unregisterPush(pushkey: last.pushkey, appID: last.appID)
-            } catch {
-                return  // 下次回到前台再删
+            if let last = PushRegistration.last() {
+                PushRegistration.queueDeletion(pushkey: last.pushkey, appID: last.appID)
+                PushRegistration.forget()
             }
-            if PushRegistration.last().map({ $0 == last }) ?? false { PushRegistration.forget() }
+            await drainPendingPushDeletions(using: chat)
             return
         }
         guard push.isAllowed, let token = push.token else { return }
@@ -412,7 +410,11 @@ final class AppModel {
         let registration = PushRegistration(
             pushkey: Push.pushkey(token: token), appID: PushEnvironment.appID, session: PushSession.ensure(),
             deviceName: deviceName, language: Locale.preferredLanguages.first ?? "en")
-        if let done = registeredPush, done.service == ObjectIdentifier(chat), done.registration == registration { return }
+        let activeTarget = PushRegistration.Target(pushkey: registration.pushkey, appID: registration.appID)
+        if let done = registeredPush, done.service == ObjectIdentifier(chat), done.registration == registration {
+            await drainPendingPushDeletions(using: chat, keeping: activeTarget)
+            return
+        }
         do {
             try await chat.registerPush(registration)
         } catch {
@@ -421,10 +423,29 @@ final class AppModel {
         // 注册期间退出了、换了服务：不记。
         guard chat === self.chat, session != nil, !isSigningOut else { return }
         registeredPush = (ObjectIdentifier(chat), registration)
+        PushRegistration.removePendingDeletion(pushkey: registration.pushkey, appID: registration.appID)
         if let last = PushRegistration.last(), last.pushkey != registration.pushkey || last.appID != registration.appID {
-            try? await chat.unregisterPush(pushkey: last.pushkey, appID: last.appID)
+            // 先记进待删再覆盖 last：删旧的失败或中途退出了，下次回前台仍会补删（Codex 审查）。
+            PushRegistration.queueDeletion(pushkey: last.pushkey, appID: last.appID)
         }
         registration.remember()
+        await drainPendingPushDeletions(using: chat, keeping: activeTarget)
+    }
+
+    private func drainPendingPushDeletions(using chat: any ChatService, keeping active: PushRegistration.Target? = nil) async {
+        for target in PushRegistration.pendingDeletions() {
+            guard chat === self.chat, session != nil, !isSigningOut else { return }
+            if target == active {
+                PushRegistration.removePendingDeletion(pushkey: target.pushkey, appID: target.appID)
+                continue
+            }
+            do {
+                try await chat.unregisterPush(pushkey: target.pushkey, appID: target.appID)
+                PushRegistration.removePendingDeletion(pushkey: target.pushkey, appID: target.appID)
+            } catch {
+                // 留在待删清单里，下次对账再补删。
+            }
+        }
     }
 
     /// 退出、令牌失效、注销：先换掉推送记号（之后到的推送通知扩展认不出，只显示“新消息”），清掉通知和角标，
@@ -434,11 +455,18 @@ final class AppModel {
         PushNotifications.shared.clearAll()
         registeredPush = nil
         lastBadge = nil
-        let last = PushRegistration.last()
+        var targets = PushRegistration.pendingDeletions()
+        if let last = PushRegistration.last() {
+            let current = PushRegistration.Target(pushkey: last.pushkey, appID: last.appID)
+            if !targets.contains(current) { targets.append(current) }
+        }
         PushRegistration.forget()
-        guard unregister, let chat, let last else { return }
+        PushRegistration.clearPendingDeletions()
+        guard unregister, let chat, !targets.isEmpty else { return }
         await Self.wait(atMost: .seconds(5)) {
-            try? await chat.unregisterPush(pushkey: last.pushkey, appID: last.appID)
+            for target in targets {
+                try? await chat.unregisterPush(pushkey: target.pushkey, appID: target.appID)
+            }
         }
     }
 
