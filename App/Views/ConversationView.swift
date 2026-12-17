@@ -4,6 +4,9 @@ import Observation
 import PhotosUI
 import QuickLook
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// 一个会话：消息从旧到新，往上滑到顶加载更早的；底部悬浮的玻璃输入栏。
 struct ConversationView: View {
@@ -1553,6 +1556,92 @@ final class ConversationModel {
 }
 
 /// 点了“无法解密这条消息”：先把这台设备能做的做了（验证、输恢复密码），都做了才说是对方的事（#39）。
+#if os(iOS)
+/// 左滑气泡回复（像 Telegram）：只认往左、横着为主的拖动，竖着滑照常滚动列表，右滑照常返回。
+/// 气泡跟着手走，右边露出回复箭头；拖过 56pt 箭头变蓝、轻震一下，这时松手就回复这条，没过就弹回去。
+private struct SwipeToReply: ViewModifier {
+    let isEnabled: Bool
+    let onReply: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGFloat = 0
+    @State private var isArmed = false
+
+    private static let threshold: CGFloat = 56
+
+    private var progress: CGFloat { min(1, -offset / Self.threshold) }
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .offset(x: offset)
+                .background(alignment: .trailing) { arrow }
+                .gesture(LeftPan(onChange: dragged, onEnd: released))
+                .sensoryFeedback(.impact(weight: .light), trigger: isArmed) { _, armed in armed }
+        } else {
+            content
+        }
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrowshape.turn.up.left.fill")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(isArmed ? Color.white : Color.secondary)
+            .frame(width: 32, height: 32)
+            .background(isArmed ? Color.accentColor : Color.beamSurface, in: Circle())
+            .scaleEffect(0.6 + 0.4 * progress)
+            .opacity(Double(progress))
+            .padding(.trailing, 14)
+            .accessibilityHidden(true)
+    }
+
+    /// 过了门槛再往左拖只走三成，最多再多 40pt，手感上像拉到头了。
+    private func dragged(_ translation: CGFloat) {
+        let distance = max(0, -translation)
+        let extra = max(0, distance - Self.threshold)
+        let shown = min(distance, Self.threshold) + min(extra * 0.3, 40)
+        offset = -shown
+        isArmed = distance >= Self.threshold
+    }
+
+    private func released(_ completed: Bool) {
+        if completed, isArmed { onReply() }
+        isArmed = false
+        withAnimation(Motion.snappy(reduceMotion)) { offset = 0 }
+    }
+}
+
+/// 只在往左、横向速度明显大于竖向时才开始的拖动；别的方向交给列表滚动和系统返回手势。
+private struct LeftPan: UIGestureRecognizerRepresentable {
+    let onChange: (CGFloat) -> Void
+    let onEnd: (Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began, .changed: onChange(recognizer.translation(in: recognizer.view).x)
+        case .ended: onEnd(true)
+        case .cancelled, .failed: onEnd(false)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.x < 0 && abs(velocity.x) > abs(velocity.y) * 1.5
+        }
+    }
+}
+#endif
+
 /// 草稿和编辑的联动。单拿出来：会话页 body 那一串修饰符再长，编译器就在时限内检查不完了。
 private struct ComposerSync: ViewModifier {
     let model: ConversationModel
@@ -1564,8 +1653,9 @@ private struct ComposerSync: ViewModifier {
         content
             // 改消息时输入框里是那条的原文，不算草稿；草稿是改之前收起来的那份（发送失败放回的字也在里面）。
             .onChange(of: model.composerDraft) { _, text in app.setDraft(text, for: draftKey) }
-            // 选了“编辑”：键盘直接起来。
+            // 选了“编辑”“回复”（长按或左滑）：键盘直接起来。
             .onChange(of: model.editing?.id) { _, id in if id != nil { inputFocused.wrappedValue = true } }
+            .onChange(of: model.replyingTo?.id) { _, id in if id != nil { inputFocused.wrappedValue = true } }
     }
 }
 
@@ -1746,6 +1836,17 @@ private struct MessageBubble: View {
             if !message.isOwn { Spacer(minLength: 56) }
         }
         .accessibilityElement(children: .contain)
+        #if os(iOS)
+        .modifier(SwipeToReply(isEnabled: canSwipeToReply) { model.startReplying(to: message) })
+        #endif
+    }
+
+    /// 能回复的才能左滑回复：和长按菜单里的“回复”同一个条件。
+    private var canSwipeToReply: Bool {
+        switch message.kind {
+        case .redacted, .undecryptable: false
+        default: message.isOnServer && model.canReply
+        }
     }
 
     /// 气泡下面的表情回应：一个表情一颗小胶囊，带人数；自己点过的蓝底蓝边，点一下撤掉，别的点一下加上。
