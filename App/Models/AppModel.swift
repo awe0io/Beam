@@ -191,7 +191,7 @@ final class AppModel {
         case .keychainUnreadable:
             restoreProblem = .keychainUnreadable
         case .tokensNotSaved:
-            signInNotice = "上次换的登录凭据没存好，为了账号安全请重新登录"
+            signInNotice = String(localized: "上次换的登录凭据没存好，为了账号安全请重新登录")
         case nil:
             break
         }
@@ -350,7 +350,7 @@ final class AppModel {
                         await self.pushPendingName()
                     case .offline:
                         self.roomsSettled = true
-                        self.chatProblem = "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试"
+                        self.chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试")
                     case .connecting:
                         break
                     }
@@ -389,7 +389,7 @@ final class AppModel {
             Task { await reconcilePush() }
             await pushPendingName()
         } catch {
-            chatProblem = "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试"
+            chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试")
         }
     }
 
@@ -723,7 +723,7 @@ final class AppModel {
 
     /// 手机扫到电脑上的二维码：开始给电脑授权。
     func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant {
-        guard let chat, !needsPassword, !isSigningOut else { throw QRLoginError("还没连上服务器，稍后再试") }
+        guard let chat, !needsPassword, !isSigningOut else { throw QRLoginError(String(localized: "还没连上服务器，稍后再试")) }
         return try await chat.grantQRLogin(qrCode)
     }
 
@@ -832,14 +832,21 @@ final class AppModel {
         if !step.isOver, let chat { Task { await chat.cancelVerification() } }
     }
 
-    /// 不知道比的是什么（对方说不一样）时只说“显示的”。
+    /// 不知道比的是什么（对方说不一样）时只说“显示的”。整句写出来，不拼词：英文语序不一样。
     private func mismatchText(_ codes: VerificationCodes? = nil) -> String {
-        let what = codes.map { "的\($0.noun)" } ?? "显示的"
-        switch verificationTarget {
-        case .ownDevice:
-            return "两边\(what)不一样，已停止验证。可能有人冒充，先别信任那台设备。"
-        case .peer(_, let name):
-            return "两边\(what)不一样，已停止验证。可能有人冒充 \(name)，先别轻信。"
+        switch (verificationTarget, codes) {
+        case (.ownDevice, .some(.emojis)):
+            String(localized: "两边的表情不一样，已停止验证。可能有人冒充，先别信任那台设备。")
+        case (.ownDevice, .some(.decimals)):
+            String(localized: "两边的数字不一样，已停止验证。可能有人冒充，先别信任那台设备。")
+        case (.ownDevice, nil):
+            String(localized: "两边显示的不一样，已停止验证。可能有人冒充，先别信任那台设备。")
+        case (.peer(_, let name), .some(.emojis)):
+            String(localized: "两边的表情不一样，已停止验证。可能有人冒充 \(name)，先别轻信。")
+        case (.peer(_, let name), .some(.decimals)):
+            String(localized: "两边的数字不一样，已停止验证。可能有人冒充 \(name)，先别轻信。")
+        case (.peer(_, let name), nil):
+            String(localized: "两边显示的不一样，已停止验证。可能有人冒充 \(name)，先别轻信。")
         }
     }
 
@@ -871,29 +878,29 @@ final class AppModel {
             case .timedOut:
                 switch verificationTarget {
                 case .ownDevice:
-                    verification = .failed("超时了，另一台设备没有回应。再试一次")
+                    verification = .failed(String(localized: "超时了，另一台设备没有回应。再试一次"))
                 case .peer(_, let name):
-                    verification = .failed("超时了，\(name) 没有回应。再试一次")
+                    verification = .failed(String(localized: "超时了，\(name) 没有回应。再试一次"))
                 }
             case .mismatch:
                 verification = .failed(mismatchText())
             case .other:
                 switch verificationTarget {
                 case .ownDevice:
-                    verification = .failed("另一台设备取消了验证")
+                    verification = .failed(String(localized: "另一台设备取消了验证"))
                 case .peer(_, let name):
-                    verification = .failed("\(name) 取消了验证")
+                    verification = .failed(String(localized: "\(name) 取消了验证"))
                 }
             }
         case .failed:
             guard verification != nil, verification?.isOver == false else { return }
-            verification = .failed("验证没成功，再试一次")
+            verification = .failed(String(localized: "验证没成功，再试一次"))
         }
     }
 
     private static func message(_ error: any Error) -> String {
         if case ChatServiceError.failed(let message) = error { return message }
-        return "没成功，稍后再试"
+        return String(localized: "没成功，稍后再试")
     }
 
     /// 改昵称：先记下来、界面马上显示新的，再传服务器；没传成就等下次连上（回到前台、重新同步）再传。
@@ -1057,7 +1064,7 @@ final class AppModel {
         guard session == checking, sessionGeneration == generation else { return nil }
         switch result {
         case .invalid:
-            await expireSession(notice: "登录已失效，请重新登录")
+            await expireSession(notice: String(localized: "登录已失效，请重新登录"))
         case .softLoggedOut:
             await enterSoftLogout()
         case .locked:
@@ -1099,7 +1106,7 @@ final class AppModel {
             needsPassword = true
         case .invalid:
             accountLocked = false
-            await expireSession(notice: "登录已失效，请重新登录")
+            await expireSession(notice: String(localized: "登录已失效，请重新登录"))
         case .locked, .unreachable, .signedOut:
             lockCheckFailed += 1
         }
@@ -1128,7 +1135,7 @@ final class AppModel {
         // 扫码登录的会话：SDK 换不来新令牌才会走到这里，而且不能用密码接着用（扫码每次都是新设备），
         // 只能清掉重新扫码。
         if session?.usesOAuth == true {
-            await expireSession(notice: "登录已失效，请重新扫码登录")
+            await expireSession(notice: String(localized: "登录已失效，请重新扫码登录"))
             return
         }
         // 软退出也先问一次：被管理员锁定时服务器回的也是 soft_logout，但输密码没用，要换成“账号被锁定”。
@@ -1272,7 +1279,7 @@ final class AppModel {
         } catch {
             // 读出来的是作废的旧凭据：已经清掉了，去登录页重新登录。
             restoreProblem = nil
-            signInNotice = "上次换的登录凭据没存好，为了账号安全请重新登录"
+            signInNotice = String(localized: "上次换的登录凭据没存好，为了账号安全请重新登录")
             return
         }
         // 钥匙串好了但里面本来就没有：去正常登录。
@@ -1329,8 +1336,8 @@ final class AppModel {
     /// 自动设置和“聊天恢复密码”页的按钮都走这里，不会两边同时开、一边作废另一边刚给的。
     func changeRecovery(_ action: (any ChatService) async throws -> String) async throws {
         guard let chat else { return }
-        guard !isSigningOut else { throw ChatServiceError.failed("正在退出登录，没有换") }
-        guard !isChangingRecovery else { throw ChatServiceError.failed("正在处理，请稍等") }
+        guard !isSigningOut else { throw ChatServiceError.failed(String(localized: "正在退出登录，没有换")) }
+        guard !isChangingRecovery else { throw ChatServiceError.failed(String(localized: "正在处理，请稍等")) }
         isChangingRecovery = true
         defer { isChangingRecovery = false }
         let generation = sessionGeneration
@@ -1493,7 +1500,7 @@ final class AppModel {
     /// 忘了恢复密码：开始重置加密身份，返回要怎么确认是本人。
     func startIdentityReset() async throws -> IdentityResetAuth {
         guard let chat else { throw ChatServiceError.unavailable }
-        guard !isChangingRecovery, !isResettingIdentity else { throw ChatServiceError.failed("正在处理，请稍等") }
+        guard !isChangingRecovery, !isResettingIdentity else { throw ChatServiceError.failed(String(localized: "正在处理，请稍等")) }
         isResettingIdentity = true
         do {
             return try await chat.startIdentityReset()
@@ -1590,7 +1597,7 @@ final class AppModel {
         let removed = await matrix.signOut()
         await tearDownChat()
         isSigningOut = false
-        signInNotice = removed ? nil : "已退出。没能通知服务器移除这台设备，可以在其他设备的“已登录的设备”里删掉它"
+        signInNotice = removed ? nil : String(localized: "已退出。没能通知服务器移除这台设备，可以在其他设备的“已登录的设备”里删掉它")
         session = nil
     }
 
@@ -1599,7 +1606,7 @@ final class AppModel {
     /// 失败（密码不对、断网、唯一管理员）时什么都不动，照常用。
     func deactivateAccount(password: String) async throws {
         guard session != nil, !isSigningOut else { return }
-        guard !isChangingRecovery else { throw ChatServiceError.failed("正在换恢复密码，等它完成再注销") }
+        guard !isChangingRecovery else { throw ChatServiceError.failed(String(localized: "正在换恢复密码，等它完成再注销")) }
         isSigningOut = true
         do {
             try await matrix.deactivate(password: password)
@@ -1612,7 +1619,7 @@ final class AppModel {
         await dropPush(unregister: false)
         await tearDownChat()
         isSigningOut = false
-        signInNotice = "账号已注销"
+        signInNotice = String(localized: "账号已注销")
         session = nil
     }
 

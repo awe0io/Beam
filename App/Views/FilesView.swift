@@ -21,8 +21,8 @@ struct FilesView: View {
     var body: some View {
         // 右上角的“挑一个聊天”只在有别的聊天时才有：没有时不提它（用户截图里说了右上角却什么也没有）。
         MediaBrowserView(roomID: nil, note: rooms.isEmpty
-                         ? "“我的设备”里收发的照片和文件。"
-                         : "“我的设备”里收发的。别的聊天的照片和文件，在右上角挑一个聊天看。")
+                         ? String(localized: "“我的设备”里收发的照片和文件。")
+                         : String(localized: "“我的设备”里收发的。别的聊天的照片和文件，在右上角挑一个聊天看。"))
             .navigationTitle("文件")
             .beamLargeTitle()
             .toolbar {

@@ -70,7 +70,7 @@ struct ChatsView: View {
                 }
             }
             if let problem = app.chatProblem {
-                StatusCard(tone: .danger, title: "没连上服务器", detail: problem)
+                StatusCard(tone: .danger, title: String(localized: "没连上服务器"), detail: problem)
                     .chatListRow()
             }
             if app.rooms.isEmpty, !app.roomsSettled {
@@ -140,7 +140,7 @@ struct ChatsView: View {
         .refreshable { await app.reconnectNow() }
         .navigationTitle("聊天")
         .beamLargeTitle()
-        .searchable(text: $query, prompt: "搜索聊天")
+        .searchable(text: $query, prompt: String(localized: "搜索聊天"))
         // 列表是一页页要的（200 个一页）：搜的时候把后面的页都要来，不然没加载的聊天搜不到。
         // 每到一页再要下一页，最后一页不满就停（Codex 审查）。
         .onChange(of: isSearching) { _, searching in if searching { app.loadMoreRooms() } }
@@ -192,7 +192,7 @@ struct ChatsView: View {
             }
         }
         .confirmationDialog(
-            invite.map { "\($0.name) 邀请你聊天" } ?? "",
+            invite.map { String(localized: "\($0.name) 邀请你聊天") } ?? "",
             isPresented: Binding(get: { invite != nil }, set: { if !$0 { invite = nil } }),
             titleVisibility: .visible,
             presenting: invite
@@ -208,7 +208,7 @@ struct ChatsView: View {
                 Text("对方的账号是 \(inviter)。不认识就拒绝，昵称可以随便改，看账号。")
             }
         }
-        .topNotice("没成功", message: $inviteError)
+        .topNotice(String(localized: "没成功"), message: $inviteError)
     }
 
     private func respond(to room: RoomSummary, accept: Bool, blocking inviter: String? = nil) {
@@ -258,8 +258,8 @@ private struct MyDevicesRow: View {
         HStack(spacing: 12) {
             IconRow(
                 systemImage: "laptopcomputer.and.iphone",
-                title: "我的设备",
-                subtitle: "手机和电脑之间互传原文件",
+                title: String(localized: "我的设备"),
+                subtitle: String(localized: "手机和电脑之间互传原文件"),
                 iconSize: ChatListMetrics.avatarSize
             )
             #if os(iOS)
@@ -457,7 +457,7 @@ private struct AddFriendSheet: View {
             #endif
             .safeAreaInset(edge: .bottom) {
                 Button(action: start) {
-                    OnboardingButtonLabel(title: "开始聊天", isWorking: isWorking)
+                    OnboardingButtonLabel(title: String(localized: "开始聊天"), isWorking: isWorking)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)

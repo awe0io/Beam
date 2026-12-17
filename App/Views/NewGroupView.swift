@@ -55,9 +55,9 @@ final class MemberPickerModel {
         guard let user = MatrixUserID.contact(fromInput: text, defaultServer: app.session?.userID.server ?? "") else {
             return reject(MatrixAccountError.invalidUsername.message)
         }
-        if user == app.session?.userID { return reject("这是你自己，建群时会自动带上你") }
-        if members.contains(where: { $0.user == user }) { return reject("已经选过了") }
-        if existing.contains(user.description) { return reject("已经在群里了") }
+        if user == app.session?.userID { return reject(String(localized: "这是你自己，建群时会自动带上你")) }
+        if members.contains(where: { $0.user == user }) { return reject(String(localized: "已经选过了")) }
+        if existing.contains(user.description) { return reject(String(localized: "已经在群里了")) }
         // 已经是已有好友：直接本地选中，不用再走一次网络查昵称。
         if let known = knownContacts.first(where: { $0.user == user }) {
             members.append(PickedMember(user: known.user, name: known.name))
@@ -223,7 +223,7 @@ private struct MemberPickerBody: View {
     @ViewBuilder private var contactsSection: some View {
         if !filteredContacts.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
-                Text(trimmedInput.isEmpty ? "好友" : "匹配的好友")
+                Text(trimmedInput.isEmpty ? String(localized: "好友") : String(localized: "匹配的好友"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 20)
@@ -240,8 +240,8 @@ private struct MemberPickerBody: View {
             }
         } else if let server = app.session?.userID.server {
             Text(availableContacts.isEmpty
-                ? "还没有聊过天的好友。在上面输入对方在 \(server) 上的用户名（别的服务器填完整 ID，比如 @amy:example.com），点“添加”即可拉人。"
-                : "没有匹配的好友。如果对方还不是好友，点上面“添加”按用户名查找。")
+                ? String(localized: "还没有聊过天的好友。在上面输入对方在 \(server) 上的用户名（别的服务器填完整 ID，比如 @amy:example.com），点“添加”即可拉人。")
+                : String(localized: "没有匹配的好友。如果对方还不是好友，点上面“添加”按用户名查找。"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
@@ -321,7 +321,7 @@ struct NewGroupSheet: View {
                         isNamingGroup = true
                     } label: {
                         OnboardingButtonLabel(
-                            title: picker.members.isEmpty ? "下一步" : "下一步（已选 \(picker.members.count) 人）"
+                            title: picker.members.isEmpty ? String(localized: "下一步") : String(localized: "下一步（已选 \(picker.members.count) 人）")
                         )
                     }
                     .buttonStyle(.glassProminent)
@@ -338,7 +338,7 @@ struct NewGroupSheet: View {
         .sensoryFeedback(.selection, trigger: picker.selections)
         .sensoryFeedback(.success, trigger: picker.additions)
         .sensoryFeedback(.warning, trigger: picker.rejections)
-        .topNotice("没建成", message: $error)
+        .topNotice(String(localized: "没建成"), message: $error)
         .interactiveDismissDisabled(isWorking)
         #if os(iOS)
         .presentationDetents([.medium, .large])
@@ -415,7 +415,7 @@ struct NewGroupSheet: View {
         #endif
         .safeAreaInset(edge: .bottom) {
             Button(action: create) {
-                OnboardingButtonLabel(title: "建群", isWorking: isWorking)
+                OnboardingButtonLabel(title: String(localized: "建群"), isWorking: isWorking)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
@@ -436,7 +436,7 @@ struct NewGroupSheet: View {
             do {
                 let roomID = try await chat.createGroup(name: trimmed.isEmpty ? nil : trimmed, members: members.map(\.user))
                 dismiss()
-                onCreated(roomID, trimmed.isEmpty ? members.map(\.name).joined(separator: "、") : trimmed)
+                onCreated(roomID, trimmed.isEmpty ? members.map(\.name).joined(separator: String(localized: "、")) : trimmed)
             } catch {
                 self.error = error.userMessage
             }
@@ -474,7 +474,7 @@ struct InviteMembersSheet: View {
                 .safeAreaInset(edge: .bottom) {
                     Button(action: invite) {
                         OnboardingButtonLabel(
-                            title: picker.members.isEmpty ? "邀请" : "邀请（\(picker.members.count) 人）",
+                            title: picker.members.isEmpty ? String(localized: "邀请") : String(localized: "邀请（\(picker.members.count) 人）"),
                             isWorking: isWorking
                         )
                     }
@@ -489,7 +489,7 @@ struct InviteMembersSheet: View {
         .sensoryFeedback(.selection, trigger: picker.selections)
         .sensoryFeedback(.success, trigger: picker.additions)
         .sensoryFeedback(.warning, trigger: picker.rejections)
-        .topNotice("没邀请成", message: $error)
+        .topNotice(String(localized: "没邀请成"), message: $error)
         .interactiveDismissDisabled(isWorking)
         #if os(iOS)
         .presentationDetents([.medium, .large])

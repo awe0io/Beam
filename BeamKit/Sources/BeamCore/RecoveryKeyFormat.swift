@@ -66,4 +66,54 @@ public enum RecoveryKeyFormat {
     public static func isComplete(_ text: String) -> Bool {
         count(text) == length && invalidCharacters(text).isEmpty
     }
+
+    /// 校验位对不对：恢复密码解开是 0x8B 0x01 + 32 字节密钥 + 1 字节校验（前面所有字节的异或），
+    /// 所以整串异或起来是 0（Matrix 规范“Recovery key”）。相机扫的时候用它：认错一个字就不提交，接着扫。
+    public static func hasValidChecksum(_ text: String) -> Bool {
+        guard isComplete(text), let bytes = base58Decode(text.filter { !$0.isWhitespace }),
+              bytes.count == 35, bytes[0] == 0x8B, bytes[1] == 0x01
+        else { return false }
+        return bytes.reduce(0, ^) == 0
+    }
+
+    /// 相机认出来的一行行字（按从上到下、从左到右排好）里找恢复密码：打印或抄在纸上时一般分三行，
+    /// 中间可能夹着标题、说明。先挑只含恢复密码字符的行拼起来，再整段找；校验位不对返回 nil。
+    public static func fromScan(_ lines: [String]) -> String? {
+        let keyLines = lines
+            .map { $0.filter { !$0.isWhitespace } }
+            .filter { !$0.isEmpty && invalidCharacters($0).isEmpty }
+        var candidates: [String] = []
+        // 连着的几行拼起来正好 48 个字符（标题、页码这类杂行把它们隔开也没关系，按窗口找）。
+        for start in keyLines.indices {
+            var joined = ""
+            for line in keyLines[start...] {
+                joined += line
+                if joined.count >= length { break }
+            }
+            if joined.count == length { candidates.append(joined) }
+        }
+        if let key = extract(from: lines.joined(separator: " ")) { candidates.append(key) }
+        return candidates.lazy.map(grouped).first(where: hasValidChecksum)
+    }
+
+    private static func base58Decode(_ text: String) -> [UInt8]? {
+        let digits = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+        var bytes: [UInt8] = []
+        for character in text {
+            guard let value = digits.firstIndex(of: character) else { return nil }
+            var carry = value
+            for index in bytes.indices.reversed() {
+                carry += Int(bytes[index]) * 58
+                bytes[index] = UInt8(carry & 0xFF)
+                carry >>= 8
+            }
+            while carry > 0 {
+                bytes.insert(UInt8(carry & 0xFF), at: 0)
+                carry >>= 8
+            }
+        }
+        let zeros = text.prefix { $0 == "1" }.count
+        return Array(repeating: 0, count: zeros) + bytes
+    }
 }
+

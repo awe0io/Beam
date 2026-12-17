@@ -9,8 +9,8 @@ enum LegalDocument: String, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .privacy: "隐私政策"
-        case .terms: "用户协议"
+        case .privacy: String(localized: "隐私政策")
+        case .terms: String(localized: "用户协议")
         }
     }
 
@@ -35,8 +35,6 @@ enum LegalDocument: String, Identifiable, Hashable {
 /// 隐私政策和用户协议的原生阅读页：连续文档排版（不切碎成卡片），不跳出到外部浏览器。
 struct LegalDocumentView: View {
     let document: LegalDocument
-
-    private static let issuesURL = URL(string: "https://github.com/awe0io/Beam/issues")!
 
     var body: some View {
         ScrollView {
@@ -100,13 +98,13 @@ struct LegalDocumentView: View {
         section("App 在你设备上做的") {
             bullet("聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。")
             bullet("在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。发给别人的照片、视频带拍摄位置时会先问你要不要去掉（读不出来的按可能带位置处理）；发到只有你自己的“我的设备”不问。")
-            bullet("扫码登录电脑时用相机读二维码，画面不保存、不上传。")
+            bullet("扫码登录电脑、扫描纸上的恢复密码时用相机，只在手机上认二维码和字，画面不保存、不上传。")
             bullet("在聊天里，App 只看剪贴板里有没有图片（只看类型，不读内容），有就提示可以一键发送；你点了发送才读出图片，加密发出。")
             bullet("打开应用锁后，Face ID / Touch ID 由系统在设备上验证，App 只知道“通过了没有”，拿不到你的面容或指纹数据。")
             bullet("没有广告、统计分析、追踪，也没有任何第三方 SDK 收集你的数据。")
         }
 
-        section("分享") {
+        section("分享数据") {
             paragraph("我们不出售、不出租你的数据，也不和广告商或数据商分享。只有在法律要求时，才会提供我们实际持有的数据；消息和文件的内容是加密的，我们无法提供。")
         }
 
@@ -125,7 +123,7 @@ struct LegalDocumentView: View {
         }
 
         section("变更和联系") {
-            linkedParagraph("本政策有变化时会更新说明并修改上面的日期。问题和请求可以在 [GitHub 项目主页](\(Self.issuesURL.absoluteString)) 联系我们。")
+            linkedParagraph("本政策有变化时会更新说明并修改上面的日期。问题和请求可以在 [GitHub 项目主页](https://github.com/awe0io/Beam/issues) 联系我们。")
         }
     }
 
@@ -167,13 +165,15 @@ struct LegalDocumentView: View {
         }
 
         section("变更和联系") {
-            linkedParagraph("本协议有变化时会更新说明并修改上面的日期；变化后继续使用即表示同意。问题可以在 [GitHub 项目主页](\(Self.issuesURL.absoluteString)) 联系我们。")
+            linkedParagraph("本协议有变化时会更新说明并修改上面的日期；变化后继续使用即表示同意。问题可以在 [GitHub 项目主页](https://github.com/awe0io/Beam/issues) 联系我们。")
         }
     }
 
     // MARK: 连续文档排版零件
 
-    private func section<Content: View>(_ heading: String, @ViewBuilder content: () -> Content) -> some View {
+    // 正文都是 LocalizedStringResource：写在下面的中文原句就是 key，英文在 en.lproj（照 docs/*.md 的 English 一节）。
+
+    private func section<Content: View>(_ heading: LocalizedStringResource, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(heading)
                 .font(.title3.bold())
@@ -182,24 +182,24 @@ struct LegalDocumentView: View {
         }
     }
 
-    private func paragraph(_ text: String) -> some View {
+    private func paragraph(_ text: LocalizedStringResource) -> some View {
         Text(text)
             .font(.subheadline)
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func linkedParagraph(_ markdown: String) -> some View {
-        Text(LocalizedStringKey(markdown))
+    private func linkedParagraph(_ markdown: LocalizedStringResource) -> some View {
+        Text((try? AttributedString(markdown: String(localized: markdown))) ?? AttributedString(localized: markdown))
             .font(.subheadline)
             .tint(Color.accentColor)
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func bullet(_ text: String) -> some View {
+    private func bullet(_ text: LocalizedStringResource) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("·")
+            Text(verbatim: "·")
                 .foregroundStyle(.secondary)
             Text(text)
                 .lineSpacing(5)
@@ -208,11 +208,14 @@ struct LegalDocumentView: View {
         .font(.subheadline)
     }
 
-    private func labeledBullet(_ lead: String, _ detail: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("·")
+    private func labeledBullet(_ lead: LocalizedStringResource, _ detail: LocalizedStringResource) -> some View {
+        var text = AttributedString(localized: lead)
+        text.font = .subheadline.weight(.semibold)
+        text.append(AttributedString(localized: detail))
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: "·")
                 .foregroundStyle(.secondary)
-            Text("\(Text(lead).fontWeight(.semibold))\(detail)")
+            Text(text)
                 .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)
         }

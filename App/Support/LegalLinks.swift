@@ -15,7 +15,7 @@ struct LegalLinksText: View {
     @State private var presenting: LegalDocument?
 
     var body: some View {
-        let links = "[隐私政策](\(LegalDocument.privacy.internalURL.absoluteString)) · [用户协议](\(LegalDocument.terms.internalURL.absoluteString))"
+        let links = String(localized: "[隐私政策](\(LegalDocument.privacy.internalURL.absoluteString)) · [用户协议](\(LegalDocument.terms.internalURL.absoluteString))")
         // LocalizedStringKey 把 Markdown 链接变成可点文本，再用 OpenURLAction 截获打开原生页面。
         Text(LocalizedStringKey(prefix.map { "\($0) \(links)" } ?? links))
             .font(.footnote)

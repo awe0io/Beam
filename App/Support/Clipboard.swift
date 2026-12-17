@@ -68,12 +68,23 @@ enum SecretClipboard {
 }
 #endif
 
-/// 举报的理由（选一个，比自己写省事；服务器管理员看）。
+/// 举报的理由（选一个，比自己写省事；服务器管理员看）。原始值写进举报，固定中文；界面上用 `title`。
 enum ReportReason: String, CaseIterable, Identifiable {
+    // l10n: 不翻 开始
     case spam = "垃圾信息或诈骗"
     case harassment = "骚扰或威胁"
     case illegal = "违法或色情内容"
     case other = "其他"
+    // l10n: 不翻 结束
 
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .spam: String(localized: "垃圾信息或诈骗")
+        case .harassment: String(localized: "骚扰或威胁")
+        case .illegal: String(localized: "违法或色情内容")
+        case .other: String(localized: "其他")
+        }
+    }
 }
