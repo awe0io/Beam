@@ -60,7 +60,7 @@ snapshot_id=$(printf '%s' "$latest" | jq -r '.[0].id // empty' 2>/dev/null) || t
 snapshot=$(printf '%s' "$latest" | jq -r '.[0].short_id // empty' 2>/dev/null) || true
 [ -n "$snapshot_id" ] || fail "连不上 R2 或 R2 上没有备份"
 # 只取回数据库备份：取回一份，恢复时 tuwunel 再拷一份，留 2.5 倍。媒体在第 2 步流式比，不占磁盘。
-need=$(restic ls --json "$snapshot_id" /opt/beam/backup 2>/dev/null |
+need=$(restic ls --recursive --json "$snapshot_id" /opt/beam/backup 2>/dev/null |
     jq -s '[.[] | select(.struct_type == "node" and .type == "file") | .size] | add // empty') || true
 case "$need" in ''|*[!0-9]*) fail "连不上 R2 或读不到最新一份数据库备份的大小" ;; esac
 avail=$(df --output=avail -B1 /opt/beam | tail -n 1 | tr -dc 0-9)
