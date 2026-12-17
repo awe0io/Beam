@@ -107,3 +107,10 @@
 "，" = ". ";
 "。" = ".";
 "你的 Beam 密码重置好了，新密码：\n\n%@\n\n登录后在“我 → 登录密码”换一个自己的。" = "Your Beam password has been reset. Your new password:\n\n%@\n\nAfter you sign in, change it in Me → Password.";
+
+// Mac 应用锁自动锁定选项
+"立即" = "Immediately";
+"1 分钟后" = "After 1 minute";
+"5 分钟后" = "After 5 minutes";
+"15 分钟后" = "After 15 minutes";
+"仅隐藏和锁屏" = "When hidden or locked";

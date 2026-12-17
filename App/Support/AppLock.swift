@@ -1,8 +1,11 @@
+import BeamCore
 import LocalAuthentication
 import Observation
 import SwiftUI
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 /// 应用锁：打开后每次退到后台就锁上，回来要 Face ID / Touch ID（不行就用锁屏密码）解锁。
@@ -16,11 +19,25 @@ final class AppLock {
     private(set) var isEnabled: Bool
     private(set) var isLocked: Bool
     private(set) var isAuthenticating = false
+    #if os(macOS)
+    /// Mac 切走后多久自动锁定（改了立即生效并存 UserDefaults）。
+    var macTimeout: MacLockTimeout {
+        didSet {
+            guard macTimeout != oldValue else { return }
+            UserDefaults.standard.set(macTimeout.rawValue, forKey: MacLockTimeout.storageKey)
+            MacAppLockController.shared.timeoutChanged()
+        }
+    }
+    #endif
 
     private init() {
         let enabled = UserDefaults.standard.bool(forKey: Self.key)
         isEnabled = enabled
         isLocked = enabled
+        #if os(macOS)
+        let stored = UserDefaults.standard.object(forKey: MacLockTimeout.storageKey) as? Int
+        macTimeout = MacLockTimeout(storedValue: stored)
+        #endif
     }
 
     /// 本机用什么解锁：设置里那一行和锁屏的按钮都用它的名字和图标。
@@ -71,12 +88,16 @@ final class AppLock {
         UserDefaults.standard.removeObject(forKey: Self.key)
     }
 
-    /// 退到后台时调：开着锁就锁上，键盘也收起来（锁屏盖着时打的字不能进到下面的输入框）。
+    /// 退到后台或锁定时调：开着锁就锁上，键盘和输入焦点也收起来（锁屏盖着时打的字不能进到下面的输入框）。
     func lock() {
         guard isEnabled else { return }
         isLocked = true
         #if os(iOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #else
+        for window in NSApplication.shared.windows {
+            window.makeFirstResponder(nil)
+        }
         #endif
     }
 
@@ -92,7 +113,12 @@ final class AppLock {
         }
         let passed = (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
                                                         localizedReason: "解锁 Beam")) ?? false
-        if passed { isLocked = false }
+        if passed {
+            isLocked = false
+            #if os(macOS)
+            MacAppLockController.shared.handleUnlocked()
+            #endif
+        }
     }
 }
 
@@ -116,6 +142,9 @@ struct AppLockScreen: View {
             .buttonStyle(.glassProminent)
             .controlSize(.large)
             .disabled(lock.isAuthenticating)
+            #if os(macOS)
+            .keyboardShortcut(.defaultAction)
+            #endif
             .accessibilityIdentifier("app-lock-unlock")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

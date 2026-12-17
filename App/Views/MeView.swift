@@ -447,6 +447,27 @@ struct MeView: View {
                 } trailing: {
                     AppLockToggle(problem: $appLockProblem)
                 }
+                #if os(macOS)
+                if AppLock.shared.isEnabled {
+                    MeDivider()
+                    // 单选用系统菜单，改了立即生效（硬规则 1、5、10）。
+                    MeRow {
+                        SettingsRowLabel("自动锁定", systemImage: "timer", color: .green)
+                    } trailing: {
+                        Picker("自动锁定", selection: Binding(
+                            get: { AppLock.shared.macTimeout },
+                            set: { AppLock.shared.macTimeout = $0 }
+                        )) {
+                            ForEach(MacLockTimeout.allCases) { option in
+                                Text(option.title()).tag(option)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("me-mac-lock-timeout")
+                    }
+                }
+                #endif
                 MeDivider()
                 #if os(iOS)
                 // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
