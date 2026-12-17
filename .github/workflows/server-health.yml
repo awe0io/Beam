@@ -3,6 +3,8 @@ name: 正式服巡检
 # 每 15 分钟从外面看一眼 beam.awe0.com：接口通不通、证书、tuwunel 容器、磁盘、备份、有没有新举报。
 # 不对就失败，GitHub 给仓库主人发失败邮件（定时任务的通知发给最后改 cron 的人）。
 # 检查内容和阈值见 server/monitor/check.sh。手动跑：gh workflow run server-health.yml
+# GitHub 的定时只是尽力而为（一天可能只触发两三次），正式服上的 beam-watch-github.timer 发现
+# 20 分钟没跑就手动触发一次，仓库不活跃被停用了也由它重新启用（server/monitor/watch-github.sh）。
 on:
   schedule:
     - cron: "*/15 * * * *"

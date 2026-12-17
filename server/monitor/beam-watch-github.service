@@ -1,0 +1,8 @@
+[Unit]
+Description=Re-enable Beam's scheduled GitHub workflows and trigger the health check when GitHub skips it
+
+[Service]
+Type=oneshot
+# 用户级单元（ubuntu 用户，用它的 gh 登录），装法见 README“盯着 GitHub 的定时任务”。
+ExecStart=/opt/beam/beam-watch-github.sh
+TimeoutStartSec=120
