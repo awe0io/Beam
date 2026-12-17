@@ -345,6 +345,32 @@ class Suite:
         name = self.expect(self.call("GET", path, user="alice"), 200, what="再读群名").get("name")
         check(name == "新群名", f"被拒之后群名不该变，实际 {name!r}")
 
+    def t_members_not_left(self):
+        """重连后核对成员（会话多时绕过 SDK 缓存）：GET /members?not_membership=leave 只回已加入和被邀请的，
+        每条是 m.room.member、state_key 是用户、content.membership 是 join / invite，里面有自己。"""
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                     {"preset": "private_chat",
+                                      "invite": [self.uid("bob"), self.uid("carol"), self.uid("adm")]},
+                                     "alice"), 200, what="alice 建群")["room_id"]
+        self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "bob"), 200, what="bob 加入")
+        self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "adm"), 200, what="adm 加入")
+        self.expect(self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/leave", {}, "adm"), 200, what="adm 退出")
+
+        def members(query):
+            body = self.expect(self.call("GET", f"/_matrix/client/v3/rooms/{q(room)}/members{query}", user="alice"),
+                               200, what=f"/members{query}")
+            got = {}
+            for event in body.get("chunk", []):
+                check(event.get("type") == "m.room.member", f"/members 里有别的事件：{event}")
+                got[event.get("state_key")] = event.get("content", {}).get("membership")
+            return got
+
+        got = members("?not_membership=leave")
+        want = {self.uid("alice"): "join", self.uid("bob"): "join", self.uid("carol"): "invite"}
+        check(got == want, f"not_membership=leave 应只回已加入和被邀请的：{got}")
+        everyone = members("")
+        check(everyone.get(self.uid("adm")) == "leave", f"不带过滤时应看到 adm 已退出：{everyone}")
+
     def t_account_data(self):
         """“我的设备”建之前直接问服务器账号数据：没写过是 404（App 据此才新建），写过读得回原样的 room_id。"""
         path = f"/_matrix/client/v3/user/{q(self.uid('alice'))}/account_data/{q('io.awe0.beam.my_devices.test')}"
@@ -542,6 +568,7 @@ class Suite:
             ("举报送达和格式", self.t_reports),
             ("私有已读回执", self.t_private_receipt),
             ("改群名和权限", self.t_room_name),
+            ("成员列表排除已退出的", self.t_members_not_left),
             ("设备活跃 IP 和改名", self.t_devices),
             ("账号数据读写", self.t_account_data),
             ("举报处理按钮", self.t_moderation),
