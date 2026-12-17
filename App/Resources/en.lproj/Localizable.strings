@@ -781,7 +781,7 @@
 "App 在你设备上做的" = "What the app does on your device";
 "聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。" = "Your message history is stored on the device, encrypted with a key kept in the Keychain. Sign-in credentials are kept in the Keychain; your password is not stored.";
 "在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。发给别人的照片、视频带拍摄位置时会先问你要不要去掉（读不出来的按可能带位置处理）；发到只有你自己的“我的设备”不问。" = "Picking photos and videos in a chat uses photo library access (you can allow only selected photos, or decline and use the system photo picker instead). The library is read only on your phone to show what you can pick; only the items you choose to send are encrypted and sent. If a photo or video you send to someone else contains a location, the app asks whether to remove it first (items whose metadata cannot be read are treated as possibly containing one); items sent to your own “My Devices” are not asked about.";
-"扫码登录电脑时用相机读二维码，画面不保存、不上传。" = "When signing in on a computer by QR code, the camera is used only to read the code; images are not saved or uploaded.";
+"扫码登录电脑、扫描纸上的恢复密码时用相机，只在手机上认二维码和字，画面不保存、不上传。" = "When signing in on a computer by QR code or scanning a recovery key on paper, the camera is used only to read the code or text on your phone; images are not saved or uploaded.";
 "在聊天里，App 只看剪贴板里有没有图片（只看类型，不读内容），有就提示可以一键发送；你点了发送才读出图片，加密发出。" = "In a chat, the app only checks whether the clipboard holds an image (by its type, without reading the content) so it can offer to send it. The image is read, encrypted and sent only when you tap send.";
 "打开应用锁后，Face ID / Touch ID 由系统在设备上验证，App 只知道“通过了没有”，拿不到你的面容或指纹数据。" = "If you turn on the app lock, Face ID / Touch ID is checked by the system on your device. The app only learns whether it succeeded and never receives your face or fingerprint data.";
 "没有广告、统计分析、追踪，也没有任何第三方 SDK 收集你的数据。" = "There are no ads, analytics or tracking, and no third-party SDKs collecting your data.";
@@ -837,3 +837,8 @@
 "matrix.example.com" = "matrix.example.com";
 "·" = "·";
 "· %@" = "· %@";
+// 扫描恢复密码（#38）
+"扫描恢复密码" = "Scan Recovery Key";
+"在设置里允许 Beam 使用相机，才能扫恢复密码。" = "Allow Beam to use the camera in Settings to scan your recovery key.";
+"把恢复密码放进取景框" = "Fit Your Recovery Key in the Frame";
+"认出完整的 48 位就自动填好，打印的、写在纸上的、别的设备屏幕上的都行。" = "It fills in automatically once all 48 characters are recognized. Printed, handwritten or on another screen all work.";
