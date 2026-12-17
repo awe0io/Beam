@@ -523,6 +523,10 @@ public protocol ChatRoom: AnyObject, Sendable {
     func send(text: String, replyingTo messageID: String) async throws
     /// 改自己发的一条文字（`ChatMessage.canEdit`）。
     func edit(messageID: String, text: String) async throws
+    /// 上次改没改成（`ChatMessage.editFailed`）的那条再改一次：`text` 是 nil 就按原样重发卡住的那次修改，
+    /// 否则先扔掉卡住的那次再按新的字改。改失败时 SDK 在本机已经把气泡换成新字了，
+    /// 所以“和气泡上一样”不代表没改，不能当成没改动直接收起（第二轮审查）。
+    func retryEdit(messageID: String, text: String?) async throws
     /// 点一个表情回应：没点过就加上，点过就撤掉。
     func toggleReaction(_ key: String, messageID: String) async throws
     /// 撤回一条消息（自己的；对方看到“消息已撤回”）。
@@ -693,6 +697,9 @@ public protocol ChatService: AnyObject, Sendable {
 
     /// 服务器的账号管理网页上“移除这台设备”的地址：服务器不收密码确认时，到网页上去移除。没有是 nil。
     func deviceRemovalURL(_ deviceID: String) async -> URL?
+    /// 账号管理网页上“注销账号”的地址：扫码登录的账号没有密码、服务器也不收密码确认时，到网页上注销
+    /// （App Store 5.1.1(v)，第二轮审查）。没有是 nil。
+    func accountDeactivationURL() async -> URL?
 }
 
 /// UI 测试（演示账号）用：列表是空的，打开会话报“暂时不能聊天”。
@@ -786,6 +793,7 @@ public final class UnavailableChatService: ChatService {
     public func confirmVerification(matches: Bool) async throws { throw ChatServiceError.unavailable }
     public func cancelVerification() async {}
     public func deviceRemovalURL(_ deviceID: String) async -> URL? { nil }
+    public func accountDeactivationURL() async -> URL? { nil }
 }
 
 /// 会话详情页要的东西。

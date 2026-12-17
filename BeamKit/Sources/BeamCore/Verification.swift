@@ -178,3 +178,33 @@ public enum VerificationEvent: Sendable, Equatable {
     case cancelled(VerificationCancel)
     case failed
 }
+
+/// 别人发来的验证请求被拒过以后的冷却（第二轮审查）：同在一个加密群里的陌生人也能一遍遍发请求，
+/// 每次都弹全局提示。拒绝过的人在冷却期内再发来，不弹，直接拒掉；冷却从 10 分钟起，每拒一次翻倍，最长一天。
+/// 只管别人（`isOwnDevice == false`）：自己另一台设备的请求照常弹。只放内存，重开 App 就清空。
+public struct VerificationDeclines: Sendable {
+    public static let firstCooldown: TimeInterval = 10 * 60
+    public static let maxCooldown: TimeInterval = 24 * 60 * 60
+
+    private var entries: [String: (count: Int, until: Date)] = [:]
+
+    public init() {}
+
+    /// 用户拒绝了这个人的请求。
+    public mutating func recordDecline(of senderID: String, now: Date = .now) {
+        let count = (entries[senderID]?.count ?? 0) + 1
+        let cooldown = min(Self.maxCooldown, Self.firstCooldown * pow(2, Double(count - 1)))
+        entries[senderID] = (count, now.addingTimeInterval(cooldown))
+    }
+
+    /// 这个请求要不要直接拒掉、不弹出来。
+    public func shouldSuppress(_ request: VerificationRequest, now: Date = .now) -> Bool {
+        guard !request.isOwnDevice, let entry = entries[request.senderID] else { return false }
+        return now < entry.until
+    }
+
+    /// 用户接受了（或自己主动去验证了）这个人：不再冷却。
+    public mutating func forget(_ senderID: String) {
+        entries[senderID] = nil
+    }
+}

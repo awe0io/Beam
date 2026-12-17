@@ -164,6 +164,8 @@ final class AppModel {
     private(set) var deviceVerification: DeviceVerification = .unknown
     /// 自己的另一台设备发来的验证请求，等用户回答（主界面弹窗）。
     private(set) var incomingVerification: VerificationRequest?
+    /// 拒过的人在冷却期内再发验证请求不弹（第二轮审查：群里的陌生人能一直发）。
+    @ObservationIgnored private var verificationDeclines = VerificationDeclines()
     /// 正在进行的验证，nil 是没有。
     private(set) var verification: VerificationStep?
     /// 正在验证的是自己的另一台设备还是好友。
@@ -721,6 +723,10 @@ final class AppModel {
         await chat?.deviceRemovalURL(deviceID)
     }
 
+    func accountDeactivationURL() async -> URL? {
+        await chat?.accountDeactivationURL()
+    }
+
     /// 手机扫到电脑上的二维码：开始给电脑授权。
     func grantQRLogin(_ qrCode: Data) async throws -> any QRGrant {
         guard let chat, !needsPassword, !isSigningOut else { throw QRLoginError(String(localized: "还没连上服务器，稍后再试")) }
@@ -761,6 +767,8 @@ final class AppModel {
     func startUserVerification(userID: String, name: String) async {
         guard let chat, verification == nil || verification?.isOver == true else { return }
         incomingVerification = nil
+        // 自己主动去验证这个人：之前拒过也不再挡他的请求。
+        verificationDeclines.forget(userID)
         verificationTarget = .peer(userID: userID, name: name)
         verificationIsIncoming = false
         verification = .waitingForOtherDevice
@@ -781,6 +789,7 @@ final class AppModel {
     func acceptIncomingVerification() {
         guard let chat, let request = incomingVerification else { return }
         incomingVerification = nil
+        verificationDeclines.forget(request.senderID)
         if request.isOwnDevice {
             verificationTarget = .ownDevice
         } else {
@@ -805,6 +814,7 @@ final class AppModel {
     func declineIncomingVerification() {
         guard let chat, let request = incomingVerification else { return }
         incomingVerification = nil
+        if !request.isOwnDevice { verificationDeclines.recordDecline(of: request.senderID) }
         Task { await chat.declineVerification(request) }
     }
 
@@ -853,6 +863,11 @@ final class AppModel {
     private func handle(_ event: VerificationEvent) {
         switch event {
         case .request(let request):
+            // 刚拒过的人又来：不弹，直接拒掉（对方马上知道），冷却翻倍不在这里加，只算用户亲手拒的。
+            if verificationDeclines.shouldSuppress(request) {
+                if let chat { Task { await chat.declineVerification(request) } }
+                return
+            }
             // 正在验证时不接新的（两边同时发起之类）；还有一个没回答的请求时也不接，
             // 不然后来的会盖掉弹窗里的那个（SDK 一次只跟一个，后来的那台等超时就好）。
             guard verification == nil || verification?.isOver == true,
@@ -988,6 +1003,7 @@ final class AppModel {
         #endif
         deviceVerification = .unknown
         incomingVerification = nil
+        verificationDeclines = VerificationDeclines()
         verification = nil
     }
 

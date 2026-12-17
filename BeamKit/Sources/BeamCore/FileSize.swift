@@ -8,12 +8,12 @@
 ///     FileSize.string(bytes: 48_000_000)    // "48 MB"
 ///     FileSize.string(bytes: 3_210_000_000) // "3.2 GB"
 ///
-/// 不到 1000 字节写整数；往上保留一位小数，末尾的 `.0` 去掉。界面上配
-/// `.monospacedDigit()`。
+/// 不到 1000 字节写整数；往上保留一位小数，末尾的 `.0` 去掉。小数点跟地区设置走
+/// （德国、法国等写“1,2 MB”，第二轮审查），测试里显式传 `locale`。界面上配 `.monospacedDigit()`。
 public enum FileSize {
     private static let units = ["KB", "MB", "GB", "TB", "PB"]
 
-    public static func string(bytes: Int64) -> String {
+    public static func string(bytes: Int64, locale: Locale = .autoupdatingCurrent) -> String {
         let bytes = max(bytes, 0)
         if bytes < 1000 { return "\(bytes) B" }
 
@@ -27,7 +27,8 @@ public enum FileSize {
         let tenths = Int64((value * 10).rounded())
         let whole = tenths / 10
         let fraction = tenths % 10
-        let number = fraction == 0 ? "\(whole)" : "\(whole).\(fraction)"
+        let point = locale.decimalSeparator ?? "."
+        let number = fraction == 0 ? "\(whole)" : "\(whole)\(point)\(fraction)"
         return "\(number) \(units[unit])"
     }
 }

@@ -324,7 +324,8 @@ struct MeView: View {
                         .font(.system(size: subtitleFontSize))
                         .foregroundStyle(copiedAccount > 0 && showsCopied ? StatusTone.success.color : .secondary)
                         .lineLimit(1)
-                        .contentShape(Rectangle())
+                        // 一行小字只有十几点高：上下补到 44 好点（第二轮审查），排版不变。
+                        .verticalHitPadding(14)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {

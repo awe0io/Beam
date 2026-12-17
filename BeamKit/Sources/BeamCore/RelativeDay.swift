@@ -36,18 +36,23 @@ public enum RelativeDay {
         return "\(year)\(month)月\(dayOfMonth)日 \(weekday)" // l10n: 不翻
     }
 
-    /// 聊天列表里不是今天的时间：昨天写“昨天”，更早写“12月9日”（英文“Dec 9”），不带星期和年份。
+    /// 聊天列表里不是今天的时间：昨天写“昨天”，更早写“12月9日”（英文“Dec 9”），不带星期；
+    /// 不是今年的带年份，“2025年1月5日”（英文“Jan 5, 2025”），不然去年的会被当成今年的（第二轮审查）。
     public static func shortTitle(for date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil) -> String {
         let day = calendar.startOfDay(for: date)
         let today = calendar.startOfDay(for: now)
         if calendar.dateComponents([.day], from: today, to: day).day == -1 {
             return localized("昨天", locale: locale)
         }
+        let showYear = calendar.component(.year, from: date) != calendar.component(.year, from: now)
         guard isChinese(locale) else {
-            return date.formatted(Date.FormatStyle(locale: formattingLocale(locale), calendar: calendar, timeZone: calendar.timeZone)
-                .month(.abbreviated).day())
+            var style = Date.FormatStyle(locale: formattingLocale(locale), calendar: calendar, timeZone: calendar.timeZone)
+                .month(.abbreviated).day()
+            if showYear { style = style.year() }
+            return date.formatted(style)
         }
-        let parts = calendar.dateComponents([.month, .day], from: date)
-        return "\(parts.month ?? 1)月\(parts.day ?? 1)日" // l10n: 不翻
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let year = showYear ? "\(parts.year ?? 0)年" : "" // l10n: 不翻
+        return "\(year)\(parts.month ?? 1)月\(parts.day ?? 1)日" // l10n: 不翻
     }
 }

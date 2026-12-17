@@ -52,8 +52,17 @@ struct ImageViewer: View {
                     // 全屏、往下拉才能关，不是人人知道：留一个关闭（硬规则 14 的例外）。
                     chromeButton(String(localized: "关闭"), systemImage: "xmark", action: close)
                     Spacer()
-                    chromeButton(String(localized: "存到相册"), systemImage: "square.and.arrow.down", action: save)
-                        .disabled(currentFile == nil || isSaving)
+                    // 实况照片要先把视频那一半下好，要等一会：存的时候转圈，不只是按钮变灰（第二轮审查）。
+                    if isSaving {
+                        ProgressView()
+                            .tint(.white)
+                            .frame(width: 48, height: 48)
+                            .glassEffect(.regular, in: .circle)
+                            .accessibilityLabel("正在存到相册")
+                    } else {
+                        chromeButton(String(localized: "存到相册"), systemImage: "square.and.arrow.down", action: save)
+                            .disabled(currentFile == nil)
+                    }
                     chromeButton(String(localized: "分享"), systemImage: "square.and.arrow.up", action: share)
                         .disabled(currentFile == nil)
                 }
@@ -107,6 +116,13 @@ struct ImageViewer: View {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let presenter = UIApplication.shared.topViewController else { return }
             let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            // iPad（以后开了 iPad，或 iPhone 版在 iPad 上跑）上分享面板是弹出框，要有锚点，不然会崩：锚在右上角按钮那一带。
+            if let popover = controller.popoverPresentationController {
+                popover.sourceView = presenter.view
+                let bounds = presenter.view.bounds
+                popover.sourceRect = CGRect(x: bounds.maxX - 60, y: presenter.view.safeAreaInsets.top + 24, width: 1, height: 1)
+                popover.permittedArrowDirections = .up
+            }
             presenter.present(controller, animated: true)
         }
     }
@@ -187,6 +203,8 @@ private struct GalleryPageView: View {
     @State private var image: UIImage?
     @State private var placeholder: CGImage?
     @State private var failed = false
+    /// 点“重试”加一，重新跑下载（`.task(id:)`）。
+    @State private var attempt = 0
     /// 下好了但这里画不了的原文件。
     @State private var unsupported: URL?
 
@@ -208,8 +226,16 @@ private struct GalleryPageView: View {
                         }
                         .foregroundStyle(.white)
                     } else if failed {
-                        ContentUnavailableView("打不开这张图片", systemImage: "photo", description: Text("下载没成功，稍后再试。"))
-                            .foregroundStyle(.white)
+                        ContentUnavailableView {
+                            Label("打不开这张图片", systemImage: "photo")
+                        } description: {
+                            Text("下载没成功。")
+                        } actions: {
+                            Button("重试") { attempt += 1 }
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                        }
+                        .foregroundStyle(.white)
                     } else {
                         ZStack {
                             if let placeholder {
@@ -227,8 +253,8 @@ private struct GalleryPageView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 每次滑到这页都跑一次（滑走时大图已经放掉了，见下面）；原文件下过的直接用本机的。
-        .task {
+        // 每次滑到这页都跑一次（滑走时大图已经放掉了，见下面），点“重试”也再跑；原文件下过的直接用本机的。
+        .task(id: attempt) {
             failed = false
             if knownFile == nil, placeholder == nil { placeholder = await gallery.thumbnail(page.attachment) }
             do {

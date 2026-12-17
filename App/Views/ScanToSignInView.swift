@@ -184,7 +184,9 @@ final class ScanToSignInModel {
     }
 
     /// 浏览器关掉了（点了允许或没点）：留在这一步等电脑，可以再打开。
-    func browserClosed() {
+    /// 只认这一轮的审批页：浏览器开着时重新扫了、换了一轮，旧浏览器晚关回来不能把新一轮的审批页清掉（Codex 待核实项）。
+    func browserClosed(_ url: URL) {
+        guard browserURL == url else { return }
         browserURL = nil
     }
 
@@ -547,7 +549,7 @@ struct ScanToSignInView: View {
         _ = try? await webAuthenticationSession.authenticate(
             using: url, callbackURLScheme: "beam", preferredBrowserSession: .shared)
         guard !Task.isCancelled else { return }
-        model.browserClosed()
+        model.browserClosed(url)
     }
 }
 #endif
