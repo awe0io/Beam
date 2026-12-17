@@ -21,6 +21,9 @@ API=${BEAM_API:-http://127.0.0.1:6167}
 SERVER=${BEAM_SERVER:-beam.awe0.com}
 TOKEN_FILE=${BEAM_OPS_TOKEN_FILE:-/opt/beam/ops-token}
 STATUS_DIR=${BEAM_STATUS_DIR:-/opt/beam/status}
+# 和每天的备份（beam-backup.sh）共用这把锁：备份做数据库热备份到拍媒体快照之间不删文件，
+# 两份对得上（第二轮审查）。
+LOCK=${BEAM_MEDIA_LOCK:-$STATUS_DIR/media.lock}
 # 服务器自己的机器人（tuwunel 把它算作“已停用的管理员”）和维护账号不清。
 BOT=@conduit:$SERVER
 OPS=@beam-ops:$SERVER
@@ -56,6 +59,11 @@ if [ ! -s "$TOKEN_FILE" ]; then
 fi
 token=$(tr -d '[:space:]' < "$TOKEN_FILE")
 
+# 备份正在做就等它（最多 15 分钟，service 的超时是 30 分钟），等不到这一轮算失败、下一轮再来。
+step=lock
+exec 9>"$LOCK"
+flock -w 900 9 || fail "等备份放锁等了 15 分钟"
+
 # 调一次接口：响应体写进 $tmp/body，打印状态码。连不上时打印 000。
 api() {
     # X-Real-IP：tuwunel 配了 ip_source = "x_real_ip"，平时由反代加；这里直连本机端口，自己带上。
@@ -75,6 +83,10 @@ while :; do
     [ -z "$from" ] || query="$query&from=$(uri "$from")"
     code=$(api GET "/_synapse/admin/v3/users?$query")
     [ "$code" = 200 ] || fail "列已停用账号：HTTP $code"
+    # 每个都得明确标着已停用：服务器哪天不认 deactivated=true 这个过滤、把在用的账号也列出来，
+    # 不能去删在用账号的文件（第二轮审查）。
+    jq -e '(.users | type) == "array" and all(.users[]; .deactivated == true and (.name | type) == "string")' \
+        "$tmp/body" > /dev/null || fail "列已停用账号：返回里有没标停用的账号，或者格式看不懂"
     jq -r '.users[].name' "$tmp/body" >> "$tmp/users" || fail "列已停用账号：返回的东西看不懂"
     count=$(jq '.users | length' "$tmp/body")
     from=$(jq -r '.next_token // empty' "$tmp/body")
@@ -95,7 +107,8 @@ while read -r user; do
         round=$((round + 1))
         code=$(api DELETE "$path")
         if [ "$code" = 200 ]; then
-            n=$(jq '.deleted_media | length' "$tmp/body" 2>/dev/null) || break
+            # 只认数组：字段没了（null 的长度是 0）、成了字符串，都不当成“删完了”（第二轮审查）。
+            n=$(jq -e '.deleted_media | arrays | length' "$tmp/body" 2>/dev/null) || break
             # 一轮删了 0 个就停：删不掉的（比如磁盘上已经没了）服务器会跳过，再删也还是 0。
             if [ "$n" -eq 0 ]; then done_user=yes; break; fi
             deleted=$((deleted + n))

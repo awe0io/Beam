@@ -14,7 +14,8 @@ set -eu
 DRILL=/opt/beam/drill
 STATUS_DIR=/opt/beam/status
 RESTIC_ENV=/opt/beam/restic.env
-IMAGE=$(awk '/image:/ {print $2; exit}' /opt/beam/docker-compose.yml)
+# 只认 tuwunel 的镜像（compose 里还有 sygnal，顺序一换取第一个 image: 就拿错了）。
+IMAGE=$(awk '$1 == "image:" && $2 ~ /\/tuwunel:/ {print $2; exit}' /opt/beam/docker-compose.yml)
 
 mkdir -p "$STATUS_DIR"
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -50,20 +51,23 @@ set -a
 set +a
 
 # ---- 1. 取回 ----
+# 先定下是哪一份，后面量大小、取回都用它的 ID：中途正好有新备份推上来时，三处的 latest 不是同一份（第二轮审查）。
 step=space
-need=$(restic stats latest --mode restore-size --json 2>/dev/null | jq -r '.total_size // empty') || true
+[ -n "$IMAGE" ] || fail "docker-compose.yml 里找不到 tuwunel 的镜像"
+latest=$(restic snapshots latest --json 2>/dev/null) || true
+snapshot_id=$(printf '%s' "$latest" | jq -r '.[0].id // empty' 2>/dev/null) || true
+snapshot=$(printf '%s' "$latest" | jq -r '.[0].short_id // empty' 2>/dev/null) || true
+[ -n "$snapshot_id" ] || fail "连不上 R2 或 R2 上没有备份"
+need=$(restic stats "$snapshot_id" --mode restore-size --json 2>/dev/null | jq -r '.total_size // empty') || true
 case "$need" in ''|*[!0-9]*) fail "连不上 R2 或读不到最新一份备份的大小" ;; esac
 avail=$(df --output=avail -B1 /opt/beam | tail -n 1 | tr -dc 0-9)
 [ "$avail" -gt $(( need * 5 / 2 )) ] || fail "磁盘不够：备份 $need 字节，要留 2.5 倍，只剩 $avail"
 step=restore
-latest=$(restic snapshots latest --json 2>/dev/null) || true
-snapshot=$(printf '%s' "$latest" | jq -r '.[0].short_id // empty' 2>/dev/null) || true
-[ -n "$snapshot" ] || fail "R2 上没有备份"
 media_day=$(printf '%s' "$latest" | jq -r '[.[0].tags[]? | select(test("^media-[0-9]{8}$"))][0] // "" | ltrimstr("media-")')
 [ -n "$media_day" ] || fail "最新一份异地备份没有 media-<日期> 标签（旧格式），等下一次备份后再演练"
 rm -rf "$DRILL"
 mkdir -p "$DRILL"
-restic restore latest --target "$DRILL/restore" --quiet || fail "从 R2 取回失败"
+restic restore "$snapshot_id" --target "$DRILL/restore" --quiet || fail "从 R2 取回失败"
 R=$DRILL/restore/opt/beam
 
 # ---- 2. 媒体比对 ----

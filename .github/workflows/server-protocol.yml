@@ -10,6 +10,8 @@ on:
     paths:
       - server/deploy/tuwunel.toml
       - server/deploy/docker-compose.yml
+      # protocol.py 对着测试服跑它
+      - server/deploy/beam-media-cleanup.sh
       - server/tests/**
       - .github/workflows/server-protocol.yml
   schedule:

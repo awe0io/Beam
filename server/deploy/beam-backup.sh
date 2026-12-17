@@ -64,6 +64,13 @@ write_status() {
 trap write_status EXIT
 
 # ---- 1. 数据库热备份 ----
+# 从热备份到拍完媒体快照，拿着和 beam-media-cleanup.sh 共用的锁：中间不删已停用账号的文件，
+# 数据库备份和媒体快照对得上（第二轮审查）。清理正在跑就等它（每轮一般几秒）。
+exec 9>"$STATUS_DIR/media.lock"
+if ! flock -w 600 9; then
+    echo "等清理已停用账号文件的任务放锁等了 10 分钟" >&2
+    exit 1
+fi
 latest() {
     # meta 目录里每份备份一个文件，文件名是递增的备份编号；没有就是 0。
     ls "$META" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true
@@ -101,6 +108,7 @@ done
 # 推异地用的固定路径：内容和当天快照一样，文件都是硬链接（--link-dest 指向当天快照）。
 rsync -a --delete --link-dest="$SNAPSHOTS/$today" "$SNAPSHOTS/$today/" "$OFFSITE_MEDIA/"
 media_status=ok media_snapshot=$today
+exec 9>&-
 echo "媒体快照完成：$SNAPSHOTS/$today（$(find "$SNAPSHOTS/$today" -type f | wc -l) 个文件）"
 
 # ---- 3. 异地（R2） ----
