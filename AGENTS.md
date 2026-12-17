@@ -57,6 +57,7 @@
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-org/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
+- `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示，做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。

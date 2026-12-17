@@ -33,6 +33,20 @@ targets:
         product: BeamCore
       - package: BeamMatrix
         product: BeamMatrix
+      # 通知服务扩展（docs/M4.md）：推送到了先在本机解密再显示。
+      - target: BeamNotificationService
+    # 签名能力（docs/M4.md）。CI 的模拟器编译和免签包不签名，这些不生效；免签包重签后没有 App Group 就不注册推送。
+    entitlements:
+      path: Generated/Beam-iOS.entitlements
+      properties:
+        # 自动签名在导出 App Store / TestFlight 包时改成 production。
+        aps-environment: development
+        # 和通知扩展共用的容器：聊天库、共享设置；钥匙串也拿它当访问组。
+        com.apple.security.application-groups:
+          - group.io.awe0.beam
+        # 通行密钥：beam.awe0.com/.well-known/apple-app-site-association 里写了这个 App。
+        com.apple.developer.associated-domains:
+          - webcredentials:beam.awe0.com
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam
@@ -86,6 +100,33 @@ targets:
           - UIApplicationShortcutItemType: io.awe0.beam.send-to-my-devices
             UIApplicationShortcutItemTitle: 发给我的设备
             UIApplicationShortcutItemIconSymbolName: laptopcomputer.and.iphone
+  # 通知服务扩展：推送里只有房间 ID、事件 ID 和未读数（event_id_only），在这里用 SDK 解密出发送者和内容（docs/M4.md）。
+  BeamNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+    entitlements:
+      path: Generated/BeamNotificationService.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.awe0.beam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam.notification
+        PRODUCT_NAME: BeamNotificationService
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+    info:
+      path: Generated/BeamNotificationService-Info.plist
+      properties:
+        CFBundleDisplayName: Beam
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"
   BeamMac:
     type: application
     platform: macOS
