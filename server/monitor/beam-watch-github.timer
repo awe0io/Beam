@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch Beam's scheduled GitHub workflows every 15 minutes
+
+[Timer]
+# 和巡检同一个节奏：巡检 20 分钟没跑就触发一次（GitHub 的定时经常不触发）。
+OnCalendar=*:0/15
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

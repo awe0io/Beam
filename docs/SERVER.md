@@ -39,6 +39,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
    - 体积（2026-12-16 实测）：数据库 24M（压缩后的热备份 4.3M）、媒体 78M（10 个文件，测试三天的量）。媒体占大头，增长随用户上传（单个最大 100 MiB）；去重后异地占用约等于“媒体总量 + 几份数据库”。R2 每月 10 GB 免费存储、不收出口流量费，早期免费。媒体大多是客户端加密过的密文。
 2. **恢复演练**：照官方步骤 `tuwunel --restore-backup --maintenance --execute "users clear-one-time-keys" --execute "server shutdown"`（末尾的 shutdown 不能少，否则进程留在维护模式不退出，演练脚本卡住）（恢复后必须清一次性密钥，否则会重发已被用掉的钥匙）。每月在临时目录自动演练一次，先检查剩余空间够库的 2.5 倍再跑，跑完做冒烟检查。写进 `server/deploy/README.md`。
 3. **告警走带外，发邮件**（用户 2026-12-16 定：邮件或 WhatsApp 都行，先用邮件）：不能靠自家 Matrix 机器人（服务器挂了它也发不出）。用 GitHub Actions 定时任务（每 15 分钟）从外面探：`/_matrix/client/versions` 通不通、证书还剩几天、带令牌的健康接口（反代上一个只回 JSON 的地址：上次备份时间、磁盘占用、媒体总量，令牌放仓库 Secrets）。任何一项不对任务就失败，GitHub 给用户发失败邮件。不用另开账号、不用自己配发信；服务器整机挂了探活本身就失败，等于自带 dead man's switch。以后要 WhatsApp 再加。
+   - GitHub 的定时靠不住（2026-12-17 查到：写的每 15 分钟，前一天只真正触发了两次；公开仓库 60 天不活跃还会被整个停用）。正式服上的用户级定时器 `beam-watch-github.timer`（`server/monitor/watch-github.sh`）反过来盯 GitHub：巡检 20 分钟没跑就手动触发，定时工作流因不活跃被停用就用官方接口重新启用（不造空提交）。互相兜底：服务器挂了它也停，那时还剩 GitHub 自己稀疏的定时，迟早会跑、失败、发邮件。真正独立的第三方拨测（UptimeRobot 之类）要用户另开账号，暂不做。
 4. **防爆盘、补限流**：反代给 `/media/*/upload`、`/report`、OIDC 授权接口加按 IP 限流；每天用 tuwunel 的媒体统计接口（`/_synapse/admin/v1/statistics/users/media`）看谁占得多，超阈值报警；容器加 `mem_limit` / `cpus`。
 5. **日志对齐隐私政策**：`access.log` 现在用 `main` 格式记完整路径（带房间、事件 ID），改成和 `timing.log` 一样只记接口种类，或者不记 `access.log`。隐私政策补一句：举报原因会进服务器日志（Codex：tuwunel 用 `info!` 记）。
 6. **部署脚本化**：`server/deploy/deploy.sh` 分两种：
