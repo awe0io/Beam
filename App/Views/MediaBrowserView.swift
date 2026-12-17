@@ -57,7 +57,8 @@ struct MediaBrowserView: View {
     }
 
     private var library: some View {
-        let sections = MediaLibrary.sections(model.messages, filter: filter)
+        // 分组标题的“今天 / 昨天”过了零点要跟着变（DayClock）。
+        let sections = MediaLibrary.sections(model.messages, filter: filter, now: DayClock.shared.today)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 filterBar
