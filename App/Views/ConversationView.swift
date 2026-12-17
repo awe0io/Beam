@@ -6,6 +6,8 @@ import QuickLook
 import SwiftUI
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 /// 一个会话：消息从旧到新，往上滑到顶加载更早的；底部悬浮的玻璃输入栏。
@@ -30,6 +32,20 @@ struct ConversationView: View {
     @Environment(\.dismiss) private var dismissPage
     /// 群聊里刚拉黑了一个人：顶上提示一下。
     @State private var blockedNotice: String?
+    #if os(macOS)
+    @State private var macLifecycle = MacAppLifecycle.shared
+    /// Mac 上所在窗口是不是可见且未最小化（配合 `macLifecycle.isAppActive` 判断用户是不是真在看这个会话）。
+    @State private var isWindowVisible = true
+    #endif
+
+    /// 这个会话是不是真的正摆在用户眼前（macOS 上切到别的 App 时 `scenePhase` 常仍为 `.active`，还要看 App 活跃和窗口未最小化）。
+    private var isForegroundVisible: Bool {
+        #if os(iOS)
+        scenePhase == .active
+        #else
+        scenePhase == .active && macLifecycle.isAppActive && isWindowVisible
+        #endif
+    }
 
     /// 拉黑群聊里的一个人（Matrix 的忽略用户：服务器不再把这个人的消息、邀请发过来）。群聊不退。
     private func block(_ userID: String, name: String) {
@@ -151,8 +167,11 @@ struct ConversationView: View {
                 if case .serverConsole = route { model.consoleServer = app.session?.userID.server }
                 await model.run(route, chat: app.chat)
             }
-            .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
+            .onChange(of: isForegroundVisible, initial: true) { _, active in model.setSceneActive(active) }
             .onChange(of: AppLock.shared.isLocked, initial: true) { _, locked in model.setAppLocked(locked) }
+            #if os(macOS)
+            .background { MacWindowVisibilityProbe(isVisible: $isWindowVisible) }
+            #endif
             .onAppear {
                 model.setOnScreen(true)
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。

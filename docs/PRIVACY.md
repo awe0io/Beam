@@ -43,6 +43,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 - 手机收到后在本机打开加密的聊天记录，解出是谁发的、说了什么再显示；解不开时只显示“新消息”。打开了应用锁时通知也只显示“新消息”。
 - 推送网关的日志只记出错的推送（可能包括推送令牌、聊天和消息的 ID），不记消息内容，写满后自动覆盖，不长期保存。
 - 用自己的 Matrix 服务器也一样：开了通知，推送同样经过我们的网关和 Apple。不想经过可以在系统设置里关掉 Beam 的通知。
+- Mac 版目前不使用推送网关和 Apple 推送服务：只要 Beam 在后台运行（包括最小化或关闭窗口留在程序坞），App 会直接与你的 Matrix 服务器同步并在本机发本地通知；开了应用锁时同样只显示“新消息”。
 
 ### App 在你设备上做的
 
@@ -117,6 +118,7 @@ We do not ask for a phone number or email address, and we do not collect your co
 - Your phone then opens its encrypted local message store and works out who sent what before showing it; if it can't, it just shows "New message". With the app lock on, notifications also show only "New message".
 - The push gateway logs only failed pushes (which may include the push token and conversation and message IDs), never message content; the log is overwritten when full and not kept long-term.
 - The same applies if you use your own Matrix server: with notifications on, pushes still go through our gateway and Apple. If you'd rather they didn't, turn off Beam's notifications in system Settings.
+- On macOS, Beam does not use the push gateway or APNs: while Beam stays running (including when minimized or with all windows closed in the Dock), the app syncs directly with your Matrix server and posts local notifications on your Mac. With the app lock on, local notifications also show only "New message".
 
 ### What the app does on your device
 

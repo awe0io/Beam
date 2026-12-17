@@ -28,25 +28,40 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 
 /// 登录后的主界面。iPhone / iPad 用底栏，随滚动收放；Mac 用侧边栏。
 struct MainView: View {
-    #if os(iOS)
     @Environment(AppModel.self) private var app
+    @State private var push = PushNotifications.shared
+    @State private var lock = AppLock.shared
+    /// 代码里要“聊天”栏直接进的会话（快捷入口进“我的设备”、点通知进会话）。消费后清零，避免切栏重放。
+    @State private var openRequest: OpenRequest?
+    /// 点的通知等了一阵列表里还是没有那个会话（退出了、被踢了）：不再等，回到聊天列表。
+    @State private var pendingRoomExpired = false
+    #if os(iOS)
     @Environment(\.colorScheme) private var colorScheme
     @State private var tab: AppSection = .chats
     /// “我”那一格用自己的头像（选中、没选中各一张），没画好之前用系统图标。
     @State private var meIcons: (normal: UIImage, selected: UIImage)?
     @State private var quickActions = QuickActionCenter.shared
-    @State private var push = PushNotifications.shared
-    @State private var lock = AppLock.shared
-    /// 代码里要“聊天”栏直接进的会话（快捷入口进“我的设备”、点通知进会话）。
-    @State private var openRequest: OpenRequest?
-    /// 点的通知等了一阵列表里还是没有那个会话（退出了、被踢了）：不再等，回到聊天列表。
-    @State private var pendingRoomExpired = false
     #else
     @State private var selection: AppSection? = .chats
     #endif
 
     var body: some View {
         sections
+            // 点了通知：解锁以后、列表里有这个会话了再进（冷启动时列表还没出来）。
+            // 看的是这个会话在不在列表里，不是列表有几项（退到后台期间新加入的会话，回来同步到了才出现，Codex 审查）。
+            .onChange(of: PendingRoom(
+                id: push.pendingRoomID, locked: lock.isLocked, expired: pendingRoomExpired,
+                listed: push.pendingRoomID.map { id in app.rooms.contains { $0.id == id } } ?? false
+            ), initial: true) {
+                openPendingRoom()
+            }
+            // 回到前台的同步要一会儿：等 30 秒还没有这个会话才算了。
+            .task(id: push.pendingRoomID) {
+                pendingRoomExpired = false
+                guard push.pendingRoomID != nil else { return }
+                try? await Task.sleep(for: .seconds(30))
+                if !Task.isCancelled { pendingRoomExpired = true }
+            }
             // 自己的另一台设备发来验证请求：在哪一页都弹出来问。
             .modifier(IncomingVerificationPrompt())
             // 注册后自动开好的恢复密码：在哪一栏都弹出来让用户存（以前只在聊天页弹）。
@@ -58,7 +73,7 @@ struct MainView: View {
         TabView(selection: $tab) {
             ForEach(AppSection.allCases) { section in
                 Tab(value: section) {
-                    SectionStack(section: section, openRequest: section == .chats ? openRequest : nil)
+                    SectionStack(section: section, openRequest: section == .chats ? $openRequest : .constant(nil))
                 } label: {
                     tabLabel(section)
                 }
@@ -70,21 +85,6 @@ struct MainView: View {
                 tab = .chats
                 open(.myDevices)
             }
-        }
-        // 点了通知：解锁以后、列表里有这个会话了再进（冷启动时列表还没出来）。
-        // 看的是这个会话在不在列表里，不是列表有几项（退到后台期间新加入的会话，回来同步到了才出现，Codex 审查）。
-        .onChange(of: PendingRoom(
-            id: push.pendingRoomID, locked: lock.isLocked, expired: pendingRoomExpired,
-            listed: push.pendingRoomID.map { id in app.rooms.contains { $0.id == id } } ?? false
-        ), initial: true) {
-            openPendingRoom()
-        }
-        // 回到前台的同步要一会儿：等 30 秒还没有这个会话才算了。
-        .task(id: push.pendingRoomID) {
-            pendingRoomExpired = false
-            guard push.pendingRoomID != nil else { return }
-            try? await Task.sleep(for: .seconds(30))
-            if !Task.isCancelled { pendingRoomExpired = true }
         }
         .background {
             TabIconPlayer(selection: tab)
@@ -104,7 +104,8 @@ struct MainView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
         } detail: {
-            SectionStack(section: selection ?? .chats)
+            let activeSection = selection ?? .chats
+            SectionStack(section: activeSection, openRequest: activeSection == .chats ? $openRequest : .constant(nil))
                 // 换一栏就回到那一栏的首页。
                 .id(selection)
         }
@@ -112,7 +113,6 @@ struct MainView: View {
     }
 }
 
-#if os(iOS)
 /// 让某一栏直接进一个会话（`route` 是 nil：回到这一栏的首页）；`id` 每次加一，同一个会话再点一次通知也会重新进。
 struct OpenRequest: Equatable {
     let route: ChatRoute?
@@ -144,9 +144,17 @@ extension MainView {
 
     /// 切到“聊天”，进这个会话；nil 是回到聊天列表首页。
     private func open(_ route: ChatRoute?) {
+        #if os(iOS)
         tab = .chats
+        #else
+        selection = .chats
+        #endif
         openRequest = OpenRequest(route: route, id: (openRequest?.id ?? 0) + 1)
     }
+}
+
+#if os(iOS)
+extension MainView {
 
     private var avatarName: String {
         app.pendingName ?? app.profile.displayName ?? app.session?.userID.localpart ?? ""
@@ -263,9 +271,7 @@ private final class TabIconPlayerView: UIView {
 /// 和点列表进去的走同一个 `navigationDestination(for:)`，不再混用 `(item:)`（混用时两条路叠在一起，返回会乱）。
 private struct SectionStack: View {
     let section: AppSection
-    #if os(iOS)
-    var openRequest: OpenRequest?
-    #endif
+    @Binding var openRequest: OpenRequest?
     @State private var path = NavigationPath()
 
     var body: some View {
@@ -274,12 +280,11 @@ private struct SectionStack: View {
         }
         .environment(\.openChat) { route in path.append(route) }
         .environment(\.openMedia) { route in path.append(route) }
-        #if os(iOS)
         .onChange(of: openRequest, initial: true) { _, request in
             guard let request else { return }
             path = request.route.map { NavigationPath([$0]) } ?? NavigationPath()
+            openRequest = nil
         }
-        #endif
     }
 }
 

@@ -118,6 +118,7 @@
 // Push：通知
 "新消息" = "New message";
 "邀请你开始聊天" = "invited you to chat";
+"邀请你加入群聊" = "Invited you to join the group";
 "%@ 邀请你加入群聊" = "%@ invited you to join the group";
 
 // 通行密钥找回

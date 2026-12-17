@@ -27,7 +27,7 @@ struct BeamApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             RootView()
                 .environment(app)
                 .preferredColorScheme(resolvedColorScheme)
@@ -52,6 +52,8 @@ struct BeamApp: App {
 
     #if os(iOS)
     @UIApplicationDelegateAdaptor(QuickActionAppDelegate.self) private var quickActionDelegate
+    #else
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var macDelegate
     #endif
 }
 
@@ -61,6 +63,9 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @AppStorage(WelcomeView.seenKey) private var hasSeenWelcome = false
     /// 这个窗口的标识：多窗口时 AppModel 按前台窗口数决定同步的开停。
     @State private var sceneID = UUID()
@@ -114,6 +119,11 @@ struct RootView: View {
         .accessibilityHidden(showsLock)
         #endif
         .task { await app.validateSession() }
+        #if os(macOS)
+        .onAppear {
+            MacAppLifecycle.shared.attach(app: app) { openWindow(id: "main") }
+        }
+        #endif
         // initial: 窗口出现时已经在前台也要登记，不然它退到后台时不会停同步。
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
@@ -134,21 +144,27 @@ struct RootView: View {
             case .background:
                 #if os(iOS)
                 shouldPromptUnlock = true
-                #endif
                 if app.markSceneInactive(sceneID) {
-                    #if os(iOS)
                     if app.session != nil { lock.lock() }
-                    #endif
                     Task { await app.pauseChat() }
                 }
+                #else
+                // Mac 最小化、隐藏或切走不停同步，留着收本地通知（docs/M4.md 第 7 步）。
+                app.markSceneInactive(sceneID)
+                #endif
             default:
                 break
             }
         }
         .onDisappear {
+            #if os(iOS)
             if app.markSceneInactive(sceneID) {
                 Task { await app.pauseChat() }
             }
+            #else
+            // Mac 关掉最后一个窗口后进程留在 Dock 继续同步，不在这里停。
+            app.markSceneInactive(sceneID)
+            #endif
         }
         // 退出登录后不锁；重新登录也不会马上被锁住。
         .onChange(of: app.session == nil) { _, signedOut in if signedOut { lock.release() } }
