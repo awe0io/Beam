@@ -2523,6 +2523,8 @@ private final class FirstResult<Value: Sendable>: @unchecked Sendable {
 final class MembershipGate: Sendable {
     private struct Watched {
         let room: Room
+        /// 每次重新登记（退到后台放开 Client 再重建）换一个新号，旧 Client 晚回来的核对结果不再匹配（Codex 审查）。
+        let epoch: Int
         /// 最多几个人：“我的设备” 1，私聊 2。只收紧不放宽（先当私聊登记、后来认出是“我的设备”的要改成 1）。
         var limit: UInt64
         let me: String
@@ -2568,6 +2570,7 @@ final class MembershipGate: Sendable {
         var handles: [String: TaskHandle] = [:]
         /// 退到后台放开 Client 时盯着的会话和人数上限：重建后照旧盯（见 `stopAll(retainingLimits:)`）。
         var retainedLimits: [String: UInt64] = [:]
+        var nextEpoch = 0
     }
 
     private let state: Mutex<State>
@@ -2629,7 +2632,8 @@ final class MembershipGate: Sendable {
         enum Registration { case new, tightened, unchanged }
         let registration = state.withLock { state -> Registration in
             guard var watched = state.watched[id] else {
-                state.watched[id] = Watched(room: room, limit: limit, me: me, client: client)
+                state.nextEpoch += 1
+                state.watched[id] = Watched(room: room, epoch: state.nextEpoch, limit: limit, me: me, client: client)
                 return .new
             }
             guard limit < watched.limit else { return .unchanged }
@@ -2952,7 +2956,7 @@ final class MembershipGate: Sendable {
             let text = await Self.check(watched, server: watched.needsServer)
             let broadcast = queueLock.withLock { _ -> Broadcast<String?>? in
                 let result = state.withLock { state -> (Broadcast<String?>, Bool)? in
-                    guard var current = state.watched[id], current.generation == generation else { return nil }
+                    guard var current = state.watched[id], current.epoch == watched.epoch, current.generation == generation else { return nil }
                     current.verified = true
                     // 问到了服务器：以后照常先看本机（之后的成员变化同步会带下来）。没问到的（unknownText）留着，重试还问服务器。
                     if watched.needsServer, text != Self.unknownText { current.needsServer = false }
@@ -2971,7 +2975,7 @@ final class MembershipGate: Sendable {
             // 没核对清楚：5、10、20、40、80 秒后再试（期间人数变了、重连了会另起一轮，这里的就作废）。
             guard text == Self.unknownText, attempt < 5 else { return }
             try? await Task.sleep(for: .seconds(5 << attempt))
-            let stillCurrent = state.withLock { $0.watched[id]?.generation == generation }
+            let stillCurrent = state.withLock { $0.watched[id]?.epoch == watched.epoch && $0.watched[id]?.generation == generation }
             if stillCurrent { verify(id, attempt: attempt + 1) }
         }
     }

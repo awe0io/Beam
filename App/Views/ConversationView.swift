@@ -746,6 +746,11 @@ final class ConversationModel {
             await receive(from: room)
             guard !Task.isCancelled else { return }
             self.room = nil
+            // 重建时间线后只会先回到最新一页：重设翻页状态，旧会话还没跑完的 loadOlder 结果也不再算数（Codex 审查）。
+            roomGeneration += 1
+            reachedStart = false
+            olderFailed = false
+            isLoadingOlder = false
         }
     }
 
@@ -1539,15 +1544,26 @@ final class ConversationModel {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(DecodedImage.init)
     }
 
+    @ObservationIgnored private var roomGeneration = 0
+
     func loadOlder() {
         guard let room, !isLoadingOlder, !reachedStart else { return }
         isLoadingOlder = true
         olderFailed = false
+        let generation = roomGeneration
         Task {
-            defer { isLoadingOlder = false; olderPages += 1 }
+            defer {
+                if roomGeneration == generation {
+                    isLoadingOlder = false
+                    olderPages += 1
+                }
+            }
             do {
-                reachedStart = try await room.loadOlder()
+                let reached = try await room.loadOlder()
+                guard roomGeneration == generation else { return }
+                reachedStart = reached
             } catch {
+                guard roomGeneration == generation else { return }
                 // 先停在这里不反复转圈，但不当作到头了：显示重试。
                 olderFailed = true
             }
