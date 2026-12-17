@@ -202,6 +202,7 @@ final class MacAppLockController {
     /// `willBeginSheet` 时新 Sheet 可能还没进 `sheets`，同步做一次、下一帧再补一次。
     private func sheetObservers(for window: NSWindow) -> [NSObjectProtocol] {
         let center = NotificationCenter.default
+        // 挂上、收起 Sheet：下一帧把焦点交给最上面那层。
         let reconcileSoon: @Sendable (Notification) -> Void = { _ in
             MainActor.assumeIsolated {
                 let controller = MacAppLockController.shared
@@ -213,10 +214,18 @@ final class MacAppLockController {
                 }
             }
         }
+        // 成了焦点：只补盖，不再挪焦点（Codex 审查：挪焦点又触发成为焦点，多窗口时会来回转圈）。
+        let reconcileShieldsOnly: @Sendable (Notification) -> Void = { _ in
+            MainActor.assumeIsolated {
+                let controller = MacAppLockController.shared
+                guard controller.isLocked else { return }
+                controller.reconcileLockedWindows(makeTopKey: false)
+            }
+        }
         return [
             center.addObserver(forName: NSWindow.willBeginSheetNotification, object: window, queue: .main, using: reconcileSoon),
             center.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main, using: reconcileSoon),
-            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: reconcileSoon),
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: reconcileShieldsOnly),
         ]
     }
 
@@ -375,20 +384,31 @@ final class MacAppLockController {
                 activeSheetIDs.insert(ObjectIdentifier(sheet))
                 shield(sheet)
             }
+        }
 
-            // 最上面正在显示的 Sheet（`attachedSheet` 一层层往上找；`sheets` 里还有排队没显示的）拿焦点，
-            // 回车、空格就是它的解锁按钮。没有 Sheet 时主窗口自己。
-            if makeTopKey, !AppLock.shared.isAuthenticating, window.isVisible, !window.isMiniaturized {
-                var top = window
-                while let next = top.attachedSheet { top = next }
-                top.makeKeyAndOrderFront(nil)
-            }
+        // 只给一个窗口焦点：用户正在用的那个（原来的焦点窗口所在的主窗口），没有就挑第一个看得见的。
+        // 焦点交给它最上面正在显示的 Sheet（`attachedSheet` 一层层往上找；`sheets` 里还有排队没显示的），
+        // 回车、空格就是那里的解锁按钮。已经是焦点就不动，免得再触发一轮。
+        if makeTopKey, !AppLock.shared.isAuthenticating, let target = focusTarget() {
+            var top = target
+            while let next = top.attachedSheet { top = next }
+            if NSApplication.shared.keyWindow !== top { top.makeKeyAndOrderFront(nil) }
         }
 
         // 锁着期间某个 Sheet 自行关掉了：清理它的旧记录。
         for sheetID in Array(shieldedSheets.keys) where !activeSheetIDs.contains(sheetID) {
             unshieldSheet(id: sheetID)
         }
+    }
+
+    private func focusTarget() -> NSWindow? {
+        let windows = registeredWindows.values.compactMap(\.window).filter { $0.isVisible && !$0.isMiniaturized }
+        for candidate in [NSApplication.shared.keyWindow, NSApplication.shared.mainWindow] {
+            var root = candidate
+            while let parent = root?.sheetParent { root = parent }
+            if let root, windows.contains(where: { $0 === root }) { return root }
+        }
+        return windows.first
     }
 
     /// 收起输入焦点。`makeFirstResponder(nil)` 可能被正在编辑的控件拒绝：先结束编辑再试一次。
