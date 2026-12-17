@@ -58,4 +58,4 @@ Contact:
 
 ## 记录
 
-- （还没发）
+- 2026-12-17 发给 crypt@bis.doc.gov、enc@nsa.gov（用户本人的邮箱发出，内容同上）。
