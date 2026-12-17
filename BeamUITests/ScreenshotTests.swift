@@ -57,6 +57,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func launch(_ appearance: String, signedIn: Bool) -> XCUIApplication {
         let app = XCUIApplication()
+        // 截中文界面（下面按中文标题找元素）；模拟器默认英文，开发语言也是英文，不指定就是英文界面。
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["BEAM_UITEST_APPEARANCE"] = appearance
         if signedIn { app.launchEnvironment["BEAM_UITEST_SIGNED_IN"] = "1" }
         app.launch()

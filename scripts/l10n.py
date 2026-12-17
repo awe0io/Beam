@@ -110,7 +110,16 @@ def unescape(s):
 
 
 def specs(s):
-    return sorted(m.group(0) for m in SPEC.finditer(s.replace("%%", "")))
+    """占位符按参数顺序排好：`%2$@` 这种带位置的按位置放，去掉位置只留类型。
+    英文语序和中文不一样时用带位置的写法（“%1$@ (%2$@)”），比对时和中文的“%@（%@）”算一样。"""
+    found = [m.group(0) for m in SPEC.finditer(s.replace("%%", ""))]
+    positional = {}
+    for spec in found:
+        m = re.match(r"%(\d+)\$(.*)", spec)
+        if not m:
+            return found
+        positional[int(m.group(1))] = "%" + m.group(2)
+    return [positional.get(i + 1, "?") for i in range(len(positional))]
 
 
 def shape(s):

@@ -80,7 +80,7 @@ enum LivePhotos {
     static func save(photo: URL, video: URL?) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            throw ChatServiceError.failed("没有存到相册的权限。去“设置 → Beam → 照片”打开“仅添加”")
+            throw ChatServiceError.failed(String(localized: "没有存到相册的权限。去“设置 → Beam → 照片”打开“仅添加”"))
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {
@@ -89,7 +89,7 @@ enum LivePhotos {
                 if let video { request.addResource(with: .pairedVideo, fileURL: video, options: nil) }
             }
         } catch {
-            throw ChatServiceError.failed("没存进相册，请再试一次")
+            throw ChatServiceError.failed(String(localized: "没存进相册，请再试一次"))
         }
     }
     #endif
@@ -147,7 +147,7 @@ struct LivePhotoViewer: View {
                         if isSaving {
                             ProgressView()
                         } else {
-                            Label(saved ? "已存到相册" : "存到相册", systemImage: saved ? "checkmark" : "square.and.arrow.down")
+                            Label(saved ? String(localized: "已存到相册") : String(localized: "存到相册"), systemImage: saved ? "checkmark" : "square.and.arrow.down")
                         }
                     }
                     .disabled(livePhoto == nil || isSaving || saved)

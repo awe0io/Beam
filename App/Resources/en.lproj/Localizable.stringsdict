@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 英文的单复数。key 也要在 Localizable.strings 里有一条（兜底）。 -->
+<plist version="1.0">
+<dict>
+	<key>另有 %lld 个不限次数、不过期的（含服务器配置里的固定码），这里不显示。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@codes@ (including fixed codes in the server config) aren't shown here.</string>
+		<key>codes</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld more unlimited, non-expiring code</string>
+			<key>other</key>
+			<string>%lld more unlimited, non-expiring codes</string>
+		</dict>
+	</dict>
+	<key>有 %lld 项没发出去：%@。%@</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@items@: %2$@. %3$@</string>
+		<key>items</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>one</key>
+			<string>%lld item wasn't sent</string>
+			<key>other</key>
+			<string>%lld items weren't sent</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

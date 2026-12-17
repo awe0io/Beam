@@ -50,19 +50,19 @@ struct ImageViewer: View {
             if showsChrome {
                 HStack(spacing: 12) {
                     // 全屏、往下拉才能关，不是人人知道：留一个关闭（硬规则 14 的例外）。
-                    chromeButton("关闭", systemImage: "xmark", action: close)
+                    chromeButton(String(localized: "关闭"), systemImage: "xmark", action: close)
                     Spacer()
-                    chromeButton("存到相册", systemImage: "square.and.arrow.down", action: save)
+                    chromeButton(String(localized: "存到相册"), systemImage: "square.and.arrow.down", action: save)
                         .disabled(currentFile == nil || isSaving)
-                    chromeButton("分享", systemImage: "square.and.arrow.up", action: share)
+                    chromeButton(String(localized: "分享"), systemImage: "square.and.arrow.up", action: share)
                         .disabled(currentFile == nil)
                 }
                 .padding(.horizontal, 16)
                 .transition(.opacity)
             }
         }
-        .topNotice("已存到相册", message: $saved, tone: .success)
-        .topNotice("没存进相册", message: $saveError)
+        .topNotice(String(localized: "已存到相册"), message: $saved, tone: .success)
+        .topNotice(String(localized: "没存进相册"), message: $saveError)
         .statusBarHidden(!showsChrome)
         .quickLookPreview($quickLookURL)
         .onDisappear { shareTask?.cancel() }
@@ -121,7 +121,7 @@ struct ImageViewer: View {
                 var video: URL?
                 if let paired = page.attachment.livePhotoVideoAttachment { video = try await gallery.file(paired) }
                 try await LivePhotos.save(photo: photo, video: video)
-                saved = video == nil ? "原图原样存进去了" : "存成了实况照片"
+                saved = video == nil ? String(localized: "原图原样存进去了") : String(localized: "存成了实况照片")
             } catch {
                 saveError = error.userMessage
             }

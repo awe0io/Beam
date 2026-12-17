@@ -43,20 +43,20 @@ struct ReportCard: View {
                 }
             }
             if let targetID = report.targetUser {
-                field(report.isMessageReport ? "发消息的人" : "被举报的人", value: name(of: targetID))
+                field(report.isMessageReport ? String(localized: "发消息的人") : String(localized: "被举报的人"), value: name(of: targetID))
             }
             if case .room(_, let roomID, _) = report {
-                field("聊天", value: roomID)
+                field(String(localized: "聊天"), value: roomID)
             }
-            field("举报人", value: report.reporter)
+            field(String(localized: "举报人"), value: report.reporter)
             VStack(alignment: .leading, spacing: 2) {
-                field("原因", value: reason)
+                field(String(localized: "原因"), value: reason)
                 Text(reasonNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             if case .message(let message) = report, let text = message.serverText {
-                field("服务器看到的原文", value: text)
+                field(String(localized: "服务器看到的原文"), value: text)
             }
             buttons
             if let error {
@@ -82,9 +82,9 @@ struct ReportCard: View {
 
     private var title: String {
         switch report {
-        case .message: "举报了一条消息"
-        case .user: "举报了一个人"
-        case .room: "举报了一个聊天"
+        case .message: String(localized: "举报了一条消息")
+        case .user: String(localized: "举报了一个人")
+        case .room: String(localized: "举报了一个聊天")
         }
     }
 
@@ -97,8 +97,8 @@ struct ReportCard: View {
 
     private var reasonNote: String {
         report.isMessageReport
-            ? "原因和附上的消息内容是举报人填的，服务器核实不了（加密消息服务器看不到）。"
-            : "原因是举报人填的。"
+            ? String(localized: "原因和附上的消息内容是举报人填的，服务器核实不了（加密消息服务器看不到）。")
+            : String(localized: "原因是举报人填的。")
     }
 
     private func field(_ label: String, value: String) -> some View {
@@ -116,7 +116,7 @@ struct ReportCard: View {
     /// “bob（@bob:beam.awe0.com）”：昵称是对方自己起的，完整 ID 一定写上，免得封错人。
     private func name(of userID: String) -> String {
         if case .loaded(let status?) = target, let display = status.displayName, !display.isEmpty {
-            return "\(display)（\(userID)）"
+            return String(localized: "\(display)（\(userID)）")
         }
         return userID
     }
@@ -124,11 +124,11 @@ struct ReportCard: View {
     /// 右上角的处理状态：删掉了、锁了、停用了（绿色是已处理）。
     private var badge: (text: String, tone: StatusTone)? {
         if case .loaded(let status?) = target {
-            if status.deactivated { return ("账号已停用", .neutral) }
-            if status.locked { return ("已锁定", .success) }
+            if status.deactivated { return (String(localized: "账号已停用"), .neutral) }
+            if status.locked { return (String(localized: "已锁定"), .success) }
         }
-        if case .loaded(let found?) = event, found.redacted { return ("消息已删掉", .success) }
-        if case .loaded(nil) = event, report.isMessageReport { return ("消息不在了", .neutral) }
+        if case .loaded(let found?) = event, found.redacted { return (String(localized: "消息已删掉"), .success) }
+        if case .loaded(nil) = event, report.isMessageReport { return (String(localized: "消息不在了"), .neutral) }
         return nil
     }
 
@@ -167,13 +167,13 @@ struct ReportCard: View {
                         .controlSize(.small)
                 }
                 if canRedact {
-                    actionButton("删掉这条", action: .redact, role: .destructive)
+                    actionButton(String(localized: "删掉这条"), action: .redact, role: .destructive)
                 }
                 if let status {
                     if status.locked {
-                        actionButton("解锁", action: .unlock)
+                        actionButton(String(localized: "解锁"), action: .unlock)
                     } else {
-                        actionButton("锁定账号", action: .lock)
+                        actionButton(String(localized: "锁定账号"), action: .lock)
                     }
                     Menu {
                         Button("停用账号…", systemImage: "person.crop.circle.badge.xmark", role: .destructive) {
@@ -230,28 +230,28 @@ struct ReportCard: View {
 
     private var confirmTitle: String {
         switch confirming {
-        case .redact: "删掉这条消息？"
-        case .lock: "锁定 \(targetName)？"
-        case .deactivate: "停用 \(targetName) 的账号？"
+        case .redact: String(localized: "删掉这条消息？")
+        case .lock: String(localized: "锁定 \(targetName)？")
+        case .deactivate: String(localized: "停用 \(targetName) 的账号？")
         case .unlock, nil: ""
         }
     }
 
     private func confirmButton(_ action: Action) -> String {
         switch action {
-        case .redact: "删掉"
-        case .lock: "锁定"
-        case .deactivate: "停用账号"
-        case .unlock: "解锁"
+        case .redact: String(localized: "删掉")
+        case .lock: String(localized: "锁定")
+        case .deactivate: String(localized: "停用账号")
+        case .unlock: String(localized: "解锁")
         }
     }
 
     private func confirmMessage(_ action: Action) -> String {
         let id = report.targetUser ?? ""
         return switch action {
-        case .redact: "\(id) 发的这条会从聊天里删掉，所有人都看不到，不能恢复。"
-        case .lock: "\(id) 马上被登出、登不进来。账号和聊天记录都留着，随时可以解锁。"
-        case .deactivate: "不能恢复：\(id) 的密码和登录的设备都清掉，退出所有聊天，资料清空。只想先让他登不进来，用“锁定账号”。"
+        case .redact: String(localized: "\(id) 发的这条会从聊天里删掉，所有人都看不到，不能恢复。")
+        case .lock: String(localized: "\(id) 马上被登出、登不进来。账号和聊天记录都留着，随时可以解锁。")
+        case .deactivate: String(localized: "不能恢复：\(id) 的密码和登录的设备都清掉，退出所有聊天，资料清空。只想先让他登不进来，用“锁定账号”。")
         case .unlock: ""
         }
     }
@@ -312,7 +312,7 @@ struct ReportCard: View {
         guard let found = try await app.reportedEvent(roomID: message.roomID, eventID: message.eventID),
               found.isMessage, found.sender == message.sender
         else {
-            throw ReportActionError("服务器上这条不是举报里说的那条消息，没有删")
+            throw ReportActionError(String(localized: "服务器上这条不是举报里说的那条消息，没有删"))
         }
         if found.redacted { return false }
         try await model.sendAdminCommand(command)
@@ -320,7 +320,7 @@ struct ReportCard: View {
             try await Task.sleep(for: .milliseconds(1500))
             if let now = try? await app.reportedEvent(roomID: message.roomID, eventID: message.eventID), now.redacted { return true }
         }
-        throw ReportActionError("删除命令发出去了，服务器还没确认，过一会儿再看")
+        throw ReportActionError(String(localized: "删除命令发出去了，服务器还没确认，过一会儿再看"))
     }
 }
 

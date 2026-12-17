@@ -52,8 +52,8 @@ struct ServerAdminSheet: View {
         }
         .task { await load() }
         .sensoryFeedback(.success, trigger: justIssued)
-        .topNotice("没办成", message: $error)
-        .topNotice("已拷贝", message: $notice, tone: .success)
+        .topNotice(String(localized: "没办成"), message: $error)
+        .topNotice(String(localized: "已拷贝"), message: $notice, tone: .success)
         #if os(iOS)
         .presentationDetents([.medium, .large])
         #else
@@ -92,15 +92,15 @@ struct ServerAdminSheet: View {
 
     private func title(of kind: InviteKind) -> String {
         switch kind {
-        case .single: "给一个人"
-        case .group: "给一群人"
+        case .single: String(localized: "给一个人")
+        case .group: String(localized: "给一群人")
         }
     }
 
     private func detail(of kind: InviteKind) -> String {
         kind.usesAllowed == 1
-            ? "只能用一次，\(kind.validDays) 天内有效"
-            : "最多 \(kind.usesAllowed) 个人用，\(kind.validDays) 天内有效"
+            ? String(localized: "只能用一次，\(kind.validDays) 天内有效")
+            : String(localized: "最多 \(kind.usesAllowed) 个人用，\(kind.validDays) 天内有效")
     }
 
     // MARK: 还能用的邀请码
@@ -154,12 +154,12 @@ struct ServerAdminSheet: View {
 
     private var tokensFooter: String {
         #if os(iOS)
-        var text = "左滑收回，收回后马上不能再用。用完和过期的不显示。"
+        var text = String(localized: "左滑收回，收回后马上不能再用。用完和过期的不显示。")
         #else
-        var text = "右键收回，收回后马上不能再用。用完和过期的不显示。"
+        var text = String(localized: "右键收回，收回后马上不能再用。用完和过期的不显示。")
         #endif
         if unlimitedCount > 0 {
-            text += "另有 \(unlimitedCount) 个不限次数、不过期的（含服务器配置里的固定码），这里不显示。"
+            text += String(localized: "另有 \(unlimitedCount) 个不限次数、不过期的（含服务器配置里的固定码），这里不显示。")
         }
         return text
     }
@@ -191,7 +191,7 @@ struct ServerAdminSheet: View {
                 tokens = (tokens ?? []).filter { $0.token != token.token } + [token]
                 justIssued = token.token
                 Clipboard.copySecret(InviteShareText.text(for: token, server: serverForShare), lifetime: .seconds(600))
-                notice = "邀请码 \(token.token) 和说明已经拷贝好，10 分钟内粘贴给对方。"
+                notice = String(localized: "邀请码 \(token.token) 和说明已经拷贝好，10 分钟内粘贴给对方。")
             } catch {
                 self.error = error.userMessage
             }
@@ -200,7 +200,7 @@ struct ServerAdminSheet: View {
 
     private func copy(_ token: RegistrationToken) {
         Clipboard.copySecret(InviteShareText.text(for: token, server: serverForShare), lifetime: .seconds(600))
-        notice = "邀请码 \(token.token) 和说明已经拷贝好，10 分钟内有效。"
+        notice = String(localized: "邀请码 \(token.token) 和说明已经拷贝好，10 分钟内有效。")
     }
 
     /// 收回不用确认（规范：撤销代替确认；收错了再发一个就是）。
@@ -236,9 +236,9 @@ private struct TokenRow: View {
 
     private var usage: String {
         var parts: [String] = []
-        if let uses = token.usesAllowed { parts.append("用了 \(token.completed)/\(uses) 次") }
-        if let expiry = token.expiry { parts.append("\(InviteShareText.deadline(expiry))前有效") }
-        if isNew { parts.insert("刚发的", at: 0) }
+        if let uses = token.usesAllowed { parts.append(String(localized: "用了 \(token.completed)/\(uses) 次")) }
+        if let expiry = token.expiry { parts.append(String(localized: "\(InviteShareText.deadline(expiry))前有效")) }
+        if isNew { parts.insert(String(localized: "刚发的"), at: 0) }
         return parts.joined(separator: " · ")
     }
 
@@ -314,7 +314,7 @@ private struct ResetPasswordSection: View {
                     Spacer(minLength: 8)
                     Button {
                         Clipboard.copySecret(TemporaryPassword.shareText(result.password), lifetime: .seconds(600))
-                        onCopied("新密码和说明已经拷贝好，10 分钟内转交给他。")
+                        onCopied(String(localized: "新密码和说明已经拷贝好，10 分钟内转交给他。"))
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 15, weight: .semibold))
@@ -358,7 +358,7 @@ private struct ResetPasswordSection: View {
             Text("生成一个新密码，只显示在这台设备上，不经过管理房间。转交给他，让他登录后在“我 → 登录密码”换掉。")
         }
         .confirmationDialog(
-            "重置 \(confirming?.name ?? "") 的密码？", isPresented: Binding(
+            String(localized: "重置 \(confirming?.name ?? "") 的密码？"), isPresented: Binding(
                 get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             titleVisibility: .visible, presenting: confirming
         ) { target in
@@ -373,10 +373,10 @@ private struct ResetPasswordSection: View {
     private func check() {
         guard !isWorking, let me = app.session?.userID else { return }
         guard let user = MatrixUserID.contact(fromInput: username, defaultServer: me.server) else {
-            return onError("用户名不对，只能有小写字母、数字和 . _ = - / +")
+            return onError(String(localized: "用户名不对，只能有小写字母、数字和 . _ = - / +"))
         }
-        guard user != me else { return onError("自己的密码在“我 → 登录密码”里改") }
-        guard user.server == me.server else { return onError("只能重置这台服务器上的账号") }
+        guard user != me else { return onError(String(localized: "自己的密码在“我 → 登录密码”里改")) }
+        guard user.server == me.server else { return onError(String(localized: "只能重置这台服务器上的账号")) }
         isWorking = true
         Task {
             defer { isWorking = false }
@@ -384,7 +384,7 @@ private struct ResetPasswordSection: View {
                 guard let status = try await app.adminUserStatus(user.description) else {
                     return onError(MatrixAccountError.userNotFound.message)
                 }
-                guard !status.deactivated else { return onError("这个账号已经停用了，重置不了") }
+                guard !status.deactivated else { return onError(String(localized: "这个账号已经停用了，重置不了")) }
                 let name = status.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? user.localpart
                 confirming = Target(userID: user.description, name: name)
             } catch {

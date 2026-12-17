@@ -80,7 +80,7 @@ struct ChangePasswordView: View {
         // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17）。
         Section {
             Button(action: submit) {
-                OnboardingButtonLabel(title: "修改密码", isWorking: isWorking)
+                OnboardingButtonLabel(title: String(localized: "修改密码"), isWorking: isWorking)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
@@ -96,13 +96,13 @@ struct ChangePasswordView: View {
         Section {
             StatusCard(
                 tone: .success,
-                title: "密码改好了",
-                detail: signOutOthers ? "其他设备要用新密码重新登录。" : "下次在新设备上登录用新密码。"
+                title: String(localized: "密码改好了"),
+                detail: signOutOthers ? String(localized: "其他设备要用新密码重新登录。") : String(localized: "下次在新设备上登录用新密码。")
             )
         }
         Section {
             Button { dismiss() } label: {
-                OnboardingButtonLabel(title: "完成")
+                OnboardingButtonLabel(title: String(localized: "完成"))
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
@@ -115,17 +115,17 @@ struct ChangePasswordView: View {
     private func submit() {
         guard !isWorking, !current.isEmpty else { return }
         guard new.count >= 8 else {
-            error = "新密码至少 8 位"
+            error = String(localized: "新密码至少 8 位")
             focused = .new
             return
         }
         guard new == repeated else {
-            error = "两次输的新密码不一样"
+            error = String(localized: "两次输的新密码不一样")
             focused = .repeated
             return
         }
         guard new != current else {
-            error = "新密码和当前密码一样"
+            error = String(localized: "新密码和当前密码一样")
             focused = .new
             return
         }
@@ -141,12 +141,12 @@ struct ChangePasswordView: View {
                 focused = nil
                 isDone = true
             } catch MatrixAccountError.wrongCredentials {
-                error = "当前密码不对"
+                error = String(localized: "当前密码不对")
                 focused = .current
             } catch let failure as MatrixAccountError {
                 error = failure.message
             } catch {
-                self.error = "没改成，稍后再试"
+                self.error = String(localized: "没改成，稍后再试")
             }
         }
     }

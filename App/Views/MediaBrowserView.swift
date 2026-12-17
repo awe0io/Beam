@@ -38,7 +38,7 @@ struct MediaBrowserView: View {
             .fullScreenCover(item: $model.viewedImage) { ImageViewer(gallery: $0) }
             #endif
             .sheet(item: $model.livePhoto) { LivePhotoViewer(files: $0) }
-            .topNotice("没成功", message: $model.error)
+            .topNotice(String(localized: "没成功"), message: $model.error)
     }
 
     @ViewBuilder private var content: some View {
@@ -47,7 +47,7 @@ struct MediaBrowserView: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
-            EmptyState(title: "没打开", systemImage: "photo.on.rectangle.angled", message: message) {
+            EmptyState(title: String(localized: "没打开"), systemImage: "photo.on.rectangle.angled", message: message) {
                 model.prepareRetry()
                 openAttempt += 1
             }
@@ -149,6 +149,15 @@ struct MediaBrowserView: View {
     // MARK: 底部
 
     /// 还没翻到头：转圈，出现在屏幕上就接着往前翻（一页没有附件也接着翻，靠 `olderPages` 重新触发）。
+    private var emptyTitle: String {
+        switch filter {
+        case .all: String(localized: "还没有照片和文件")
+        case .photos: String(localized: "还没有照片")
+        case .videos: String(localized: "还没有视频")
+        case .documents: String(localized: "还没有文档")
+        }
+    }
+
     @ViewBuilder private func footer(isEmpty: Bool) -> some View {
         if !model.reachedStart {
             if model.olderFailed {
@@ -166,12 +175,12 @@ struct MediaBrowserView: View {
             }
         } else if isEmpty {
             ContentUnavailableView(
-                filter == .all ? "还没有照片和文件" : "还没有\(filter.title)",
+                emptyTitle,
                 systemImage: "photo.on.rectangle",
                 // 文件页只看“我的设备”：别说成“聊天里”的都在这儿。
                 description: Text(roomID == nil
-                                  ? "在“我的设备”里收发的照片、视频和文件会按日期收在这里。"
-                                  : "这个聊天里收发的照片、视频和文件会按日期收在这里。")
+                                  ? String(localized: "在“我的设备”里收发的照片、视频和文件会按日期收在这里。")
+                                  : String(localized: "这个聊天里收发的照片、视频和文件会按日期收在这里。"))
             )
             .padding(.top, 48)
         }
@@ -254,9 +263,13 @@ private struct MediaCell: View {
     }
 
     private var label: String {
-        let kind = item.attachment.kind == .video ? "视频" : "照片"
         let time = item.date.formatted(date: .omitted, time: .shortened)
-        return "\(kind)，\(item.isOwn ? "自己" : item.senderName)发的，\(time)"
+        switch (item.attachment.kind == .video, item.isOwn) {
+        case (true, true): return String(localized: "视频，自己发的，\(time)")
+        case (true, false): return String(localized: "视频，\(item.senderName)发的，\(time)")
+        case (false, true): return String(localized: "照片，自己发的，\(time)")
+        case (false, false): return String(localized: "照片，\(item.senderName)发的，\(time)")
+        }
     }
 }
 
@@ -308,7 +321,7 @@ private struct FileRow: View {
     private var detail: String {
         var parts: [String] = []
         if let size = item.attachment.size { parts.append(FileSize.string(bytes: size)) }
-        parts.append(item.isOwn ? "自己" : item.senderName)
+        parts.append(item.isOwn ? String(localized: "自己") : item.senderName)
         parts.append(item.date.formatted(date: .omitted, time: .shortened))
         return parts.joined(separator: " · ")
     }

@@ -48,8 +48,10 @@ M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X �
 - **开发语言是英文**（`CFBundleDevelopmentRegion: en`，两个包 `defaultLocalization: "en"`）：系统语言既不是中文也不是英文时回落英文，App 和包要一致，否则日文系统会中英混着出。代价是**中文表必须完整存在**，否则中文用户会掉到英文表上；CI 在编好的 App 里核对三份资源都带 `en`、`zh-Hans` 两张表。工程的 `developmentLanguage` 仍是 zh-Hans（key 的语言，`-exportLocalizations` 用）。
 - **繁体中文**：只有简中和英文时，繁体（zh-Hant、zh-HK）落到英文，不落到简中（2026-12-17 在 CI 上实测，`LocalizationTests`）。要照顾港台再加一份 zh-Hant。
 - `swift test` 编出的资源包里目录是小写的 `zh-hans.lproj`（SwiftPM 的做法），Xcode 编进 App 的是 `zh-Hans.lproj`；系统挑语言不分大小写，查表都没问题，测试里比语言名时别分大小写。
-- **不翻的字**（存进服务器、发给别人、协议格式，对方语言可能不同）：“我的设备”的房间名（也用来认旧房间）、邀请文字的格式和解析、举报理由和举报内容、管理房间的处置记录、发出去的文件名、设备名、OAuth 客户端名。那一行写 `// l10n: 不翻`。只翻界面上显示的版本。
+- **不翻的字**（存进服务器、协议格式、程序要认的）：“我的设备”的房间名（也用来认旧房间）、邀请文字里认关键词的解析（中英都认）、举报理由的原始值和举报内容、管理房间的处置记录、设备名、OAuth 客户端名。那一行写 `// l10n: 不翻`，成段的用 `// l10n: 不翻 开始` / `结束`。只翻界面上显示的版本（举报理由界面上用 `ReportReason.title`）。
+- **发给别人的字按发的人的界面语言写**：邀请文字、临时密码转交文字、粘贴图片的文件名（“Pasted Image.png”）。对方多半和发的人说同一种话；要程序认的部分（邀请码）中英两种都认。
 - **不拿界面文字做判断**：比较“昨天”“继续”、按标题分组这类都改成按日期 / 状态判断。日期数字用 FormatStyle，不手拼“月日”“周几”和中文标点。
+- **语序不同的占位符**：英文表里写带位置的 `%1$@`、`%2$lld`（中文 key 里是 `%@`、`%lld`），`scripts/l10n.py check` 按位置比对类型。别拼句子片段（“两边的” + “表情” + “不一样”），整句各写一条。
 - **防漏翻**：
   - Linux（`apple.yml` 的 Localization 任务）：`scripts/l10n.py check` 核对中英两表、占位符；`--strict` 时代码里每句中文都要在表里或标了不翻。
   - Mac：编完核对 App 里的表；`xcodebuild -exportLocalizations` 按编译器实际抽出的 key（`%@` / `%lld`）和英文表对（`scripts/l10n-xliff.py`）。

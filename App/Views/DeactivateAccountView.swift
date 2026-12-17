@@ -43,7 +43,7 @@ struct DeactivateAccountView: View {
             }
             Section {
                 Button(role: .destructive, action: askToConfirm) {
-                    OnboardingButtonLabel(title: "注销账号", isWorking: isWorking)
+                    OnboardingButtonLabel(title: String(localized: "注销账号"), isWorking: isWorking)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
@@ -69,11 +69,11 @@ struct DeactivateAccountView: View {
     }
 
     private static let consequences = [
-        "账号停用，不能再登录，用户名不能再注册。",
-        "所有登录着的设备都会退出，这台设备上的聊天记录会删掉。",
-        "服务器上的钥匙备份马上删掉，你的资料清空；你传过的照片和文件随后从服务器删掉，别人那边也打不开了。",
-        "已经发到别人设备上的消息不受影响。",
-        "不能撤销。",
+        String(localized: "账号停用，不能再登录，用户名不能再注册。"),
+        String(localized: "所有登录着的设备都会退出，这台设备上的聊天记录会删掉。"),
+        String(localized: "服务器上的钥匙备份马上删掉，你的资料清空；你传过的照片和文件随后从服务器删掉，别人那边也打不开了。"),
+        String(localized: "已经发到别人设备上的消息不受影响。"),
+        String(localized: "不能撤销。"),
     ]
 
     private func askToConfirm() {
@@ -92,7 +92,7 @@ struct DeactivateAccountView: View {
                 // 成功后 session 清空，整个主界面换成登录页，这一页跟着没了。
                 try await app.deactivateAccount(password: password)
             } catch MatrixAccountError.wrongCredentials {
-                error = "登录密码不对"
+                error = String(localized: "登录密码不对")
                 focused = true
             } catch let failure as MatrixAccountError {
                 error = failure.message

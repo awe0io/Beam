@@ -37,7 +37,7 @@ struct ConversationView: View {
         Task {
             do {
                 try await chat.block(userID: userID)
-                blockedNotice = "\(name) 的消息和邀请都不会再收到了。"
+                blockedNotice = String(localized: "\(name) 的消息和邀请都不会再收到了。")
             } catch {
                 model.error = error.userMessage
             }
@@ -46,10 +46,10 @@ struct ConversationView: View {
 
     private var title: String {
         switch route {
-        case .myDevices: "我的设备"
+        case .myDevices: String(localized: "我的设备")
         // 群改了名（自己或别人改的）：跟着聊天列表里的最新名字走。
         case .room(let id, let name, _): app.rooms.first { $0.id == id }?.name ?? name
-        case .serverConsole: "服务器管理"
+        case .serverConsole: String(localized: "服务器管理")
         }
     }
 
@@ -69,13 +69,16 @@ struct ConversationView: View {
 
     private var locationTitle: String {
         let count = model.locationQuestion?.count ?? 0
-        return count > 1 ? "有 \(count) 项带着拍摄位置" : "这一项带着拍摄位置"
+        return count > 1 ? String(localized: "有 \(count) 项带着拍摄位置") : String(localized: "这一项带着拍摄位置")
     }
 
     private var locationMessage: String {
-        let base = "对方能从照片里看到拍摄地点。去掉位置不影响画质。"
+        let base = String(localized: "对方能从照片里看到拍摄地点。去掉位置不影响画质。")
         guard let livePhotos = model.locationQuestion?.livePhotos, livePhotos > 0 else { return base }
-        return base + (livePhotos == 1 ? "这张实况照片" : "其中 \(livePhotos) 张实况照片") + "去掉位置后只发静态照片（视频里也有位置）。"
+        let live = livePhotos == 1
+            ? String(localized: "这张实况照片去掉位置后只发静态照片（视频里也有位置）。")
+            : String(localized: "其中 \(livePhotos) 张实况照片去掉位置后只发静态照片（视频里也有位置）。")
+        return base + live
     }
 
     private var isServerConsole: Bool {
@@ -117,24 +120,24 @@ struct ConversationView: View {
             }
             // 长按消息选“举报”：选一个原因。
             .confirmationDialog(
-                "举报这条消息",
+                String(localized: "举报这条消息"),
                 isPresented: Binding(get: { model.reporting != nil }, set: { if !$0 { model.reporting = nil } }),
                 titleVisibility: .visible,
                 presenting: model.reporting
             ) { message in
                 ForEach(ReportReason.allCases) { reason in
-                    Button(reason.rawValue) { model.report(message, reason: reason) }
+                    Button(reason.title) { model.report(message, reason: reason) }
                 }
             } message: { _ in
                 Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
             }
-            .topNotice("已举报", message: Binding(
-                get: { model.reported ? (model.isGroup ? "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。" : "服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。") : nil },
+            .topNotice(String(localized: "已举报"), message: Binding(
+                get: { model.reported ? (model.isGroup ? String(localized: "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。") : String(localized: "服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。")) : nil },
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
             // 群聊里长按别人的消息选“拉黑”：确认后这个人在哪儿说的话、发的邀请都不再收到，群聊还留着。
             .confirmationDialog(
-                model.blocking.map { "拉黑 \($0.senderName)？" } ?? "",
+                model.blocking.map { String(localized: "拉黑 \($0.senderName)？") } ?? "",
                 isPresented: Binding(get: { model.blocking != nil }, set: { if !$0 { model.blocking = nil } }),
                 titleVisibility: .visible,
                 presenting: model.blocking
@@ -143,7 +146,7 @@ struct ConversationView: View {
             } message: { message in
                 Text("\(message.senderID) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
             }
-            .topNotice("已拉黑", message: $blockedNotice, tone: .success)
+            .topNotice(String(localized: "已拉黑"), message: $blockedNotice, tone: .success)
             // 消息里的网址在应用内浏览器里打开，看完点“完成”回到聊天。
             .opensWebLinksInApp()
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
@@ -182,11 +185,11 @@ struct ConversationView: View {
             .sheet(isPresented: $isListingIdentityChanges) {
                 IdentityChangesSheet(model: model)
             }
-            .topNotice("只发了静态照片", message: Binding(
+            .topNotice(String(localized: "只发了静态照片"), message: Binding(
                 get: { model.error == nil ? model.notice : nil },
                 set: { if $0 == nil { model.notice = nil } }
             ), tone: .progress)
-            .topNotice("没成功", message: $model.error)
+            .topNotice(String(localized: "没成功"), message: $model.error)
             .modifier(UndecryptableHelp(model: model))
     }
 
@@ -197,7 +200,7 @@ struct ConversationView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             // 多半是还没连上服务器、网络断了：给个重试，不用退出去再进来（#39）。
-            EmptyState(title: "打不开这个聊天", systemImage: "exclamationmark.bubble", message: message) {
+            EmptyState(title: String(localized: "打不开这个聊天"), systemImage: "exclamationmark.bubble", message: message) {
                 model.prepareRetry()
                 openAttempt += 1
             }
@@ -207,9 +210,9 @@ struct ConversationView: View {
                     VStack(spacing: 0) {
                         // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
                         if let warning = model.membershipWarning {
-                            FloatingStatus(tone: .danger, title: "先别发", detail: warning)
+                            FloatingStatus(tone: .danger, title: String(localized: "先别发"), detail: warning)
                         } else if case .serverConsole = route {
-                            FloatingStatus(tone: .progress, title: "这里不加密", detail: "服务器能看到这里的内容，别在这里聊天。发邀请码点输入栏左边的按钮。")
+                            FloatingStatus(tone: .progress, title: String(localized: "这里不加密"), detail: String(localized: "服务器能看到这里的内容，别在这里聊天。发邀请码点输入栏左边的按钮。"))
                         }
                         // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
                         if model.membershipWarning == nil, !model.identityChanges.isEmpty {
@@ -285,19 +288,19 @@ struct ConversationView: View {
     @ViewBuilder private var emptyHint: some View {
         if case .myDevices = route {
             ContentUnavailableView(
-                "还没有互传过",
+                String(localized: "还没有互传过"),
                 systemImage: "arrow.left.arrow.right",
                 description: Text("发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。")
             )
         } else if isServerConsole {
             ContentUnavailableView(
-                "还没有通知",
+                String(localized: "还没有通知"),
                 systemImage: "server.rack",
                 description: Text("新用户注册、举报这类服务器通知会发到这里。发邀请码点输入栏左边的按钮。")
             )
         } else {
             ContentUnavailableView(
-                "还没有消息",
+                String(localized: "还没有消息"),
                 systemImage: "lock.fill",
                 description: Text("消息端到端加密，只有你们能看到。")
             )
@@ -351,10 +354,10 @@ struct ConversationView: View {
                 model.sendFromClipboard()
             }
             if let editing = model.editing {
-                composerBanner(title: "编辑消息", preview: editing.preview, closeLabel: "不改了") { model.cancelEditing() }
+                composerBanner(title: String(localized: "编辑消息"), preview: editing.preview, closeLabel: String(localized: "不改了")) { model.cancelEditing() }
             } else if let reply = model.replyingTo {
-                composerBanner(title: "回复 \(reply.isOwn ? "自己" : reply.senderName)", preview: reply.preview,
-                               closeLabel: "不回复了") { model.replyingTo = nil }
+                composerBanner(title: reply.isOwn ? String(localized: "回复自己") : String(localized: "回复 \(reply.senderName)"), preview: reply.preview,
+                               closeLabel: String(localized: "不回复了")) { model.replyingTo = nil }
             }
             inputRow
         }
@@ -504,7 +507,7 @@ struct ConversationView: View {
                 .buttonStyle(.plain)
                 .glassEffect(model.canSend ? .regular.tint(.accentColor).interactive() : .regular, in: Circle())
                 .disabled(!model.canSend)
-                .accessibilityLabel(model.editing == nil ? "发送" : "保存修改")
+                .accessibilityLabel(model.editing == nil ? String(localized: "发送") : String(localized: "保存修改"))
                 .accessibilityIdentifier("conversation-send")
             }
         }
@@ -684,7 +687,7 @@ final class ConversationModel {
             do {
                 try await room.send(text: record.text)
             } catch {
-                self.error = "已经处理好了，但这条记录没写进管理房间（\(error.userMessage)）。可以手动发一句：\(record.text)"
+                self.error = String(localized: "已经处理好了，但这条记录没写进管理房间（\(error.userMessage)）。可以手动发一句：\(record.text)")
             }
         }
     }
@@ -703,7 +706,7 @@ final class ConversationModel {
         if case .room(_, _, let isDirect) = route { isGroup = !isDirect }
         if room == nil {
             guard let chat else {
-                phase = .failed("还在连接服务器，请稍后再试")
+                phase = .failed(String(localized: "还在连接服务器，请稍后再试"))
                 return
             }
             do {
@@ -761,14 +764,14 @@ final class ConversationModel {
                 try await room.acceptIdentityChanges(changes)
                 identityAccepted += 1
             } catch {
-                identityError = (error as? ChatServiceError).map(Self.text) ?? "没确认成，请稍后再试"
+                identityError = (error as? ChatServiceError).map(Self.text) ?? String(localized: "没确认成，请稍后再试")
             }
         }
     }
 
     private static func text(_ error: ChatServiceError) -> String {
         if case .failed(let message) = error { return message }
-        return "没确认成，请稍后再试"
+        return String(localized: "没确认成，请稍后再试")
     }
 
     /// 点了“无法解密这条消息”：页面看这台设备的状态决定去验证、输恢复密码还是说明一下。
@@ -907,7 +910,7 @@ final class ConversationModel {
                 defer { preparing -= 1; preparingCount -= 1 }
                 do {
                     guard let picked = try await item.loadTransferable(type: PickedOriginal.self) else {
-                        error = "有一项没读出来，跳过了"
+                        error = String(localized: "有一项没读出来，跳过了")
                         continue
                     }
                     var file = await OutgoingFiles.describe(picked.url)
@@ -961,7 +964,7 @@ final class ConversationModel {
                 defer { preparing -= 1; preparingCount -= 1 }
                 do {
                     guard let exported = try await PhotoOriginals.export(localIdentifier: identifier) else {
-                        error = "有一项没读出来，跳过了"
+                        error = String(localized: "有一项没读出来，跳过了")
                         continue
                     }
                     var file = await OutgoingFiles.describe(exported.url)
@@ -980,7 +983,7 @@ final class ConversationModel {
                     prepared.append(PreparedFile(file: file, lostVideo: lostVideo))
                 } catch {
                     if Task.isCancelled { break }
-                    self.error = "有一项没从相册里拿出来（可能还在 iCloud 上没下载），跳过了"
+                    self.error = String(localized: "有一项没从相册里拿出来（可能还在 iCloud 上没下载），跳过了")
                 }
             }
             if Self.discardIfCancelled(prepared) { return }
@@ -996,7 +999,7 @@ final class ConversationModel {
         if let membershipWarning { error = membershipWarning; return }
         let payloads = ClipboardImages.readPayloads()
         guard !payloads.isEmpty else {
-            error = "剪贴板里没有可发送的图片"
+            error = String(localized: "剪贴板里没有可发送的图片")
             return
         }
         preparingCount += payloads.count
@@ -1049,8 +1052,8 @@ final class ConversationModel {
         guard let first = oversized.first, let limit else { return }
         let cap = FileSize.string(bytes: limit)
         error = oversized.count == 1
-            ? "“\(first.filename)”有 \(FileSize.string(bytes: first.size))，超过了服务器 \(cap) 的上限，没发。"
-            : "\(Self.names(oversized.map(\.filename))) 超过了服务器 \(cap) 的上限，没发。"
+            ? String(localized: "“\(first.filename)”有 \(FileSize.string(bytes: first.size))，超过了服务器 \(cap) 的上限，没发。")
+            : String(localized: "\(Self.names(oversized.map(\.filename))) 超过了服务器 \(cap) 的上限，没发。")
     }
 
     /// 发给别人的照片、视频带着拍摄位置：先问要不要去掉。相册和“文件”两个入口都走这里，
@@ -1144,17 +1147,17 @@ final class ConversationModel {
         if let failure = failures.first {
             error = failures.count == 1
                 ? failure.message
-                : "有 \(failures.count) 项没发出去：\(Self.names(failures.map(\.filename)))。\(failure.message)"
+                : String(localized: "有 \(failures.count) 项没发出去：\(Self.names(failures.map(\.filename)))。\(failure.message)")
         }
         if !stillPhotos.isEmpty {
-            notice = "\(Self.names(stillPhotos)) 的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。"
+            notice = String(localized: "\(Self.names(stillPhotos)) 的实况视频没读出来（可能还在 iCloud 上没下载，或者空间不够），只发了静态照片。")
         }
     }
 
     /// “a.heic”“a.heic、b.mov”“a.heic、b.mov 等 5 项”。
     private static func names(_ filenames: [String]) -> String {
-        let quoted = filenames.prefix(2).map { "“\($0)”" }.joined(separator: "、")
-        return filenames.count > 2 ? "\(quoted) 等 \(filenames.count) 项" : quoted
+        let quoted = filenames.prefix(2).map { String(localized: "“\($0)”") }.joined(separator: String(localized: "、"))
+        return filenames.count > 2 ? String(localized: "\(quoted) 等 \(filenames.count) 项") : quoted
     }
 
     /// 这一条后面、自己发的、还在发的附件：SDK 的 `join()` 排进它的发送队列就返回，所以一批文件很快就都交给了 SDK，
@@ -1194,7 +1197,7 @@ final class ConversationModel {
             if let failure {
                 self.error = failure
             } else if sent > 0 {
-                self.error = queued.isEmpty ? ChatServiceError.alreadySent.userMessage : "有 \(sent) 项已经发出去了，没能取消"
+                self.error = queued.isEmpty ? ChatServiceError.alreadySent.userMessage : String(localized: "有 \(sent) 项已经发出去了，没能取消")
             }
         }
     }
@@ -1218,7 +1221,7 @@ final class ConversationModel {
                 }
                 do {
                     if let limit, let size = OutgoingFiles.size(ofImported: url), size > limit {
-                        error = "“\(url.lastPathComponent)”有 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: limit)) 的上限，发不了。"
+                        error = String(localized: "“\(url.lastPathComponent)”有 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: limit)) 的上限，发不了。")
                         OutgoingFiles.discardImported(url)
                         continue
                     }
@@ -1675,11 +1678,11 @@ private struct UndecryptableHelp: ViewModifier {
                 } else if app.recovery == .needsRecoveryKey {
                     isShowingRecovery = true
                 } else {
-                    let base = "发消息的设备还没把钥匙给这台设备，对方上线后一般会自动补上；一直解不开就请对方再发一次。"
-                    hint = app.recovery == .disabled ? base + "开启聊天恢复密码后，换设备也能找回以前的消息。" : base
+                    let base = String(localized: "发消息的设备还没把钥匙给这台设备，对方上线后一般会自动补上；一直解不开就请对方再发一次。")
+                    hint = app.recovery == .disabled ? base + String(localized: "开启聊天恢复密码后，换设备也能找回以前的消息。") : base
                 }
             }
-            .topNotice("解不开这条消息", message: $hint, tone: .progress)
+            .topNotice(String(localized: "解不开这条消息"), message: $hint, tone: .progress)
             .sheet(isPresented: $isVerifyingDevice) { VerifyDeviceSheet() }
             .sheet(isPresented: $isShowingRecovery) { RecoveryKeySheet(isPresented: $isShowingRecovery) }
     }
@@ -1950,30 +1953,30 @@ private struct MessageBubble: View {
 
     private func fileLabel(_ attachment: Attachment) -> String {
         let kind = switch attachment.kind {
-        case .image: "图片"
-        case .video: "视频"
-        case .audio: "语音"
-        case .file: "文件"
+        case .image: String(localized: "图片")
+        case .video: String(localized: "视频")
+        case .audio: String(localized: "语音")
+        case .file: String(localized: "文件")
         }
-        let size = attachment.size.map { "，" + FileSize.string(bytes: $0) } ?? ""
+        let size = attachment.size.map { String(localized: "，") + FileSize.string(bytes: $0) } ?? ""
         return "\(kind) \(attachment.filename)\(size)"
     }
 
     /// 上传、下载进行中读百分比（还不知道进度就只说“正在下载”），平时不读。
     private func transferValue(_ upload: Double?) -> String {
         let percent = { (value: Double) in value.formatted(.percent.precision(.fractionLength(0))) }
-        if let upload { return "正在发送，\(percent(upload))" }
+        if let upload { return String(localized: "正在发送，\(percent(upload))") }
         guard model.downloading.contains(message.id) else { return "" }
-        if let download = model.downloadProgress[message.id] { return "正在下载，\(percent(download))" }
-        return "正在下载"
+        if let download = model.downloadProgress[message.id] { return String(localized: "正在下载，\(percent(download))") }
+        return String(localized: "正在下载")
     }
 
     private func mediaLabel(_ attachment: Attachment) -> String {
         if attachment.kind == .video {
-            let duration = attachment.duration.map { "，" + Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)) } ?? ""
-            return "视频 \(attachment.filename)\(duration)"
+            let duration = attachment.duration.map { String(localized: "，") + Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)) } ?? ""
+            return String(localized: "视频 \(attachment.filename)\(duration)")
         }
-        return attachment.livePhotoVideo != nil ? "实况照片 \(attachment.filename)" : "图片 \(attachment.filename)"
+        return attachment.livePhotoVideo != nil ? String(localized: "实况照片 \(attachment.filename)") : String(localized: "图片 \(attachment.filename)")
     }
 
     /// 文字气泡；回复别人的，上面带一小段引用。
@@ -2089,7 +2092,7 @@ private struct MessageAccessibilityActions: ViewModifier {
             if canAct, model.canReply {
                 ForEach(ChatMessage.quickReactions, id: \.self) { key in
                     let hasMine = message.reactions.contains { $0.key == key && $0.includesMe }
-                    Button(hasMine ? "撤掉回应 \(key)" : "回应 \(key)") {
+                    Button(hasMine ? String(localized: "撤掉回应 \(key)") : String(localized: "回应 \(key)")) {
                         model.toggleReaction(key, on: message)
                     }
                 }
@@ -2352,7 +2355,7 @@ private struct AttachmentSheet: View {
     var body: some View {
         NavigationStack {
             photos
-                .navigationTitle(count == 0 ? "照片和视频" : "已选 \(count) 项")
+                .navigationTitle(count == 0 ? String(localized: "照片和视频") : String(localized: "已选 \(count) 项"))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
@@ -2557,7 +2560,7 @@ private struct IdentityChangeBanner: View {
 
     private var title: String {
         guard let first = changes.first else { return "" }
-        return changes.count == 1 ? "\(first.name) 的加密身份变了" : "\(first.name) 等 \(changes.count) 人的加密身份变了"
+        return changes.count == 1 ? String(localized: "\(first.name) 的加密身份变了") : String(localized: "\(first.name) 等 \(changes.count) 人的加密身份变了")
     }
 
     var body: some View {
@@ -2581,7 +2584,7 @@ private struct IdentityChangeBanner: View {
             // 不用玻璃按钮：外面已经是玻璃了，不叠两层（硬规则 3）。
             Button(action: confirm) {
                 ZStack {
-                    Text(changes.count > 1 ? "逐个确认" : error == nil ? "确认继续" : "重试").opacity(isWorking ? 0 : 1)
+                    Text(changes.count > 1 ? String(localized: "逐个确认") : error == nil ? String(localized: "确认继续") : String(localized: "重试")).opacity(isWorking ? 0 : 1)
                     if isWorking { ProgressView().controlSize(.small) }
                 }
             }
@@ -2610,8 +2613,9 @@ private struct ReactionCapsule: View {
     private var border: Color { reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1) }
     private var countColor: Color { reaction.includesMe ? Color.accentColor : Color.secondary }
     private var label: String {
-        let mine = reaction.includesMe ? "，包括你" : ""
-        return "\(reaction.key) \(reaction.count) 人\(mine)"
+        reaction.includesMe
+            ? String(localized: "\(reaction.key) \(reaction.count) 人，包括你")
+            : String(localized: "\(reaction.key) \(reaction.count) 人")
     }
 
     var body: some View {
@@ -2635,7 +2639,7 @@ private struct ReactionCapsule: View {
         .buttonStyle(.plain)
         .disabled(!isEnabled)
         .accessibilityLabel(label)
-        .accessibilityHint(reaction.includesMe ? "撤掉你的回应" : "也回应这个")
+        .accessibilityHint(reaction.includesMe ? String(localized: "撤掉你的回应") : String(localized: "也回应这个"))
     }
 }
 

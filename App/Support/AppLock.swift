@@ -25,18 +25,28 @@ final class AppLock {
 
     /// 本机用什么解锁：设置里那一行和锁屏的按钮都用它的名字和图标。
     struct Method {
-        let name: String
+        /// Face ID / Touch ID / Optic ID；没有生物识别时是 nil（用锁屏密码）。
+        let biometry: String?
         let systemImage: String
+
+        /// “我”页那一行：“Face ID 锁”，没有生物识别时“密码锁”。
+        var lockTitle: String {
+            biometry.map { String(localized: "\($0) 锁") } ?? String(localized: "密码锁")
+        }
+
+        var unlockTitle: String {
+            biometry.map { String(localized: "用 \($0) 解锁") } ?? String(localized: "用密码解锁")
+        }
     }
 
     static var method: Method {
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
         return switch context.biometryType {
-        case .faceID: Method(name: "Face ID", systemImage: "faceid")
-        case .touchID: Method(name: "Touch ID", systemImage: "touchid")
-        case .opticID: Method(name: "Optic ID", systemImage: "opticid")
-        default: Method(name: "密码", systemImage: "lock.fill")
+        case .faceID: Method(biometry: "Face ID", systemImage: "faceid")
+        case .touchID: Method(biometry: "Touch ID", systemImage: "touchid")
+        case .opticID: Method(biometry: "Optic ID", systemImage: "opticid")
+        default: Method(biometry: nil, systemImage: "lock.fill")
         }
     }
 
@@ -49,11 +59,11 @@ final class AppLock {
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             return (error as? LAError)?.code == .passcodeNotSet
-                ? "这台设备没设锁屏密码，先在系统设置里设一个。"
-                : "这台设备现在没法验证身份。"
+                ? String(localized: "这台设备没设锁屏密码，先在系统设置里设一个。")
+                : String(localized: "这台设备现在没法验证身份。")
         }
         let passed = (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
-                                                        localizedReason: "打开应用锁")) ?? false
+                                                        localizedReason: String(localized: "打开应用锁"))) ?? false
         guard passed else { return nil }
         isEnabled = true
         UserDefaults.standard.set(true, forKey: Self.key)
@@ -91,7 +101,7 @@ final class AppLock {
             return
         }
         let passed = (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
-                                                        localizedReason: "解锁 Beam")) ?? false
+                                                        localizedReason: String(localized: "解锁 Beam"))) ?? false
         if passed { isLocked = false }
     }
 }
@@ -110,7 +120,7 @@ struct AppLockScreen: View {
             Button {
                 Task { await lock.unlock() }
             } label: {
-                Label("用 \(method.name) 解锁", systemImage: method.systemImage)
+                Label(method.unlockTitle, systemImage: method.systemImage)
                     .padding(.horizontal, 8)
             }
             .buttonStyle(.glassProminent)
@@ -144,7 +154,7 @@ struct AppLockToggle: View {
         }
         .labelsHidden()
         .disabled(lock.isAuthenticating)
-        .accessibilityLabel("\(method.name) 锁")
+        .accessibilityLabel(method.lockTitle)
     }
 }
 

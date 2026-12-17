@@ -38,7 +38,7 @@ struct SignInView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.beamBackground)
-            .navigationTitle(model.mode == .register ? "注册" : "登录")
+            .navigationTitle(model.mode == .register ? String(localized: "注册") : String(localized: "登录"))
             .beamLargeTitle()
             .safeAreaInset(edge: .bottom) {
                 if model.step != .mode {
@@ -185,7 +185,7 @@ struct SignInView: View {
             }
             // 注册提交前（密码这一步可能就直接注册了）明确告诉用户同意哪些条款（App Store 1.2）。
             if model.mode == .register, model.step == .password || model.step == .invite {
-                LegalLinksText(prefix: "注册即表示同意", alignment: .leading)
+                LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -199,7 +199,7 @@ struct SignInView: View {
                 .textFieldStyle(.plain)
                 .focused($focusedStep, equals: model.step)
                 .onSubmit(submit)
-                .submitLabel(model.submitTitle == "继续" ? .next : .go)
+                .submitLabel(model.submitsForm ? .go : .next)
                 .autocorrectionDisabled()
                 .modifier(FieldTraits(step: model.step, mode: model.mode))
                 .disabled(model.isWorking)
@@ -214,7 +214,7 @@ struct SignInView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(showsPassword ? "隐藏密码" : "显示密码")
+                .accessibilityLabel(showsPassword ? String(localized: "隐藏密码") : String(localized: "显示密码"))
             }
             if model.step == .server, model.serverCheck == .checking {
                 ProgressView()
@@ -225,7 +225,7 @@ struct SignInView: View {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
-                    .accessibilityLabel(model.step == .server ? "找到了服务器" : "格式正确")
+                    .accessibilityLabel(model.step == .server ? String(localized: "找到了服务器") : String(localized: "格式正确"))
             }
         }
         .font(.body)
@@ -246,18 +246,18 @@ struct SignInView: View {
     private var modeChoices: some View {
         VStack(spacing: 8) {
             #if os(macOS)
-            modeRow(title: "用手机扫码登录", detail: "iPhone 上已经登录了 Beam，用这个最省事", identifier: "signin-mode-qr") {
+            modeRow(title: String(localized: "用手机扫码登录"), detail: String(localized: "iPhone 上已经登录了 Beam，用这个最省事"), identifier: "signin-mode-qr") {
                 isShowingQRSignIn = true
             }
-            modeRow(title: "用账号密码登录", detail: "已经有账号", identifier: "signin-mode-signin") { model.choose(.signIn) }
+            modeRow(title: String(localized: "用账号密码登录"), detail: String(localized: "已经有账号"), identifier: "signin-mode-signin") { model.choose(.signIn) }
             #else
-            modeRow(title: "登录", detail: "已经有账号", identifier: "signin-mode-signin") { model.choose(.signIn) }
+            modeRow(title: String(localized: "登录"), detail: String(localized: "已经有账号"), identifier: "signin-mode-signin") { model.choose(.signIn) }
             #endif
-            modeRow(title: "注册新账号", detail: model.usesOwnServer ? "有的服务器要邀请码" : "需要邀请码",
+            modeRow(title: String(localized: "注册新账号"), detail: model.usesOwnServer ? String(localized: "有的服务器要邀请码") : String(localized: "需要邀请码"),
                     identifier: "signin-mode-register") { model.choose(.register) }
             // 默认用 Beam 的服务器；自己搭的从这里进，和上面隔开一点，不和登录、注册抢眼。
             if !model.usesOwnServer {
-                modeRow(title: "用自己的服务器", detail: "自己搭了 Matrix 服务器", identifier: "signin-mode-own-server") {
+                modeRow(title: String(localized: "用自己的服务器"), detail: String(localized: "自己搭了 Matrix 服务器"), identifier: "signin-mode-own-server") {
                     model.useOwnServer()
                 }
                 .padding(.top, 12)

@@ -83,7 +83,7 @@ final class ScanToSignInModel {
             return (error as? LAError)?.code == .passcodeNotSet ? .noPasscode : .failed
         }
         let passed = (try? await context.evaluatePolicy(
-            .deviceOwnerAuthentication, localizedReason: "确认是你本人，再让电脑登录你的账号")) ?? false
+            .deviceOwnerAuthentication, localizedReason: String(localized: "确认是你本人，再让电脑登录你的账号"))) ?? false
         return passed ? .confirmed : .failed
     }
 
@@ -225,7 +225,7 @@ final class ScanToSignInModel {
         switch error {
         case let error as QRLoginError: error.message
         case ChatServiceError.failed(let message): message
-        default: "没成功，在电脑上重新生成二维码再扫一次"
+        default: String(localized: "没成功，在电脑上重新生成二维码再扫一次")
         }
     }
 }
@@ -334,7 +334,7 @@ struct ScanToSignInView: View {
         case .approve:
             approval
         case .syncing:
-            progress(title: "电脑已获准登录", detail: "正在把聊天记录的钥匙交给电脑…")
+            progress(title: String(localized: "电脑已获准登录"), detail: String(localized: "正在把聊天记录的钥匙交给电脑…"))
         case .done:
             done
         case .failed(let message):
@@ -388,7 +388,7 @@ struct ScanToSignInView: View {
                     if QRScannerEngine.hasTorch {
                         cameraButton(
                             symbol: torchOn ? "flashlight.on.fill" : "flashlight.off.fill",
-                            label: torchOn ? "关闭手电筒" : "打开手电筒",
+                            label: torchOn ? String(localized: "关闭手电筒") : String(localized: "打开手电筒"),
                             highlighted: torchOn
                         ) { torchOn.toggle() }
                         .disabled(model.phase != .scanning)
@@ -422,7 +422,7 @@ struct ScanToSignInView: View {
             }
             .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 4) {
-                Text(connecting ? "正在连接电脑…" : hint ?? "将电脑上的二维码放入框内")
+                Text(connecting ? String(localized: "正在连接电脑…") : hint ?? String(localized: "将电脑上的二维码放入框内"))
                     .font(.headline)
                     .foregroundStyle(.white)
                 Text("在电脑上打开 Beam，选“用手机扫码登录”")
@@ -527,7 +527,7 @@ struct ScanToSignInView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button { dismiss() } label: {
-                OnboardingButtonLabel(title: "完成")
+                OnboardingButtonLabel(title: String(localized: "完成"))
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)

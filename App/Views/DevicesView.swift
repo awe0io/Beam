@@ -56,7 +56,7 @@ struct DevicesView: View {
             Text("退出后那台设备上的 Beam 不能再收发消息。看到不认识的设备或陌生 IP，让它退出后最好再改一下密码。")
         }
         .alert(
-            "修改设备名",
+            String(localized: "修改设备名"),
             isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
             presenting: renaming
         ) { device in
@@ -78,7 +78,7 @@ struct DevicesView: View {
         .sheet(isPresented: $isVerifying) {
             VerifyDeviceSheet()
         }
-        .topNotice("没成功", message: $error)
+        .topNotice(String(localized: "没成功"), message: $error)
     }
 
     // MARK: 各个状态
@@ -95,7 +95,7 @@ struct DevicesView: View {
 
     @ViewBuilder private func failed(_ message: String) -> some View {
         Section {
-            StatusCard(tone: .danger, title: "没读到设备列表", detail: message)
+            StatusCard(tone: .danger, title: String(localized: "没读到设备列表"), detail: message)
         }
         Section {
             Button("重试") {
@@ -152,7 +152,7 @@ struct DevicesView: View {
     @ViewBuilder private func thisDevice(_ device: AccountDevice?) -> some View {
         let currentID = app.session?.deviceID ?? ""
         let target = device ?? AccountDevice(id: currentID, name: nil)
-        let title = device.map(name(of:)) ?? (currentID.isEmpty ? "这台设备" : currentID)
+        let title = device.map(name(of:)) ?? (currentID.isEmpty ? String(localized: "这台设备") : currentID)
         Button {
             guard !currentID.isEmpty else { return }
             startRenaming(target)
@@ -203,8 +203,8 @@ struct DevicesView: View {
             .buttonStyle(.plain)
         } else {
             StatusValueRow(
-                title: "验证状态",
-                value: app.deviceVerification == .verified ? "已验证" : "正在检查…",
+                title: String(localized: "验证状态"),
+                value: app.deviceVerification == .verified ? String(localized: "已验证") : String(localized: "正在检查…"),
                 tone: app.deviceVerification == .verified ? .success : .neutral
             )
         }
@@ -254,7 +254,7 @@ struct DevicesView: View {
         } catch is CancellationError {
         } catch {
             guard generation == loadGeneration else { return }
-            let message = (error as? MatrixAccountError)?.message ?? "稍后再试"
+            let message = (error as? MatrixAccountError)?.message ?? String(localized: "稍后再试")
             if devices == nil {
                 loadError = message
             } else if explicit {
@@ -284,7 +284,7 @@ struct DevicesView: View {
             } catch let failure as MatrixAccountError {
                 error = failure.message
             } catch {
-                self.error = "没改成设备名，稍后再试"
+                self.error = String(localized: "没改成设备名，稍后再试")
             }
         }
     }
@@ -302,12 +302,12 @@ struct DevicesView: View {
                 if let url = await app.deviceRemovalURL(device.id) {
                     openURL(url)
                 } else {
-                    error = "这个服务器要在网页上确认，但没给出地址。到服务器的账号管理页面移除这台设备。"
+                    error = String(localized: "这个服务器要在网页上确认，但没给出地址。到服务器的账号管理页面移除这台设备。")
                 }
             } catch let failure as MatrixAccountError {
                 error = failure.message
             } catch {
-                self.error = "没能让它退出，稍后再试"
+                self.error = String(localized: "没能让它退出，稍后再试")
             }
         }
     }
@@ -355,7 +355,7 @@ private struct RemoveDevicePasswordSheet: View {
                 }
                 Section {
                     Button(action: submit) {
-                        OnboardingButtonLabel(title: "让它退出登录", isWorking: isWorking)
+                        OnboardingButtonLabel(title: String(localized: "让它退出登录"), isWorking: isWorking)
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
@@ -399,11 +399,11 @@ private struct RemoveDevicePasswordSheet: View {
                 onRemoved()
                 dismiss()
             } catch MatrixAccountError.wrongCredentials {
-                error = "密码不对，再试一次"
+                error = String(localized: "密码不对，再试一次")
             } catch let failure as MatrixAccountError {
                 error = failure.message
             } catch {
-                self.error = "没能让它退出，稍后再试"
+                self.error = String(localized: "没能让它退出，稍后再试")
             }
         }
     }

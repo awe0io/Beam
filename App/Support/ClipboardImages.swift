@@ -159,7 +159,7 @@ enum ClipboardImages {
     }
 
     private static func filename(index: Int, ext: String) -> String {
-        index == 0 ? "粘贴的图片.\(ext)" : "粘贴的图片-\(index + 1).\(ext)"
+        index == 0 ? String(localized: "粘贴的图片.\(ext)") : String(localized: "粘贴的图片-\(index + 1).\(ext)")
     }
 
     private static func losslessPNG(from data: Data) -> Data? {
