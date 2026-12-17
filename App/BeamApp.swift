@@ -178,7 +178,9 @@ struct RootView: View {
             #endif
         }
         // 退出登录后不锁；重新登录也不会马上被锁住。
-        .onChange(of: app.session == nil) { _, signedOut in if signedOut { lock.release() } }
+        .onChange(of: app.session == nil) { _, signedOut in
+            if signedOut, app.restoreProblem != .keychainUnreadable { lock.release() }
+        }
         #if os(iOS)
         .background { AppLockWindow(isShown: showsLock, lock: lock) }
         #else

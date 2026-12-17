@@ -140,12 +140,24 @@ final class AppLock {
 }
 
 /// 锁屏：系统的空状态样式，一个小胶囊按钮（规范硬规则 11、19）。
+/// 没锁、只是暂时不在前台（多任务界面、App 里弹了系统的粘贴确认、权限框）时只盖一层底色，
+/// 不写“已锁定”、不放解锁按钮（Gemini 第二轮审查：开了应用锁后，弹系统框会闪一下“Beam 已锁定”）。
 struct AppLockScreen: View {
     let lock: AppLock
 
     var body: some View {
+        if lock.isLocked {
+            lockedView
+        } else {
+            Color.beamBackground
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var lockedView: some View {
         let method = AppLock.method
-        ContentUnavailableView {
+        return ContentUnavailableView {
             Label("Beam 已锁定", systemImage: "lock.fill")
         } description: {
             Text("解锁后才能看聊天。")
