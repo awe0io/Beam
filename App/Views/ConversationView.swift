@@ -706,9 +706,10 @@ final class ConversationModel {
         let deadline = ContinuousClock.now + .seconds(120)
         while room == nil, ContinuousClock.now < deadline {
             if case .failed = phase { return nil }
-            try? await Task.sleep(for: .milliseconds(300))
+            // 用户取消了这批（cancelPreparing）：马上不等了，不在主线程上空转到超时（Codex 审查）。
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return nil }
         }
-        return room
+        return Task.isCancelled ? nil : room
     }
 
     /// 消息流自己结束了（退到后台时聊天服务放开了 SDK，docs/M4.md）：回到前台重新打开，消息先留着旧的。
@@ -1130,6 +1131,8 @@ final class ConversationModel {
         // 不把选好的文件悄悄删掉（Codex 审查）。等不回来（页面关了、打不开了）就说一声。
         guard let room = await reopenedRoom() else {
             prepared.forEach { OutgoingFiles.discard($0.file) }
+            // 用户自己取消的不提示。
+            guard !Task.isCancelled else { return }
             error = prepared.count == 1
                 ? "“\(prepared[0].file.filename)”没发出去：聊天没重新连上，请重新选择"
                 : "\(prepared.count) 个文件没发出去：聊天没重新连上，请重新选择"

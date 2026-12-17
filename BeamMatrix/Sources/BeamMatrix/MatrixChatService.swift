@@ -432,7 +432,7 @@ public actor MatrixChatService: ChatService {
         try? await client.pause()
         for handle in handles { handle.cancel() }
         handles = []
-        gate.stopAll()
+        gate.stopAll(retainingLimits: true)
         roomUpdatesTask?.cancel()
         roomUpdatesTask = nil
         roomListEntries = nil
@@ -449,6 +449,11 @@ public actor MatrixChatService: ChatService {
         verificationController = nil
         verificationDelegate?.detach()
         verificationDelegate = nil
+        // 正在进行的验证（等对方回应、比对表情）跟着控制器作废了：告诉界面结束这一轮、可以重新开始，
+        // 不然界面停在比对那一步，确认发给新的控制器对不上，也开不了新的一轮（Codex 审查）。
+        // 还没回答的验证请求也收起来。没有在验证时界面不理这两个事件。
+        verificationRelay.send(.failed)
+        verificationRelay.send(.cancelled(.byUs))
         for chat in openChats { chat.value?.detach() }
         openChats = []
         suspended = true
@@ -650,8 +655,11 @@ public actor MatrixChatService: ChatService {
     private func memberLimit(of room: Room) async -> UInt64? {
         let id = room.id()
         if id == myDevicesRoomID || myDevicesHistory.contains(id) { return 1 }
-        if await room.isDirect() { return 2 }
-        return nil
+        // 退到后台放开 Client 前盯着的会话照旧按原来的人数盯：别的客户端去掉了私聊标记再拉人进来，
+        // 不能因为重建了 Client 就当普通群聊放行（Codex 审查）。
+        let retained = gate.retainedLimit(id)
+        if await room.isDirect() { return min(2, retained ?? 2) }
+        return retained
     }
 
     private func rememberMyDevices(_ id: String) {
@@ -2558,6 +2566,8 @@ final class MembershipGate: Sendable {
         var broadcasts: [String: Broadcast<String?>] = [:]
         var watched: [String: Watched] = [:]
         var handles: [String: TaskHandle] = [:]
+        /// 退到后台放开 Client 时盯着的会话和人数上限：重建后照旧盯（见 `stopAll(retainingLimits:)`）。
+        var retainedLimits: [String: UInt64] = [:]
     }
 
     private let state: Mutex<State>
@@ -2652,6 +2662,11 @@ final class MembershipGate: Sendable {
     /// 补核对 `watch(checkNow: false)` 登记下的会话。
     func check(_ ids: [String]) {
         for id in ids { verify(id) }
+    }
+
+    /// 放开 Client 前这个会话按几个人盯着（没盯着是 nil）。
+    func retainedLimit(_ roomID: String) -> UInt64? {
+        state.withLock { $0.retainedLimits[roomID] }
     }
 
     /// 这个会话盯着没有：盯过的会话即使后来不算私聊了，发送队列也照样交给这里开（不绕过核对）。
@@ -2855,13 +2870,21 @@ final class MembershipGate: Sendable {
 
     /// 服务拆掉、后台放开 Client、或者启动半途失败：取消所有订阅。“有人没确认”的会话留成没有订阅撑着的记录（文件里也还在），
     /// 启动失败或回到前台重建后用的还是这个 gate，不能把它们当成没问题。
-    func stopAll() {
+    /// - Parameter retainingLimits: 退到后台放开 Client 时传 true，留下盯着的会话和人数上限（`retainedLimits`），重建后照旧按原来的上限核对。
+    func stopAll(retainingLimits: Bool = false) {
         let (handles, tasks) = state.withLock { state -> ([TaskHandle], [Task<Void, Never>]) in
             let handles = Array(state.handles.values) + Array(state.serviceHandles.values)
             let tasks = Array(state.serviceTasks.values)
             var held: [String: [String: IdentityStatus]] = [:]
             for (id, entries) in state.identity where entries.values.contains(.blocked) {
                 held[id] = [Self.heldInstance: .blocked]
+            }
+            if retainingLimits {
+                for (id, watched) in state.watched {
+                    state.retainedLimits[id] = min(watched.limit, state.retainedLimits[id] ?? watched.limit)
+                }
+            } else {
+                state.retainedLimits = [:]
             }
             state.fresh = false
             state.active = false
