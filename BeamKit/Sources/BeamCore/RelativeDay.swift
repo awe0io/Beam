@@ -35,4 +35,19 @@ public enum RelativeDay {
         let year = showYear ? "\(parts.year ?? 0)年" : "" // l10n: 不翻
         return "\(year)\(month)月\(dayOfMonth)日 \(weekday)" // l10n: 不翻
     }
+
+    /// 聊天列表里不是今天的时间：昨天写“昨天”，更早写“12月9日”（英文“Dec 9”），不带星期和年份。
+    public static func shortTitle(for date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale? = nil) -> String {
+        let day = calendar.startOfDay(for: date)
+        let today = calendar.startOfDay(for: now)
+        if calendar.dateComponents([.day], from: today, to: day).day == -1 {
+            return localized("昨天", locale: locale)
+        }
+        guard isChinese(locale) else {
+            return date.formatted(Date.FormatStyle(locale: formattingLocale(locale), calendar: calendar, timeZone: calendar.timeZone)
+                .month(.abbreviated).day())
+        }
+        let parts = calendar.dateComponents([.month, .day], from: date)
+        return "\(parts.month ?? 1)月\(parts.day ?? 1)日" // l10n: 不翻
+    }
 }

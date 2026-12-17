@@ -66,6 +66,15 @@ import Testing
         #expect(RelativeDay.title(for: date(2026, 2, 28), now: date(2026, 3, 1), calendar: calendar, locale: .zhHans) == "昨天")
     }
 
+    @Test func shortTitleForTheChatList() {
+        let now = date(2026, 12, 10, 9)
+        #expect(RelativeDay.shortTitle(for: date(2026, 12, 9, 23, 59), now: now, calendar: calendar, locale: .zhHans) == "昨天")
+        #expect(RelativeDay.shortTitle(for: date(2026, 12, 8), now: now, calendar: calendar, locale: .zhHans) == "12月8日")
+        #expect(RelativeDay.shortTitle(for: date(2025, 1, 5), now: now, calendar: calendar, locale: .zhHans) == "1月5日")
+        #expect(RelativeDay.shortTitle(for: date(2026, 12, 9), now: now, calendar: calendar, locale: .english) == "Yesterday")
+        #expect(RelativeDay.shortTitle(for: date(2026, 12, 8), now: now, calendar: calendar, locale: .english) == "Dec 8")
+    }
+
     @Test func englishUsesTheSystemDateFormat() {
         let now = date(2026, 12, 10)
         #expect(RelativeDay.title(for: date(2026, 12, 9), now: now, calendar: calendar, locale: .english) == "Yesterday")

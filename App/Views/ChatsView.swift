@@ -293,10 +293,7 @@ enum ChatTime {
     /// 列表里：今天写“14:05”，昨天写“昨天”，更早写“12月9日”。
     static func listLabel(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return clock(date) }
-        let title = RelativeDay.title(for: date, now: now, calendar: calendar)
-        if title == "昨天" { return title }
-        let parts = calendar.dateComponents([.month, .day], from: date)
-        return "\(parts.month ?? 1)月\(parts.day ?? 1)日"
+        return RelativeDay.shortTitle(for: date, now: now, calendar: calendar)
     }
 
     static func clock(_ date: Date) -> String {
