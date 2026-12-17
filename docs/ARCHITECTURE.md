@@ -46,7 +46,8 @@ M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X �
 - **代码照旧写中文原句，中文就是 key**。英文写在各模块的 `en.lproj/Localizable.strings`：App 在 `App/Resources/`，两个包在 `BeamKit/Sources/BeamCore/Resources/`、`BeamMatrix/Sources/BeamMatrix/Resources/`（`Bundle.module`，代码里 `String(localized: "中文", bundle: .module)`）。`zh-Hans.lproj` 的表由 `scripts/l10n.py sync` 从英文表生成（值和 key 一样），不手改。
 - **用 `.strings`，不用 String Catalog**：`swift test`（SwiftPM 原生构建系统）对 `.xcstrings` 只拷贝不编译，查不到；`.strings` 在 `swift test` 和 Xcode 里都能用。这台 Linux 没有 Xcode，表本来就靠脚本维护。复数用 `en.lproj/Localizable.stringsdict`。
 - **开发语言是英文**（`CFBundleDevelopmentRegion: en`，两个包 `defaultLocalization: "en"`）：系统语言既不是中文也不是英文时回落英文，App 和包要一致，否则日文系统会中英混着出。代价是**中文表必须完整存在**，否则中文用户会掉到英文表上；CI 在编好的 App 里核对三份资源都带 `en`、`zh-Hans` 两张表。工程的 `developmentLanguage` 仍是 zh-Hans（key 的语言，`-exportLocalizations` 用）。
-- **繁体中文**：只有简中和英文时，系统按偏好列表挑，繁体用户多半看到英文（ICU 的父链不经过简中）。要照顾港台再加一份 zh-Hant。
+- **繁体中文**：只有简中和英文时，繁体（zh-Hant、zh-HK）落到英文，不落到简中（2026-12-17 在 CI 上实测，`LocalizationTests`）。要照顾港台再加一份 zh-Hant。
+- `swift test` 编出的资源包里目录是小写的 `zh-hans.lproj`（SwiftPM 的做法），Xcode 编进 App 的是 `zh-Hans.lproj`；系统挑语言不分大小写，查表都没问题，测试里比语言名时别分大小写。
 - **不翻的字**（存进服务器、发给别人、协议格式，对方语言可能不同）：“我的设备”的房间名（也用来认旧房间）、邀请文字的格式和解析、举报理由和举报内容、管理房间的处置记录、发出去的文件名、设备名、OAuth 客户端名。那一行写 `// l10n: 不翻`。只翻界面上显示的版本。
 - **不拿界面文字做判断**：比较“昨天”“继续”、按标题分组这类都改成按日期 / 状态判断。日期数字用 FormatStyle，不手拼“月日”“周几”和中文标点。
 - **防漏翻**：

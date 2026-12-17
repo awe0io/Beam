@@ -204,9 +204,7 @@ jobs:
           xcodebuild -exportLocalizations \
             -project Beam.xcodeproj \
             -localizationPath build/loc \
-            -exportLanguage en \
-            -derivedDataPath build/LocDerivedData \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -n 40
+            -exportLanguage en 2>&1 | tail -n 40
           echo "导出用了 $((SECONDS - start)) 秒"
           python3 scripts/l10n-xliff.py build/loc
       - name: Build macOS
