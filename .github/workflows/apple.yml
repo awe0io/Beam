@@ -283,15 +283,37 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RELEASE: ${{ needs.plan.outputs.release }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ -z "$ASC_KEY_P8" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$TEAM_ID" ]; then
             echo "::warning::没有 App Store Connect 钥匙（Secrets），不传 TestFlight"
             exit 0
           fi
+          # 发版那轮：构建期间 main 有了新的 App 改动，后面的 release 会在 main 最新提交上重排一轮、这一轮不发。
+          # TestFlight 也别传这份旧代码（第二轮审查：以前先传了，再由 release 判断不发，测试员拿到的是过时的包）。
+          # 查不到 main（接口出错）也不传，交给重排的那轮。手动 -f testflight=true 试签名的不管。
+          if [ "$RELEASE" = true ]; then
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha 2>/dev/null) || head=""
+            changed=0
+            if [ "$head" != "$GITHUB_SHA" ]; then
+              changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$head" \
+                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix)/|^(project\\.yml|VERSION)$"))] | length' \
+                2>/dev/null) || changed=unknown
+              [ -n "$head" ] || changed=unknown
+            fi
+            if [ "$changed" != 0 ]; then
+              echo "::warning title=这一轮没传 TestFlight::构建期间 main 有新的 App 改动（或查不到 main），这份不传，交给 main 最新提交上的那轮。"
+              exit 0
+            fi
+          fi
           key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$key"
-          chmod 600 "$key"
+          # 签名、上传中途失败退出时也要删掉钥匙文件（原来最后一行的 rm 走不到）。
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$ASC_KEY_P8" > "$key")
+          # 写进文件后环境变量里就不留了，后面 xcodebuild 等子进程拿不到。
+          unset ASC_KEY_P8
           auth=(-allowProvisioningUpdates
                 -authenticationKeyPath "$key"
                 -authenticationKeyID "$ASC_KEY_ID"
@@ -327,7 +349,6 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath build/export \
             "${auth[@]}" 2>&1 | tail -n 60
-          rm -f "$key"
           {
             echo "### TestFlight"
             echo "传上去了：Beam ${APP_VERSION}（build ${BUILD_NUMBER}）。苹果处理十几分钟后在 TestFlight 里出现。"
