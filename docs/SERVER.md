@@ -25,8 +25,8 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 3. **注销真删干净**：做完（2026-12-16）。App 注销前先删服务器上的密钥备份；已停用账号上传的文件由服务器每小时清一遍（`beam-media-cleanup.timer`，2026-12-17 从管理员的 App 挪过来）（tuwunel 停用账号不删这两样，也没有配置项）；隐私政策按实际改了，写清备份最多再留 5 周。
 4. **协议测试 + 升级 tuwunel**：做完（2026-12-16）。`server/tests/`（`run.sh` 用正式配置在 Docker 里起 tuwunel，`protocol.py` 逐条核对），CI `server-protocol.yml`；正式服升到 v2.1.1。
 5. 运维收尾：部署脚本、R2 桶锁定。
-6. **推送**（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。用户定的（2026-12-16）：**放到最后做**，付费开发者账号还没开；没有 APNs 钥匙（.p8、Key ID、Team ID）服务器发不出推送，通知扩展和 App Group 也要正式签名才生效，所以服务器和 App 两边都等账号下来一起做。注意 Sygnal 已从 matrix-org（Apache-2.0，已归档）搬到 element-hq，新版本是 AGPL-3.0：原样部署不改代码没问题，改了要公开改动。
-7. **通行密钥要的 `apple-app-site-association`**：要账号的 Team ID，跟推送一起等账号。
+6. **推送**（2026-12-17 开做，方案见 [docs/M4.md](M4.md)，部署见 server/deploy/README.md）（聊天体验最大的缺口：不开 App 就收不到消息）：Sygnal + APNs。用户定的（2026-12-16）：**放到最后做**，付费开发者账号还没开；没有 APNs 钥匙（.p8、Key ID、Team ID）服务器发不出推送，通知扩展和 App Group 也要正式签名才生效，所以服务器和 App 两边都等账号下来一起做。注意 Sygnal 已从 matrix-org（Apache-2.0，已归档）搬到 element-hq，新版本是 AGPL-3.0：原样部署不改代码没问题，改了要公开改动。
+7. **通行密钥要的 `apple-app-site-association`**：反代直接返回（2026-12-17，Team ID `DFDM2GAHXQ`）。
 
 不做（附加功能，聊天上架以后再说）：tusd 离线中转、iroh 中转、`.well-known` 下发中转地址。
 

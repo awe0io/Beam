@@ -83,6 +83,11 @@ else
         if [ "$gen_age" -gt 1200 ]; then fail "健康状态 $((gen_age / 60)) 分钟没更新（beam-health.timer 停了？）"; else ok "健康状态 $((gen_age / 60)) 分钟前更新"; fi
 
         if [ "$(jq -r '.tuwunel_running' <<<"$health")" = true ]; then ok "tuwunel 容器在跑"; else fail "tuwunel 容器没在跑"; fi
+        # 推送网关：旧版 beam-health.sh 没有这一项（null）就不查。
+        case "$(jq -r '.sygnal_ok' <<<"$health")" in
+            true) ok "推送网关在跑" ;;
+            false) fail "推送网关（beam-sygnal）没响应，收不到推送" ;;
+        esac
 
         disk=$(jq -r '.disk.used_pct' <<<"$health")
         avail_gb=$(( $(jq -r '.disk.avail_bytes' <<<"$health") / 1073741824 ))
