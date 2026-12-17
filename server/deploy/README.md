@@ -12,7 +12,7 @@
 | 数据 | `/opt/beam/data`（RocksDB） |
 | 注册令牌 | 平时用管理员房间发的动态邀请码（见下面“发邀请码”）；`/opt/beam/tuwunel/registration_token` 是固定的保底令牌（只有 root 能读，不进仓库，不外发） |
 | 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`，只有 `timing.log`（来源 IP、时间、接口种类、状态码、耗时和收发字节数；路径只记接口种类，不记令牌和设备、聊天、文件的 ID）。2026-12-16 起不再写 `access.log`（它记完整路径，和隐私政策对不上）。`/etc/logrotate.d/beam`（本目录 `logrotate-beam`）每天轮转、留 7 天 |
-| 备份 | `beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件），三步：① 给容器发 SIGUSR2 让 tuwunel 做 RocksDB 增量热备份到 `/opt/beam/backup`，留 7 份，等新的一份出现才算成功；② 媒体（`/opt/beam/data/media`，数据库备份不含它）用硬链接拍快照到 `/opt/beam/media-snapshots/<日期>`，留 7 份，几乎不占空间，防误删；③ 有 `/opt/beam/restic.env`（照 `restic.env.example`）才用 restic 推到 Cloudflare R2 桶 `beam-backup`，留 7 天 + 4 周。结果写 `/opt/beam/status/backup.json`。①② 和数据同盘，防误删不防坏盘，坏盘靠 ③ |
+| 备份 | `beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件），三步：① 给容器发 SIGUSR2 让 tuwunel 做 RocksDB 增量热备份到 `/opt/beam/backup`，留 7 份，等新的一份出现才算成功；② 媒体（`/opt/beam/data/media`，数据库备份不含它）用硬链接拍快照到 `/opt/beam/media-snapshots/<日期>`，留 7 份，几乎不占空间，防误删；③ 有 `/opt/beam/restic.env`（照 `restic.env.example`）才用 restic 推到 Cloudflare R2 桶 `beam-backup`，留 7 天 + 4 周：推数据库备份、配置和②拍下的当天媒体快照（不推正在写的媒体目录，和数据库备份只差几秒；硬链接同步到固定路径 `/opt/beam/media-snapshots/offsite` 再推，restic 才认得出昨天那份、不用每天重读所有文件），每份带标签 `media-<日期>`。结果写 `/opt/beam/status/backup.json`。①② 和数据同盘，防误删不防坏盘，坏盘靠 ③ |
 | 巡检、告警 | `beam-health.timer` 每 5 分钟跑 `/opt/beam/beam-health.sh`，把容器状态、磁盘、媒体量、备份结果写成 `/opt/1panel/www/sites/beam/health/health.json`，反代在 `/_beam/health` 返回（要带令牌，没带 404；令牌在 `/opt/beam/health-token` 和仓库 Secret `BEAM_HEALTH_TOKEN`，nginx 用的在 `/opt/1panel/www/sites/beam/health-token.map`）。GitHub Actions `server-health.yml` 每 15 分钟从外面跑 `server/monitor/check.sh`，有一项不对就失败，GitHub 给仓库主人发邮件 |
 | 限流 | 反代按来源 IP 限，超了回 429：登录、注册（含 v1 查邀请码）、改密码每分钟 10 次、一下子 20 次；上传每分钟 60 个、一下子 300 个（发整个相册够用）；举报每分钟 5 次、一下子 10 次；内置 OIDC（`/_tuwunel/oidc/`，扫码登录会轮询 token）每分钟 30 次、一下子 40 次；同步不限。磁盘到 92% 时 `beam-health.sh` 放一个 `health/uploads-paused`，反代对上传直接回 507（`M_RESOURCE_LIMIT_EXCEEDED`），降到 90% 以下自动恢复；tuwunel 自己在剩余空间不到 1 GiB 时也会拒绝上传（`upload_min_free_space` 默认值），是最后一道。 tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
 | 举报 | 用户在 App 里举报，tuwunel 把举报（谁举报、哪条消息、原因和 App 附上的内容、处理命令）发到管理员房间，带 @room 提醒；第一个注册的账号自动在这个房间里。反代另把举报接口记在 `reports.log`（只有时间、方法、状态码），`beam-health.sh` 数最近 7 天成功的举报，外部巡检见到新的就失败一次、发邮件（上次见过的时间存在 Actions 缓存里，同一条只报一次）。举报理由里有被举报消息的原文，`tuwunel.toml` 的 `[global.logging]` 把举报模块调到 warn，不写进容器日志 |
@@ -88,7 +88,7 @@ sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
 
 ## 恢复演练
 
-`beam-restore-drill.timer` 每月 2 号日本时间 05:00 跑 `/opt/beam/beam-restore-drill.sh`：从 R2 把最新一份整份取回到 `/opt/beam/drill`（先确认磁盘够 2.5 倍），媒体逐个和正式服的同名文件比哈希，再起一个断网（`--network none`）的临时 tuwunel 容器照官方步骤恢复数据库、清一次性密钥、数账号，最后删掉演练目录。结果在 `/opt/beam/status/drill.json`（只有数字），外部巡检看最近一次成功是否在 35 天内。手动跑：`sudo systemctl start beam-restore-drill.service`。
+`beam-restore-drill.timer` 每月 2 号日本时间 05:00 跑 `/opt/beam/beam-restore-drill.sh`：从 R2 把最新一份整份取回到 `/opt/beam/drill`（先确认磁盘够 2.5 倍）；媒体按这份的标签 `media-<日期>` 找本机同一天的快照，逐个比哈希，一个不能多、一个不能少；再起一个断网（`--network none`）的临时 tuwunel 容器照官方步骤恢复数据库、清一次性密钥、数账号，最后删掉演练目录。结果在 `/opt/beam/status/drill.json`（只有数字），最近一次失败外部巡检当场报，超过 35 天没成功也报。手动跑：`sudo systemctl start beam-restore-drill.service`。
 
 2026-12-16 第一次：取回 84 MiB，媒体 10 个全部一致，数据库从备份 7 恢复、打开正常，35 秒。
 
@@ -153,4 +153,25 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
 
 ## 从备份恢复
 
-停容器，把 `/opt/beam/data` 挪开留着，用 RocksDB 的备份恢复工具（或临时起一个 tuwunel 指向备份目录导出）恢复到 `/opt/beam/data`，再 `docker compose up -d`。恢复步骤还没实际演练过，第一次用前先在本机临时 tuwunel 上试。
+数据库和媒体要来自同一天：数据库用 tuwunel 自带的恢复（`--restore-backup`，恢复最新一份），媒体用同一次备份拍的快照。下面第 3、4 步就是每月恢复演练在断网容器里做的那几步（演练不碰正式服的 `/opt/beam/data`）。
+
+1. **停服、留现场**：`cd /opt/beam && sudo docker compose down`，`sudo mv /opt/beam/data /opt/beam/data.broken-<日期>`（恢复错了还能挪回来）。
+2. **备份从哪来**：
+   - 机器还在、只是库坏了或误删：直接用本机的 `/opt/beam/backup`（数据库，留 7 份）和 `/opt/beam/media-snapshots/<日期>`（媒体，选和最新一份数据库备份同一天的）。
+   - 整台没了：新机器上装 Docker、restic，照 `restic.env.example` 写 `/opt/beam/restic.env`，仓库密码用用户另存的那份写进 `/opt/beam/restic-password`，然后 `sudo sh -c 'set -a; . /opt/beam/restic.env; restic restore latest --target /'`，会取回 `/opt/beam/backup`、`/opt/beam/media-snapshots/offsite`（媒体）、`/opt/beam/tuwunel`、`/opt/beam/docker-compose.yml`。注册令牌不在备份里，重新生成一个：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。反代配置、systemd 定时任务从仓库按上面“常用操作”装，证书重新签。
+3. **恢复数据库、清一次性密钥**（清掉是因为备份之后已经被领走的一次性密钥会被再发一遍，用它加密的消息对方解不开，见 tuwunel 文档 `docs/backups.md`）：
+
+   ```bash
+   sudo mkdir -p /opt/beam/data
+   sudo docker run --rm --network none --name beam-restore \
+     -e TUWUNEL_CONFIG=/etc/tuwunel/tuwunel.toml \
+     -v /opt/beam/tuwunel:/etc/tuwunel:ro -v /opt/beam/data:/var/lib/tuwunel -v /opt/beam/backup:/var/lib/tuwunel-backup \
+     "$(awk '/image:/ {print $2; exit}' /opt/beam/docker-compose.yml)" \
+     --restore-backup --maintenance --execute "users clear-one-time-keys" --execute "users list-users" --execute "server shutdown"
+   ```
+
+   日志里要看到 `Restored database backup`、`Opened database` 和账号数。
+4. **放回媒体**（在第 3 步之后：恢复会改数据库目录里的文件）：`sudo cp -a /opt/beam/media-snapshots/<日期或 offsite>/. /opt/beam/data/media/`。
+5. **起服、核对**：`sudo docker compose up -d`，`curl -s https://beam.awe0.com/_matrix/client/versions`，用 App 登录看聊天和图片，`gh workflow run server-health.yml`。确认没问题一周后再删 `data.broken-<日期>`。
+
+恢复以后：备份之后发的消息、传的文件、新注册的账号都没了；已停用账号的文件会回来，等下一次清理再删掉。

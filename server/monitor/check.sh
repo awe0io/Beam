@@ -12,7 +12,7 @@
 #   - 最近一次备份有一步失败（数据库、媒体、异地），当场报，不等 26 小时
 #   - 备份超过 26 小时没成功（每天日本时间 04:00 跑）
 #   - 异地备份没配（正式服已经配了 R2，没了就是 restic.env 丢了），或超过 26 小时没成功
-#   - 恢复演练超过 35 天没成功（每月 2 号跑）
+#   - 最近一次恢复演练失败（当场报，不等 35 天），或超过 35 天没成功（每月 2 号跑）
 #   - 媒体 24 小时涨了 5 GB 以上（有人刷上传）；磁盘到 92% 服务器自己暂停上传，也报
 #   - 有新举报：报一次（发一封邮件），提醒去 Beam 里的管理员房间看。上次见过的最新举报时间记在
 #     REPORTS_SEEN_FILE（工作流用 Actions 缓存存它）；没设这个变量（本机跑）只显示、不报。
@@ -130,8 +130,13 @@ else
         # 演练要从异地备份取回：没配异地时演练不会跑（下面异地那条已经报错），这里不重复报。
         if [ "$offsite_configured" = true ]; then
             d_age=$(age_seconds "$(jq -r '.drill.last_ok' <<<"$health")")
+            d_status=$(jq -r '.drill.last_run.status // "没跑过"' <<<"$health")
+            d_step=$(jq -r '.drill.last_run.failed_step // "-"' <<<"$health" | tr -dc 'a-z_-')
             if [ "$d_age" -gt 3024000 ]; then
-                fail "恢复演练超过 35 天没成功（上次：$(jq -r '.drill.last_run.status // "没跑过"' <<<"$health")，失败在 $(jq -r '.drill.last_run.failed_step // "-"' <<<"$health" | tr -dc 'a-z_-')；原因看服务器上 journalctl -u beam-restore-drill）"
+                fail "恢复演练超过 35 天没成功（上次：$d_status，失败在 $d_step；原因看服务器上 journalctl -u beam-restore-drill）"
+            elif [ "$d_status" != ok ] && [ "$d_status" != 没跑过 ]; then
+                # 上个月成功过也要报：不然这次失败要等 35 天才有人知道（#118）。
+                fail "最近一次恢复演练失败（失败在 $d_step；原因看服务器上 journalctl -u beam-restore-drill）"
             else
                 ok "恢复演练 $((d_age / 86400)) 天前成功"
             fi
