@@ -39,6 +39,8 @@ struct MainView: View {
     @State private var lock = AppLock.shared
     /// 代码里要“聊天”栏直接进的会话（快捷入口进“我的设备”、点通知进会话）。
     @State private var openRequest: OpenRequest?
+    /// 点的通知等了一阵列表里还是没有那个会话（退出了、被踢了）：不再等，回到聊天列表。
+    @State private var pendingRoomExpired = false
     #else
     @State private var selection: AppSection? = .chats
     #endif
@@ -66,12 +68,23 @@ struct MainView: View {
         .onChange(of: quickActions.token, initial: true) {
             if quickActions.consumeRecent() == .sendToMyDevices {
                 tab = .chats
-                openRequest = OpenRequest(route: .myDevices, id: (openRequest?.id ?? 0) + 1)
+                open(.myDevices)
             }
         }
         // 点了通知：解锁以后、列表里有这个会话了再进（冷启动时列表还没出来）。
-        .onChange(of: PendingRoom(id: push.pendingRoomID, locked: lock.isLocked, rooms: app.rooms.count), initial: true) {
+        // 看的是这个会话在不在列表里，不是列表有几项（退到后台期间新加入的会话，回来同步到了才出现，Codex 审查）。
+        .onChange(of: PendingRoom(
+            id: push.pendingRoomID, locked: lock.isLocked, expired: pendingRoomExpired,
+            listed: push.pendingRoomID.map { id in app.rooms.contains { $0.id == id } } ?? false
+        ), initial: true) {
             openPendingRoom()
+        }
+        // 回到前台的同步要一会儿：等 30 秒还没有这个会话才算了。
+        .task(id: push.pendingRoomID) {
+            pendingRoomExpired = false
+            guard push.pendingRoomID != nil else { return }
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled { pendingRoomExpired = true }
         }
         .background {
             TabIconPlayer(selection: tab)
@@ -100,35 +113,39 @@ struct MainView: View {
 }
 
 #if os(iOS)
-/// 让某一栏直接进一个会话；`id` 每次加一，同一个会话再点一次通知也会重新进。
+/// 让某一栏直接进一个会话（`route` 是 nil：回到这一栏的首页）；`id` 每次加一，同一个会话再点一次通知也会重新进。
 struct OpenRequest: Equatable {
-    let route: ChatRoute
+    let route: ChatRoute?
     let id: Int
 }
 
 private struct PendingRoom: Equatable {
     let id: String?
     let locked: Bool
-    let rooms: Int
+    let expired: Bool
+    let listed: Bool
 }
 
 extension MainView {
     private func openPendingRoom() {
         guard let roomID = push.pendingRoomID, !lock.isLocked else { return }
         guard let room = app.rooms.first(where: { $0.id == roomID }) else {
-            // 列表还没出来：等它；已经同步过了还是没有（退出了、被踢了），回到聊天列表就算了。
-            if app.roomsSettled, !app.rooms.isEmpty {
+            // 列表里还没有：等同步（见上面的 30 秒）；等过了还是没有（退出了、被踢了），回到聊天列表首页。
+            if pendingRoomExpired {
                 _ = push.consumePendingRoom()
-                tab = .chats
+                open(nil)
             }
             return
         }
         _ = push.consumePendingRoom()
+        // 邀请：回到聊天列表首页（之前开着的会话也退出来），在列表里接受或拒绝。
+        open(room.membership == .joined ? .room(id: room.id, name: room.name, isDirect: room.isDirect) : nil)
+    }
+
+    /// 切到“聊天”，进这个会话；nil 是回到聊天列表首页。
+    private func open(_ route: ChatRoute?) {
         tab = .chats
-        // 邀请：回到列表，在那里接受或拒绝。
-        guard room.membership == .joined else { return }
-        openRequest = OpenRequest(
-            route: .room(id: room.id, name: room.name, isDirect: room.isDirect), id: (openRequest?.id ?? 0) + 1)
+        openRequest = OpenRequest(route: route, id: (openRequest?.id ?? 0) + 1)
     }
 
     private var avatarName: String {
@@ -260,7 +277,7 @@ private struct SectionStack: View {
         #if os(iOS)
         .onChange(of: openRequest, initial: true) { _, request in
             guard let request else { return }
-            path = NavigationPath([request.route])
+            path = request.route.map { NavigationPath([$0]) } ?? NavigationPath()
         }
         #endif
     }

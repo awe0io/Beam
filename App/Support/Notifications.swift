@@ -22,15 +22,19 @@ final class PushNotifications: NSObject {
         #endif
     }
 
-    private(set) var authorization: UNAuthorizationStatus = .notDetermined
+    private(set) var authorization: UNAuthorizationStatus = .notDetermined {
+        didSet { if authorization != oldValue { onChange?() } }
+    }
+    /// 给没给通知权限（允许、临时允许都算）。
+    var isAllowed: Bool { [.authorized, .provisional, .ephemeral].contains(authorization) }
     /// APNs 给的设备 token；没拿到是 nil。
     private(set) var token: Data?
     /// 点了通知要进的会话：`MainView` 解锁后、列表里有这个会话了才打开，打开后清掉。
     private(set) var pendingRoomID: String?
     /// 正在前台看的会话（可能不止一个窗口）：这些会话来的通知不弹横幅。
     @ObservationIgnored private var visibleRooms: [String: Int] = [:]
-    /// token 到了：AppModel 据此注册 pusher。
-    @ObservationIgnored var onToken: ((Data) -> Void)?
+    /// token 到了、权限变了：AppModel 据此注册或删掉服务器上的推送注册（`AppModel.reconcilePush`）。
+    @ObservationIgnored var onChange: (() -> Void)?
 
     // MARK: 权限
 
@@ -57,14 +61,14 @@ final class PushNotifications: NSObject {
     /// 给了权限就向 APNs 要 token。
     func registerIfAllowed() {
         #if os(iOS)
-        guard Self.isSupported, [.authorized, .provisional, .ephemeral].contains(authorization) else { return }
+        guard Self.isSupported, isAllowed else { return }
         UIApplication.shared.registerForRemoteNotifications()
         #endif
     }
 
     func didRegister(token: Data) {
         self.token = token
-        onToken?(token)
+        onChange?()
     }
 
     // MARK: 点通知、正在看的会话

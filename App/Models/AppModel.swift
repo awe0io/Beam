@@ -167,9 +167,9 @@ final class AppModel {
         }
         if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
-        // APNs 给了（新的）token：注册推送。
-        PushNotifications.shared.onToken = { [weak self] _ in
-            Task { await self?.registerPush() }
+        // APNs 给了（新的）token、通知权限变了：注册或删掉推送。
+        PushNotifications.shared.onChange = { [weak self] in
+            Task { await self?.reconcilePush() }
         }
         // 断网又连上时，把没传成的昵称再传一次（同步自己会重连，但不经过这里）。
         _ = NetworkStatus.shared
@@ -340,7 +340,7 @@ final class AppModel {
                 return
             }
             chatProblem = nil
-            Task { await registerPush() }
+            Task { await reconcilePush() }
             await pushPendingName()
         } catch {
             chatProblem = "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试"
@@ -366,14 +366,44 @@ final class AppModel {
 
     /// 这次启动给哪个聊天服务注册过哪一条推送：同一条不重复注册（回到前台、重连都会走到 `startChat`）。
     @ObservationIgnored private var registeredPush: (service: ObjectIdentifier, registration: PushRegistration)?
-    @ObservationIgnored private var isRegisteringPush = false
+    @ObservationIgnored private var isReconcilingPush = false
+    /// 核对期间 token、权限又变了：做完这一轮再核对一次（不然会留着旧 token 的注册，Codex 审查）。
+    @ObservationIgnored private var pushNeedsRecheck = false
     @ObservationIgnored private var lastBadge: Int?
 
-    /// 注册推送（docs/M4.md“推送”）：聊天服务连上了、APNs 给了 token 才注册，每次启动一次。
-    /// token 换了、换了推送环境（开发包 → TestFlight），新的注册成功后删掉旧的那条。
-    func registerPush() async {
-        guard PushNotifications.isSupported, let chat, session != nil, !isSigningOut, !needsPassword, !accountLocked,
-              let token = PushNotifications.shared.token, !isRegisteringPush else { return }
+    /// 让服务器上的推送注册和这台手机的现状一致（docs/M4.md“推送”）：
+    /// - 给了通知权限、有 token：注册（每次启动一次）；token 换了、换了推送环境，新的注册成功后删掉旧的。
+    /// - 在系统设置里关了通知：删掉服务器上的注册，不再经网关推（隐私政策里说的“关掉通知就不经过”）。
+    /// 同一时间只跑一轮，期间又有变化就接着再来一轮。
+    func reconcilePush() async {
+        guard !isReconcilingPush else {
+            pushNeedsRecheck = true
+            return
+        }
+        isReconcilingPush = true
+        defer { isReconcilingPush = false }
+        repeat {
+            pushNeedsRecheck = false
+            await reconcilePushOnce()
+        } while pushNeedsRecheck && session != nil && !isSigningOut
+    }
+
+    private func reconcilePushOnce() async {
+        guard PushNotifications.isSupported, let chat, session != nil, !isSigningOut, !needsPassword, !accountLocked
+        else { return }
+        let push = PushNotifications.shared
+        if push.authorization == .denied {
+            registeredPush = nil
+            guard let last = PushRegistration.last() else { return }
+            do {
+                try await chat.unregisterPush(pushkey: last.pushkey, appID: last.appID)
+            } catch {
+                return  // 下次回到前台再删
+            }
+            if PushRegistration.last().map({ $0 == last }) ?? false { PushRegistration.forget() }
+            return
+        }
+        guard push.isAllowed, let token = push.token else { return }
         #if os(iOS)
         let deviceName = UIDevice.current.name
         #else
@@ -383,8 +413,6 @@ final class AppModel {
             pushkey: Push.pushkey(token: token), appID: PushEnvironment.appID, session: PushSession.ensure(),
             deviceName: deviceName, language: Locale.preferredLanguages.first ?? "en")
         if let done = registeredPush, done.service == ObjectIdentifier(chat), done.registration == registration { return }
-        isRegisteringPush = true
-        defer { isRegisteringPush = false }
         do {
             try await chat.registerPush(registration)
         } catch {
@@ -1048,6 +1076,8 @@ final class AppModel {
         await validateSession()
         // 核对期间又退到后台了：不开同步（sceneWentAway 已经停过了）。
         guard !activeScenes.isEmpty else { return }
+        // 在系统设置里改过通知权限：变了就经 onChange 注册或删掉推送。
+        if PushNotifications.isSupported { await PushNotifications.shared.refreshAuthorization() }
         await startChat()
         // 之前断网没确认成管理房间的，回到前台再问（Codex 审查：不然“服务器管理”可能一直不出来）。
         if verifiedConsoleID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
