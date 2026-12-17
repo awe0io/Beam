@@ -6,11 +6,12 @@ import SwiftUI
 
 /// 聊天页顶部：这台设备还没验证。
 struct VerifyDeviceReminder: View {
+    var iconSize: CGFloat = 44
     let action: () -> Void
 
     var body: some View {
         DisclosureButtonRow(action: action) {
-            IconRow(systemImage: "checkmark.shield.fill", title: "验证这台设备", subtitle: "验证后才能看到以前的消息")
+            IconRow(systemImage: "checkmark.shield.fill", title: "验证这台设备", subtitle: "验证后才能看到以前的消息", iconSize: iconSize)
         }
         .accessibilityIdentifier("verify-device-reminder")
     }

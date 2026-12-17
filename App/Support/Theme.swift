@@ -85,8 +85,30 @@ extension Color {
         #endif
     }
 
+    /// 聊天列表和会话页的底色：iOS 用纯白 / 纯黑（同系统“信息”和主流聊天 App），两端一致，推入返回无色差（硬规则 16）。
+    static var beamChatBackground: Color {
+        #if os(iOS)
+        Color(uiColor: .systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
+
     /// 自己发的消息气泡底色（浅 #0070E8 / 深 #0A6EE3）：比主题蓝深一点，白字对比度过 4.5:1（主题蓝只有 4.0 / 3.65，#67）。
     static let ownBubble = Color("OwnBubble")
+
+    /// 对方消息气泡、会话里文件卡片与占位的底色：在纯白 / 纯黑会话底上清晰可辨（同系统“信息”浅 #E9E9EB / 深 #262629）。
+    static var incomingBubble: Color {
+        #if os(iOS)
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0x26 / 255.0, green: 0x26 / 255.0, blue: 0x29 / 255.0, alpha: 1)
+                : UIColor(red: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1)
+        })
+        #else
+        Color.beamSurface
+        #endif
+    }
 
     /// 列表行按下时的底色（同系统列表的按下高亮）。
     static var beamPressed: Color {
@@ -143,6 +165,18 @@ extension View {
     @ViewBuilder func beamGroupedList() -> some View {
         #if os(iOS)
         listStyle(.insetGrouped)
+        #else
+        self
+        #endif
+    }
+
+    /// 聊天列表样式：iOS 用通栏平铺列表并隐藏行尾箭头（同系统“信息”），macOS 保持系统默认。
+    @ViewBuilder func beamChatList() -> some View {
+        #if os(iOS)
+        listStyle(.plain)
+            .navigationLinkIndicatorVisibility(.hidden)
+            .scrollContentBackground(.hidden)
+            .background(Color.beamChatBackground)
         #else
         self
         #endif

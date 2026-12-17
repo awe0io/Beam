@@ -10,8 +10,12 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
 
     public var id: String
     public var name: String
-    /// 最后一条消息的一行预览，比如“晚上见”“[图片] IMG_0001.HEIC”。
+    /// 最后一条消息的预览，比如“晚上见”“[图片]”“[文件] 合同.pdf”。
     public var preview: String?
+    /// 群聊最后一条消息的发送者名字（展示“名字：消息”）。
+    public var lastSenderName: String?
+    /// 最后一条消息是不是自己发的（群聊里展示“你：消息”）。
+    public var lastMessageIsOwn: Bool
     public var lastActivity: Date?
     public var unreadCount: Int
     public var isDirect: Bool
@@ -27,15 +31,17 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var directUserID: String?
 
     public init(
-        id: String, name: String, preview: String? = nil, lastActivity: Date? = nil,
-        unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined, isServerConsole: Bool = false,
-        inviterID: String? = nil, directUserID: String? = nil
+        id: String, name: String, preview: String? = nil, lastSenderName: String? = nil, lastMessageIsOwn: Bool = false,
+        lastActivity: Date? = nil, unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined,
+        isServerConsole: Bool = false, inviterID: String? = nil, directUserID: String? = nil
     ) {
         self.inviterID = inviterID
         self.directUserID = directUserID
         self.id = id
         self.name = name
         self.preview = preview
+        self.lastSenderName = lastSenderName
+        self.lastMessageIsOwn = lastMessageIsOwn
         self.lastActivity = lastActivity
         self.unreadCount = unreadCount
         self.isDirect = isDirect
@@ -182,15 +188,26 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public static func preview(of kind: Kind, locale: Locale? = nil) -> String {
         switch kind {
         case .text(let body):
-            body.split(whereSeparator: \.isNewline).first.map(String.init) ?? body
+            return body
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
         case .attachment(let attachment):
-            "\(attachment.kind.label(locale: locale)) \(attachment.filename)"
+            let label = attachment.kind.label(locale: locale)
+            switch attachment.kind {
+            case .image, .video, .audio:
+                return label
+            case .file:
+                let name = attachment.filename.trimmingCharacters(in: .whitespacesAndNewlines)
+                return name.isEmpty ? label : "\(label) \(name)"
+            }
         case .undecryptable:
-            localized("无法解密的消息", locale: locale)
+            return localized("无法解密的消息", locale: locale)
         case .redacted:
-            localized("消息已撤回", locale: locale)
+            return localized("消息已撤回", locale: locale)
         case .unsupported(let what, _):
-            "[\(what)]"
+            return "[\(what)]"
         }
     }
 

@@ -113,14 +113,18 @@ import Testing
 }
 
 @Suite struct ChatMessagePreviewTests {
-    @Test func textUsesFirstLine() {
-        #expect(ChatMessage.preview(of: .text("晚上见\n带上电脑")) == "晚上见")
+    @Test func textCollapsesNewlines() {
+        #expect(ChatMessage.preview(of: .text("晚上见\n带上电脑")) == "晚上见 带上电脑")
+        #expect(ChatMessage.preview(of: .text("  第一行  \n\n  第二行 ")) == "第一行 第二行")
         #expect(ChatMessage.preview(of: .text("")) == "")
     }
 
     @Test func attachmentsAndUndecryptable() {
-        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "IMG_0001.HEIC", source: "{}")), locale: .zhHans) == "[图片] IMG_0001.HEIC")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "IMG_0001.HEIC", source: "{}")), locale: .zhHans) == "[图片]")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .video, filename: "IMG_0002.MOV", source: "{}")), locale: .zhHans) == "[视频]")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .audio, filename: "voice.m4a", source: "{}")), locale: .zhHans) == "[语音]")
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "合同.pdf", source: "{}")), locale: .zhHans) == "[文件] 合同.pdf")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "   ", source: "{}")), locale: .zhHans) == "[文件]")
         #expect(ChatMessage.preview(of: .undecryptable, locale: .zhHans) == "无法解密的消息")
         #expect(ChatMessage.preview(of: .redacted, locale: .zhHans) == "消息已撤回")
         #expect(ChatMessage.preview(of: .unsupported("Sticker", report: "贴纸")) == "[Sticker]")
@@ -128,7 +132,8 @@ import Testing
         let sticker = ChatMessage(id: "$1", senderID: "@a:x", senderName: "A", isOwn: false,
                                   kind: .unsupported("Sticker", report: "贴纸"), date: .now)
         #expect(sticker.reportContent == "[贴纸]")
-        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "a.heic", source: "{}")), locale: .english) == "[Photo] a.heic")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "a.heic", source: "{}")), locale: .english) == "[Photo]")
+        #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "report.pdf", source: "{}")), locale: .english) == "[File] report.pdf")
     }
 }
 

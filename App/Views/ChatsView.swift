@@ -48,89 +48,94 @@ struct ChatsView: View {
         List {
             // 搜索时只列搜到的聊天，“我的设备”和提醒先收起来。
             if !isSearching {
-            // 提醒和“我的设备”放在同一组，一样的行（图标 + 标题 + 一行说明），不单独占一张大卡片。
-            Section {
                 NavigationLink(value: ChatRoute.myDevices) {
                     MyDevicesRow()
                 }
+                .chatListRow()
+                #if os(iOS)
+                .listRowSeparator(.hidden, edges: .top)
+                #endif
                 // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
                 if app.deviceVerification == .unverified {
-                    VerifyDeviceReminder { isVerifyingDevice = true }
+                    VerifyDeviceReminder(iconSize: ChatListMetrics.avatarSize) { isVerifyingDevice = true }
+                        .chatListRow()
                 } else if app.unsavedRecoveryKey != nil {
                     // 注册后给的恢复密码点了“稍后”：一直提醒，点了回到那一页存。
-                    RecoveryReminder(status: app.recovery, unsaved: true) { isShowingRecovery = true }
+                    RecoveryReminder(status: app.recovery, unsaved: true, iconSize: ChatListMetrics.avatarSize) { isShowingRecovery = true }
+                        .chatListRow()
                 } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
                     // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
-                    RecoveryReminder(status: app.recovery) { isShowingRecovery = true }
+                    RecoveryReminder(status: app.recovery, iconSize: ChatListMetrics.avatarSize) { isShowingRecovery = true }
+                        .chatListRow()
                 }
             }
-
-            } // if !isSearching（没缩进：少动别的 PR 也在改的几行）
             if let problem = app.chatProblem {
-                Section {
-                    StatusCard(tone: .danger, title: "没连上服务器", detail: problem)
-                }
+                StatusCard(tone: .danger, title: "没连上服务器", detail: problem)
+                    .chatListRow()
             }
             if app.rooms.isEmpty, !app.roomsSettled {
                 // 还没载入完：不说“还没有聊天”，免得冷启动先闪一下。
-                Section {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("正在载入聊天…")
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("正在载入聊天…")
+                        .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             } else if app.rooms.isEmpty {
-                Section {
-                    // 第一次进来最该做的就是加好友：直接给按钮，不让人去找右上角（硬规则 11：小号系统胶囊）。
-                    ContentUnavailableView {
-                        Label("还没有聊天", systemImage: "bubble.left.and.bubble.right")
-                    } description: {
-                        // 短一点：原来“+ 新建群聊”被折到第二行单独一截（用户 2026-12-17 截图）。
-                        Text("加个好友开始聊天，建群点右上角的“+”。")
-                    } actions: {
-                        // 在列表行里系统把按钮画成了只有图标的竖长胶囊（用户截图）：写明图标加文字、按内容定大小。
-                        Button { isAddingFriend = true } label: {
-                            Label("添加好友", systemImage: "person.badge.plus")
-                                .labelStyle(.titleAndIcon)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .fixedSize()
-                        .accessibilityIdentifier("chats-empty-add-friend")
+                // 第一次进来最该做的就是加好友：直接给按钮，不让人去找右上角（硬规则 11：小号系统胶囊）。
+                ContentUnavailableView {
+                    Label("还没有聊天", systemImage: "bubble.left.and.bubble.right")
+                } description: {
+                    // 短一点：原来“+ 新建群聊”被折到第二行单独一截（用户 2026-12-17 截图）。
+                    Text("加个好友开始聊天，建群点右上角的“+”。")
+                } actions: {
+                    // 在列表行里系统把按钮画成了只有图标的竖长胶囊（用户截图）：写明图标加文字、按内容定大小。
+                    Button { isAddingFriend = true } label: {
+                        Label("添加好友", systemImage: "person.badge.plus")
+                            .labelStyle(.titleAndIcon)
                     }
-                    .listRowBackground(Color.clear)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .fixedSize()
+                    .accessibilityIdentifier("chats-empty-add-friend")
                 }
+                .padding(.top, 32)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             } else {
-                Section {
-                    if isSearching, visibleRooms.isEmpty {
-                        ContentUnavailableView.search(text: query)
-                            .listRowBackground(Color.clear)
-                    }
-                    ForEach(visibleRooms) { room in
-                        Group {
-                            if room.membership == .invited {
-                                Button {
-                                    invite = room
-                                } label: {
-                                    RoomRow(room: room)
-                                }
-                                .buttonStyle(.plain)
-                            } else {
-                                NavigationLink(value: ChatRoute.room(id: room.id, name: room.name, isDirect: room.isDirect)) {
-                                    RoomRow(room: room)
-                                }
+                if isSearching, visibleRooms.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(visibleRooms) { room in
+                    Group {
+                        if room.membership == .invited {
+                            Button {
+                                invite = room
+                            } label: {
+                                RoomRow(room: room)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            NavigationLink(value: ChatRoute.room(id: room.id, name: room.name, isDirect: room.isDirect)) {
+                                RoomRow(room: room)
                             }
                         }
-                        // 滑到最后一个了：会话很多时要下一页。
-                        .onAppear { if room.id == visibleRooms.last?.id { app.loadMoreRooms() } }
                     }
+                    .chatListRow()
+                    #if os(iOS)
+                    .listRowSeparator(isSearching && room.id == visibleRooms.first?.id ? .hidden : .visible, edges: .top)
+                    #endif
+                    // 滑到最后一个了：会话很多时要下一页。
+                    .onAppear { if room.id == visibleRooms.last?.id { app.loadMoreRooms() } }
                 }
             }
         }
-        .beamGroupedList()
+        .beamChatList()
         // 下拉马上重连：断网恢复后不用等退避（最长 60 秒）或切到后台再回来（Gemini 优化审查）。
         .refreshable { await app.reconnectNow() }
         .navigationTitle("聊天")
@@ -227,22 +232,68 @@ struct ChatsView: View {
     }
 }
 
-private struct MyDevicesRow: View {
-    var body: some View {
-        IconRow(systemImage: "laptopcomputer.and.iphone", title: "我的设备", subtitle: "手机和电脑之间互传原文件")
+private enum ChatListMetrics {
+    #if os(iOS)
+    static let avatarSize: CGFloat = 54
+    static let previewLineLimit = 2
+    #else
+    static let avatarSize: CGFloat = 44
+    static let previewLineLimit = 1
+    #endif
+}
+
+private extension View {
+    @ViewBuilder func chatListRow() -> some View {
+        #if os(iOS)
+        listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+            .listRowBackground(Color.beamChatBackground)
+        #else
+        self
+        #endif
     }
 }
 
-/// 聊天列表的一行：头像（名字首字）、名字、最后一条、时间、未读数（蓝色）。
+private struct MyDevicesRow: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            IconRow(
+                systemImage: "laptopcomputer.and.iphone",
+                title: "我的设备",
+                subtitle: "手机和电脑之间互传原文件",
+                iconSize: ChatListMetrics.avatarSize
+            )
+            #if os(iOS)
+            Spacer(minLength: 8)
+            Image(systemName: "pin.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(45))
+                .accessibilityHidden(true)
+            #endif
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// 聊天列表的一行：头像（有图用图，没图按聊天分配颜色和首字）、名字、最后一条（群聊带发送者，最多 2 行）、时间、未读数（蓝色）。
 private struct RoomRow: View {
     let room: RoomSummary
     @Environment(AppModel.self) private var app
 
+    private var senderPrefix: String? {
+        guard !room.isDirect, room.membership == .joined, room.preview != nil else { return nil }
+        if room.lastMessageIsOwn { return String(localized: "你") }
+        guard let name = room.lastSenderName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return nil
+        }
+        return name
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            RoomAvatar(name: room.name, url: room.avatarURL)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+            RoomAvatar(name: room.name, url: room.avatarURL, size: ChatListMetrics.avatarSize, colorSeed: room.id)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(room.name)
                         .font(.body.weight(.semibold))
                         .lineLimit(1)
@@ -255,20 +306,9 @@ private struct RoomRow: View {
                             .monospacedDigit()
                     }
                 }
-                HStack(alignment: .firstTextBaseline) {
-                    // 有没发出去的字：先写蓝色“草稿：”，再写草稿（像 Telegram），离开会话也看得出来。
-                    if room.membership == .joined, let draft = app.drafts[room.id] {
-                        Text("\(Text("草稿：").foregroundStyle(Color.accentColor))\(draft.replacingOccurrences(of: "\n", with: " "))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text(room.membership == .invited ? "邀请你聊天，点一下接受" : (room.preview ?? " "))
-                            .font(.subheadline)
-                            .foregroundStyle(room.membership == .invited ? Color.accentColor : .secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
+                HStack(alignment: .top, spacing: 8) {
+                    previewText
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if room.unreadCount > 0 {
                         Text(room.unreadCount > 99 ? "99+" : "\(room.unreadCount)")
                             .font(.caption.weight(.semibold).monospacedDigit())
@@ -276,15 +316,45 @@ private struct RoomRow: View {
                             .padding(.horizontal, 7)
                             .frame(minWidth: 20, minHeight: 20)
                             .background(Color.accentColor, in: Capsule())
+                            .padding(.top, 1)
                             .accessibilityLabel("\(room.unreadCount) 条未读")
                     }
                 }
             }
+            // 分隔线从文字左边缘开始，头像下方保持留白（同系统“信息”、Telegram）。
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
+        #if os(macOS)
         .padding(.vertical, 2)
+        #endif
         .contentShape(Rectangle())
         // 旁白一行读一次：名字、时间、最后一条、未读，不要一块一块停。
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var previewText: some View {
+        // 有没发出去的字：先写蓝色“草稿：”，再写草稿（像 Telegram），离开会话也看得出来。
+        if room.membership == .joined, let draft = app.drafts[room.id] {
+            Text("\(Text("草稿：").foregroundStyle(Color.accentColor))\(draft.replacingOccurrences(of: "\n", with: " "))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(ChatListMetrics.previewLineLimit)
+        } else if room.membership == .invited {
+            Text("邀请你聊天，点一下接受")
+                .font(.subheadline)
+                .foregroundStyle(Color.accentColor)
+                .lineLimit(ChatListMetrics.previewLineLimit)
+        } else if let sender = senderPrefix, let preview = room.preview {
+            Text("\(Text(sender).foregroundStyle(.primary))：\(preview)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(ChatListMetrics.previewLineLimit)
+        } else {
+            Text(room.preview ?? " ")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(ChatListMetrics.previewLineLimit)
+        }
     }
 }
 
