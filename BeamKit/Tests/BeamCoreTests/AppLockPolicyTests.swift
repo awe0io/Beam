@@ -50,16 +50,18 @@ import Testing
     @Test func immediatelyLocksUnlessAuthenticating() {
         var schedule = MacLockSchedule()
         // 正在认证（开锁时那次验证）：忽略
-        #expect(schedule.resignActive(
+        let r1 = schedule.resignActive(
             at: base, isEnabled: true, isSignedIn: true, isLocked: false,
             isAuthenticating: true, hasSystemPanel: false, timeout: .immediately
-        ) == .ignore)
+        )
+        #expect(r1 == .ignore)
         // 超过宽限期、没开文件选择器：立即锁
         schedule.noteUnlocked(at: base)
-        #expect(schedule.resignActive(
+        let r2 = schedule.resignActive(
             at: base.addingTimeInterval(1.0), isEnabled: true, isSignedIn: true, isLocked: false,
             isAuthenticating: false, hasSystemPanel: false, timeout: .immediately
-        ) == .lockNow)
+        )
+        #expect(r2 == .lockNow)
     }
 
     /// 刚解锁 0.3 秒就真的切走了：不马上锁，但到点还在别的 App 就锁（以前直接忽略，一直不锁）。
@@ -68,14 +70,16 @@ import Testing
         schedule.noteUnlocked(at: base)
         let resign = base.addingTimeInterval(0.3)
         let deadline = resign.addingTimeInterval(MacLockSchedule.unlockGracePeriod)
-        #expect(schedule.resignActive(
+        let r3 = schedule.resignActive(
             at: resign, isEnabled: true, isSignedIn: true, isLocked: false,
             isAuthenticating: false, hasSystemPanel: false, timeout: .immediately
-        ) == .schedule(deadline: deadline))
-        #expect(schedule.deadlineReached(
+        )
+        #expect(r3 == .schedule(deadline: deadline))
+        let r4 = schedule.deadlineReached(
             at: deadline, isActive: false, hasSystemPanel: false,
             isEnabled: true, isSignedIn: true, isLocked: false
-        ) == .lockNow)
+        )
+        #expect(r4 == .lockNow)
     }
 
     /// 只是 Touch ID 框收起时的焦点抖动：回到 Beam 就作罢，不锁。
@@ -86,9 +90,10 @@ import Testing
             at: base.addingTimeInterval(0.3), isEnabled: true, isSignedIn: true, isLocked: false,
             isAuthenticating: false, hasSystemPanel: false, timeout: .immediately
         )
-        #expect(!schedule.becameActive(
+        let r5 = schedule.becameActive(
             at: base.addingTimeInterval(2), isEnabled: true, isSignedIn: true, isLocked: false
-        ))
+        )
+        #expect(!r5)
         #expect(schedule.deadline == nil)
     }
 
@@ -96,19 +101,22 @@ import Testing
     @Test func systemPanelDefersButKeepsTheDeadline() {
         var schedule = MacLockSchedule()
         let deadline = base.addingTimeInterval(MacLockSchedule.unlockGracePeriod)
-        #expect(schedule.resignActive(
+        let r6 = schedule.resignActive(
             at: base, isEnabled: true, isSignedIn: true, isLocked: false,
             isAuthenticating: false, hasSystemPanel: true, timeout: .immediately
-        ) == .schedule(deadline: deadline))
+        )
+        #expect(r6 == .schedule(deadline: deadline))
         let recheck = deadline.addingTimeInterval(MacLockSchedule.panelRecheckInterval)
-        #expect(schedule.deadlineReached(
+        let r7 = schedule.deadlineReached(
             at: deadline, isActive: false, hasSystemPanel: true,
             isEnabled: true, isSignedIn: true, isLocked: false
-        ) == .recheck(at: recheck))
-        #expect(schedule.deadlineReached(
+        )
+        #expect(r7 == .recheck(at: recheck))
+        let r8 = schedule.deadlineReached(
             at: recheck, isActive: false, hasSystemPanel: false,
             isEnabled: true, isSignedIn: true, isLocked: false
-        ) == .lockNow)
+        )
+        #expect(r8 == .lockNow)
     }
 
     /// 定时器醒的时候已经回到 Beam：不锁。
@@ -118,31 +126,36 @@ import Testing
             at: base, isEnabled: true, isSignedIn: true, isLocked: false,
             isAuthenticating: false, hasSystemPanel: false, timeout: .oneMinute
         )
-        #expect(schedule.deadlineReached(
+        let r9 = schedule.deadlineReached(
             at: base.addingTimeInterval(60), isActive: true, hasSystemPanel: false,
             isEnabled: true, isSignedIn: true, isLocked: false
-        ) == .ignore)
+        )
+        #expect(r9 == .ignore)
         #expect(schedule.deadline == nil)
     }
 
     @Test func neverAndDisabledAndSignedOutDoNotSchedule() {
         var schedule = MacLockSchedule()
-        #expect(schedule.resignActive(
+        let r10 = schedule.resignActive(
             at: base, isEnabled: true, isSignedIn: true, isLocked: false,
             isAuthenticating: false, hasSystemPanel: false, timeout: .never
-        ) == .ignore)
-        #expect(schedule.resignActive(
+        )
+        #expect(r10 == .ignore)
+        let r11 = schedule.resignActive(
             at: base, isEnabled: false, isSignedIn: true, isLocked: false,
             isAuthenticating: false, hasSystemPanel: false, timeout: .fiveMinutes
-        ) == .ignore)
-        #expect(schedule.resignActive(
+        )
+        #expect(r11 == .ignore)
+        let r12 = schedule.resignActive(
             at: base, isEnabled: true, isSignedIn: false, isLocked: false,
             isAuthenticating: false, hasSystemPanel: false, timeout: .fiveMinutes
-        ) == .ignore)
-        #expect(schedule.resignActive(
+        )
+        #expect(r12 == .ignore)
+        let r13 = schedule.resignActive(
             at: base, isEnabled: true, isSignedIn: true, isLocked: true,
             isAuthenticating: false, hasSystemPanel: false, timeout: .fiveMinutes
-        ) == .ignore)
+        )
+        #expect(r13 == .ignore)
     }
 
     @Test func localizedTitlesInChineseAndEnglish() {
