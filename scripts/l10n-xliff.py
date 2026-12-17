@@ -43,6 +43,10 @@ def main(argv):
                 if target is None or not (target.text or "").strip():
                     missing.append((name, unit.get("id"), source))
     print(f"导出了 {total} 条 App 的字，{len(missing)} 条没有英文")
+    # 一条都没导出来（App 的源语言不是 zh-Hans 了、导出的格式变了）：什么都没核对，不能算通过（第二轮审查）。
+    if total == 0:
+        print("::error::xliff 里没有 App 的字（source-language 是 zh-Hans 的 file），什么都没核对")
+        return 1
     for name, uid, source in missing[:400]:
         print(f"  {name}\t{source}")
     if missing:
