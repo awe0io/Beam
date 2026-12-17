@@ -220,6 +220,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # main 在构建期间往前走了、又有新的 App 改动：在 main 最新提交上重新排一轮。
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.build.outputs.version }}
@@ -233,11 +235,38 @@ jobs:
           set -euo pipefail
           (cd release && sha256sum -- *.ipa > SHA256SUMS.txt)
           tag="v$VERSION"
-          # 重跑旧的一轮（GitHub 重跑用当初的提交）：main 已经往前走了就不发，免得旧代码顶着更高的版本号发出去（#71）。
+          # main 在这一轮构建期间往前走了（或者是重跑旧的一轮，GitHub 重跑用当初的提交）。
+          # 不能拿旧代码顶着更高的版本号发（#71），也不能悄悄不发（手动“马上出版”时没人知道，#118）：
+          #   - main 最新的 App 代码已经在最新正式版里：没什么可发的，说一声；
+          #   - App 代码和这一轮一样（后来只改了服务器、文档）：照常发这一轮；
+          #   - 有新的 App 改动：在 main 最新提交上重新排一轮发版，这一轮不发。
+          # 结果写成警告（这一轮显示黄色）和摘要，不只是日志里的一行。
           head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "main 已经到 $head，这一轮是 $GITHUB_SHA：不发。要发就在 main 最新提交上重新跑。"
-            exit 0
+            app_changes() { # 两个提交之间改了几个 App 相关的文件
+              gh api "repos/$GITHUB_REPOSITORY/compare/$1...$2" \
+                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix)/|^(project\\.yml|VERSION)$"))] | length'
+            }
+            notice() {
+              echo "::warning title=这一轮没按原样发版::$1"
+              echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            }
+            latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
+              | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
+            # 先存进变量：接口出错时 set -e 才会让这一步失败，而不是当成“有改动”去重排。
+            since_release=-1
+            [ -z "$latest" ] || since_release=$(app_changes "v$latest" "$head")
+            since_this=$(app_changes "$GITHUB_SHA" "$head")
+            if [ "$since_release" = 0 ]; then
+              notice "main 已经到 ${head:0:7}，它的 App 代码已经在 v$latest 里发过了，这一轮（${GITHUB_SHA:0:7}）不再发。"
+              exit 0
+            elif [ "$since_this" = 0 ]; then
+              echo "main 已经到 $head，但 App 相关代码和这一轮 $GITHUB_SHA 一样，照常发。"
+            else
+              gh workflow run apple.yml --repo "$GITHUB_REPOSITORY" --ref main
+              notice "构建期间 main 有新的 App 改动（${GITHUB_SHA:0:7} → ${head:0:7}），这一轮不发，已在 main 最新提交上重新排了一轮发版。"
+              exit 0
+            fi
           fi
           # 安装包跟着 create 一起传：gh 先建草稿、传完才发布，不会出现没有安装包的正式版
           # （那样下一轮定时会把它当成最新正式版、看没改动就不补了）。上次传到一半的就补传。
