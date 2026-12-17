@@ -95,7 +95,9 @@ final class AppModel {
     private(set) var chat: (any ChatService)?
 
     @ObservationIgnored let matrix: any MatrixSession
-    @ObservationIgnored private var isValidating = false
+    /// 正在进行的那次核对令牌：同时来的都等它的结果，不各自返回“没核对”（#118 第二轮：SDK 报认证错误时
+    /// 正赶上回到前台的核对，以前直接拿到 nil、进了“输入密码”，那次核对随后说令牌有效也撤不回来）。
+    @ObservationIgnored private var validation: Task<SessionValidation?, Never>?
     @ObservationIgnored private var roomsTask: Task<Void, Never>?
     @ObservationIgnored private var profileTask: Task<Void, Never>?
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
@@ -799,9 +801,17 @@ final class AppModel {
     /// 返回这次核对的结果；没核对（已经在核对、正在退出）或结果作废时是 nil。
     @discardableResult
     func validateSession() async -> SessionValidation? {
-        guard let checking = session, !isValidating, !isSigningOut else { return nil }
-        isValidating = true
-        defer { isValidating = false }
+        if let validation { return await validation.value }
+        guard session != nil, !isSigningOut else { return nil }
+        let task = Task { await self.performValidation() }
+        validation = task
+        let result = await task.value
+        if validation == task { validation = nil }
+        return result
+    }
+
+    private func performValidation() async -> SessionValidation? {
+        guard let checking = session, !isSigningOut else { return nil }
         let generation = sessionGeneration
         let result = await matrix.validate()
         // 核对期间换了账号或重新输入密码换了令牌（SessionInfo 不变，看 sessionGeneration）：结果作废。

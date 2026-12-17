@@ -51,6 +51,7 @@
 "对方" = "This person";
 "对方的身份刚刚又变了，请再确认一次" = "Their identity just changed again. Please confirm once more.";
 "连不上服务器，连上网后再试" = "Can't reach the server. Try again once you're online.";
+"正在同步对方最新的身份，稍等一下再确认" = "Syncing their latest identity. Wait a moment, then confirm again.";
 "暂时没法确认，请稍后再试" = "Can't confirm right now. Try again later.";
 "刚核对到对方现在的身份，请再确认一次" = "Their current identity was just checked. Please confirm once more.";
 "没确认成，请稍后再试" = "Couldn't confirm. Try again later.";
