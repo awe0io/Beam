@@ -68,7 +68,7 @@ public actor MatrixChatService: ChatService {
     /// 重连后第一次 running 还没同步到排在后面的会话，核对成员要直接问服务器（#118）。
     private var roomCount: UInt32?
     /// 人数不对的会话：服务一直盯着（会话关了也盯），停掉它们的发送队列。
-    private let gate = MembershipGate()
+    private let gate: MembershipGate
     /// 现在该不该同步（退到后台、退出登录后是 false），出错后的自动重来看它。
     private var wantsSync = false
     private var retryTask: Task<Void, Never>?
@@ -86,12 +86,14 @@ public actor MatrixChatService: ChatService {
         self.credentials = credentials
         self.vault = vault
         paths = StorePaths(credentials: credentials)
+        gate = MembershipGate(heldStore: paths.identityHeldURL)
     }
 
     init(credentials: MatrixCredentials, vault: CredentialVault?, client: Client) {
         self.credentials = credentials
         self.vault = vault
         paths = StorePaths(credentials: credentials)
+        gate = MembershipGate(heldStore: paths.identityHeldURL)
         prebuiltClient = client
     }
 
@@ -150,6 +152,8 @@ public actor MatrixChatService: ChatService {
     }
 
     private func bootstrapSteps() async throws {
+        // 上次启动半途失败时 gate 被 stopAll 过：这一轮可以再起身份订阅。
+        gate.activate()
         let client: Client
         if let prebuilt = prebuiltClient {
             prebuiltClient = nil
@@ -608,8 +612,14 @@ public actor MatrixChatService: ChatService {
         // 这里再核一次就是同一个会话启动时问两遍服务器（Gemini 审查第 15 条）。
         var unchecked: [String] = []
         for room in client.rooms() where room.membership() == .joined {
-            await room.prepareSendQueue()
+            let pending = await room.prepareSendQueue()
             guard !tornDown, self.client === client else { return }
+            // 有上次没发完的消息、又是加密的会话：先订上身份变化、等 SDK 报完当前状态再放（订之前队列停着）。
+            // 不然冷启动后不进这个会话，对方离线时换了身份也照样发出去（#118 第二轮：身份订阅以前只在会话窗口里）。
+            // 上次记着有人没确认的会话也订：确认了（SDK 报“没问题了”）才放。
+            if pending > 0 || gate.isHeld(room.id()), await room.isEncrypted() {
+                gate.watchIdentity(room)
+            }
             if let limit = await memberLimit(of: room) {
                 if gate.watch(room, limit: limit, me: credentials.userID, client: client, checkNow: false) {
                     unchecked.append(room.id())
@@ -883,13 +893,27 @@ public actor MatrixChatService: ChatService {
         if let local = try? client.getRoom(roomId: id), local.membership() == .joined {
             room = local
         } else {
-            // 加不进去（已经退出了、房间没了）：当成没有，建新的。
-            guard let joined = try? await client.joinRoomById(roomId: id) else { return nil }
-            room = joined
+            do {
+                room = try await client.joinRoomById(roomId: id)
+            } catch {
+                // 服务器明确说进不去（已经退出、被踢、房间没了：M_FORBIDDEN / M_NOT_FOUND）才当成没有、建新的。
+                // 断网、被限流、令牌过期这类一时的失败照样不建（#118 第二轮：以前一律建新的，原来的文件都留在旧的里）。
+                guard Self.roomIsGone(error) else { throw unreachable }
+                return nil
+            }
         }
         rememberMyDevices(id)
         guard await Self.onlyMe(in: room, userID: credentials.userID) != false else { return nil }
         return id
+    }
+
+    /// 加入失败是不是因为这个房间确实进不去了（服务器回了 M_FORBIDDEN 或 M_NOT_FOUND）。
+    private static func roomIsGone(_ error: any Error) -> Bool {
+        guard case ClientError.MatrixApi(let kind, _, _, _) = error else { return false }
+        switch kind {
+        case .forbidden, .notFound: return true
+        default: return false
+        }
     }
 
     /// 账号数据里记的“我的设备”会话，本机还在里面才算。
@@ -1667,6 +1691,27 @@ final class MatrixChatRoom: ChatRoom {
         updateIdentityGate()
     }
 
+    /// 服务器上对方现在的 master key（`POST /keys/query`）。服务器没有这个人的交叉签名身份时是 nil；
+    /// 连不上、服务器出错时抛错。和 SDK 的 `masterKey()` 一样是不带填充的 base64。
+    private func serverMasterKey(of userID: String) async throws -> String? {
+        let session = try client.session()
+        guard let base = URL(string: session.homeserverUrl) else { throw URLError(.badURL) }
+        var request = URLRequest(url: base.appending(path: "_matrix/client/v3/keys/query"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["device_keys": [userID: [String]()]])
+        request.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw URLError(.badServerResponse) }
+        guard let master = (body["master_keys"] as? [String: Any])?[userID] as? [String: Any],
+              let keys = master["keys"] as? [String: String], keys.count == 1
+        else { return nil }
+        return keys.values.first
+    }
+
     /// 好友换了设备（最常见的是 pinViolation：M2 没有“验证好友”，身份是第一次见到时记住的）：记住新的。
     /// 验证过又变了的（verificationViolation）：撤掉以前的验证。
     /// 都确认完了：因为身份问题没发出去的消息自动重发，再重新打开发送（人数不对的照样不开）。
@@ -1680,25 +1725,31 @@ final class MatrixChatRoom: ChatRoom {
                 publishViolations()
                 throw ChatServiceError.failed(localized("对方的身份刚刚又变了，请再确认一次"))
             }
-            // 报来时没记上 key（异步读还没完或本地读失败）：先读本地现在存的那个，再去服务器拿最新的。
-            // 顺序不能反：去服务器拿会把本地库刷成最新的，再读本地就永远“一致”，挡不住确认期间又变了（#64）。
+            // 报来时没记上 key（异步读还没完或本地读失败）：先读本地现在存的那个。
             var shownKey = violation.masterKey
             if shownKey == nil {
                 shownKey = (try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false))?.masterKey()
             }
-            let identity: UserIdentity?
+            // 对方现在在服务器上的身份：直接问 `/keys/query`。SDK 的 `userIdentity(fallbackToServer: true)` 本地有就
+            // 直接返回本地的（matrix-sdk-ffi encryption.rs），本机还没同步到对方又换的那次时，拿到的还是旧的（#118 第二轮）。
+            let serverKey: String?
             do {
-                identity = try await client.encryption().userIdentity(userId: userID, fallbackToServer: true)
+                serverKey = try await serverMasterKey(of: userID)
             } catch {
                 throw ChatServiceError.failed(localized("连不上服务器，连上网后再试"))
             }
-            guard let identity else {
+            guard let identity = try? await client.encryption().userIdentity(userId: userID, fallbackToServer: false),
+                  let serverKey else {
                 throw ChatServiceError.failed(localized("暂时没法确认，请稍后再试"))
             }
-            // 用户看到提示后对方又换了身份：拿到的已经是新的，不能认。留着新的那次让用户再确认。
+            // 服务器上已经是更新的身份，本机还没同步到：现在确认认下的是本机这个旧的，等本机跟上再确认。
+            guard identity.masterKey() == serverKey else {
+                throw ChatServiceError.failed(localized("正在同步对方最新的身份，稍等一下再确认"))
+            }
+            // 用户看到提示后对方又换了身份：现在的已经是新的，不能认。留着新的那次让用户再确认。
             // 本地一直读不到当时的 key（shownKey 是 nil）也不认：记下现在这个，让用户再点一次确认的就是它。
             let current = violations.withLock { $0[userID]?.round }
-            guard let shownKey, identity.masterKey() == shownKey, current == violation.round else {
+            guard let shownKey, serverKey == shownKey, current == violation.round else {
                 // 已经在违规状态时对方又换了一次，SDK 不会再报（状态没变就不报）：自己记下新的一轮和新的 key，
                 // 用户看到提示再点一次，确认的就是现在这个身份。
                 let round = violationCounter.withLock { counter in
@@ -2369,6 +2420,9 @@ final class MembershipGate: Sendable {
         var generation = 0
         /// 核对完了（不管结果是什么）。核对完之前不让发，但不在界面上闪一条提醒。
         var verified = false
+        /// 本机的成员缓存可能是旧的（重连后会话太多、首批没同步到），要问服务器的 `/members` 才算数。
+        /// 问不到就停着重试，不退回本机缓存（#118 第二轮：以前问服务器失败就拿旧缓存放行）。拿到服务器的结果才清掉。
+        var needsServer = false
     }
 
     /// 一个会话窗口看到的加密身份状态。
@@ -2383,18 +2437,42 @@ final class MembershipGate: Sendable {
     private struct State {
         /// 断线后收到过新数据（本机成员列表是新的）。不是新的时，核对结果再好也不开队列。
         var fresh = false
-        /// 会话 → 各个窗口的身份状态。任何一个窗口不是 clear 就停队列（#118）。
+        /// `stopAll` 之后是 false（服务拆了或者启动失败），不再起新的身份订阅；`activate` 再打开。
+        var active = true
+        /// 会话 → 各方报来的身份状态：每个会话窗口一份，服务自己订的一份（`serviceInstance`），
+        /// 没有订阅撑着的记录一份（`heldInstance`）。任何一份不是 clear 就停队列（#118）。
         var identity: [String: [String: IdentityStatus]] = [:]
+        /// 服务自己在订身份变化的会话（会话窗口关着也要知道有没有人换了身份），和订阅的任务、句柄。
+        var serviceWatching: Set<String> = []
+        var serviceTasks: [String: Task<Void, Never>] = [:]
+        var serviceHandles: [String: TaskHandle] = [:]
+        /// 服务的订阅报来过的、身份不对的人（nil 是还没报过）。
+        var serviceViolations: [String: Set<String>] = [:]
         var warnings: [String: String] = [:]
         var broadcasts: [String: Broadcast<String?>] = [:]
         var watched: [String: Watched] = [:]
         var handles: [String: TaskHandle] = [:]
     }
 
-    private let state = Mutex(State())
+    private let state: Mutex<State>
     /// 开始核对（停队列）和核对完（按结果开队列）在这把锁里一气做完：旧的结果不会在新一轮停掉队列之后又把它打开。
     /// 先拿它再拿 state。
     private let queueLock = Mutex(())
+    /// 有人换了身份没确认的会话存在这个文件里（账号的库目录下，随库删）：App 被杀掉重开后照样挡着，
+    /// 不会在订上身份变化之前就把离线时排着的消息放出去（#118 第二轮）。nil 是不存（测试）。
+    private let heldURL: URL?
+    /// 上次写进文件的那份，和写文件这件事在同一把锁里（先拿 queueLock 再拿它，最后拿 state）。
+    private let persisted = Mutex<Set<String>>([])
+
+    init(heldStore: URL? = nil) {
+        heldURL = heldStore
+        let held = heldStore.flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        var initial = State()
+        for id in held { initial.identity[id] = [Self.heldInstance: .blocked] }
+        state = Mutex(initial)
+        persisted.withLock { $0 = Set(held) }
+    }
 
     static let checkingText = localized("正在核对这个会话里有谁，稍等一下再发。")
     static let unknownText = localized("还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。")
@@ -2402,8 +2480,11 @@ final class MembershipGate: Sendable {
     static let crowdText = localized("这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。")
     static let swappedText = localized("这个对话里的人换了，不是原来那位，先不让发。")
     static let identityText = localized("有人的加密身份变了，先在上面确认是本人再发。")
-    /// 窗口关了、身份还没确认：留一条记录挡住队列里没发的，下次打开核对清楚再放。
-    private static let closedInstance = "closed"
+    /// 没有订阅撑着的“有人没确认”：窗口没确认就关了，或者上次 App 被杀掉前记在文件里的。
+    /// 只有窗口核对清楚、或者服务的订阅收到 SDK 明确报“没问题了”才清掉；服务订阅只是等够了时间没收到违规，不清。
+    private static let heldInstance = "held"
+    /// 服务自己订的身份变化（`watchIdentity`）。
+    private static let serviceInstance = "service"
 
     /// 发送前查：有提醒，或者还没核对完，都不让发。
     func warning(for roomID: String) -> String? {
@@ -2494,6 +2575,7 @@ final class MembershipGate: Sendable {
                 for (id, var watched) in state.watched {
                     watched.generation += 1
                     watched.verified = false
+                    if confirmWithServer { watched.needsServer = true }
                     state.watched[id] = watched
                     started.append((id, watched, watched.generation))
                 }
@@ -2504,7 +2586,7 @@ final class MembershipGate: Sendable {
             return started
         }
         for (id, watched, generation) in started {
-            runCheck(id, watched, generation: generation, attempt: 0, server: confirmWithServer)
+            runCheck(id, watched, generation: generation, attempt: 0)
         }
     }
 
@@ -2519,33 +2601,139 @@ final class MembershipGate: Sendable {
 
     /// 一个会话窗口报来身份状态（`nil` 是窗口关了）。和核对成员在同一把锁里开关队列。
     func setIdentity(_ room: Room, instance: String, _ status: IdentityStatus?) {
-        queueLock.withLock { _ in
+        let handOver = queueLock.withLock { _ -> Bool in
             let id = room.id()
-            let allowed = state.withLock { state -> Bool? in
+            let (allowed, handOver) = state.withLock { state -> (Bool?, Bool) in
                 var entries = state.identity[id] ?? [:]
                 switch status {
                 case nil:
-                    // 关窗口不动队列；最后一个窗口没确认就关了的，留着挡住（不然重连时会被当成普通会话打开）。
-                    // 还有别的窗口开着就不留：它们订着身份变化，以它们为准。不然这边确认完、那边还没收到 SDK
-                    // 更新就关了，留下的记录没人再清（Codex 审查）。
-                    let wasBlocked = entries.removeValue(forKey: instance) == .blocked
-                    let othersOpen = entries.keys.contains { $0 != Self.closedInstance }
-                    if wasBlocked, !othersOpen { entries[Self.closedInstance] = .blocked }
+                    let was = entries.removeValue(forKey: instance)
+                    let othersOpen = entries.keys.contains { $0 != Self.heldInstance && $0 != Self.serviceInstance }
+                    // 最后一个窗口没确认就关了：留一条记录挡住（不然重连时会被当成普通会话打开）。
+                    // 还有别的窗口开着就不留：它们订着身份变化，以它们为准（Codex 审查）。
+                    if was == .blocked, !othersOpen { entries[Self.heldInstance] = .blocked }
                     state.identity[id] = entries.isEmpty ? nil : entries
-                    // 别的窗口还开着：关掉的这个可能是最后一个挡着的（那边已经确认完了），按剩下的重新算一次
-                    // （Codex 审查）。没有别的窗口就不动队列（退出登录时关窗口不该把队列打开）。
-                    return othersOpen ? Self.allowed(id, in: state) : nil
+                    // 最后一个窗口在没核对完（pending）或者有人没确认（blocked）时关了：交给服务接着订，
+                    // 窗口关了队列也不会就这么卡着、或者被当成没问题打开（#118 第二轮）。
+                    let handOver = !othersOpen && (was == .pending || was == .blocked)
+                    // 别的窗口还开着：关掉的这个可能是最后一个挡着的，按剩下的重新算一次（Codex 审查）。
+                    // 没有别的窗口就不动队列（退出登录时关窗口不该把队列打开）。
+                    return (othersOpen ? Self.allowed(id, in: state) : nil, handOver)
                 case .clear?:
                     entries[instance] = .clear
-                    // 有窗口订上了、确实没人有问题：关掉的窗口留下的记录也作废。
-                    entries.removeValue(forKey: Self.closedInstance)
+                    // 窗口订上了、确实没人有问题：没有订阅撑着的记录也作废。
+                    entries.removeValue(forKey: Self.heldInstance)
                 case let status?:
                     entries[instance] = status
                 }
                 state.identity[id] = entries
+                return (Self.allowed(id, in: state), false)
+            }
+            if let allowed { room.enableSendQueue(enable: allowed) }
+            persistHeld()
+            return handOver
+        }
+        if handOver { watchIdentity(room) }
+    }
+
+    /// 这个会话有没有“有人换了身份没确认”的记录（含上次 App 关掉前记下的）。
+    func isHeld(_ roomID: String) -> Bool {
+        state.withLock { $0.identity[roomID]?.values.contains(.blocked) == true }
+    }
+
+    /// 服务自己订这个会话的身份变化（会话窗口没开着时也要知道）：冷启动时有消息排着的加密会话、上次记着
+    /// 有人没确认的会话、窗口没核对完就关了的会话。订上并等 SDK 报完当前状态之前，队列停着。
+    /// 订阅一直留着，直到服务拆掉（`stopAll`）。已经在订的不重复订。
+    func watchIdentity(_ room: Room) {
+        let id = room.id()
+        let begin = state.withLock { state -> Bool in
+            guard state.active else { return false }
+            return state.serviceWatching.insert(id).inserted
+        }
+        guard begin else { return }
+        applyService(room, .pending, clearsHeld: false)
+        let task = Task { [weak self] in
+            var attempt = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let handle = try? await room.subscribeToIdentityStatusChanges(listener: IdentityStatusUpdates { [weak self] changes in
+                    self?.serviceIdentityChanged(room, changes)
+                })
+                if let handle {
+                    let kept = state.withLock { state -> Bool in
+                        guard state.serviceWatching.contains(id), !Task.isCancelled else { return false }
+                        state.serviceHandles[id] = handle
+                        return true
+                    }
+                    guard kept else {
+                        handle.cancel()
+                        return
+                    }
+                    // 和会话窗口一样（见 MatrixChatRoom.subscribeToIdentityChanges）：没人有问题时 SDK 什么也不推，
+                    // 只能等一会儿。等完还没报过就当没问题；有“上次记着”的那条照样挡着，不在这里清。
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled else { return }
+                    let reported = state.withLock { $0.serviceViolations[id] != nil }
+                    if !reported { applyService(room, .clear, clearsHeld: false) }
+                    return
+                }
+                try? await Task.sleep(for: .seconds(min(60, 2 << min(attempt, 5))))
+                attempt += 1
+            }
+        }
+        state.withLock { state in
+            if state.serviceWatching.contains(id) { state.serviceTasks[id] = task } else { task.cancel() }
+        }
+    }
+
+    /// 服务的订阅报来变化：记下谁身份不对，按有没有人不对停开队列。SDK 明确报“没问题了”（有人确认了）
+    /// 才清掉没有订阅撑着的那条记录。
+    private func serviceIdentityChanged(_ room: Room, _ changes: [IdentityStatusChange]) {
+        let id = room.id()
+        let violations = state.withLock { state -> Set<String> in
+            var set = state.serviceViolations[id] ?? []
+            for change in changes {
+                switch change.changedTo {
+                case .pinViolation, .verificationViolation: set.insert(change.userId)
+                case .pinned, .verified: set.remove(change.userId)
+                }
+            }
+            state.serviceViolations[id] = set
+            return set
+        }
+        applyService(room, violations.isEmpty ? .clear : .blocked, clearsHeld: violations.isEmpty)
+    }
+
+    private func applyService(_ room: Room, _ status: IdentityStatus, clearsHeld: Bool) {
+        queueLock.withLock { _ in
+            let id = room.id()
+            let allowed = state.withLock { state -> Bool? in
+                guard state.serviceWatching.contains(id) else { return nil }
+                var entries = state.identity[id] ?? [:]
+                entries[Self.serviceInstance] = status
+                if clearsHeld { entries.removeValue(forKey: Self.heldInstance) }
+                state.identity[id] = entries
                 return Self.allowed(id, in: state)
             }
             if let allowed { room.enableSendQueue(enable: allowed) }
+            persistHeld()
+        }
+    }
+
+    /// 把“有人没确认”的会话写进文件（变了才写）。调用方拿着 queueLock。
+    private func persistHeld() {
+        guard let heldURL else { return }
+        persisted.withLock { last in
+            let current = state.withLock { state in
+                Set(state.identity.compactMap { $0.value.values.contains(.blocked) ? $0.key : nil })
+            }
+            guard current != last else { return }
+            guard let data = try? JSONEncoder().encode(current.sorted()) else { return }
+            try? FileManager.default.createDirectory(
+                at: heldURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? data.write(to: heldURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil {
+                last = current
+            }
         }
     }
 
@@ -2556,17 +2744,34 @@ final class MembershipGate: Sendable {
         return state.fresh && watched.verified && state.warnings[id] == nil
     }
 
+    /// 服务拆掉、或者启动半途失败：取消所有订阅。“有人没确认”的会话留成没有订阅撑着的记录（文件里也还在），
+    /// 启动失败后重试用的还是这个 gate，不能把它们当成没问题。
     func stopAll() {
-        let handles = state.withLock { state -> [TaskHandle] in
-            defer {
-                state.fresh = false
-                state.handles = [:]
-                state.watched = [:]
-                state.identity = [:]
+        let (handles, tasks) = state.withLock { state -> ([TaskHandle], [Task<Void, Never>]) in
+            let handles = Array(state.handles.values) + Array(state.serviceHandles.values)
+            let tasks = Array(state.serviceTasks.values)
+            var held: [String: [String: IdentityStatus]] = [:]
+            for (id, entries) in state.identity where entries.values.contains(.blocked) {
+                held[id] = [Self.heldInstance: .blocked]
             }
-            return Array(state.handles.values)
+            state.fresh = false
+            state.active = false
+            state.handles = [:]
+            state.watched = [:]
+            state.identity = held
+            state.serviceWatching = []
+            state.serviceTasks = [:]
+            state.serviceHandles = [:]
+            state.serviceViolations = [:]
+            return (handles, tasks)
         }
+        for task in tasks { task.cancel() }
         for handle in handles { handle.cancel() }
+    }
+
+    /// 启动（或重试启动）时调：`stopAll` 之后可以再起身份订阅。
+    func activate() {
+        state.withLock { $0.active = true }
     }
 
     /// 会话信息一直在变（未读数等），人数或成员变了才重新核对。
@@ -2609,14 +2814,16 @@ final class MembershipGate: Sendable {
     }
 
     /// 核对一轮（`generation` 已经在锁里登记好），回来时还是最新一轮才算数。
-    private func runCheck(_ id: String, _ watched: Watched, generation: Int, attempt: Int, server: Bool = false) {
+    private func runCheck(_ id: String, _ watched: Watched, generation: Int, attempt: Int) {
         Task { [weak self] in
             guard let self else { return }
-            let text = await Self.check(watched, server: server)
+            let text = await Self.check(watched, server: watched.needsServer)
             let broadcast = queueLock.withLock { _ -> Broadcast<String?>? in
                 let result = state.withLock { state -> (Broadcast<String?>, Bool)? in
                     guard var current = state.watched[id], current.generation == generation else { return nil }
                     current.verified = true
+                    // 问到了服务器：以后照常先看本机（之后的成员变化同步会带下来）。没问到的（unknownText）留着，重试还问服务器。
+                    if watched.needsServer, text != Self.unknownText { current.needsServer = false }
                     state.watched[id] = current
                     state.warnings[id] = text
                     return (Self.broadcast(for: id, in: &state), Self.allowed(id, in: state))
@@ -2638,16 +2845,18 @@ final class MembershipGate: Sendable {
     }
 
     /// 核对成员：先看本机记着的成员列表，里面连自己都没有（还没拉过）就问服务器。
-    /// `server` 时先直接问服务器的 `/members`（绕过 SDK 的成员缓存：缓存拉过一次就不会再拉），
-    /// 问不到再照常走本机。
+    /// `server` 时只认服务器的 `/members`（绕过 SDK 的成员缓存：缓存拉过一次就不会再拉）：问不到就算没核对清楚，
+    /// 不退回本机缓存（#118 第二轮：排在后面的私聊离线时多了人，旧缓存人数照样对得上）。
     private static func check(_ watched: Watched, server: Bool = false) async -> String? {
-        var result = server ? await serverOthers(in: watched) : nil
-        let fromServer = result != nil
-        if result == nil { result = await others(in: watched, network: false) }
-        // 本机的成员列表可能不全（有自己、但少了别人）：和会话报的人数（已加入 + 被邀请）对不上就问服务器。
-        // 服务器给的不用核对；问服务器失败、退回本机缓存的照样核对。
-        if !fromServer, let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
-        if result == nil { result = await others(in: watched, network: true) }
+        var result: Set<String>?
+        if server {
+            result = await serverOthers(in: watched)
+        } else {
+            result = await others(in: watched, network: false)
+            // 本机的成员列表可能不全（有自己、但少了别人）：和会话报的人数（已加入 + 被邀请）对不上就问服务器。
+            if let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
+            if result == nil { result = await others(in: watched, network: true) }
+        }
         guard let others = result else { return unknownText }
         if watched.limit == 1 { return others.isEmpty ? nil : myDevicesText }
         if others.count > 1 { return crowdText }
@@ -2660,7 +2869,7 @@ final class MembershipGate: Sendable {
     }
 
     /// 直接问服务器（`GET /rooms/{id}/members?not_membership=leave`）：除了自己以外已加入或被邀请的人。
-    /// 拿不到（断网、令牌过期）或者里面没有自己时是 nil，调用方退回本机的。
+    /// 拿不到（断网、令牌过期）或者里面没有自己时是 nil（算没核对清楚，过一会儿再问）。
     private static func serverOthers(in watched: Watched) async -> Set<String>? {
         guard let session = try? watched.client.session(), let base = URL(string: session.homeserverUrl) else { return nil }
         var url = base.appending(path: "_matrix/client/v3/rooms").appending(component: watched.room.id())
@@ -2939,6 +3148,9 @@ struct StorePaths: Sendable {
         try? dataURL.setResourceValues(values)
     }
 
+    /// 有人换了加密身份、还没确认的会话 ID（见 MembershipGate）。跟着库一起删。
+    var identityHeldURL: URL { data.appending(path: "identity-held-rooms.json") }
+
     /// 当过“我的设备”的会话 ID（见 MatrixChatService.myDevicesHistory）。跟着库一起删。
     private var myDevicesHistoryURL: URL { data.appending(path: "my-devices-rooms.json") }
 
@@ -3013,12 +3225,23 @@ extension Room {
     /// 从 Swift 直接调用不在 tokio 运行时里，会 panic 闪退（关掉全局发送后 SDK 不会替我们先建）。
     /// FFI 的 async 方法都在运行时里跑：先订阅一下发送队列把它建出来，马上取消订阅。
     /// 之后对这个会话调 `enableSendQueue` / `isSendQueueEnabled` 才安全。
-    func prepareSendQueue() async {
-        guard let handle = try? await subscribeToSendQueueUpdates(listener: IgnoredSendQueueUpdates()) else { return }
+    ///
+    /// - Returns: 上次没发完、还排在队列里的消息有几条。FFI 的 `subscribe_to_send_queue_updates` 在返回之前
+    ///   就把它们逐条报成 `NewLocalEvent`（matrix-sdk-ffi room/mod.rs），返回时已经数全了。订不上是 0。
+    @discardableResult
+    func prepareSendQueue() async -> Int {
+        let counter = PendingSendCounter()
+        guard let handle = try? await subscribeToSendQueueUpdates(listener: counter) else { return 0 }
         handle.cancel()
+        return counter.count
     }
 }
 
-private final class IgnoredSendQueueUpdates: SendQueueListener {
-    func onUpdate(update: RoomSendQueueUpdate) {}
+/// 只数订阅时报来的排着没发的消息。
+private final class PendingSendCounter: SendQueueListener, Sendable {
+    private let pending = Mutex(0)
+    var count: Int { pending.withLock { $0 } }
+    func onUpdate(update: RoomSendQueueUpdate) {
+        if case .newLocalEvent = update { pending.withLock { $0 += 1 } }
+    }
 }

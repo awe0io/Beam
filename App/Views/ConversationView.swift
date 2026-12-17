@@ -213,14 +213,17 @@ struct ConversationView: View {
                         }
                         // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
                         if model.membershipWarning == nil, !model.identityChanges.isEmpty {
+                            // 确认的是横条画出来的这一份（#118 第二轮）：点的时候再读 model 的话，
+                            // 期间对方又换了一次，认下的就是用户没看到的那次（服务里还有 round 核对兜底）。
+                            let shown = model.identityChanges
                             IdentityChangeBanner(
-                                changes: model.identityChanges, isWorking: model.isAcceptingIdentity,
+                                changes: shown, isWorking: model.isAcceptingIdentity,
                                 error: model.identityError,
                                 confirm: {
-                                    if model.identityChanges.count > 1 {
+                                    if shown.count > 1 {
                                         isListingIdentityChanges = true
                                     } else {
-                                        model.acceptIdentityChanges(model.identityChanges)
+                                        model.acceptIdentityChanges(shown)
                                     }
                                 })
                             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
