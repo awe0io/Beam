@@ -520,6 +520,73 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(try store.load() == credentials)
     }
 
+    /// 删备份删到一半断网：备份可能已经少了，如实报“删了一半”，不去注销（第二轮审查）。
+    @Test func backupDeletionFailingHalfwaySaysSo() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let uia = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
+        let session = makeSession(store: store) { request in
+            switch (request.method, request.path) {
+            case ("POST", "/_matrix/client/v3/delete_devices"):
+                request.json["auth"] == nil ? .json(401, uia) : .json(200, "{}")
+            case ("GET", "/_matrix/client/v3/room_keys/version"):
+                .json(200, #"{"algorithm":"m.megolm_backup.v1.curve25519-aes-sha2","auth_data":{},"count":0,"etag":"1","version":"1"}"#)
+            case ("DELETE", "/_matrix/client/v3/room_keys/version/1"):
+                .offline
+            default:
+                notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.deactivationIncomplete) {
+            try await session.deactivate(password: "pw-1")
+        }
+        #expect(!StubServer.shared.log.contains { $0.path.contains("account/deactivate") })
+        #expect(try store.load() == credentials)
+    }
+
+    /// 注销的回复丢了、再试时令牌已经作废：上一次其实成了，当成注销成功、清掉凭据（第二轮审查）。
+    @Test func deactivationWhoseReplyWasLostCountsAsDone() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let uia = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
+        let attempts = Counter()
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v3/delete_devices":
+                return request.json["auth"] == nil ? .json(401, uia) : .json(200, "{}")
+            case "/_matrix/client/v3/account/deactivate":
+                if request.json["auth"] == nil {
+                    return attempts.next() == 0
+                        ? .json(401, uia)
+                        : .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"Unknown access token."}"#)
+                }
+                return .offline
+            default:
+                return notFound
+            }
+        }
+        try await session.deactivate(password: "pw-1")
+        #expect(try store.load() == nil)
+    }
+
+    /// 两次都没收到回复：不知道成了没有，不说“账号还在”，凭据留着（第二轮审查）。
+    @Test func deactivationWithoutAnyReplyIsUncertain() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let uia = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v3/delete_devices":
+                request.json["auth"] == nil ? .json(401, uia) : .json(200, "{}")
+            case "/_matrix/client/v3/account/deactivate":
+                request.json["auth"] == nil ? .json(401, uia) : .offline
+            default:
+                notFound
+            }
+        }
+        await #expect(throws: MatrixAccountError.deactivationUncertain) {
+            try await session.deactivate(password: "pw-1")
+        }
+        #expect(try store.load() == credentials)
+    }
+
     /// 被管理员锁定：tuwunel v2.1.1 回 401 M_USER_LOCKED + soft_logout（本机实测）。不当成连不上，也不清凭据。
     @Test func validateReportsLockedAccountAndKeepsToken() async throws {
         let store = InMemoryCredentialStore(credentials)
@@ -1564,5 +1631,17 @@ private final class Locked<Value: Sendable>: Sendable {
 
     @Test func shareTextPutsPasswordOnItsOwnLine() {
         #expect(TemporaryPassword.shareText("abcd-efgh-jkmn-pqrs").contains("\n\nabcd-efgh-jkmn-pqrs\n\n"))
+    }
+}
+
+/// 桩服务器里数第几次请求。
+private final class Counter: Sendable {
+    private let value = Mutex(0)
+
+    func next() -> Int {
+        value.withLock { value in
+            defer { value += 1 }
+            return value
+        }
     }
 }

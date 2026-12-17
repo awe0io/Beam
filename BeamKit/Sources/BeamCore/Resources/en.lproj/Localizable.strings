@@ -79,7 +79,8 @@
 "登录信息没存进钥匙串，请再试一次" = "Couldn't save your sign-in to the keychain. Try again.";
 "这个服务器不能在 App 里注销账号，请联系服务器管理员" = "This server doesn't let you delete your account in the app. Contact the server admin.";
 "这个账号被服务器管理员锁定了，暂时不能用" = "This account has been locked by the server admin.";
-"服务器上的聊天备份已经删了，但账号没注销成（可能是网络断了）。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启" = "Your chat backup on the server was deleted, but your account wasn't (the connection may have dropped). Your account still exists. You can try deleting it again, or turn Recovery Key back on to keep using it.";
+"服务器上的聊天备份已经删了（或删了一部分），但账号没注销成。账号还在，可以再注销一次；不注销的话，去“聊天恢复密码”重新开启" = "Your chat backup on the server was deleted (fully or in part), but your account wasn't. Your account still exists. You can try deleting it again, or turn Recovery Key back on to keep using it.";
+"服务器上的聊天备份已经删了，注销的请求发出去了但没收到回复，不知道注销成了没有。连上网后：回到登录页就是注销成了；还能用就是没注销，可以再注销一次" = "Your chat backup on the server was deleted and the request to delete your account was sent, but no reply came back, so it's unclear whether your account was deleted. Once you're online: if Beam returns to the sign-in screen, it was deleted; if you can still use it, it wasn't, and you can try again.";
 "这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员" = "This is the server's only admin account, so it can't be deleted. Make another account an admin first.";
 "这个账号不是服务器管理员" = "This account isn't a server admin.";
 "服务器上没有这个账号，核对一下用户名" = "There's no such account on this server. Check the username.";

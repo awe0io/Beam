@@ -425,6 +425,12 @@ public actor RESTMatrixSession: MatrixSession {
                 try? await Task.sleep(for: .seconds(1))
                 do {
                     try await self.client.deactivate(password: password, credentials: credentials)
+                } catch MatrixAccountError.invalidToken, MatrixAccountError.accountDeactivated {
+                    // 上一次其实注销成了、只是回复丢了：令牌跟着作废了（刚才核对密码时还能用，中间只做了注销）。
+                    // 当成注销成功（第二轮审查：以前一律说“账号还在”）。
+                } catch MatrixAccountError.cannotConnect {
+                    // 两次都没收到回复：不知道服务器做没做，不能说“账号还在”。
+                    throw MatrixAccountError.deactivationUncertain
                 } catch {
                     throw MatrixAccountError.deactivationIncomplete
                 }
