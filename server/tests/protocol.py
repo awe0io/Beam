@@ -14,13 +14,17 @@
 import argparse
 import json
 import os
+import queue
+import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SERVER = "beam.test"
 MiB = 1024 * 1024
@@ -331,6 +335,84 @@ class Suite:
         leaked = receipt_users(theirs, "m.read.private") | receipt_users(theirs, "m.read")
         check(self.uid("alice") not in leaked, f"bob 不该看到 alice 的已读：{theirs.get('ephemeral')}")
 
+    def t_push(self):
+        """推送（docs/M4.md）：App 注册 event_id_only 的 pusher，网关只收到房间 ID、事件 ID、未读数和注册时的
+        default_payload，不带发送者和内容；自己发的不推；删了 pusher 不再推。
+        正式服不许往私网、回环地址推（ip_range_denylist 默认值），假网关在容器里的回环地址，run.sh 只给测试配置放开了。"""
+        check(self.args.push_cmd, "没给 --push-cmd（run.sh 会给）")
+        # 假网关跑在 tuwunel 容器的网络里（宿主机防火墙可能挡容器访问宿主机的端口），监听容器里的 127.0.0.1。
+        stub = subprocess.Popen([*shlex.split(self.args.push_cmd), sys.executable, os.path.abspath(__file__),
+                                 "--serve-push"], stdout=subprocess.PIPE, text=True)
+        port = int(stub.stdout.readline() or 0)
+        check(port, "假推送网关没起来")
+        received = queue.Queue()
+
+        def pump():
+            for line in stub.stdout:
+                path, body = json.loads(line)
+                received.put((path, body))
+
+        threading.Thread(target=pump, daemon=True).start()
+
+        def notices(seconds, until=None):
+            """这几秒里网关收到的、带事件 ID 的推送（只有计数的推送不算）；等到 until 这个事件就提前返回。"""
+            found, deadline = [], time.time() + seconds
+            while time.time() < deadline:
+                try:
+                    path, body = received.get(timeout=0.3)
+                except queue.Empty:
+                    continue
+                check(path == "/_matrix/push/v1/notify", f"推送路径不对：{path}")
+                if body.get("notification", {}).get("event_id"):
+                    found.append(body)
+                    if until and body["notification"]["event_id"] == until:
+                        break
+            return found
+
+        try:
+            pushkey = "dGVzdC1kZXZpY2UtdG9rZW4="  # App 填 APNs token 的 Base64（Sygnal 默认再转 hex）
+            ids = {"pushkey": pushkey, "app_id": "io.awe0.beam.ios"}
+            payload = {"aps": {"mutable-content": 1, "alert": {"loc-key": "新消息"}}, "beam": {"session": "s-1"}}
+            pusher = dict(ids, kind="http", app_display_name="Beam", device_display_name="iPhone", lang="zh-Hans",
+                          append=False, data={"url": f"http://127.0.0.1:{port}/_matrix/push/v1/notify",
+                                              "format": "event_id_only", "default_payload": payload})
+            self.expect(self.call("POST", "/_matrix/client/v3/pushers/set", pusher, "alice"), 200, what="设 pusher")
+            listed = self.expect(self.call("GET", "/_matrix/client/v3/pushers", user="alice"), 200, what="读 pusher")
+            check([p.get("pushkey") for p in listed.get("pushers", [])] == [pushkey], f"pusher 列表不对：{listed}")
+
+            room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                         {"preset": "private_chat", "is_direct": True, "invite": [self.uid("alice")]},
+                                         "bob"), 200, what="bob 建私聊")["room_id"]
+            self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "alice"), 200, what="alice 加入")
+            notices(1)
+            event = self.send_text("bob", room, "推送测试：秘密内容")
+            hits = [n for n in notices(20, until=event) if n["notification"]["event_id"] == event]
+            check(hits, "bob 发了消息，20 秒内网关没收到给 alice 的推送")
+            note = hits[0]["notification"]
+            check(note.get("room_id") == room, f"推送里的房间 ID 不对：{note}")
+            leaked = {"sender", "sender_display_name", "content", "type", "room_name", "room_alias"} & set(note)
+            check(not leaked, f"event_id_only 不该带这些：{sorted(leaked)}")
+            check("秘密内容" not in json.dumps(hits[0], ensure_ascii=False), "推送里带了消息原文")
+            check(note.get("counts", {}).get("unread", 0) >= 1, f"推送里应有未读数（NSE 拿它设角标）：{note}")
+            device = (note.get("devices") or [{}])[0]
+            check(device.get("pushkey") == pushkey and device.get("app_id") == ids["app_id"],
+                  f"推送里的设备不对：{device}")
+            check(device.get("data", {}).get("default_payload") == payload,
+                  f"default_payload 应原样带给网关（NSE 靠 beam.session 认账号）：{device.get('data')}")
+
+            mine = self.send_text("alice", room, "自己发的")
+            self.expect(self.call("POST", "/_matrix/client/v3/pushers/set", dict(ids, kind=None), "alice"), 200,
+                        what="删 pusher")
+            later = self.send_text("bob", room, "删了 pusher 以后")
+            stray = [n["notification"]["event_id"] for n in notices(6)
+                     if n["notification"]["event_id"] in (mine, later)]
+            check(not stray, f"自己发的、删了 pusher 以后的不该推：{stray}")
+            listed = self.expect(self.call("GET", "/_matrix/client/v3/pushers", user="alice"), 200, what="读 pusher")
+            check(not listed.get("pushers"), f"删了以后 pusher 列表应为空：{listed}")
+        finally:
+            stub.terminate()
+            stub.wait(timeout=10)
+
     def t_room_name(self):
         """群聊详情改群名：建群的人（权限 100）能改、改完读得回来；普通成员（private_chat 预设权限 0）改不了。"""
         room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
@@ -567,6 +649,7 @@ class Suite:
             ("动态邀请码", self.t_invite_tokens),
             ("举报送达和格式", self.t_reports),
             ("私有已读回执", self.t_private_receipt),
+            ("推送只带事件 ID", self.t_push),
             ("改群名和权限", self.t_room_name),
             ("成员列表排除已退出的", self.t_members_not_left),
             ("设备活跃 IP 和改名", self.t_devices),
@@ -593,13 +676,40 @@ class Suite:
         return failed == 0
 
 
+def serve_push():
+    """假推送网关：打印端口，之后每收到一个推送打印一行 [路径, 内容]。"""
+
+    class Gateway(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(length) or b"{}")
+            print(json.dumps([self.path, body], ensure_ascii=False), flush=True)
+            out = b'{"rejected":[]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+    print(server.server_address[1], flush=True)
+    server.serve_forever()
+
+
 def main():
+    if sys.argv[1:] == ["--serve-push"]:
+        serve_push()
+        return
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True)
     parser.add_argument("--token", required=True, help="配置文件里的注册令牌")
     parser.add_argument("--logs-cmd", help="打印服务器日志的命令，用来确认举报理由不进日志")
     parser.add_argument("--signal-cmd", help="给服务器发 SIGUSR2 的命令")
     parser.add_argument("--backup-dir", help="数据库备份目录（宿主机上的路径）")
+    parser.add_argument("--push-cmd", help="进 tuwunel 容器网络的命令前缀（如 sudo nsenter -t <pid> -n），假推送网关在里面跑")
     sys.exit(0 if Suite(parser.parse_args()).run() else 1)
 
 

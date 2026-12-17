@@ -7,7 +7,7 @@
 #   DOCKER="sudo docker" server/tests/run.sh 本机 docker 要 sudo 时
 #
 # 只监听 127.0.0.1:${BEAM_TEST_PORT:-18991}，容器和临时目录都带本次的随机后缀，不碰别的服务。
-# 配置里只换掉：server_name（beam.test）、well_known、注册令牌文件；别的（上传上限、日志过滤、
+# 配置里只换掉：server_name（beam.test）、well_known、注册令牌文件，再放开往私网推送（假推送网关在本机）；别的（上传上限、日志过滤、
 # SIGUSR2 备份命令、不开联邦……）原样，测的就是正式服的配置。
 set -euo pipefail
 
@@ -34,6 +34,9 @@ sed -e 's#^server_name = .*#server_name = "beam.test"#' \
     -e "s#^client = \"https://beam.awe0.com\"#client = \"http://127.0.0.1:$PORT\"#" \
     "$ROOT/server/deploy/tuwunel.toml" > "$WORK/etc/tuwunel.toml"
 grep -q '^server_name = "beam.test"' "$WORK/etc/tuwunel.toml" || { echo "改 server_name 失败" >&2; exit 1; }
+# 推送测试的假网关跑在容器的网络里、监听回环地址。正式服不许往私网、回环推，只有测试配置放开。
+grep -q '^\[global.network' "$WORK/etc/tuwunel.toml" && { echo "正式配置里有 [global.network…]，这里追加会重复" >&2; exit 1; }
+printf '\n[global.network.http]\nip_range_denylist = []\n' >> "$WORK/etc/tuwunel.toml"
 printf '%s' "$TOKEN" > "$WORK/etc/registration_token"
 chmod -R a+rwX "$WORK"
 
@@ -52,6 +55,9 @@ for _ in $(seq 1 120); do
   sleep 0.5
 done
 
+# 进容器网络要 root（nsenter）；GitHub 的 runner 和正式服上 sudo 都不用密码。
+PUSH_CMD="sudo -n nsenter -t $($DOCKER inspect -f '{{.State.Pid}}' "$NAME") -n"
+
 python3 "$ROOT/server/tests/protocol.py" --base "http://127.0.0.1:$PORT" --token "$TOKEN" \
-  --logs-cmd "$DOCKER logs $NAME" --signal-cmd "$DOCKER kill -s USR2 $NAME" --backup-dir "$WORK/backup" \
+  --logs-cmd "$DOCKER logs $NAME" --signal-cmd "$DOCKER kill -s USR2 $NAME" --backup-dir "$WORK/backup" --push-cmd "$PUSH_CMD" \
   || { echo "--- 服务器日志（最后 40 行）"; $DOCKER logs --tail 40 "$NAME" 2>&1; exit 1; }

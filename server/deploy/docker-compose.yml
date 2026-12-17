@@ -18,3 +18,22 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # 推送网关（docs/M4.md）。只监听本机，OpenResty 把 /_matrix/push/v1/notify 转过来。
+  # 镜像是 element-hq/sygnal 官方发布的（AGPL-3.0，原样部署不改代码）。
+  sygnal:
+    image: matrixdotorg/sygnal:v0.17.0
+    container_name: beam-sygnal
+    restart: unless-stopped
+    environment:
+      SYGNAL_CONF: /etc/sygnal/sygnal.yaml
+    # sygnal.yaml 和 APNs 钥匙 apns-key.p8（root 600，不进仓库）
+    volumes:
+      - /opt/beam/sygnal:/etc/sygnal:ro
+    ports:
+      - "127.0.0.1:5000:5000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "3"

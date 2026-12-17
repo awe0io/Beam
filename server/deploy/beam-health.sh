@@ -19,6 +19,8 @@ cleanup_json=$(read_or_empty "$STATUS_DIR/media-cleanup.json")
 [ -n "$cleanup_json" ] || cleanup_json=null
 
 running=$(/usr/bin/docker inspect -f '{{.State.Running}}' beam-tuwunel 2>/dev/null || echo false)
+# 推送网关（Sygnal）：本机的 /health 通就算在跑。
+sygnal=$(curl -fsS -m 5 -o /dev/null http://127.0.0.1:5000/health 2>/dev/null && echo true || echo false)
 disk_pct=$(df --output=pcent /opt/beam/data | tail -n 1 | tr -dc 0-9)
 media_bytes=$(du -sb /opt/beam/data/media | cut -f1)
 now=$(date +%s)
@@ -60,12 +62,13 @@ jq -n \
     --arg offsite_last_ok "$(read_or_empty "$STATUS_DIR/offsite-last-ok")" \
     --argjson offsite_configured "$([ -f /opt/beam/restic.env ] && echo true || echo false)" \
     --argjson last_backup "$backup_json" \
+    --argjson sygnal "$sygnal" \
     --arg drill_last_ok "$(read_or_empty "$STATUS_DIR/drill-last-ok")" \
     --argjson last_drill "$drill_json" \
     --arg cleanup_last_ok "$(read_or_empty "$STATUS_DIR/media-cleanup-last-ok")" \
     --argjson last_cleanup "$cleanup_json" \
     --argjson reports_7d "$reports_7d" --argjson reports_last "$reports_last" \
-    '{generated: $generated, tuwunel_running: $running,
+    '{generated: $generated, tuwunel_running: $running, sygnal_ok: $sygnal,
       disk: {used_pct: $disk_pct, avail_bytes: $disk_avail},
       data_bytes: $data_bytes, media: {bytes: $media_bytes, files: $media_files, growth_24h: $growth},
       uploads_paused: $uploads_paused,
