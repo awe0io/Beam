@@ -899,9 +899,10 @@ private final class FailingStore: CredentialStore {
     }
 
     @Test func messagesArePlainChinese() {
-        #expect(MatrixAccountError.wrongCredentials.message == "用户名或密码不对")
-        #expect(MatrixAccountError.invalidRegistrationToken.message == "邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的")
-        #expect(MatrixAccountError.cannotConnect.message == "连不上服务器，检查一下网络和地址")
+        #expect(MatrixAccountError.wrongCredentials.message(locale: .zhHans) == "用户名或密码不对")
+        #expect(MatrixAccountError.invalidRegistrationToken.message(locale: .zhHans) == "邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的")
+        #expect(MatrixAccountError.cannotConnect.message(locale: .zhHans) == "连不上服务器，检查一下网络和地址")
+        #expect(MatrixAccountError.wrongCredentials.message(locale: .english) == "Incorrect username or password.")
         // 不把 errcode 这类技术名词给用户看。
         #expect(!MatrixAccountError.server(status: 500, errcode: "M_UNKNOWN").message.contains("M_"))
     }
@@ -1173,11 +1174,11 @@ extension MatrixAccountClientTests {
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
         // 2026-12-14 15:00 东京
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 15)))
-        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-20), now: now, calendar: calendar) == "刚刚")
-        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-5 * 60), now: now, calendar: calendar) == "5 分钟前")
-        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-3 * 3600), now: now, calendar: calendar) == "3 小时前")
-        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-20 * 3600), now: now, calendar: calendar) == "昨天")
-        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-6 * 86_400), now: now, calendar: calendar) == "12月8日 周二")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-20), now: now, calendar: calendar, locale: .zhHans) == "刚刚")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-5 * 60), now: now, calendar: calendar, locale: .zhHans) == "5 分钟前")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-3 * 3600), now: now, calendar: calendar, locale: .zhHans) == "3 小时前")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-20 * 3600), now: now, calendar: calendar, locale: .zhHans) == "昨天")
+        #expect(AccountDevice.lastSeenText(now.addingTimeInterval(-6 * 86_400), now: now, calendar: calendar, locale: .zhHans) == "12月8日 周二")
     }
 
     @Test func blankNameFallsBackToID() {
@@ -1190,8 +1191,10 @@ extension MatrixAccountClientTests {
             AccountDevice(id: "BBB", name: "Beam iPhone "),
             AccountDevice(id: "CCC", name: "Beam Mac"),
             AccountDevice(id: "DDD", name: nil),
-        ])
+        ], locale: .zhHans)
         #expect(names == ["AAA": "Beam iPhone（AAA）", "BBB": "Beam iPhone（BBB）", "CCC": "Beam Mac", "DDD": "DDD"])
+        #expect(AccountDevice.distinctNames([AccountDevice(id: "A", name: "X"), AccountDevice(id: "B", name: "X")], locale: .english)
+            == ["A": "X (A)", "B": "X (B)"])
     }
 
     @Test func activityTextIncludesLastSeenAndIP() throws {
@@ -1200,7 +1203,9 @@ extension MatrixAccountClientTests {
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 15)))
         let seen = now.addingTimeInterval(-5 * 60)
         #expect(AccountDevice(id: "A", name: "Beam iPhone", lastSeen: seen, lastSeenIP: "198.51.100.8")
-            .activityText(now: now, calendar: calendar) == "最后活跃 5 分钟前 · 198.51.100.8")
+            .activityText(now: now, calendar: calendar, locale: .zhHans) == "最后活跃 5 分钟前 · 198.51.100.8")
+        #expect(AccountDevice(id: "A", name: "Beam iPhone", lastSeen: seen, lastSeenIP: "198.51.100.8")
+            .activityText(now: now, calendar: calendar, locale: .english) == "Active 5 min ago · 198.51.100.8")
         #expect(AccountDevice(id: "B", name: "Beam Mac", lastSeen: nil, lastSeenIP: "203.0.113.9")
             .activityText(now: now, calendar: calendar) == "IP 203.0.113.9")
         #expect(AccountDevice(id: "C", name: "iPad").systemImage == "ipad")
@@ -1288,12 +1293,16 @@ extension MatrixAccountClientTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
         let token = RegistrationToken(token: "LviRYB25pCFQUQIe", usesAllowed: 1, expiry: Date(timeIntervalSince1970: 1_798_017_526))
-        let text = InviteShareText.text(for: token, calendar: calendar, now: now)
+        let text = InviteShareText.text(for: token, calendar: calendar, now: now, locale: .zhHans)
         #expect(text == "来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：\n\nLviRYB25pCFQUQIe\n\n12月23日 18:18前有效，只能用一次。")
-        let other = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now)
+        let other = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now, locale: .zhHans)
         #expect(other.contains("\n\nLviRYB25pCFQUQIe\n\n注册时先把服务器改成 matrix.example.com。\n12月23日"))
         let group = RegistrationToken(token: "X", usesAllowed: 5, expiry: nil)
-        #expect(InviteShareText.text(for: group, calendar: calendar, now: now).hasSuffix("\n\nX\n\n最多 5 个人用。"))
+        #expect(InviteShareText.text(for: group, calendar: calendar, now: now, locale: .zhHans).hasSuffix("\n\nX\n\n最多 5 个人用。"))
+        let english = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now, locale: .english)
+        #expect(english.hasPrefix("Chat with me on Beam! Download Beam and enter this invite code when you sign up:\n\nLviRYB25pCFQUQIe\n\n"
+            + "Before you sign up, change the server to matrix.example.com.\nValid until Dec 23"))
+        #expect(english.hasSuffix(". Single use."))
     }
 
     @Test func parsePastedInviteText() throws {
@@ -1301,10 +1310,16 @@ extension MatrixAccountClientTests {
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
         let token = RegistrationToken(token: "LviRYB25pCFQUQIe", usesAllowed: 1, expiry: Date(timeIntervalSince1970: 1_798_017_526))
         // App 自己生成的那段话原样粘回来。
-        let plain = InviteShareText.text(for: token, calendar: calendar, now: now)
+        let plain = InviteShareText.text(for: token, calendar: calendar, now: now, locale: .zhHans)
         #expect(InviteShareText.parse(plain) == .init(token: "LviRYB25pCFQUQIe", server: nil))
-        let other = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now)
+        let other = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now, locale: .zhHans)
         #expect(InviteShareText.parse(other) == .init(token: "LviRYB25pCFQUQIe", server: "matrix.example.com"))
+        // 英文的邀请文字（朋友的界面是英文）粘到中文界面也认得，反过来也一样。
+        for language in [Locale.english, .zhHans] {
+            let text = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now, locale: language)
+            #expect(InviteShareText.parse(text) == .init(token: "LviRYB25pCFQUQIe", server: "matrix.example.com"))
+        }
+        #expect(InviteShareText.parse("Invite code: abc123, valid until Friday") == .init(token: "abc123", server: nil))
         // 聊天软件转发时前后多了空格、换行。
         #expect(InviteShareText.parse("  \n" + plain.replacingOccurrences(of: "\n", with: " \n") + "\n\n")?.token == "LviRYB25pCFQUQIe")
         // 别人手打的一行。

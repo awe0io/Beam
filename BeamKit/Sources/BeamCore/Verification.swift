@@ -55,15 +55,17 @@ public struct VerificationRequest: Sendable, Equatable, Identifiable {
 /// 要两边比对的一个表情。
 public struct VerificationEmoji: Sendable, Equatable, Hashable {
     public let symbol: String
-    /// 中文名（规范 sas-emoji.json 的 zh_Hans 翻译），没有翻译就用英文。
+    /// 界面是中文时用中文名（规范 sas-emoji.json 的 zh_Hans 翻译），否则用规范的英文原名
+    /// （和 Element 等别的客户端核对时一字不差）。
     public let name: String
 
-    public init(symbol: String, englishName: String) {
+    public init(symbol: String, englishName: String, locale: Locale? = nil) {
         self.symbol = symbol
-        name = Self.chineseNames[englishName] ?? englishName
+        name = isChinese(locale) ? Self.chineseNames[englishName] ?? englishName : englishName
     }
 
     /// matrix-org/matrix-spec `data-definitions/sas-emoji.json` 的 zh_Hans 翻译（Apache-2.0）。
+    // l10n: 不翻 开始（规范自带的中文译名，只在中文界面用）
     static let chineseNames: [String: String] = [
         "Dog": "狗",
         "Cat": "猫",
@@ -130,6 +132,7 @@ public struct VerificationEmoji: Sendable, Equatable, Hashable {
         "Folder": "文件夹",
         "Pin": "图钉",
     ]
+    // l10n: 不翻 结束
 }
 
 /// 两边要比对的东西：通常是 7 个表情；对方只支持数字时是三组四位数。

@@ -41,8 +41,10 @@ public struct QRLoginError: Error, Sendable, Equatable {
         self.isCancelled = isCancelled
     }
 
-    public static let cancelled = QRLoginError("已取消", isCancelled: true)
-    public static let notLoginCode = QRLoginError("这不是电脑登录的二维码。在电脑上打开 Beam，选“用手机扫码登录”")
+    public static var cancelled: QRLoginError { QRLoginError(localized("已取消"), isCancelled: true) }
+    public static var notLoginCode: QRLoginError {
+        QRLoginError(localized("这不是电脑登录的二维码。在电脑上打开 Beam，选“用手机扫码登录”"))
+    }
 }
 
 /// 手机给电脑授权的一次过程（扫到二维码后开始）。
