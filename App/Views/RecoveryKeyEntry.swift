@@ -20,6 +20,7 @@ struct RecoveryKeyEntry: View {
     @State private var passkeyError: String?
     @State private var rejections = 0
     @State private var isImporting = false
+    @State private var isScanning = false
     @FocusState private var focused: Bool
 
     /// iPhone 上用 UIKit 的选择器：SwiftUI 的 `.fileImporter` 在真机上点“打开”可能没反应（见 `DocumentPicker`）。
@@ -251,6 +252,19 @@ struct RecoveryKeyEntry: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if !succeeded {
+                #if os(iOS)
+                // 打印在纸上、写在本子上、别的设备屏幕上的：用相机扫（#38），只放一个图标，行里挤得下。
+                if RecoveryKeyScanner.isSupported {
+                    Button("扫描恢复密码", systemImage: "text.viewfinder") { isScanning = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .sheet(isPresented: $isScanning) {
+                            RecoveryKeyScanner { key in pasted(key) }
+                        }
+                }
+                #endif
                 // 存成文件的那份：直接选文件，或者把整个文件的内容粘过来，都能挑出恢复密码。
                 Button("从文件", systemImage: "doc", action: importFile)
                     .buttonStyle(.bordered)

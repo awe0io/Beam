@@ -49,7 +49,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 
 - 聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。
 - 在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。发给别人的照片、视频带拍摄位置时会先问你要不要去掉（读不出来的按可能带位置处理）；发到只有你自己的“我的设备”不问。
-- 扫码登录电脑时用相机读二维码，画面不保存、不上传。
+- 扫码登录电脑、扫描纸上的恢复密码时用相机，只在手机上认二维码和字，画面不保存、不上传。
 - 在聊天里，App 只看剪贴板里有没有图片（只看类型，不读内容），有就提示可以一键发送；你点了发送才读出图片，加密发出。
 - 打开应用锁后，Face ID / Touch ID 由系统在设备上验证，App 只知道“通过了没有”，拿不到你的面容或指纹数据。
 - **通行密钥找回聊天记录。** 如果你选择用通行密钥保存聊天恢复密码，系统只在你的设备上算出加密钥匙并把恢复密码加密后存进你的 Matrix 账号数据，服务器和 Beam 都拿不到明文。因为 iOS 通行密钥需要绑定域名，App 统一关联 `beam.awe0.com`（使用自托管 Matrix 服务器时，这一步也会向 Apple 校验 `beam.awe0.com` 的关联文件，但通行密钥不会把你的账号或聊天数据发给 `beam.awe0.com`）。不想依赖这个域名，改用拷贝或存成文件即可。
@@ -124,7 +124,7 @@ We do not ask for a phone number or email address, and we do not collect your co
 
 - Your message history is stored on the device, encrypted with a key kept in the Keychain. Sign-in credentials are kept in the Keychain; your password is not stored.
 - Picking photos and videos in a chat uses photo library access (you can allow only selected photos, or decline and use the system photo picker instead). The library is read only on your phone to show what you can pick; only the items you choose to send are encrypted and sent. If a photo or video you send to someone else contains a location, the app asks whether to remove it first (items whose metadata cannot be read are treated as possibly containing one); items sent to your own "My devices" are not asked about.
-- When signing in on a computer by QR code, the camera is used only to read the code; images are not saved or uploaded.
+- When signing in on a computer by QR code or scanning a recovery key on paper, the camera is used only to read the code or text on your phone; images are not saved or uploaded.
 - In a chat, the app only checks whether the clipboard holds an image (by its type, without reading the content) so it can offer to send it. The image is read, encrypted and sent only when you tap send.
 - If you turn on the app lock, Face ID / Touch ID is checked by the system on your device. The app only learns whether it succeeded and never receives your face or fingerprint data.
 - **Passkey recovery for chat history.** If you choose to save your recovery key with a passkey, the system derives an encryption key only on your device and stores the encrypted recovery key in your Matrix account data; neither Beam nor the server ever sees the plaintext. Because iOS passkeys must be bound to a domain, the app associates with `beam.awe0.com` (even when using a self-hosted Matrix server, iOS verifies the association file on `beam.awe0.com`, though no account or chat data is sent to `beam.awe0.com`). If you prefer not to rely on that domain, copy your recovery key or save it to a file instead.
