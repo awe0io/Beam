@@ -462,9 +462,10 @@ final class AppModel {
         }
         PushRegistration.forget()
         PushRegistration.clearPendingDeletions()
-        guard unregister, let chat, !targets.isEmpty else { return }
+        let toDelete = targets
+        guard unregister, let chat, !toDelete.isEmpty else { return }
         await Self.wait(atMost: .seconds(5)) {
-            for target in targets {
+            for target in toDelete {
                 try? await chat.unregisterPush(pushkey: target.pushkey, appID: target.appID)
             }
         }
