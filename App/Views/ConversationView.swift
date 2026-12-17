@@ -91,7 +91,7 @@ struct ConversationView: View {
 
     var body: some View {
         content
-            .background(Color.beamBackground)
+            .background(Color.beamChatBackground)
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .task(id: route) {
@@ -1582,7 +1582,7 @@ private struct SwipeToReply: ViewModifier {
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(isArmed ? Color.white : Color.secondary)
             .frame(width: 32, height: 32)
-            .background(isArmed ? Color.accentColor : Color.beamSurface, in: Circle())
+            .background(isArmed ? Color.accentColor : Color.incomingBubble, in: Circle())
             .scaleEffect(0.6 + 0.4 * progress)
             .opacity(Double(progress))
             .padding(.trailing, 14)
@@ -1912,7 +1912,7 @@ private struct MessageBubble: View {
                                    downloadProgress: model.downloadProgress[message.id])
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .background(message.isOwn ? Color.ownBubble : Color.beamSurface,
+                    .background(message.isOwn ? Color.ownBubble : Color.incomingBubble,
                                 in: .beamMedium)
             }
             .buttonStyle(.plain)
@@ -2006,7 +2006,7 @@ private struct MessageBubble: View {
         .foregroundStyle(message.isOwn ? Color.white : Color.primary)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(message.isOwn ? Color.ownBubble : Color.beamSurface,
+        .background(message.isOwn ? Color.ownBubble : Color.incomingBubble,
                     in: .beamMedium)
     }
 
@@ -2119,7 +2119,7 @@ private struct ImageAttachmentView: View {
     var body: some View {
         let shape = RoundedRectangle.beamMedium
         // 竖长的图（比如截图）最高到宽的 4/3，多出来的裁掉，点开看原图；不让一张图占满一屏。
-        Color.beamSurface
+        Color.incomingBubble
             .frame(width: 240, height: 240 * min(attachment.aspectRatio, 4.0 / 3))
             .overlay {
                 if let image {
@@ -2602,7 +2602,7 @@ private struct ReactionCapsule: View {
     let isEnabled: Bool
     let action: () -> Void
 
-    private var fill: Color { reaction.includesMe ? Color.accentColor.opacity(0.15) : Color.beamSurface }
+    private var fill: Color { reaction.includesMe ? Color.accentColor.opacity(0.15) : Color.incomingBubble }
     private var border: Color { reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1) }
     private var countColor: Color { reaction.includesMe ? Color.accentColor : Color.secondary }
     private var label: String {

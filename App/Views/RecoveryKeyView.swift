@@ -263,16 +263,17 @@ struct RecoveryReminder: View {
     let status: RecoveryStatus
     /// 给了恢复密码、用户点了“稍后”还没存。
     var unsaved = false
+    var iconSize: CGFloat = 44
     let action: () -> Void
 
     var body: some View {
         DisclosureButtonRow(action: action) {
             if unsaved {
-                IconRow(systemImage: "key.fill", tint: .red, title: "存好聊天恢复密码", subtitle: "还没存，换手机会丢聊天记录")
+                IconRow(systemImage: "key.fill", tint: .red, title: "存好聊天恢复密码", subtitle: "还没存，换手机会丢聊天记录", iconSize: iconSize)
             } else if status == .needsRecoveryKey {
-                IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "找回以前的消息")
+                IconRow(systemImage: "key.fill", title: "输入恢复密码", subtitle: "找回以前的消息", iconSize: iconSize)
             } else {
-                IconRow(systemImage: "key.fill", tint: .red, title: "开启聊天恢复密码", subtitle: "聊天记录还没备份，换手机会丢")
+                IconRow(systemImage: "key.fill", tint: .red, title: "开启聊天恢复密码", subtitle: "聊天记录还没备份，换手机会丢", iconSize: iconSize)
             }
         }
         .accessibilityIdentifier("recovery-reminder")

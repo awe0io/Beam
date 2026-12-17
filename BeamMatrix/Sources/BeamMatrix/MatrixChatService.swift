@@ -498,10 +498,23 @@ public actor MatrixChatService: ChatService {
         default: return nil
         }
         var preview: String?
+        var lastSenderName: String?
+        var lastMessageIsOwn = false
         var lastActivity: Date?
         switch await room.latestEvent() {
-        case .remote(let timestamp, _, _, _, let content), .local(let timestamp, _, _, let content, _):
-            preview = MessageMapping.kind(of: content).map { ChatMessage.preview(of: $0) }
+        case .remote(let timestamp, let sender, let isOwn, let profile, let content):
+            if let kind = MessageMapping.kind(of: content) {
+                preview = ChatMessage.preview(of: kind)
+                lastSenderName = MessageMapping.name(of: sender, profile: profile)
+                lastMessageIsOwn = isOwn
+            }
+            lastActivity = MessageMapping.date(timestamp)
+        case .local(let timestamp, let sender, let profile, let content, _):
+            if let kind = MessageMapping.kind(of: content) {
+                preview = ChatMessage.preview(of: kind)
+                lastSenderName = MessageMapping.name(of: sender, profile: profile)
+                lastMessageIsOwn = true
+            }
             lastActivity = MessageMapping.date(timestamp)
         case .remoteInvite:
             preview = localized("邀请你聊天")
@@ -526,6 +539,8 @@ public actor MatrixChatService: ChatService {
             id: info.id,
             name: info.displayName ?? room.displayName() ?? localized("未命名的聊天"),
             preview: preview,
+            lastSenderName: lastSenderName,
+            lastMessageIsOwn: lastMessageIsOwn,
             lastActivity: lastActivity,
             unreadCount: Int(info.numUnreadMessages),
             isDirect: isDirect,

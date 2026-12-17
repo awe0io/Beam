@@ -147,23 +147,24 @@ struct ButtonLabel: View {
     }
 }
 
-/// 列表里带圆形图标的一行：44pt 圆底白图标 + 标题 + 一行说明。“我的设备”和聊天页顶部的提醒共用，
+/// 列表里带圆形图标的一行：圆形彩底白图标 + 标题 + 一行说明。“我的设备”和聊天页顶部的提醒共用，
 /// 行高、字号一致（用户 2026-12-14 嫌提醒写了一大段、和“我的设备”大小不一样）。
 struct IconRow: View {
     let systemImage: String
     var tint: Color = .accentColor
     let title: String
     let subtitle: String
+    var iconSize: CGFloat = 44
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: iconSize * 0.41, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(tint, in: Circle())
+                .frame(width: iconSize, height: iconSize)
+                .background(tint.gradient, in: Circle())
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
@@ -172,8 +173,9 @@ struct IconRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, iconSize > 44 ? 0 : 2)
         .accessibilityElement(children: .combine)
     }
 }
@@ -198,11 +200,12 @@ struct DisclosureButtonRow<Label: View>: View {
     }
 }
 
-/// 圆形头像：有图片用图片，没有就用名字首字（浅强调色底、强调色字）。
+/// 圆形头像：有图片用图片；没有就用名字首字（指定 `tint` 时用渐变实色底白字，否则用浅强调色底强调色字）。
 struct Avatar: View {
     let name: String
     var image: Data? = nil
     var size: CGFloat = 44
+    var tint: Color? = nil
 
     var body: some View {
         Group {
@@ -212,15 +215,26 @@ struct Avatar: View {
                     .scaledToFill()
             } else {
                 Text(name.first.map { String($0).uppercased() } ?? "?")
-                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.accentColor)
+                    .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
+                    .foregroundStyle(tint == nil ? Color.accentColor : Color.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.accentColor.opacity(0.15))
+                    .background(tint.map { AnyShapeStyle($0.gradient) } ?? AnyShapeStyle(Color.accentColor.opacity(0.15)))
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .accessibilityHidden(true)
+    }
+
+    /// 按稳定哈希给没有头像的聊天分配颜色，跨启动保持一致。
+    static func color(for seed: String) -> Color {
+        let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .green, .teal]
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in seed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return palette[Int(hash % UInt64(palette.count))]
     }
 
     private static func picture(from data: Data?) -> Image? {
@@ -238,13 +252,14 @@ struct RoomAvatar: View {
     let name: String
     let url: String?
     var size: CGFloat = 44
+    var colorSeed: String? = nil
 
     @Environment(AppModel.self) private var app
     /// 这一行刚下好的（地址对得上才用，行被复用给别的聊天时不串）。
     @State private var loaded: (url: String, data: Data)?
 
     var body: some View {
-        Avatar(name: name, image: image, size: size)
+        Avatar(name: name, image: image, size: size, tint: Avatar.color(for: colorSeed ?? name))
             .task(id: url) { await load() }
     }
 

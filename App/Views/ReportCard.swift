@@ -67,7 +67,7 @@ struct ReportCard: View {
         }
         .padding(14)
         .frame(maxWidth: 420, alignment: .leading)
-        .background(Color.beamSurface, in: .beamMedium)
+        .background(Color.incomingBubble, in: .beamMedium)
         .task(id: report) { await refresh() }
         .confirmationDialog(confirmTitle, isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }
