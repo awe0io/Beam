@@ -2,14 +2,16 @@
 
 需求：iOS 聊天 App，可以和别人聊（账号、好友、群）；也是手机↔电脑互传工具，不压缩画质；整体用系统原生液态玻璃；传输端到端加密；电脑端支持 Mac + Windows；局域网优先，外网走中转。
 
+现状（2026-12-17）：聊天优先，互传是附加功能（用户 2026-12-16 定）。文件现在都走 Matrix 加密附件（单个 100 MiB 以内）；下面表里的自研传输引擎、tusd 中转，和“iOS 细节”里局域网发现、直传、切后台转中转、Live Activity、分享扩展，都等上架以后再做（见文末“以后再说”）。
+
 ## 架构
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 聊天协议、E2EE | Matrix（Olm/Megolm，vodozemac） | 账号、私聊、群、多设备、交叉签名都现成 |
 | 服务器 | tuwunel（Rust，Apache-2.0） | 原生支持 Simplified Sliding Sync、内置 OIDC、扫码登录（MSC4108/4388）。关闭公开注册（邀请码），联邦默认关 |
 | iOS / Mac 聊天层 | matrix-rust-components-swift（官方预编译 matrix-sdk-ffi） | 不自己重包 matrix-sdk，云端编译快；NSE 多进程锁照 Element X 的做法 |
-| 传输引擎（自研 Rust，UniFFI） | iroh（QUIC，Ed25519 公钥直连）+ 分块 AEAD 加密 | 双方在线：局域网直连 → 外网打洞 → iroh-relay 回退；断点续传、分块校验 |
-| 离线中转 | tusd（Apache-2.0）存密文 + TTL 清理 + 用户配额 | 对方不在线时先存后取；小文件（如 < 50 MB）直接走 Matrix 加密附件 |
+| 传输引擎（自研 Rust，UniFFI；以后再说） | iroh（QUIC，Ed25519 公钥直连）+ 分块 AEAD 加密 | 双方在线：局域网直连 → 外网打洞 → iroh-relay 回退；断点续传、分块校验 |
+| 离线中转（以后再说） | tusd（Apache-2.0）存密文 + TTL 清理 + 用户配额 | 对方不在线时先存后取；小文件（如 < 50 MB）直接走 Matrix 加密附件 |
 | Windows | Tauri 2（Rust 后端直接用 matrix-sdk / matrix-sdk-ui + 同一传输引擎） | Mica/Acrylic 近似玻璃；文件字节不过 IPC |
 | 推送 | APNs + Sygnal；NSE 本机解密 | 需要付费开发者账号 |
 
@@ -55,10 +57,10 @@ M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X �
   - Mac：编完核对 App 里的表；`xcodebuild -exportLocalizations` 按编译器实际抽出的 key（`%@` / `%lld`）和英文表对（`scripts/l10n-xliff.py`）。
   - 英文版做完之前两处都只提醒，做完改成失败。
 - **英文语气**：短句、句首大写（sentence case），和中文一样不用技术词；Apple 的专有名词照 Apple 的写（Live Photo、Face ID、Passwords app、系统设置路径按英文系统实名）。术语：聊天恢复密码 = recovery key，我的设备 = My Devices，注销账号（自己）= Delete account，停用账号（管理员）= Deactivate account。
-- 推送（以后的通知扩展）读不到主程序的表：通知里用的字放 BeamKit。
+- 通知扩展读不到主程序的表：通知里用的字放 BeamKit（`Push.swift` 的 `NotificationText`）。
 
 ## 合规（上架才需要）
-举报/拉黑 + EULA（1.2）、App 内注销账号（5.1.1(v)）、出口加密申报（用了非系统加密库）、PrivacyInfo.xcprivacy；中国区 IM 需要备案。
+举报/拉黑 + EULA（1.2）、App 内注销账号（5.1.1(v)）、PrivacyInfo.xcprivacy 都已做。出口合规走开源公开可得的加密豁免（见 [docs/EXPORT_COMPLIANCE.md](EXPORT_COMPLIANCE.md)）。中国大陆 IM 要备案，所以不在中国大陆上架。
 
 ## 里程碑
 
@@ -67,15 +69,14 @@ M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X �
 已完成：
 - M0 仓库、AGENTS.md、DESIGN.md、云端工作流；服务器 tuwunel，反向代理用这台机器上 1Panel 的 OpenResty（原计划 Caddy，见 server/deploy/README.md），邀请码注册。
 - M1 注册登录、聊天列表、会话、E2EE 文本、小文件原画质收发、“我的设备”、密钥备份。
-- M2-1 OAuth 底座、M2-2 扫码登录电脑、M2-3 设备验证（方案见 [docs/M2.md](M2.md)）。
+- M2 OAuth 底座、扫码登录电脑、设备验证、已登录的设备页、对方身份变了先确认（方案见 [docs/M2.md](M2.md)）。审查剩下的零散问题在 #34、#162。
+- 服务端底座：备份带媒体并异地加密、每月恢复演练、带外告警和反向巡检、限流、磁盘快满暂停上传、服务器协议测试（见 [docs/SERVER.md](SERVER.md)）。
+- M3 签名和底座：发版时用 App Store Connect API 钥匙自动签名传 TestFlight；App Group 共享容器（聊天库、凭据、设置）；隐私清单、出口合规（见 [docs/EXPORT_COMPLIANCE.md](EXPORT_COMPLIANCE.md)）；隐私政策和用户协议。
+- M4 推送和通行密钥（定稿见 [docs/M4.md](M4.md)）：Sygnal + APNs，只带事件 ID 的 pusher；通知扩展本机解密，主程序和扩展跨进程锁，退到后台放开 SDK；通行密钥（WebAuthn PRF）加密保存恢复密码；Mac 本地通知和后台同步。原计划的“4S 多把解锁键”“恢复密码用一次就换新”不做了（2026-12-17 Codex 审查）。
+- 上架前已做的：App 内注销账号、举报和拉黑、注册前用户协议、文件页和新建群聊做出最小版（不留占位页）、Face ID 应用锁、英文版。
 
 接下来（后面的依赖前面的）：
-- **服务端底座（和 M2 收尾并行，M3 前完成）**：备份补上媒体并异地加密、恢复演练、带外告警、防爆盘限流、部署脚本、服务器协议测试。服务端各组件的做法统一见 [docs/SERVER.md](SERVER.md)。
-- **M2 收尾**：合并 #35、#30、#33（已登录的设备页、忘了恢复密码重置身份）、#37；做 M2-5“对方身份变了”（#33 能重置身份后，好友那边不处理就会卡住发不出去，不能拖）；修 #34 里的高危项（refresh token 没存上会重放删设备、钥匙串读失败当成没登录、退出时没取消下载、验证控制器建得太晚和并发请求覆盖）。
-- **M3 签名和底座**（等付费账号）：GitHub Actions 上用 App Store Connect API 钥匙自动签名、传 TestFlight（版本号单调递增）；定 App Group 和钥匙串共享组，聊天数据库、缓存挪进共享容器并排除 iCloud 备份（推送扩展要用）；`PrivacyInfo.xcprivacy`、出口合规键；服务器加通行密钥要的 `apple-app-site-association` 和数据库定时异地备份、磁盘告警；隐私政策和支持页。从免签包换到 TestFlight 是另一个 App，本机数据不带过去：换之前先存好恢复密码或留一台登录着的设备。
-- **M4 推送和通行密钥**（定稿见 [docs/M4.md](M4.md)）：部署 Sygnal + APNs；客户端注册只带事件 ID 的 pusher（服务器和网关看不到内容），退出时删掉；通知服务扩展用 SDK 的 NotificationClient 在本机解密显示，主程序和扩展切 `.multiProcess` 跨进程锁，令牌只由主程序刷新。通行密钥（WebAuthn PRF）加密恢复密码存账号数据，新设备刷一次 Face ID 就找回；恢复密码照旧能手输。
-  - 原计划的“4S 多把解锁键”“恢复密码用一次就换新”不做了（2026-12-17 Codex 审查）：改成通行密钥包恢复密码，一把钥匙，拿不到 PRF 的设备照旧手输。
-- **M5 iOS 1.0 上架**：App 内注销账号（`account/deactivate`，5.1.1(v)）；举报、拉黑和注册前用户协议（1.2）；去掉占位页（文件库、新建群聊：做出最小版或先藏起入口，2.1）；首版只上 iPhone（iPad 适配以后再说）；审核演示账号两个 + 一个邀请码；欧盟交易者声明；第三方资源许可核对（见 THIRD_PARTY_NOTICES.md）；正式图标。
+- **M5 iOS 1.0 上架**（剩下的）：TestFlight 真机把推送、通行密钥、跨进程锁走一遍；首版只上 iPhone（iPad 适配以后再说）；审核演示账号两个 + 一个邀请码；欧盟交易者声明；第三方资源许可核对（见 THIRD_PARTY_NOTICES.md，灵动岛头像等原作者许可）；正式图标；App Store 页面和截图。#49 里记着上架前的其他问题。
 - **M6 Mac 完善**：M2-6a/6b Mac 端完善；群聊管理细节、本机加密搜索、存储管理。
 - **M7 Windows**：Windows（Tauri 2）。
 
