@@ -290,8 +290,9 @@ jobs:
             exit 0
           fi
           key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$key"
-          chmod 600 "$key"
+          # 签名、上传中途失败退出时也要删掉钥匙文件（原来最后一行的 rm 走不到）。
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$ASC_KEY_P8" > "$key")
           auth=(-allowProvisioningUpdates
                 -authenticationKeyPath "$key"
                 -authenticationKeyID "$ASC_KEY_ID"
@@ -327,7 +328,6 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath build/export \
             "${auth[@]}" 2>&1 | tail -n 60
-          rm -f "$key"
           {
             echo "### TestFlight"
             echo "传上去了：Beam ${APP_VERSION}（build ${BUILD_NUMBER}）。苹果处理十几分钟后在 TestFlight 里出现。"
