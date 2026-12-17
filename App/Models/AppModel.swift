@@ -863,15 +863,16 @@ final class AppModel {
     private func handle(_ event: VerificationEvent) {
         switch event {
         case .request(let request):
+            // 正在验证时不接新的（两边同时发起之类）；还有一个没回答的请求时也不接，
+            // 不然后来的会盖掉弹窗里的那个（SDK 一次只跟一个，后来的那台等超时就好）。
+            // 这一步要在下面的“直接拒掉”之前：拒绝走的是同一个验证控制器，正在进行的那一轮会被它打断（Codex 审查）。
+            guard verification == nil || verification?.isOver == true,
+                  incomingVerification == nil || incomingVerification?.flowID == request.flowID else { return }
             // 刚拒过的人又来：不弹，直接拒掉（对方马上知道），冷却翻倍不在这里加，只算用户亲手拒的。
             if verificationDeclines.shouldSuppress(request) {
                 if let chat { Task { await chat.declineVerification(request) } }
                 return
             }
-            // 正在验证时不接新的（两边同时发起之类）；还有一个没回答的请求时也不接，
-            // 不然后来的会盖掉弹窗里的那个（SDK 一次只跟一个，后来的那台等超时就好）。
-            guard verification == nil || verification?.isOver == true,
-                  incomingVerification == nil || incomingVerification?.flowID == request.flowID else { return }
             incomingVerification = request
         case .accepted, .started:
             if verification == .waitingForOtherDevice { verification = .preparing }
