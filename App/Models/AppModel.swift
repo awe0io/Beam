@@ -955,7 +955,13 @@ final class AppModel {
 
     /// 用户明确放弃读不出来的那份：清掉，去登录。
     func discardUnreadableCredentials() async {
-        await matrix.discardUnreadableCredentials()
+        let discarded = await matrix.discardUnreadableCredentials()
+        // 读不出来的那份连库目录名也读不出来（扫码登录的是随机名字），以前就一直留在本机，解密过的附件也在里面（#118）。
+        // 这时没有账号在用、聊天服务也没起来，本机的聊天库只可能是它的：全记成待删再删，没删干净的下次启动接着删。
+        if discarded, session == nil, chat == nil {
+            for folder in MatrixStore.allFolders() { AbandonedStores.record(folder) }
+            Self.removeAbandonedStores()
+        }
         restoreProblem = nil
     }
 

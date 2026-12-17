@@ -802,9 +802,28 @@ private func isolatedDefaults() -> UserDefaults {
         let store = SwitchableStore(credentials)
         store.failsLoad = true
         let session = RESTMatrixSession(store: store, deviceName: "Beam iPhone", client: offline, defaults: defaults)
-        await session.discardUnreadableCredentials()
+        #expect(await session.discardUnreadableCredentials())
         store.failsLoad = false
         #expect(try store.load() == nil)
+    }
+
+    /// 已经登录着（钥匙串后来读出来了）：放弃不动凭据，告诉调用方没放弃，App 也就不去删本机的库。
+    @Test func discardingWhileSignedInDoesNothing() async throws {
+        let session = RESTMatrixSession(store: SwitchableStore(credentials), deviceName: "Beam iPhone", client: offline,
+                                        defaults: makeDefaults())
+        #expect(await session.discardUnreadableCredentials() == false)
+        #expect(await session.credentials() != nil)
+    }
+
+    /// 待删名单：记了能读出来，同一个只记一次，不认带斜杠的（不会删到别处去）。
+    @Test func abandonedStoresRecordsSafeFoldersOnce() {
+        let defaults = makeDefaults()
+        AbandonedStores.record("lin_beam_test-ABC", defaults: defaults)
+        AbandonedStores.record("lin_beam_test-ABC", defaults: defaults)
+        AbandonedStores.record("../etc", defaults: defaults)
+        #expect(AbandonedStores.pending(defaults: defaults) == ["lin_beam_test-ABC"])
+        AbandonedStores.removed("lin_beam_test-ABC", defaults: defaults)
+        #expect(AbandonedStores.pending(defaults: defaults).isEmpty)
     }
 }
 

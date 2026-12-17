@@ -1840,7 +1840,12 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
-    /// 实况照片的视频一般几 MB，读进内存加密后整段上传（SDK 的 uploadMedia 不加密，所以自己加）。
+    /// 实况照片的视频自己加密再上传（SDK 的 uploadMedia 不加密），消息里带上它的密钥。
+    /// 边读边加密写进账号缓存目录下的临时文件，再从文件流式上传，不整段读进内存（#118）。
+    ///
+    /// 已知的限制：视频要在照片交给 SDK 发送队列之前传上去（照片消息里要写它的地址），所以不走发送队列：
+    /// 断网时这一步直接失败、整条不发（界面提示没发出去），不会排着等网。照片后来发失败、用户删了那条，
+    /// 视频留在服务器上（加密的，服务器看不了），客户端没有删自己上传文件的接口。
     private func uploadLivePhotoVideo(_ url: URL, photoName: String) async throws -> String {
         // 视频单独一个上传，也要看服务器的上限。
         if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
@@ -1848,16 +1853,43 @@ final class MatrixChatRoom: ChatRoom {
             throw ChatServiceError.failed(
                 "“\(photoName)”的实况视频 \(FileSize.string(bytes: Int64(size)))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限。")
         }
+        let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
+        let encrypted = temp.appending(path: "\(UUID().uuidString).live")
+        defer { try? FileManager.default.removeItem(at: encrypted) }
         do {
-            let media = try await Task.detached(priority: .userInitiated) {
-                try EncryptedMedia.encrypt(try Data(contentsOf: url))
+            // 退出登录时账号目录已经删了：不再建回来（和下载一样在锁里建）。
+            try files.write { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
+            let keys = try await Task.detached(priority: .userInitiated) {
+                try EncryptedMedia.encryptFile(url, to: encrypted)
             }.value
-            let mxc = try await client.uploadMedia(
-                mimeType: "application/octet-stream", data: media.ciphertext, progressWatcher: nil)
-            return try LivePhotoContent.extraContentJSON(video: media, url: mxc, mimeType: "video/quicktime")
+            let mxc = try await uploadEncryptedFile(encrypted)
+            return try LivePhotoContent.extraContentJSON(video: keys, url: mxc, mimeType: "video/quicktime")
         } catch {
             throw ChatServiceError.failed("“\(photoName)”的实况视频没传上去，请稍后再试")
         }
+    }
+
+    /// 从文件流式上传（`POST /_matrix/media/v3/upload`），返回 mxc 地址。
+    /// 令牌过期（401，扫码登录的令牌会过期，SDK 只在自己的请求被拒时才换新的）就退回 SDK 的上传：
+    /// 它会换令牌，代价是密文要整段交给它（内存映射读，不额外拷一份到 Swift 这边）。
+    private func uploadEncryptedFile(_ file: URL) async throws -> String {
+        if let session = try? client.session(), let base = URL(string: session.homeserverUrl) {
+            var request = URLRequest(url: base.appending(path: "_matrix/media/v3/upload"))
+            request.httpMethod = "POST"
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+            request.timeoutInterval = 600
+            let (data, response) = try await URLSession.shared.upload(for: request, fromFile: file)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200,
+               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let uri = body["content_uri"] as? String, uri.hasPrefix("mxc://") {
+                return uri
+            }
+            guard status == 401 else { throw ChatServiceError.failed("上传失败（\(status)）") }
+        }
+        let data = try Data(contentsOf: file, options: .alwaysMapped)
+        return try await client.uploadMedia(mimeType: "application/octet-stream", data: data, progressWatcher: nil)
     }
 
     /// 下到 <账号缓存目录>/Downloads/<来源的哈希>/<文件名>，下过的直接用；退出登录时随库删掉。
@@ -2845,6 +2877,23 @@ struct StorePaths: Sendable {
 
 /// 删掉一个已经作废的账号留下的本机聊天库（数据库、下载过的附件），见 `AbandonedStores`。
 public enum MatrixStore {
+    /// 本机现有的所有聊天库目录名（数据和缓存两边 `Matrix/` 下的，合在一起去重）。
+    /// 用户放弃了读不出来的钥匙串时用：那份凭据连库目录名都读不出来（扫码登录的是随机名字），
+    /// 而这时没有账号在用，本机的库都是它的，全记成待删（#118）。
+    public static func allFolders() -> [String] {
+        let fileManager = FileManager.default
+        let roots = [
+            fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0],
+        ].map { $0.appending(path: "Matrix", directoryHint: .isDirectory) }
+        var folders = Set<String>()
+        for root in roots {
+            let names = (try? fileManager.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
+            folders.formUnion(names.filter { !$0.hasPrefix(".") })
+        }
+        return folders.sorted()
+    }
+
     /// - Returns: 删干净了（数据库目录和缓存目录都不在了）。没删干净就留着记录，下次启动再删。
     @discardableResult
     public static func removeAbandoned(folder: String) -> Bool {
