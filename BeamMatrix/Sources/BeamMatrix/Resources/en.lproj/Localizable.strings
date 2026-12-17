@@ -78,6 +78,7 @@
 "贴纸 %@" = "Sticker %@";
 "投票 %@" = "Poll: %@";
 "实时位置" = "Live location";
+"位置" = "Location";
 "对方的加密身份变了，为了安全先没发。在顶上确认后可以重发" = "Not sent because their encryption identity changed. Confirm it at the top, then resend.";
 "对方的设备有变化，为了安全先没发。确认后可以重发" = "Not sent because their devices changed. Confirm, then resend.";
 "登录过期了，重新登录后再重发" = "Your session expired. Sign in again, then resend.";

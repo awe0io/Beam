@@ -44,6 +44,7 @@
   - `Support/AvatarCache.swift`：聊天列表头像（`RoomAvatar`）的内存缓存，退出登录清空；下载和本机存储交给 SDK（`ChatService.avatarThumbnail`）。
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/AppLock.swift`：应用锁（“我”页的“Face ID 锁”）。开着时退到后台就锁，回来自动弹一次 Face ID（不行用锁屏密码）；iPhone 上不在前台就盖住界面，多任务界面看不到聊天；锁屏放在单独的高层级窗口里，盖得住弹着的面板和全屏看图。
+  - `Support/Notifications.swift`：推送（`PushNotifications`）：通知权限（第一次进聊天列表时问，“我 → 通知”一行看状态）、APNs token、点通知等解锁后进会话、前台正在看的会话不弹、角标跟聊天列表未读走。注册 pusher 在 `AppModel.registerPush`（每次启动一次，退出先换掉推送记号再限时删）。只有签了 App Group 的包（TestFlight / App Store）用推送。
   - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
@@ -57,7 +58,7 @@
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-org/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
-- `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示，做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。
+- `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示（`BeamMatrix` 的 `NotificationDecryptor`，只读开库、多进程锁、不刷新令牌），做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。推送里的字一律不用（网关不可信）：认不出这次登录的记号（`PushSession`）、解不开、开了应用锁、超时都只显示“新消息”。推送的约定（网关、appID、`default_payload`、显示的字）在 BeamCore 的 `Push.swift`。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。

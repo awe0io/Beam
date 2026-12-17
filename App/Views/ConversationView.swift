@@ -152,6 +152,7 @@ struct ConversationView: View {
                 await model.run(route, chat: app.chat)
             }
             .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
+            .onChange(of: AppLock.shared.isLocked, initial: true) { _, locked in model.setAppLocked(locked) }
             .onAppear {
                 model.setOnScreen(true)
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
@@ -605,9 +606,13 @@ final class ConversationModel {
     @ObservationIgnored private var isMyDevices = false
     /// “照片和文件”页用：只打开这个会话里的附件（只读），见 `ChatService.openMedia`。
     @ObservationIgnored var mediaOnly = false
+    /// 打开的是哪个会话（“我的设备”打开后才知道）、现在是不是正显示在前台（见 `updateVisibility`）。
+    @ObservationIgnored private var openedRoomID: String?
+    @ObservationIgnored private var shownRoomID: String?
 
     /// 会话页关了（准备照片的任务结束后模型才释放）：还在等回答的几批照片没人能答了，暂存的原文件删掉。
     isolated deinit {
+        if let shownRoomID { PushNotifications.shared.setVisible(shownRoomID, false) }
         prefetches.values.forEach { $0.cancel() }
         for question in [locationQuestion].compactMap({ $0 }) + queuedQuestions {
             question.files.forEach { OutgoingFiles.discard($0.file) }
@@ -646,6 +651,7 @@ final class ConversationModel {
     @ObservationIgnored private var isAtBottom = false
     @ObservationIgnored private var isSceneActive = false
     @ObservationIgnored private var isOnScreen = false
+    @ObservationIgnored private var isAppLocked = AppLock.shared.isLocked
     @ObservationIgnored private var isMarkingRead = false
     /// 解码好的缩略图，最多留 60 张（图多的聊天往上翻不会一直涨内存），内存紧时系统也会清。
     @ObservationIgnored private let thumbnails: NSCache<NSString, CGImage> = {
@@ -734,6 +740,8 @@ final class ConversationModel {
                     } else {
                         room = try await chat.open(roomID: roomID)
                     }
+                    if !mediaOnly { openedRoomID = roomID }
+                    updateVisibility()
                     phase = .ready
                 } catch {
                     // 页面离开时等着重新打开的那次被取消，不算失败。
@@ -1577,18 +1585,35 @@ final class ConversationModel {
 
     func setSceneActive(_ active: Bool) {
         isSceneActive = active
+        updateVisibility()
         markReadIfNeeded()
     }
 
     func setOnScreen(_ onScreen: Bool) {
         isOnScreen = onScreen
+        updateVisibility()
         markReadIfNeeded()
     }
 
-    /// 别人发来了新消息、用户也看得到最后一条时才发已读回执（往上翻历史时不算看过）。
-    /// 没发成（断网）不记下，下次来消息、滑到底、回到前台时再发。
+    func setAppLocked(_ locked: Bool) {
+        isAppLocked = locked
+        updateVisibility()
+        markReadIfNeeded()
+    }
+
+    /// 这个会话正显示在前台且未上锁：它来的通知不弹横幅，已经送达的收掉（docs/M4.md“主程序”）。
+    private func updateVisibility() {
+        let id = isOnScreen && isSceneActive && !isAppLocked ? openedRoomID : nil
+        guard id != shownRoomID else { return }
+        if let shownRoomID { PushNotifications.shared.setVisible(shownRoomID, false) }
+        shownRoomID = id
+        if let id { PushNotifications.shared.setVisible(id, true) }
+    }
+
+    /// 别人发来了新消息、用户也看得到最后一条时才发已读回执（往上翻历史或锁屏时不算看过）。
+    /// 没发成（断网）不记下，下次来消息、滑到底、回到前台或解锁时再发。
     private func markReadIfNeeded() {
-        guard isAtBottom, isSceneActive, isOnScreen, !isMarkingRead, let room,
+        guard isAtBottom, isSceneActive, isOnScreen, !isAppLocked, !isMarkingRead, let room,
               let last = messages.last(where: { !$0.isOwn }), last.id != lastReadID else { return }
         isMarkingRead = true
         Task { [weak self] in

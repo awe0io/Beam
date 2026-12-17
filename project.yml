@@ -106,6 +106,12 @@ targets:
     platform: iOS
     sources:
       - path: NotificationService
+    # 在本机开聊天库解密（docs/M4.md）：和主程序用同一份 SDK（静态库，扩展里各链一份）。
+    dependencies:
+      - package: BeamKit
+        product: BeamCore
+      - package: BeamMatrix
+        product: BeamMatrix
     entitlements:
       path: Generated/BeamNotificationService.entitlements
       properties:
@@ -122,6 +128,11 @@ targets:
       path: Generated/BeamNotificationService-Info.plist
       properties:
         CFBundleDisplayName: Beam
+        # 和主程序一样：中英两种，其他语言回落英文（通知上的字查 BeamCore、BeamMatrix 的表）。
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:

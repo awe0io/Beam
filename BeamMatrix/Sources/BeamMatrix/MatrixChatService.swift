@@ -405,6 +405,30 @@ public actor MatrixChatService: ChatService {
         await syncService?.stop()
     }
 
+    // MARK: 推送
+
+    public func registerPush(_ registration: PushRegistration) async throws {
+        let client = try await readyClient()
+        try await client.setPusher(
+            identifiers: PusherIdentifiers(pushkey: registration.pushkey, appId: registration.appID),
+            kind: .http(data: HttpPusherData(
+                url: Push.gateway, format: .eventIdOnly,
+                defaultPayload: Push.defaultPayload(session: registration.session))),
+            appDisplayName: "Beam", // l10n: 不翻
+            deviceDisplayName: registration.deviceName,
+            profileTag: nil,
+            lang: registration.language,
+            // 这台手机一次只登一个账号：同一台服务器上别的账号用这个 pushkey 的旧注册（以前退出时没删成）一起删掉，
+            // 不然换号以后还会收到旧账号的推送。
+            append: false
+        )
+    }
+
+    public func unregisterPush(pushkey: String, appID: String) async throws {
+        let client = try await readyClient()
+        try await client.deletePusher(identifiers: PusherIdentifiers(pushkey: pushkey, appId: appID))
+    }
+
     public func suspend() async {
         await stop()
         // 库不在共享容器里（免签包、Mac）挂起时不会被杀，照旧留着 Client，回来接着同步。

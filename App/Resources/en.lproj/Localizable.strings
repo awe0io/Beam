@@ -1,1 +1,5 @@
 // 英文译文。key 是代码里的中文原句；改了中文要同时改这里的 key。改完跑 scripts/l10n.py sync。
+
+// 推送的兜底文案：pusher 的 default_payload 里 alert.loc-key 是“新消息”（见 BeamCore Push.fallbackKey），
+// 系统查主程序的表显示；通知扩展没来得及改时用户看到的就是它。
+"新消息" = "New message";
