@@ -1106,6 +1106,9 @@ final class AppModel {
         guard !activeScenes.isEmpty else { return }
         // 在系统设置里改过通知权限：变了就经 onChange 注册或删掉推送。
         if PushNotifications.isSupported { await PushNotifications.shared.refreshAuthorization() }
+        // 后台延迟送达的旧推送可能把系统角标改旧了，回到前台按当前未读总数重新写一次（Codex 审查）。
+        lastBadge = nil
+        updateBadge()
         await startChat()
         // 之前断网没确认成管理房间的，回到前台再问（Codex 审查：不然“服务器管理”可能一直不出来）。
         if verifiedConsoleID == nil, allRooms.contains(where: { $0.isServerConsole && $0.membership == .joined }) {
