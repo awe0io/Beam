@@ -18,7 +18,7 @@
 | 举报 | 用户在 App 里举报，tuwunel 把举报（谁举报、哪条消息、原因和 App 附上的内容、处理命令）发到管理员房间，带 @room 提醒；第一个注册的账号自动在这个房间里。反代另把举报接口记在 `reports.log`（只有时间、方法、状态码），`beam-health.sh` 数最近 7 天成功的举报，外部巡检见到新的就失败一次、发邮件（上次见过的时间存在 Actions 缓存里，同一条只报一次）。举报理由里有被举报消息的原文，`tuwunel.toml` 的 `[global.logging]` 把举报模块调到 warn，不写进容器日志 |
 | 推送网关 | Docker 容器 `beam-sygnal`（镜像 `matrixdotorg/sygnal:v0.17.0`，element-hq 官方发布），只监听 `127.0.0.1:5000`，反代把 `POST /_matrix/push/v1/notify` 转过去（只许 POST、请求体 64 KiB、本机 tuwunel 经公网回环过来不限，别的来源每分钟 120 次）。配置 `/opt/beam/sygnal/sygnal.yaml`（本目录 `sygnal.yaml`，`APNS_KEY_ID` 换成真的），APNs 钥匙 `/opt/beam/sygnal/apns-key.p8`（root 600，不进仓库；另一份在管理机 `~/.config/apns/`）。只记 WARNING 以上，不记设备令牌、房间和事件 ID。做法见 docs/M4.md |
 | 通行密钥 | 反代直接返回 `/.well-known/apple-app-site-association`（`webcredentials`，Team ID `DFDM2GAHXQ`） |
-| 容器日志 | json-file，3 个 10 MB 轮转 |
+| 容器日志 | json-file，tuwunel 3 个 10 MB、Sygnal 3 个 1 MB 轮转 |
 | 证书 | Let's Encrypt，webroot 方式，放在 `/opt/1panel/www/sites/beam/certbot`；`beam-cert-renew.timer` 每天两次检查续期，续完重载 OpenResty |
 
 服务器设置：只能用注册令牌注册；不开联邦（`/_matrix/federation` 返回 403）；内置 OIDC 开着（新一代客户端登录和扫码登录电脑要用）；上传上限 100 MiB（大文件以后走 tusd）。**第一个注册的账号自动成为服务器管理员。**
@@ -54,7 +54,8 @@ sudo cp server/deploy/docker-compose.yml /opt/beam/docker-compose.yml
 cd /opt/beam && sudo docker compose up -d sygnal && curl -fsS http://127.0.0.1:5000/health
 # 端到端试一次（假设备令牌，苹果回 BadDeviceToken，网关回 rejected 就说明钥匙和配置都对）
 curl -s https://beam.awe0.com/_matrix/push/v1/notify -H 'Content-Type: application/json' \
-  -d '{"notification":{"devices":[{"app_id":"io.awe0.beam.ios","pushkey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}}'
+  -d '{"notification":{"event_id":"$test","room_id":"!test:beam.awe0.com","counts":{"unread":1},"devices":[{"app_id":"io.awe0.beam.ios","pushkey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}}'
+# 不带 event_id 和 counts 的 Sygnal 什么都不发，回 {"rejected": []}，测不出东西。
 
 # 同步定时任务（证书续期、备份）和日志轮转
 sudo install -m 755 server/deploy/beam-backup.sh /opt/beam/beam-backup.sh
