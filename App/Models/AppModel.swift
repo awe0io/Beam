@@ -1253,6 +1253,13 @@ final class AppModel {
         }
     }
 
+    /// 每次跨 await 后确认还是原来那个账号和会话，防止中途换号把旧账号的记录写进新账号（Codex 审查）。
+    private func ensureSamePasskeySession(_ session: SessionInfo, generation: Int, chat: any ChatService) throws {
+        guard self.session == session, sessionGeneration == generation, self.chat === chat, !isSigningOut else {
+            throw ChatServiceError.unavailable
+        }
+    }
+
     /// 用通行密钥加密保存刚生成的或刚核对过的恢复密码，写前先现读服务器记录再合并（最多 5 条）。
     /// 存之前和弹完系统通行密钥之后都会核对 4S 默认密钥 ID，防止另一台设备中途换新导致把旧恢复密码标成新 ID（Codex 审查）。
     @discardableResult
@@ -1261,19 +1268,19 @@ final class AppModel {
         guard let chat, let session, !isSigningOut else { throw ChatServiceError.unavailable }
         let generation = sessionGeneration
         await passkeyCleanupTask?.value
-        guard self.session == session, sessionGeneration == generation, self.chat === chat, !isSigningOut else {
-            throw ChatServiceError.unavailable
-        }
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
         let expectedKeyID = (recoveryKey == unsavedRecoveryKey) ? unsavedRecoveryKeyID : nil
         if !verifiedAgainstServer && expectedKeyID == nil {
             // 没拿到当初的 4S 密钥 ID：先和服务器当前密钥库核对一遍，确认这串恢复密码确实还有效。
             try await chat.recover(with: recoveryKey)
+            try ensureSamePasskeySession(session, generation: generation, chat: chat)
         }
         guard let keyID = try await passkeyCall({ try await self.matrix.defaultSecretStorageKeyID() }),
               !keyID.isEmpty
         else {
             throw PasskeyRecoveryError.missingSecretStorageKey
         }
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
         if let expectedKeyID, keyID != expectedKeyID {
             throw PasskeyRecoveryError.recoveryKeyRotated
         }
@@ -1282,11 +1289,10 @@ final class AppModel {
             userID: session.userID.description,
             salt: salt
         )
-        guard self.session == session, sessionGeneration == generation, self.chat === chat, !isSigningOut else {
-            throw ChatServiceError.unavailable
-        }
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
         // 弹系统通行密钥期间另一台设备可能换了恢复密码：写入前再核对一次 4S 默认密钥 ID。
         let latestKeyID = try await passkeyCall { try await self.matrix.defaultSecretStorageKeyID() }
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
         guard latestKeyID == keyID else {
             throw PasskeyRecoveryError.recoveryKeyRotated
         }
@@ -1299,6 +1305,7 @@ final class AppModel {
             secretStorageKeyID: keyID
         )
         let existing = try await passkeyCall { try await self.matrix.passkeyRecoveryStore() } ?? PasskeyRecoveryStore()
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
         let merged = existing.adding(record, currentKeyID: keyID)
         try await passkeyCall { try await self.matrix.savePasskeyRecoveryStore(merged) }
         return merged.records.count
@@ -1321,11 +1328,10 @@ final class AppModel {
         guard let record = records.first(where: { $0.credentialID == credentialID }) else {
             throw PasskeyServiceError.noMatchingCredential
         }
-        guard self.session == session, sessionGeneration == generation, self.chat === chat, !isSigningOut else {
-            throw ChatServiceError.unavailable
-        }
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
         // 解密前再核对一次最新的 4S 默认密钥 ID，防止进入页面后另一台设备换了恢复密码。
         let latestKeyID = try await passkeyCall { try await self.matrix.defaultSecretStorageKeyID() }
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
         let recoveryKey = try PasskeyRecovery.open(
             record: record,
             prfKey: prfKey,
@@ -1351,6 +1357,7 @@ final class AppModel {
         guard let store = try? await matrix.passkeyRecoveryStore(), !store.records.isEmpty else { return }
         guard sessionGeneration == generation, session != nil, !isSigningOut, !Task.isCancelled else { return }
         guard let currentKeyID = try? await matrix.defaultSecretStorageKeyID(), !currentKeyID.isEmpty else { return }
+        guard sessionGeneration == generation, session != nil, !isSigningOut, !Task.isCancelled else { return }
         let kept = store.matching(keyID: currentKeyID)
         guard kept.count != store.records.count else { return }
         try? await matrix.savePasskeyRecoveryStore(PasskeyRecoveryStore(records: kept))
