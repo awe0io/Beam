@@ -1,10 +1,9 @@
 name: Apple
 
 # PR 上编译和测试：BeamKit 的 swift test，再用 XcodeGen 生成工程，给模拟器编译
-# iOS（连 UI 测试）、编译 macOS。不打预览包（2026-12-17 用户定，有 TestFlight 了）：
-# PR 要给用户先试，就在它的分支上手动传一个 TestFlight 包：
-#
-#   gh workflow run apple.yml --ref <分支> -f testflight=true
+# iOS（连 UI 测试）、编译 macOS。不打预览包（2026-12-17 用户定，有 TestFlight 了）。
+# TestFlight 包由苹果的 Xcode Cloud 打（docs/XCODE_CLOUD.md）：这里发版打的标签 vX.Y.Z 触发它；
+# PR 要给用户先试，就在它的分支上开一次：scripts/xcode-cloud.py build <分支>。
 #
 # 发版攒着发，不是每合一个发一版：每天日本时间 21:00，main 上 App 自上一个
 # 正式版以来有改动才发；要马上出一版就手动：
@@ -31,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       testflight:
-        description: 在这个分支上签名并传一个 TestFlight 包（PR 给用户先试用；main 上发版那轮本来就传）
+        description: 备用：Xcode Cloud 用不了时，在这个分支上用 GitHub 的 mac 签名并传 TestFlight
         type: boolean
         default: false
 
@@ -61,7 +60,7 @@ jobs:
       # 给模拟器编译 iOS 和 UI 测试、编译 macOS。
       simulator: ${{ steps.plan.outputs.simulator }}
       release: ${{ steps.plan.outputs.release }}
-      # 签名、传 TestFlight：发版那轮，或者手动带 testflight。
+      # 签名、传 TestFlight：只在手动带 testflight 时（备用；平常由 Xcode Cloud 传）。
       testflight: ${{ steps.plan.outputs.testflight }}
     steps:
       - uses: actions/checkout@v7
@@ -80,7 +79,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             build=true simulator=true
           elif [ "$TESTFLIGHT" = true ] && [ "$REF" != refs/heads/main ]; then
-            # PR 分支上手动传 TestFlight 给用户先试：只打包、传 TestFlight，不发 GitHub Release。
+            # 备用（Xcode Cloud 用不了时）：只打包、传 TestFlight，不发 GitHub Release。
             build=true ipa=true testflight=true
           elif [ "$REF" != refs/heads/main ]; then
             # 在别的分支上手动跑：只编译和测试。
@@ -96,7 +95,8 @@ jobs:
                 release=false
               fi
             fi
-            if [ "$release" = true ]; then build=true ipa=true testflight=true; fi
+            # TestFlight 不在这里传：发版打的标签触发 Xcode Cloud（docs/XCODE_CLOUD.md）。
+            if [ "$release" = true ]; then build=true ipa=true; fi
           fi
           echo "build=$build ipa=$ipa simulator=$simulator release=$release testflight=$testflight"
           {
@@ -259,7 +259,8 @@ jobs:
           path: Beam-*-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
-      # 签名并传 TestFlight（2026-12-17 起，用户开了付费开发者账号）。用 App Store Connect API 钥匙
+      # 备用：签名并传 TestFlight（平常由 Xcode Cloud 传，见 docs/XCODE_CLOUD.md；它用不了时手动 -f testflight=true）。
+      # build 号用 run_number，比 Xcode Cloud 的小：同一版本号 Xcode Cloud 已经传过时会被拒，要换下一版。用 App Store Connect API 钥匙
       # 让 Xcode 自动签名：发布证书由苹果在云端管（cloud-managed），描述文件按需生成，runner 上不放证书。
       # 钥匙在仓库 Secrets：ASC_KEY_P8、ASC_KEY_ID、ASC_ISSUER_ID、APPLE_TEAM_ID（本机副本见 ~/.config/appstoreconnect/）。
       # 编号：版本号同 GitHub Release，build 号用 run_number（只增不减，同一版本号传第二次也不撞）。
