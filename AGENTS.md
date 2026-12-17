@@ -84,7 +84,7 @@
   - 先有一个 Linux 上的 Plan 任务决定这一轮干什么，没事干就不占 mac。
   - PR 只在改了 App 编译用得到的路径时才跑（`apple.yml` 顶上的 `paths` 白名单，App 编译新依赖了别处的文件要加进去）；只改服务器、文档、别的工作流的不占 mac。
   - PR 上只占一台 mac：`BeamKit` 的 `swift test`，再用 XcodeGen 生成工程给模拟器编译 iOS 和 macOS。同一分支推了新提交自动取消旧的那轮。
-  - **不打预览包**（用户 2026-12-17 定，有 TestFlight 了；原来的合集预览包 `preview-batch` 已删）。要给用户先试的 PR（动效、手感这类截图看不出的）：PR 描述照旧写 `## 要试`（在哪个页面、做什么操作、应该看到什么），在它的分支上传一个 TestFlight 包 `gh workflow run apple.yml --ref <分支> -f testflight=true`，传上去后把 build 号和“要试”清单一起发给用户；用户说行了再合并。几个 PR 要一起试，就叠在一个分支上传一次。别的 PR 合进 main 跟着每天的发版进 TestFlight。
+  - **不打预览包**（用户 2026-12-17 定，有 TestFlight 了；原来的合集预览包 `preview-batch` 已删）。要给用户先试的 PR（动效、手感这类截图看不出的）：PR 描述照旧写 `## 要试`（在哪个页面、做什么操作、应该看到什么），在它的分支上传一个 TestFlight 包 `gh workflow run apple.yml --ref <分支> -f testflight=true`，传上去后把 build 号和“要试”清单一起发给用户；用户说行了再合并。几个 PR 要一起试，就叠在一个分支上传一次。别的 PR 合进 main 后马上发版进 TestFlight（见“合并和发版”）。
   - 截图只手动跑：`gh workflow run screenshots.yml --ref <分支>`，用户要看才跑。
   - `pr-size.yml` 按改动行数打 `size/XS`…`size/XL`（用 REST 打标签）。
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。
@@ -102,7 +102,7 @@
 ## 合并和发版
 
 - squash 合并。CI 绿、Codex 意见看过就合（不等它重审）；动效、手感类等用户点头。合并后删分支。
-- 攒着发版：每天日本时间 21:00 跑一轮，main 上 App 相关代码自上一个正式版以来有改动才打免签 IPA、发 Release；要马上出版就 `gh workflow run apple.yml --ref main`。
+- 合并就发版（用户 2026-12-17 定，原来攒到每天 21:00）：App 相关的 PR 合进 main 后，合并的会话马上 `gh workflow run apple.yml --ref main` 打免签 IPA、发 Release、传 TestFlight，不等定时。触发前先 `gh run list --workflow apple.yml --branch main` 看一眼：已经有一轮在排队或在跑、而且它的提交包含你合的那个，就不再触发，免得两轮抢同一个版本号。每天日本时间 21:00 的定时那轮只是兜底（main 上 App 代码自上一个正式版以来有改动才发）。
 - 版本号 `x.y.z`，每位一位数，在最新正式 Release 上加一，9 往前进位；`VERSION` 是起点。
 - 签名和 TestFlight：发版那轮（定时或手动）打完免签 IPA 后，`apple.yml` 的 “Upload to TestFlight” 用 App Store Connect API 钥匙让 Xcode 自动签名（发布证书苹果云端管，runner 上不放证书），传 TestFlight；版本号同 GitHub Release，build 号是 run_number。钥匙在仓库 Secrets（`ASC_KEY_P8`、`ASC_KEY_ID`、`ASC_ISSUER_ID`、`APPLE_TEAM_ID`），本机副本在 `~/.config/appstoreconnect/`。PR 分支上给用户先试：`gh workflow run apple.yml --ref <分支> -f testflight=true`（只传 TestFlight，不发 Release；版本号是下一版的，build 号照样递增）。这一步暂时失败只出警告、不挡发版。推送（`aps-environment`）、App Group、Associated Domains 已经签上；Mac 版以后接。
 - Release 一出来就把版本号和下载链接发给用户。
