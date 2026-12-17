@@ -69,7 +69,11 @@ targets:
           - zh-Hans
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        UILaunchScreen: {}
+        # 开屏：纯白 / 纯黑底（跟随系统外观）正中一个气泡，从图标抠出来的（scripts/launch-logo.py）。
+        # 系统开屏撤掉后 LaunchSplash 接着画同一帧再淡出。
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchLogo
         # 出口合规：走“开源、公开可得的加密”豁免（EAR §742.15(b)），源码全部公开、只用标准算法，
         # 所以填 false，TestFlight 和上架不再每个版本问一次。依据和通知邮件见 docs/EXPORT_COMPLIANCE.md。
         ITSAppUsesNonExemptEncryption: false

@@ -51,6 +51,7 @@
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
+  - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，标志由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；系统开屏撤掉后这层画同一帧，气泡放大一点淡出，不额外等待。
   - `Views/ImageViewer.swift`：iPhone 上点开图片的看图页（不用快速查看），左右滑看同一个聊天里的其他图片，能原样存进相册（实况照片存成实况照片）。
 - `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
   - `BeamCore`：纯 Swift，两个平台都用。
@@ -72,6 +73,7 @@
   - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动），`source` 进来用。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
+  - `launch-logo.py`：从应用图标抠出开屏标志（浅色、深色两套，透明底），换了图标重跑。
   - `l10n.py`：翻译表工具（`sync` 生成中文表、`check [--strict]` 核对、`missing` 列还没翻的）；`l10n-xliff.py`：Mac 上按 `-exportLocalizations` 导出的 key 核对英文表。
 - `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 发版、传 TestFlight）、`screenshots.yml`、`pr-size.yml`、`rerun-stranded.yml`、`server-protocol.yml`（服务器协议测试：改服务器配置的 PR、每周一用 tuwunel 最新版、手动）、`server-health.yml`（正式服巡检）。
 

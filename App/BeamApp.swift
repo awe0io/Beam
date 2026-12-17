@@ -30,6 +30,9 @@ struct BeamApp: App {
         WindowGroup(id: "main") {
             RootView()
                 .environment(app)
+                #if os(iOS)
+                .overlay { LaunchSplash() }
+                #endif
                 .preferredColorScheme(resolvedColorScheme)
                 .onAppear { AppAppearance.apply(resolvedColorScheme) }
                 .onChange(of: resolvedColorScheme) { _, scheme in
