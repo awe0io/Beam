@@ -73,7 +73,7 @@
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动），`source` 进来用。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
   - `l10n.py`：翻译表工具（`sync` 生成中文表、`check [--strict]` 核对、`missing` 列还没翻的）；`l10n-xliff.py`：Mac 上按 `-exportLocalizations` 导出的 key 核对英文表。
-- `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 合集预览包 / 发版）、`preview-batch.yml`（排合集预览包）、`screenshots.yml`、`pr-size.yml`、`preview-cleanup.yml`（删旧的 `pr-<编号>`）、`rerun-stranded.yml`、`server-protocol.yml`（服务器协议测试：改服务器配置的 PR、每周一用 tuwunel 最新版、手动）、`server-health.yml`（正式服巡检）。
+- `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 发版、传 TestFlight）、`screenshots.yml`、`pr-size.yml`、`rerun-stranded.yml`、`server-protocol.yml`（服务器协议测试：改服务器配置的 PR、每周一用 tuwunel 最新版、手动）、`server-health.yml`（正式服巡检）。
 
 ## 构建和测试
 
@@ -82,8 +82,7 @@
   - 先有一个 Linux 上的 Plan 任务决定这一轮干什么，没事干就不占 mac。
   - PR 只在改了 App 编译用得到的路径时才跑（`apple.yml` 顶上的 `paths` 白名单，App 编译新依赖了别处的文件要加进去）；只改服务器、文档、别的工作流的不占 mac。
   - PR 上只占一台 mac：`BeamKit` 的 `swift test`，再用 XcodeGen 生成工程给模拟器编译 iOS 和 macOS。同一分支推了新提交自动取消旧的那轮。
-  - 预览包（用户定的，2026-12-15 起合集打）：PR 加标签 `🚀 预览包`。所有带这个标签的 PR 合成**一个**合集预览包：`preview-batch.yml` 在 main 最新提交上按编号依次合进它们（叠在下面没打标签的 PR 会一起带上；冲突的、改了 `.github/workflows/` 的跳过并在 PR 下说明），推到分支 `preview-batch`，在那个分支上跑 `apple.yml`（带 `preview_batch`）打一个免签 IPA，发成预发布 `preview`（固定链接 `releases/tag/preview`，不算正式版、不占版本号），正文是每个 PR 的“要试”清单（摘自 PR 描述里的 `## 要试` 一节）。带标签的 PR 推新提交、关掉、去标签都会重打；PR 自己的 CI 不再打包。脚本是 `scripts/preview-batch.sh`，四个项目（Keel、Tempo、komari-ios、Beam）同一份，改了一起改。手动：`gh workflow run preview-batch.yml [-f force=true] [-f exclude="68"]`。
-    - 动效、手感这类截图看不出的改动：PR 描述写好 `## 要试`（在哪个页面、做什么操作、应该看到什么），打上标签；包好了把链接和清单一起发给用户，用户回“#71 行、#68 不行”，行的再合并。旧的单个预览包 `pr-<编号>` 由 `preview-cleanup.yml` 在 PR 关掉时删掉。
+  - **不打预览包**（用户 2026-12-17 定，有 TestFlight 了；原来的合集预览包 `preview-batch` 已删）。要给用户先试的 PR（动效、手感这类截图看不出的）：PR 描述照旧写 `## 要试`（在哪个页面、做什么操作、应该看到什么），在它的分支上传一个 TestFlight 包 `gh workflow run apple.yml --ref <分支> -f testflight=true`，传上去后把 build 号和“要试”清单一起发给用户；用户说行了再合并。几个 PR 要一起试，就叠在一个分支上传一次。别的 PR 合进 main 跟着每天的发版进 TestFlight。
   - 截图只手动跑：`gh workflow run screenshots.yml --ref <分支>`，用户要看才跑。
   - `pr-size.yml` 按改动行数打 `size/XS`…`size/XL`（用 REST 打标签）。
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。
@@ -102,6 +101,6 @@
 
 - squash 合并。CI 绿、Codex 意见看过就合（不等它重审）；动效、手感类等用户点头。合并后删分支。
 - 攒着发版：每天日本时间 21:00 跑一轮，main 上 App 相关代码自上一个正式版以来有改动才打免签 IPA、发 Release；要马上出版就 `gh workflow run apple.yml --ref main`。
-- 版本号 `x.y.z`，每位一位数，在最新正式 Release 上加一，9 往前进位；`VERSION` 是起点。预览包不算。
-- 签名和 TestFlight：发版那轮（定时或手动）打完免签 IPA 后，`apple.yml` 的 “Upload to TestFlight” 用 App Store Connect API 钥匙让 Xcode 自动签名（发布证书苹果云端管，runner 上不放证书），传 TestFlight；版本号同 GitHub Release，build 号是 run_number。钥匙在仓库 Secrets（`ASC_KEY_P8`、`ASC_KEY_ID`、`ASC_ISSUER_ID`、`APPLE_TEAM_ID`），本机副本在 `~/.config/appstoreconnect/`。在别的分支上试签名：`gh workflow run apple.yml --ref <分支> -f testflight=true`（只传 TestFlight，不发 Release）。这一步暂时失败只出警告、不挡发版。Mac 版、推送（`aps-environment`）以后接。
+- 版本号 `x.y.z`，每位一位数，在最新正式 Release 上加一，9 往前进位；`VERSION` 是起点。
+- 签名和 TestFlight：发版那轮（定时或手动）打完免签 IPA 后，`apple.yml` 的 “Upload to TestFlight” 用 App Store Connect API 钥匙让 Xcode 自动签名（发布证书苹果云端管，runner 上不放证书），传 TestFlight；版本号同 GitHub Release，build 号是 run_number。钥匙在仓库 Secrets（`ASC_KEY_P8`、`ASC_KEY_ID`、`ASC_ISSUER_ID`、`APPLE_TEAM_ID`），本机副本在 `~/.config/appstoreconnect/`。PR 分支上给用户先试：`gh workflow run apple.yml --ref <分支> -f testflight=true`（只传 TestFlight，不发 Release；版本号是下一版的，build 号照样递增）。这一步暂时失败只出警告、不挡发版。推送（`aps-environment`）、App Group、Associated Domains 已经签上；Mac 版以后接。
 - Release 一出来就把版本号和下载链接发给用户。

@@ -17,7 +17,7 @@
 set -uo pipefail
 
 REPO=${BEAM_REPO:-awe0io/Beam}
-WORKFLOWS=${BEAM_SCHEDULED_WORKFLOWS:-server-health.yml apple.yml server-protocol.yml preview-batch.yml}
+WORKFLOWS=${BEAM_SCHEDULED_WORKFLOWS:-server-health.yml apple.yml server-protocol.yml}
 HEALTH=${BEAM_HEALTH_WORKFLOW:-server-health.yml}
 MAX_AGE=${BEAM_HEALTH_MAX_AGE:-1200}
 status=0
