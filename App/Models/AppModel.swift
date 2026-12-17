@@ -64,6 +64,8 @@ final class AppModel {
     private(set) var unsavedRecoveryKey: String?
     /// 这串恢复密码生成的时间（存成文件时写进去）。
     private(set) var unsavedRecoveryKeyCreated: Date?
+    /// `unsavedRecoveryKey` 对应的 4S 密钥 ID：存通行密钥前核对它还没被别的设备换掉（Codex 审查）。
+    @ObservationIgnored private var unsavedRecoveryKeyID: String?
     /// 正在开启或换恢复密码（自动设置和用户手动点的共用，同一时间只做一件）。
     private(set) var isChangingRecovery = false
     /// 忘了恢复密码、正在重置加密身份（从开始到新的恢复密码亮出来，或者取消）。
@@ -935,6 +937,7 @@ final class AppModel {
         recovery = .unknown
         unsavedRecoveryKey = nil
         unsavedRecoveryKeyCreated = nil
+        unsavedRecoveryKeyID = nil
         isResettingIdentity = false
         presentsRecoverySetup = false
         asksIfRecoverySaved = false
@@ -1190,15 +1193,17 @@ final class AppModel {
     }
 
     /// `chat` 是发起这次操作的聊天服务：等的时候退出或换了账号，就不把旧账号的恢复密码显示出来。
-    func showRecoveryKey(_ key: String, from chat: any ChatService) {
+    func showRecoveryKey(_ key: String, from chat: any ChatService, keyID: String? = nil) {
         guard self.chat === chat, !isSigningOut else { return }
         unsavedRecoveryKey = key
         unsavedRecoveryKeyCreated = Date()
+        unsavedRecoveryKeyID = keyID
     }
 
     func recoveryKeySaved() {
         unsavedRecoveryKey = nil
         unsavedRecoveryKeyCreated = nil
+        unsavedRecoveryKeyID = nil
         if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
     }
 
@@ -1212,7 +1217,8 @@ final class AppModel {
         defer { isChangingRecovery = false }
         let generation = sessionGeneration
         let key = try await action(chat)
-        showRecoveryKey(key, from: chat)
+        let keyID = try? await matrix.defaultSecretStorageKeyID()
+        showRecoveryKey(key, from: chat, keyID: keyID)
         // 换了新恢复密码后清掉服务器上对应旧 4S 密钥的通行密钥记录（docs/M4.md）。
         passkeyCleanupTask?.cancel()
         passkeyCleanupTask = Task { [weak self] in
@@ -1248,27 +1254,41 @@ final class AppModel {
     }
 
     /// 用通行密钥加密保存刚生成的或刚核对过的恢复密码，写前先现读服务器记录再合并（最多 5 条）。
+    /// 存之前和弹完系统通行密钥之后都会核对 4S 默认密钥 ID，防止另一台设备中途换新导致把旧恢复密码标成新 ID（Codex 审查）。
     @discardableResult
-    func saveRecoveryKeyWithPasskey(_ recoveryKey: String) async throws -> Int {
+    func saveRecoveryKeyWithPasskey(_ recoveryKey: String, verifiedAgainstServer: Bool = false) async throws -> Int {
         guard PasskeyService.isSupported else { throw PasskeyServiceError.unavailable }
-        guard let session, !isSigningOut else { throw ChatServiceError.unavailable }
+        guard let chat, let session, !isSigningOut else { throw ChatServiceError.unavailable }
         let generation = sessionGeneration
         await passkeyCleanupTask?.value
-        guard self.session == session, sessionGeneration == generation, !isSigningOut else {
+        guard self.session == session, sessionGeneration == generation, self.chat === chat, !isSigningOut else {
             throw ChatServiceError.unavailable
+        }
+        let expectedKeyID = (recoveryKey == unsavedRecoveryKey) ? unsavedRecoveryKeyID : nil
+        if !verifiedAgainstServer && expectedKeyID == nil {
+            // 没拿到当初的 4S 密钥 ID：先和服务器当前密钥库核对一遍，确认这串恢复密码确实还有效。
+            try await chat.recover(with: recoveryKey)
         }
         guard let keyID = try await passkeyCall({ try await self.matrix.defaultSecretStorageKeyID() }),
               !keyID.isEmpty
         else {
             throw PasskeyRecoveryError.missingSecretStorageKey
         }
+        if let expectedKeyID, keyID != expectedKeyID {
+            throw PasskeyRecoveryError.recoveryKeyRotated
+        }
         let salt = try PasskeyRecovery.randomBytes()
         let (credentialID, prfKey) = try await PasskeyService.shared.createAndDerive(
             userID: session.userID.description,
             salt: salt
         )
-        guard self.session == session, sessionGeneration == generation, !isSigningOut else {
+        guard self.session == session, sessionGeneration == generation, self.chat === chat, !isSigningOut else {
             throw ChatServiceError.unavailable
+        }
+        // 弹系统通行密钥期间另一台设备可能换了恢复密码：写入前再核对一次 4S 默认密钥 ID。
+        let latestKeyID = try await passkeyCall { try await self.matrix.defaultSecretStorageKeyID() }
+        guard latestKeyID == keyID else {
+            throw PasskeyRecoveryError.recoveryKeyRotated
         }
         let record = try PasskeyRecovery.seal(
             recoveryKey: recoveryKey,
@@ -1289,7 +1309,7 @@ final class AppModel {
     func verifyAndSaveRecoveryKeyWithPasskey(_ recoveryKey: String) async throws -> Int {
         guard let chat, session != nil, !isSigningOut else { throw ChatServiceError.unavailable }
         try await chat.recover(with: recoveryKey)
-        return try await saveRecoveryKeyWithPasskey(recoveryKey)
+        return try await saveRecoveryKeyWithPasskey(recoveryKey, verifiedAgainstServer: true)
     }
 
     /// 用通行密钥解开账号数据里的恢复密码，交给 SDK 找回以前的消息。

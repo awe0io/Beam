@@ -34,15 +34,18 @@ final class PasskeyService: NSObject {
     private var activeController: ASAuthorizationController?
 
     /// 建一把新通行密钥并取回它的 PRF 钥匙。
-    /// 注册请求直接带 `salt`；如果系统返回支持 PRF 但没当场算出 `first`，马上再做一次断言取回（docs/M4.md）。
+    /// 注册请求直接带 `salt`；每次用独立的随机 WebAuthn user handle，免得“再添一个通行密钥”时把同一密码管理器里
+    /// 之前的凭据覆盖掉（Codex 审查）。如果系统返回支持 PRF 但没当场算出 `first`，马上再做一次断言取回（docs/M4.md）。
     func createAndDerive(userID: String, salt: Data) async throws -> (credentialID: Data, prfKey: SymmetricKey) {
         guard Self.isSupported else { throw PasskeyServiceError.unavailable }
         let challenge = try PasskeyRecovery.randomBytes(count: 32)
+        // 账号展示名仍用 Matrix userID，userHandle 每次随机 32 字节，确保多把恢复通行密钥互不覆盖。
+        let userHandle = try PasskeyRecovery.randomBytes(count: 32)
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: PasskeyRecovery.relyingPartyID)
         let request = provider.createCredentialRegistrationRequest(
             challenge: challenge,
             name: userID,
-            userID: Data(userID.utf8)
+            userID: userHandle
         )
         request.prf = .inputValues(.init(saltInput1: salt, saltInput2: nil))
 
