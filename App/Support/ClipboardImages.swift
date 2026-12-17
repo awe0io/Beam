@@ -200,7 +200,8 @@ struct ClipboardImageBanner: View {
                         isAvailable = false
                         onSend()
                     }
-                    .buttonStyle(.glassProminent)
+                    // 卡片本身是玻璃，里面的按钮不再用玻璃（规范硬规则 3：不要玻璃套玻璃）。
+                    .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .controlSize(.small)
                     .accessibilityIdentifier("clipboard-image-send")

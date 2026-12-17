@@ -416,10 +416,11 @@ struct ConversationView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
+                // 提示条本身是玻璃，里面的按钮不再用玻璃（规范硬规则 3）。
                 Button("去掉位置再发") { model.answerLocation(removing: true, only: question.id) }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                 Button("照原样发") { model.answerLocation(removing: false, only: question.id) }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
             }
             .controlSize(.small)
             .buttonBorderShape(.capsule)
@@ -2626,11 +2627,14 @@ private struct IdentityChangesSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            // iPhone 上下拉就能关，不另放“关闭”（规范硬规则 14）；Mac 的面板没有下拉手势。
+            #if os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
             }
+            #endif
             .overlay {
                 if model.isAcceptingIdentity { ProgressView() }
             }
@@ -2702,6 +2706,9 @@ private struct ReactionCapsule: View {
     private var fill: Color { reaction.includesMe ? Color.accentColor.opacity(0.15) : Color.incomingBubble }
     private var border: Color { reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1) }
     private var countColor: Color { reaction.includesMe ? Color.accentColor : Color.secondary }
+    private var shortKey: String {
+        reaction.key.count > 8 ? String(reaction.key.prefix(8)) + "…" : reaction.key
+    }
     private var label: String {
         let mine = reaction.includesMe ? "，包括你" : ""
         return "\(reaction.key) \(reaction.count) 人\(mine)"
@@ -2710,7 +2717,10 @@ private struct ReactionCapsule: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 3) {
-                Text(reaction.key)
+                // 别的客户端能发任意长的文字当回应：只显示前 8 个字、一行，不把气泡撑出屏幕（Gemini 第二轮审查）。
+                // 在字符串上截（按字符，不会把 emoji 截成半个）：ReactionFlow 按不限宽量尺寸，靠 frame 截不住。
+                Text(shortKey)
+                    .lineLimit(1)
                 if reaction.count > 1 {
                     Text(String(reaction.count))
                         .font(.caption.weight(.semibold))

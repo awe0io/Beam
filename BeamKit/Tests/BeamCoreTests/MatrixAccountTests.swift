@@ -1367,7 +1367,7 @@ extension MatrixAccountClientTests {
         let group = RegistrationToken(token: "X", usesAllowed: 5, expiry: nil)
         #expect(InviteShareText.text(for: group, calendar: calendar, now: now, locale: .zhHans).hasSuffix("\n\nX\n\n最多 5 个人用。"))
         let english = InviteShareText.text(for: token, server: "matrix.example.com", calendar: calendar, now: now, locale: .english)
-        #expect(english.hasPrefix("Chat with me on Beam! Download Beam and enter this invite code when you sign up:\n\nLviRYB25pCFQUQIe\n\n"
+        #expect(english.hasPrefix("Chat with me on Beam. Download Beam and enter this invite code when you sign up:\n\nLviRYB25pCFQUQIe\n\n"
             + "Before you sign up, change the server to matrix.example.com.\nValid until Dec 23"))
         #expect(english.hasSuffix(". Single use."))
     }

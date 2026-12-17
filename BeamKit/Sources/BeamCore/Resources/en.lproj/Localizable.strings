@@ -99,7 +99,7 @@
 "数字 1 或小写字母 i" = "the number 1 or lowercase i";
 
 // 邀请文字（按发的人的语言写；InviteShareText.parse 两种都认，改英文时那边要跟着改）
-"来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：" = "Chat with me on Beam! Download Beam and enter this invite code when you sign up:";
+"来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：" = "Chat with me on Beam. Download Beam and enter this invite code when you sign up:";
 "注册时先把服务器改成 %@。" = "Before you sign up, change the server to %@.";
 "%@前有效" = "Valid until %@";
 "只能用一次" = "Single use";
