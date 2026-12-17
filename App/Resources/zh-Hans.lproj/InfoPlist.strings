@@ -1,0 +1,6 @@
+// 系统权限弹窗和主屏快捷入口的中文，和 project.yml 里写的保持一致（scripts/l10n.py check 会核对）。
+"NSPhotoLibraryAddUsageDescription" = "把聊天里收到的照片和实况照片原样存到你的相册。";
+"NSPhotoLibraryUsageDescription" = "在聊天里直接选照片和视频发送。照片只在你选中发送时才会加密发出。";
+"NSCameraUsageDescription" = "扫电脑上的二维码，让电脑登录你的 Beam 账号。";
+"NSFaceIDUsageDescription" = "打开 Beam 时确认是你本人（应用锁）；让电脑登录你的账号前，也先确认是你本人。";
+"发给我的设备" = "发给我的设备";

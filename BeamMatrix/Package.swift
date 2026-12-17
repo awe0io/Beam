@@ -12,6 +12,8 @@ let matrixSDK: Version = "26.12.07"
 
 let package = Package(
     name: "BeamMatrix",
+    // 开发语言写英文，代码里写中文原句当 key，中英两份表在 Sources/BeamMatrix/Resources/*.lproj（同 BeamKit）。
+    defaultLocalization: "en",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [
         .library(name: "BeamMatrix", targets: ["BeamMatrix"]),
@@ -26,7 +28,8 @@ let package = Package(
             dependencies: [
                 .product(name: "BeamCore", package: "BeamKit"),
                 .product(name: "MatrixRustSDK", package: "matrix-rust-components-swift"),
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
     ],
     swiftLanguageModes: [.v6]

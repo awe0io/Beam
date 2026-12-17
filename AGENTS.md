@@ -8,7 +8,7 @@
 - **互传是附加功能，不和聊天并行**（用户 2026-12-16 定）：聊天列表顶部固定“我的设备”，自己的设备之间互传，走的就是普通的加密聊天附件。聊天的事优先，互传不单独排里程碑、不抢聊天的人手；服务端也一样，先把聊天要的（推送、上架要求、稳定）做完。
 - **不压缩**：任何时候发的都是原文件（HEIC、ProRes、RAW、Live Photo 原样），不提供“压缩”选项。
 - **大文件、局域网直连以后再说**：现在文件都走 Matrix 加密附件（单个 100 MiB 以内）。自研传输引擎（iroh 局域网直连、打洞）和 tusd 离线中转，等聊天稳定、上架以后真有需要再做。
-- 中文优先。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
+- 中文优先，另有英文版（2026-12-17 起做）：代码照旧写中文，英文写进各模块的 `en.lproj/Localizable.strings`，改完跑 `scripts/l10n.py sync`；存进服务器、发给别人的字不翻，那一行标 `// l10n: 不翻`。做法和原因见 `docs/ARCHITECTURE.md`“本地化”。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
 - 最低 iOS 26 / macOS 26，液态玻璃直接用，不做低版本退回。
 - **要上架 App Store，全球除中国大陆**（用户 2026-12-14 定的，不用办备案）。用户准备开付费开发者账号（个人，按实际居住地区注册）：签名在 GitHub Actions 的 Mac 上用 App Store Connect API 钥匙自动做，先走 TestFlight 内部测试（不审核）。上架审核要满足：聊天里能举报、拉黑；App 内注销账号（“我 → 注销账号”，`DeactivateAccountView`）；去掉占位页；隐私政策网址；给审核员的演示账号；出口合规（端到端加密）；欧盟要声明是否为交易者。
 - 许可和法律文档（用户 2026-12-14 定的）：Beam 保持 GPL-3.0（用户是唯一版权人，可以上架；收外部贡献前再议）。“我”页灵动岛头像（Yohaku 移植、遮罩关键帧来自 Telegram）先保留，用户去问原作者要许可。隐私政策、用户协议在 `docs/PRIVACY.md`、`docs/TERMS.md`（中英），App 里链 GitHub 上的这两页；内容要和服务器实际存的、App 实际做的一致，改功能时顺手核对；隐私清单 `App/Resources/PrivacyInfo.xcprivacy`（用到的“要说明原因”的接口、收集的数据）也一起核对。不另设联系邮箱（用户 2026-12-16 定的）：Beam 是可以自托管的开源项目，App 里能自己注销账号；App Store Connect 的隐私政策网址、技术支持网址填 GitHub 上的这两页和仓库。
@@ -67,6 +67,7 @@
   - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动），`source` 进来用。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
+  - `l10n.py`：翻译表工具（`sync` 生成中文表、`check [--strict]` 核对、`missing` 列还没翻的）；`l10n-xliff.py`：Mac 上按 `-exportLocalizations` 导出的 key 核对英文表。
 - `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 合集预览包 / 发版）、`preview-batch.yml`（排合集预览包）、`screenshots.yml`、`pr-size.yml`、`preview-cleanup.yml`（删旧的 `pr-<编号>`）、`rerun-stranded.yml`、`server-protocol.yml`（服务器协议测试：改服务器配置的 PR、每周一用 tuwunel 最新版、手动）、`server-health.yml`（正式服巡检）。
 
 ## 构建和测试

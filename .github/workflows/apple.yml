@@ -21,6 +21,8 @@ on:
       - "BeamUITests/**"
       - "project.yml"
       - "VERSION"
+      - "scripts/l10n.py"
+      - "scripts/l10n-xliff.py"
       - ".github/workflows/apple.yml"
   schedule:
     - cron: "0 12 * * *"
@@ -102,6 +104,16 @@ jobs:
             echo "preview=$preview"
           } >> "$GITHUB_OUTPUT"
 
+  # 翻译表（Linux 上几秒）：中英两表 key 一致、中文表是原样、英文非空、占位符对得上；
+  # 代码里还没进表的中文先只提醒（英文版做完后改成 --strict）。见 scripts/l10n.py。
+  localization:
+    name: Localization
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/l10n.py check
+
   # 一个任务做完，一次推送只等一台 mac（mac 才是瓶颈，活本身几分钟）。
   build:
     name: Build and test
@@ -162,6 +174,41 @@ jobs:
             ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
             build-for-testing | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      # 编好的 App 里实际带了哪些语言的表：主程序和两个包的资源包都要有 en、zh-Hans 两份
+      # （中文表缺了，开发语言是英文时中文用户会看到英文），开发语言是 en（别的语言回落英文）。
+      - name: Check localizations in the app
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
+        run: |
+          set -euo pipefail
+          app=build/DerivedData/Build/Products/Debug-iphonesimulator/Beam.app
+          find "$app" -maxdepth 3 \( -name '*.lproj' -o -name '*.bundle' \) | sed "s|$app/||" | sort
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDevelopmentRegion' "$app/Info.plist")" = en
+          for lang in en zh-Hans; do
+            for f in "$app/$lang.lproj/Localizable.strings" "$app/$lang.lproj/InfoPlist.strings" \
+                     "$app/BeamKit_BeamCore.bundle/$lang.lproj/Localizable.strings" \
+                     "$app/BeamMatrix_BeamMatrix.bundle/$lang.lproj/Localizable.strings"; do
+              test -f "$f" || { echo "::error::App 里没有 ${f#"$app/"}"; exit 1; }
+            done
+          done
+          plutil -p "$app/BeamKit_BeamCore.bundle/en.lproj/Localizable.strings" | grep -q "You're offline"
+          plutil -p "$app/en.lproj/InfoPlist.strings" | grep -q NSCameraUsageDescription
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDevelopmentRegion' "$app/BeamKit_BeamCore.bundle/Info.plist" || true
+      # 按编译器实际抽出来的 key（插值的类型决定是 %@ 还是 %lld）核对 App 的英文表。先只提醒，英文版做完后改成 --strict。
+      - name: Export localizations
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          start=$SECONDS
+          xcodebuild -exportLocalizations \
+            -project Beam.xcodeproj \
+            -localizationPath build/loc \
+            -exportLanguage en \
+            -derivedDataPath build/LocDerivedData \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -n 40
+          echo "导出用了 $((SECONDS - start)) 秒"
+          python3 scripts/l10n-xliff.py build/loc
       - name: Build macOS
         if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
         run: |
