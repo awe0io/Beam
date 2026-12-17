@@ -60,24 +60,36 @@ enum ClipboardImages {
         UserDefaults.standard.set(changeCount, forKey: ignoredKey)
     }
 
-    /// 用户明确点“发送 / 粘贴图片”时才调：从剪贴板读出图片原始字节。
+    /// 用户明确点“发送 / 粘贴图片”时才调：从剪贴板读出图片原始字节。读到了才记成处理过：
+    /// iOS 弹“允许粘贴”时点了“不允许”读出来是空的，横幅留着，还能再点（Gemini 第二轮审查）。
     @MainActor
     static func readPayloads() -> [Payload] {
-        markCurrentHandled()
         #if os(iOS)
-        return readIOSPayloads()
+        let payloads = readIOSPayloads()
         #else
-        return readMacPayloads()
+        let payloads = readMacPayloads()
         #endif
+        if !payloads.isEmpty { markCurrentHandled() }
+        return payloads
     }
 
     /// 把读出的图片字节写进临时发送目录（后台线程调）。
+    /// 写到一半失败：已经写好的删掉，不留在临时目录里（第二轮审查）。
     static func stage(_ payloads: [Payload]) throws -> [URL] {
+        var folders: [URL] = []
         var urls: [URL] = []
-        for payload in payloads {
-            let destination = try OutgoingFiles.stagingFolder().appending(path: payload.filename)
-            try payload.data.write(to: destination, options: .atomic)
-            urls.append(destination)
+        do {
+            for payload in payloads {
+                let folder = try OutgoingFiles.stagingFolder()
+                folders.append(folder)
+                let destination = folder.appending(path: payload.filename)
+                try payload.data.write(to: destination, options: .atomic)
+                urls.append(destination)
+            }
+        } catch {
+            // 每张一个 Outgoing/<UUID>/，都是这里刚建的。
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+            throw error
         }
         return urls
     }

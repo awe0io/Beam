@@ -570,8 +570,9 @@ final class ConversationModel {
     }
     /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
     @ObservationIgnored private var sendGeneration = 0
-    /// 用户刚取消了正在传的那一项：那一项“没发出去”不报错。
-    @ObservationIgnored private var cancelledUpload = false
+    /// 每点一次取消加一。交给 SDK 期间变了：那一项“没发出去”是用户取消的，不报错。
+    /// 用计数不用一个 bool：几批同时在发时，一批清掉标记不会让另一批把取消当成失败（第二轮审查）。
+    @ObservationIgnored private var cancelEpoch = 0
     /// 用户点过、允许下载的图片（不受“自动下载”设置限制）。
     private(set) var allowedImages: Set<String> = []
     var draft = ""
@@ -1119,6 +1120,8 @@ final class ConversationModel {
             }
             queuedCount -= 1
             defer { OutgoingFiles.discard(item.file) }
+            /// 交给 SDK 时的取消计数（去位置时失败的是 nil：那是真失败）。
+            var epoch: Int?
             do {
                 var file = item.file
                 // 首轮查到带位置或读不出来的都去；去不掉 stripped 会报错，这一项不发。
@@ -1126,15 +1129,15 @@ final class ConversationModel {
                     file = try await LocationPrivacy.stripped(file)
                 }
                 defer { if file != item.file { OutgoingFiles.discard(file) } }
-                cancelledUpload = false
+                // 去位置的时候用户点了“取消这一项和后面的”：这一项也不发了（第二轮审查：以前只在每项开头看）。
+                if generation != sendGeneration { continue }
+                epoch = cancelEpoch
                 try await room.send(file: file)
                 if item.lostVideo { stillPhotos.append(file.filename) }
             } catch {
                 // 用户自己取消的那一项不算失败。
-                if cancelledUpload {
-                    cancelledUpload = false
-                    continue
-                }
+                if generation != sendGeneration { continue }
+                if let epoch, epoch != cancelEpoch { continue }
                 failures.append((item.file.filename, error.userMessage))
             }
         }
@@ -1175,7 +1178,7 @@ final class ConversationModel {
         guard let room else { return }
         if includingQueued { sendGeneration += 1 }
         let queued = includingQueued ? queuedAttachments(after: messageID).map(\.id) : []
-        cancelledUpload = true
+        cancelEpoch += 1
         Task {
             var sent = 0
             var failure: String?
@@ -1391,7 +1394,8 @@ final class ConversationModel {
     /// 不提前下超过 `prefetchSizeLimit` 的，同时最多下 `prefetchConcurrency` 个，滚出屏幕就取消（`cancelPrefetch`）。
     func prefetchIfAllowed(_ attachment: Attachment, messageID: String) {
         guard room != nil, attachment.kind == .video, prefetches[messageID] == nil,
-              (attachment.size ?? 0) <= Self.prefetchSizeLimit, Self.autoDownloadAllowedNow
+              // 不知道多大的不提前下（第二轮审查：以前当成 0，多大的视频都会提前下）。
+              let size = attachment.size, size <= Self.prefetchSizeLimit, Self.autoDownloadAllowedNow
         else { return }
         // 两个都在下：先排着，有空位了按出现的先后开始；滚出屏幕就从队里拿掉（Codex 审查）。
         guard prefetchRunning < Self.prefetchConcurrency else {
