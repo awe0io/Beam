@@ -8,6 +8,8 @@
 #   1. GET /_synapse/admin/v3/users?deactivated=true 列出所有已停用账号（翻页到底，翻不完算失败）；
 #   2. 逐个 DELETE /_synapse/admin/v1/users/{id}/media，一次删一页，删到删不出来为止。
 #      一个账号失败不影响别的，记下几个没清完，下一轮再试。
+#      清完的账号记进当天的 media-cleanup-done-<日期>，当天后面几轮跳过（以前每小时把所有历史停用账号重删一遍）；
+#      第二天换一个文件，所有停用账号重新核一遍（万一管理员重新启用过、又停用了）。
 # 令牌在 /opt/beam/ops-token（root 600），只从标准输入交给 curl，不出现在命令行（ps 看不到）。
 # 能读到这个文件的人本来就能读数据库，所以放在这台机器上不多给什么权限。怎么建这个账号见 server/deploy/README.md。
 #
@@ -31,22 +33,24 @@ OPS=@beam-ops:$SERVER
 MAX_ROUNDS=1000
 
 mkdir -p "$STATUS_DIR"
+DONE=$STATUS_DIR/media-cleanup-done-$(date -u +%Y%m%d)
 tmp=$(mktemp -d)
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-status=failed step=start users=0 deleted=0 unfinished=0
+status=failed step=start users=0 deleted=0 unfinished=0 skipped=0
 
 finish() {
     rm -rf "$tmp"
     jq -n --arg started "$started" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --arg status "$status" --arg step "$step" \
         --argjson users "$users" --argjson deleted "$deleted" --argjson unfinished "$unfinished" \
+        --argjson skipped "$skipped" \
         '{started: $started, finished: $finished, status: $status,
           failed_step: (if $status == "ok" then null else $step end),
-          users: $users, deleted: $deleted, unfinished: $unfinished}' \
+          users: $users, skipped: $skipped, deleted: $deleted, unfinished: $unfinished}' \
         > "$STATUS_DIR/media-cleanup.json.tmp"
     mv "$STATUS_DIR/media-cleanup.json.tmp" "$STATUS_DIR/media-cleanup.json"
     [ "$status" = ok ] && date -u +%Y-%m-%dT%H:%M:%SZ > "$STATUS_DIR/media-cleanup-last-ok"
-    echo "清理已停用账号的文件：$status（$step）账号 $users 个，删了 $deleted 个文件，没清完 $unfinished 个账号"
+    echo "清理已停用账号的文件：$status（$step）账号 $users 个（今天已清完跳过 $skipped 个），删了 $deleted 个文件，没清完 $unfinished 个账号"
 }
 trap finish EXIT
 trap 'exit 1' INT TERM HUP
@@ -99,8 +103,18 @@ step=delete
 awk -v s=":$SERVER" -v bot="$BOT" -v ops="$OPS" \
     'length($0) > length(s) && substr($0, length($0) - length(s) + 1) == s && $0 != bot && $0 != ops' \
     "$tmp/users" | sort -u > "$tmp/targets"
+# 只留今天这份“已清完”，前几天的删掉。
+for f in "$STATUS_DIR"/media-cleanup-done-*; do
+    [ -e "$f" ] && [ "$f" != "$DONE" ] && rm -f "$f"
+done
+touch "$DONE"
+chmod 600 "$DONE"
 while read -r user; do
     users=$((users + 1))
+    if grep -qxF -- "$user" "$DONE"; then
+        skipped=$((skipped + 1))
+        continue
+    fi
     path="/_synapse/admin/v1/users/$(uri "$user")/media"
     done_user=no round=0
     while [ "$round" -lt "$MAX_ROUNDS" ]; do
@@ -121,7 +135,11 @@ while read -r user; do
             break
         fi
     done
-    [ "$done_user" = yes ] || unfinished=$((unfinished + 1))
+    if [ "$done_user" = yes ]; then
+        printf '%s\n' "$user" >> "$DONE"
+    else
+        unfinished=$((unfinished + 1))
+    fi
 done < "$tmp/targets"
 
 [ "$unfinished" -eq 0 ] || fail "$unfinished 个账号的文件没清完，下一轮再试"

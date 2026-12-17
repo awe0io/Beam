@@ -12,6 +12,9 @@
 #     写的每 15 分钟，2026-12-16 到 17 日一整天只真正触发了两次。所以巡检的节奏实际靠这里；
 #     服务器整台挂了这里也停，那时还剩 GitHub 自己的定时（稀疏，但迟早会跑、失败、发邮件）。
 # 哪一步失败就以非零退出（journalctl --user -u beam-watch-github 看）。
+# 全部成功才把时间写进 BEAM_WATCH_STATUS（默认 ~/.local/state/beam/watch-github-last-ok）：
+# beam-health.sh 把它放进健康数据，外部巡检（check.sh）超过 1 小时没更新就报警。
+# 以前 gh 令牌过期、定时器停了只写本地日志，这一路兜底自己坏了没人知道（第二轮审查）。
 #
 # 用本机 gh 的登录（要 workflow 权限）。测试：server/monitor/test-watch-github.sh（假 gh，不联网）。
 set -uo pipefail
@@ -20,6 +23,7 @@ REPO=${BEAM_REPO:-awe0io/Beam}
 WORKFLOWS=${BEAM_SCHEDULED_WORKFLOWS:-server-health.yml apple.yml server-protocol.yml}
 HEALTH=${BEAM_HEALTH_WORKFLOW:-server-health.yml}
 MAX_AGE=${BEAM_HEALTH_MAX_AGE:-1200}
+STAMP=${BEAM_WATCH_STATUS:-$HOME/.local/state/beam/watch-github-last-ok}
 status=0
 
 for wf in $WORKFLOWS; do
@@ -54,5 +58,9 @@ if [ "$age" -gt "$MAX_AGE" ]; then
     fi
 else
     echo "OK  巡检 ${age} 秒前跑过"
+fi
+if [ "$status" = 0 ]; then
+    mkdir -p "$(dirname "$STAMP")" && date -u +%Y-%m-%dT%H:%M:%SZ > "$STAMP.tmp" && mv "$STAMP.tmp" "$STAMP" ||
+        { echo "写不了 $STAMP"; status=1; }
 fi
 exit $status

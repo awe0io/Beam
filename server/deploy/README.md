@@ -16,7 +16,7 @@
 | 巡检、告警 | `beam-health.timer` 每 5 分钟跑 `/opt/beam/beam-health.sh`，把容器状态、磁盘、媒体量、备份结果写成 `/opt/1panel/www/sites/beam/health/health.json`，反代在 `/_beam/health` 返回（要带令牌，没带 404；令牌在 `/opt/beam/health-token` 和仓库 Secret `BEAM_HEALTH_TOKEN`，nginx 用的在 `/opt/1panel/www/sites/beam/health-token.map`）。GitHub Actions `server-health.yml` 每 15 分钟从外面跑 `server/monitor/check.sh`，有一项不对就失败，GitHub 给仓库主人发邮件 |
 | 限流 | 反代按来源 IP 限，超了回 429：登录、注册（含 v1 查邀请码）、改密码、注销、删设备（`delete_devices` 和 `DELETE /devices/{id}`）每分钟 10 次、一下子 20 次；上传每分钟 60 个、一下子 300 个（发整个相册够用）；举报每分钟 5 次、一下子 10 次；内置 OIDC（`/_tuwunel/oidc/`，扫码登录会轮询 token）每分钟 30 次、一下子 40 次；同步不限。磁盘到 92% 时 `beam-health.sh` 放一个 `health/uploads-paused`，反代对上传直接回 507（`M_RESOURCE_LIMIT_EXCEEDED`），降到 90% 以下自动恢复；tuwunel 自己在剩余空间不到 1 GiB 时也会拒绝上传（`upload_min_free_space` 默认值），是最后一道。 tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
 | 举报 | 用户在 App 里举报，tuwunel 把举报（谁举报、哪条消息、原因和 App 附上的内容、处理命令）发到管理员房间，带 @room 提醒；第一个注册的账号自动在这个房间里。反代另把举报接口记在 `reports.log`（只有时间、方法、状态码），`beam-health.sh` 数最近 7 天成功的举报，外部巡检见到新的就失败一次、发邮件（上次见过的时间存在 Actions 缓存里，同一条只报一次）。举报理由里有被举报消息的原文，`tuwunel.toml` 的 `[global.logging]` 把举报模块调到 warn，不写进容器日志 |
-| 推送网关 | Docker 容器 `beam-sygnal`（镜像 `matrixdotorg/sygnal:v0.17.0`，element-hq 官方发布），只监听 `127.0.0.1:5000`，反代把 `POST /_matrix/push/v1/notify` 转过去（只许 POST、请求体 64 KiB、本机 tuwunel 经公网回环过来不限，别的来源每分钟 120 次）。配置 `/opt/beam/sygnal/sygnal.yaml`（本目录 `sygnal.yaml`，`APNS_KEY_ID` 换成真的），APNs 钥匙 `/opt/beam/sygnal/apns-key.p8`（root 600，不进仓库；另一份在管理机 `~/.config/apns/`）。只记 WARNING 以上，不记设备令牌、房间和事件 ID。做法见 docs/M4.md |
+| 推送网关 | Docker 容器 `beam-sygnal`（镜像 `matrixdotorg/sygnal:v0.17.0`，element-hq 官方发布），只监听 `127.0.0.1:5000`，反代把 `POST /_matrix/push/v1/notify` 转过去（只许 POST、请求体 64 KiB、本机 tuwunel 经公网回环过来不限，别的来源每分钟 120 次）。配置 `/opt/beam/sygnal/sygnal.yaml`（本目录 `sygnal.yaml`，`APNS_KEY_ID` 换成真的），APNs 钥匙 `/opt/beam/sygnal/apns-key.p8`（root 600，不进仓库；另一份在管理机 `~/.config/apns/`）。只记 WARNING 以上，不记设备令牌、房间和事件 ID。做法见 docs/M4.md。核实过的几件事（2026-12-17，第二轮审查）：容器里是 root，读得到 root 600 的钥匙；tuwunel 推的是 `https://beam.awe0.com/...`，解析到公网地址，不撞 tuwunel 默认的 `ip_range_denylist`（拦内网和回环），反代看到的来源是本机公网 IP；只带未读数的推送（tuwunel 2.1 起读了消息会发）Sygnal 只发 `{"aps":{"badge":N}}`，不套 `default_payload`、不带 `mutable-content`，通知扩展不跑、不弹字，`push_type: alert` 正是苹果要求的（角标也算 alert 类）。网关公网谁都能调（别的服务器上的 Beam 用户也要用它），没有鉴权：要推到某台手机得先知道它的推送令牌，只认配置里的两个 app ID，按来源 IP 限流；苹果因为假令牌太多限我们的钥匙，是接受的风险 |
 | 通行密钥 | 反代直接返回 `/.well-known/apple-app-site-association`（`webcredentials`，Team ID `DFDM2GAHXQ`） |
 | 容器日志 | json-file，tuwunel 3 个 10 MB、Sygnal 3 个 1 MB 轮转 |
 | 证书 | Let's Encrypt，webroot 方式，放在 `/opt/1panel/www/sites/beam/certbot`；`beam-cert-renew.timer` 每天两次检查续期，续完重载 OpenResty |
@@ -109,7 +109,7 @@ sudo sh -c 'set -a; . /opt/beam/restic.env; restic snapshots'
 
 ## 恢复演练
 
-`beam-restore-drill.timer` 每月 2 号日本时间 05:00 跑 `/opt/beam/beam-restore-drill.sh`：从 R2 把最新一份整份取回到 `/opt/beam/drill`（先确认磁盘够 2.5 倍）；媒体按这份的标签 `media-<日期>` 找本机同一天的快照，逐个比哈希，一个不能多、一个不能少；再起一个断网（`--network none`）的临时 tuwunel 容器照官方步骤恢复数据库、清一次性密钥、数账号，最后删掉演练目录。结果在 `/opt/beam/status/drill.json`（只有数字），最近一次失败外部巡检当场报，超过 35 天没成功也报。手动跑：`sudo systemctl start beam-restore-drill.service`。
+`beam-restore-drill.timer` 每月 2 号日本时间 05:00 跑 `/opt/beam/beam-restore-drill.sh`：从 R2 只把最新一份里的数据库备份取回到 `/opt/beam/drill`（先确认磁盘够数据库备份的 2.5 倍）；媒体不落盘，`restic dump` 按 tar 流出来边流边算哈希，按这份的标签 `media-<日期>` 和本机同一天的快照逐个比，一个不能多、一个不能少（以前整份取回要 2.5 倍磁盘，媒体多了演练会一直因为空间不够失败）；再起一个断网（`--network none`）的临时 tuwunel 容器照官方步骤恢复数据库、清一次性密钥、数账号，最后删掉演练目录。结果在 `/opt/beam/status/drill.json`（只有数字），最近一次失败外部巡检当场报，超过 35 天没成功也报。手动跑：`sudo systemctl start beam-restore-drill.service`。
 
 2026-12-16 第一次：取回 84 MiB，媒体 10 个全部一致，数据库从备份 7 恢复、打开正常，35 秒。
 
@@ -209,7 +209,12 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
 1. **停服、留现场**：`cd /opt/beam && sudo docker compose down`，`sudo mv /opt/beam/data /opt/beam/data.broken-<日期>`（恢复错了还能挪回来）。
 2. **备份从哪来**：
    - 机器还在、只是库坏了或误删：直接用本机的 `/opt/beam/backup`（数据库，留 7 份）和 `/opt/beam/media-snapshots/<日期>`（媒体，选和最新一份数据库备份同一天的）。
-   - 整台没了：新机器上装 Docker、restic，照 `restic.env.example` 写 `/opt/beam/restic.env`，仓库密码用用户另存的那份写进 `/opt/beam/restic-password`，然后 `sudo sh -c 'set -a; . /opt/beam/restic.env; restic restore latest --target /'`，会取回 `/opt/beam/backup`、`/opt/beam/media-snapshots/offsite`（媒体）、`/opt/beam/tuwunel`、`/opt/beam/docker-compose.yml`。注册令牌不在备份里，重新生成一个：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。反代配置、systemd 定时任务从仓库按上面“常用操作”装，证书重新签。
+   - 整台没了：新机器上装 Docker、restic，照 `restic.env.example` 写 `/opt/beam/restic.env`，仓库密码用用户另存的那份写进 `/opt/beam/restic-password`，然后 `sudo sh -c 'set -a; . /opt/beam/restic.env; restic restore latest --target /'`，会取回 `/opt/beam/backup`、`/opt/beam/media-snapshots/offsite`（媒体）、`/opt/beam/tuwunel`、`/opt/beam/sygnal`（推送网关配置和 APNs 钥匙，2026-12-17 起备份）、`/opt/beam/docker-compose.yml`。2026-12-17 以前的备份里没有 `sygnal`：照上面“常用操作”的推送网关那几行，用管理机 `~/.config/apns/` 的钥匙重建。
+   不在备份里、要重新弄的：
+   - 注册令牌：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。
+   - 巡检令牌：新生成一个，写进 `/opt/beam/health-token`、`/opt/1panel/www/sites/beam/health-token.map`（格式见反代配置里 `$beam_health_ok` 那段），再 `gh secret set BEAM_HEALTH_TOKEN`。
+   - 维护账号令牌 `/opt/beam/ops-token`：数据库恢复后 `@beam-ops` 还在，在 App 的“服务器管理”里给它重置密码，按下面“注销和已停用账号的文件”那段重新登录写令牌。
+   - 反代配置、systemd 定时任务（含 ubuntu 用户的 `beam-watch-github.timer`，要先 `gh auth login`，令牌要 workflow 权限）从仓库按上面“常用操作”装，证书重新签。
 3. **恢复数据库、清一次性密钥**（清掉是因为备份之后已经被领走的一次性密钥会被再发一遍，用它加密的消息对方解不开，见 tuwunel 文档 `docs/backups.md`）：
 
    ```bash

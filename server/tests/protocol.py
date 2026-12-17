@@ -147,10 +147,14 @@ class Suite:
                         {"msgtype": msgtype, "body": text}, user)
         return self.expect(got, 200, what="发消息")["event_id"]
 
-    def run_media_cleanup(self):
-        """跑一次 server/deploy/beam-media-cleanup.sh，返回它写的 media-cleanup.json。"""
+    def run_media_cleanup(self, work=None):
+        """跑一次 server/deploy/beam-media-cleanup.sh，返回它写的 media-cleanup.json。
+        work：状态目录，同一个目录连跑几次能看到“今天已清完”的跳过。不给就每次用新的。"""
+        if work is None:
+            with tempfile.TemporaryDirectory() as fresh:
+                return self.run_media_cleanup(fresh)
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "deploy", "beam-media-cleanup.sh")
-        with tempfile.TemporaryDirectory() as work:
+        if True:
             token_file = os.path.join(work, "ops-token")
             with open(token_file, "w") as f:
                 f.write(self.users["adm"])
@@ -355,8 +359,10 @@ class Suite:
 
         threading.Thread(target=pump, daemon=True).start()
 
+        badges = []  # 只有计数的推送（读了消息以后 tuwunel 发来改角标的）
+
         def notices(seconds, until=None):
-            """这几秒里网关收到的、带事件 ID 的推送（只有计数的推送不算）；等到 until 这个事件就提前返回。"""
+            """这几秒里网关收到的、带事件 ID 的推送（只有计数的推送另记进 badges）；等到 until 这个事件就提前返回。"""
             found, deadline = [], time.time() + seconds
             while time.time() < deadline:
                 try:
@@ -368,6 +374,8 @@ class Suite:
                     found.append(body)
                     if until and body["notification"]["event_id"] == until:
                         break
+                else:
+                    badges.append(body)
             return found
 
         try:
@@ -400,6 +408,20 @@ class Suite:
                   f"推送里的设备不对：{device}")
             check(device.get("data", {}).get("default_payload") == payload,
                   f"default_payload 应原样带给网关（NSE 靠 beam.session 认账号）：{device.get('data')}")
+
+            # 读了以后的角标推送：没有事件 ID、没有 type。Sygnal（v0.17 apnspushkin）见到没有 type 的
+            # 只发 {"aps": {"badge": N}}，不套 default_payload，所以不带 mutable-content，通知扩展不跑、不弹“新消息”
+            # （第二轮审查担心的“清角标的推送”）。这里核对 tuwunel 这头的形状。
+            badges.clear()
+            self.expect(self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/receipt/m.read/{q(event)}", {}, "alice"),
+                        200, what="alice 读到最新")
+            notices(8)
+            zero = [b["notification"] for b in badges if b["notification"].get("counts", {}).get("unread") == 0]
+            if not zero:
+                print("    注意：读完以后 8 秒内没收到清角标的推送（这个版本不发，角标靠 App 回前台自己改）")
+            for note in zero:
+                check(not note.get("event_id") and not note.get("type"),
+                      f"清角标的推送不该带事件 ID 和 type（Sygnal 会按消息推、弹“新消息”）：{note}")
 
             mine = self.send_text("alice", room, "自己发的")
             self.expect(self.call("POST", "/_matrix/client/v3/pushers/set", dict(ids, kind=None), "alice"), 200,
@@ -665,8 +687,14 @@ class Suite:
         got = self.call("GET", f"/_matrix/client/v1/media/download/{SERVER}/{media_id}", user="adm")
         check(got[0] == 404, f"删掉的文件下载应为 404，实际 {got[0]}")
         # 再跑一轮：没东西可删也算成功，机器人 @conduit（已停用的管理员）不算进去。
-        result = self.run_media_cleanup()
-        check(result["status"] == "ok" and result["deleted"] == 0, f"第二轮应成功且一个不删：{result}")
+        with tempfile.TemporaryDirectory() as work:
+            result = self.run_media_cleanup(work)
+            check(result["status"] == "ok" and result["deleted"] == 0 and result["skipped"] == 0,
+                  f"第二轮应成功且一个不删：{result}")
+            # 同一天再跑：清完的账号记下了，不再对它们重发 DELETE。
+            again = self.run_media_cleanup(work)
+            check(again["status"] == "ok" and again["users"] == result["users"] and again["skipped"] == result["users"],
+                  f"同一天第三轮应全部跳过：{again}（上一轮 {result}）")
 
         # 5. 唯一的管理员不能注销（App 先自己判断，服务器也拒）。
         got = self.uia("POST", "/_matrix/client/v3/account/deactivate", {"erase": True}, "adm", self.passwords["adm"])

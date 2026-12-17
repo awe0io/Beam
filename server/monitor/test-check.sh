@@ -55,5 +55,11 @@ expect "演练 25 天前成功、最近没再跑"      0 "$(health true 3 3 ok o
 expect "清理文件 30 小时没成功"           1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 30)" '.media_cleanup = {last_ok: $t, last_run: {status: "failed", failed_step: "list"}}')"
 expect "维护令牌没配"                     1 "$(health true 3 3 ok ok ok '' | jq '.media_cleanup = {last_ok: "", last_run: {status: "not_configured", failed_step: "token"}}')"
 expect "清理文件 1 小时前成功"            0 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 1)" '.media_cleanup = {last_ok: $t, last_run: {status: "ok", failed_step: null}}')"
+expect "维护令牌刚丢就报"                 1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 1)" '.media_cleanup = {last_ok: $t, last_run: {status: "not_configured", failed_step: "token"}}')"
+expect "清理偶尔失败一次不报"             0 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 2)" '.media_cleanup = {last_ok: $t, last_run: {status: "failed", failed_step: "list"}}')"
+expect "清理连续失败 4 小时"              1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 4)" '.media_cleanup = {last_ok: $t, last_run: {status: "failed", failed_step: "delete"}}')"
+expect "盯 GitHub 的定时器正常"           0 "$(health true 3 3 ok ok ok '' | jq --arg t "$now" '.watch_github = {last_ok: $t}')"
+expect "盯 GitHub 的定时器 2 小时没成功"  1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 2)" '.watch_github = {last_ok: $t}')"
+expect "盯 GitHub 的定时器从没成功"       1 "$(health true 3 3 ok ok ok '' | jq '.watch_github = {last_ok: ""}')"
 
 [ "$failures" -eq 0 ] && echo "全部通过" || { echo "$failures 项不对"; exit 1; }
