@@ -337,7 +337,8 @@ class Suite:
 
     def t_push(self):
         """推送（docs/M4.md）：App 注册 event_id_only 的 pusher，网关只收到房间 ID、事件 ID、未读数和注册时的
-        default_payload，不带发送者和内容；自己发的不推；删了 pusher 不再推。
+        default_payload，不带发送者和内容；自己发的不推；删了 pusher、设备退出后不再推；
+        别的账号用同一个 pushkey 注册（append=false）会顶掉旧的。
         正式服不许往私网、回环地址推（ip_range_denylist 默认值），假网关在容器里的回环地址，run.sh 只给测试配置放开了。"""
         check(self.args.push_cmd, "没给 --push-cmd（run.sh 会给）")
         # 假网关跑在 tuwunel 容器的网络里（宿主机防火墙可能挡容器访问宿主机的端口），监听容器里的 127.0.0.1。
@@ -409,6 +410,29 @@ class Suite:
             check(not stray, f"自己发的、删了 pusher 以后的不该推：{stray}")
             listed = self.expect(self.call("GET", "/_matrix/client/v3/pushers", user="alice"), 200, what="读 pusher")
             check(not listed.get("pushers"), f"删了以后 pusher 列表应为空：{listed}")
+
+            # 退出登录：App 先自己删 pusher，删不成（离线、超时）就靠服务器在设备退出时一起删掉。
+            login = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": "alice"},
+                     "password": self.passwords["alice"]}
+            phone = self.expect(self.s.request("POST", "/_matrix/client/v3/login", login), 200,
+                                what="alice 另登一台")["access_token"]
+            self.expect(self.s.request("POST", "/_matrix/client/v3/pushers/set", pusher, token=phone), 200,
+                        what="那台设 pusher")
+            self.expect(self.s.request("POST", "/_matrix/client/v3/logout", {}, token=phone), 200, what="那台退出")
+            listed = self.expect(self.call("GET", "/_matrix/client/v3/pushers", user="alice"), 200, what="读 pusher")
+            check(not listed.get("pushers"), f"设备退出后它的 pusher 应一起删掉：{listed}")
+            after = self.send_text("bob", room, "退出以后")
+            stray = [n["notification"]["event_id"] for n in notices(6) if n["notification"]["event_id"] == after]
+            check(not stray, "设备退出后不该再推")
+
+            # 同一台手机换了账号：新账号用同一个 pushkey 注册（append=false），旧账号那条一起删掉，
+            # 不然换号以后还会收到旧账号的推送（docs/M4.md）。
+            self.expect(self.call("POST", "/_matrix/client/v3/pushers/set", pusher, "alice"), 200, what="alice 设 pusher")
+            self.expect(self.call("POST", "/_matrix/client/v3/pushers/set", pusher, "bob"), 200,
+                        what="bob 用同一个 pushkey 设 pusher")
+            listed = self.expect(self.call("GET", "/_matrix/client/v3/pushers", user="alice"), 200, what="读 pusher")
+            check(not listed.get("pushers"), f"append=false 应删掉别的账号用同一 pushkey 的 pusher：{listed}")
+            self.call("POST", "/_matrix/client/v3/pushers/set", dict(ids, kind=None), "bob")
         finally:
             stub.terminate()
             stub.wait(timeout=10)

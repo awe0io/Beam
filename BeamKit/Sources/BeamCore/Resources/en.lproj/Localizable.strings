@@ -114,3 +114,8 @@
 "5 分钟后" = "After 5 minutes";
 "15 分钟后" = "After 15 minutes";
 "仅隐藏和锁屏" = "When hidden or locked";
+
+// Push：通知
+"新消息" = "New message";
+"邀请你开始聊天" = "invited you to chat";
+"%@ 邀请你加入群聊" = "%@ invited you to join the group";

@@ -31,9 +31,17 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
 | 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小、已读到哪一条（已读回执；“我”页关掉后别人看不到，服务器照样记着） | 把消息送到对的人、同步你各台设备的已读状态；这部分不是加密的 |
 | 举报：谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容 | 审核和处理举报。存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志。管理员怎么处理的（时间、动作、对象，比如“锁定了某个账号”）也记在这个房间里 |
+| 推送注册（开了通知才有）：这台手机的推送令牌（Apple 给的设备 token）、App 标识、语言、手机名 | 有新消息时通知你。退出登录时删除 |
 | 访问日志：IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID） | 排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天 |
 
 我们不要求手机号或邮箱，不收集通讯录。
+
+### 推送通知
+
+- 你允许通知后，有新消息时，服务器只把“哪个聊天、哪条消息、未读数”和这台手机的推送令牌交给我们的推送网关（`beam.awe0.com` 上的 Sygnal），网关再经 Apple 的推送服务（APNs）送到你的手机。推送里**不带**发送者和消息内容。
+- 手机收到后在本机打开加密的聊天记录，解出是谁发的、说了什么再显示；解不开时只显示“新消息”。打开了应用锁时通知也只显示“新消息”。
+- 推送网关的日志只记出错的推送（可能包括推送令牌、聊天和消息的 ID），不记消息内容，写满后自动覆盖，不长期保存。
+- 用自己的 Matrix 服务器也一样：开了通知，推送同样经过我们的网关和 Apple。不想经过可以在系统设置里关掉 Beam 的通知。
 
 ### App 在你设备上做的
 
@@ -95,9 +103,17 @@ To make messaging work, the server has to store the following (as required by th
 | Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
 | Conversation metadata: which conversations you are in, their members, message times and sizes, and how far you have read (read receipts; if you turn them off under "Me", others no longer see them, but the server still records them) | Routing messages to the right people and syncing what you have read across your devices; this part is not encrypted |
 | Reports: who reported, the reported message / user / conversation, the reason and the message content the app attaches | Reviewing and acting on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs. How administrators handled it (time, action and target, such as "locked an account") is recorded in the same room |
+| Push registration (only if you allow notifications): this phone's push token (the device token from Apple), app identifier, language and phone name | Notifying you of new messages. Removed when you sign out |
 | Access logs: IP address, time, requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs) | Troubleshooting failures and slowness, preventing abuse (such as password guessing); rotated daily and kept for 7 days |
 
 We do not ask for a phone number or email address, and we do not collect your contacts.
+
+### Push notifications
+
+- After you allow notifications, when a new message arrives the server passes only "which conversation, which message, how many unread" plus this phone's push token to our push gateway (Sygnal on `beam.awe0.com`), which delivers it to your phone through Apple Push Notification service (APNs). Pushes do **not** include the sender or the message content.
+- Your phone then opens its encrypted local message store and works out who sent what before showing it; if it can't, it just shows "New message". With the app lock on, notifications also show only "New message".
+- The push gateway logs only failed pushes (which may include the push token and conversation and message IDs), never message content; the log is overwritten when full and not kept long-term.
+- The same applies if you use your own Matrix server: with notifications on, pushes still go through our gateway and Apple. If you'd rather they didn't, turn off Beam's notifications in system Settings.
 
 ### What the app does on your device
 

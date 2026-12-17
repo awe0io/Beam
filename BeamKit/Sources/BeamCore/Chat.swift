@@ -583,6 +583,10 @@ public protocol ChatService: AnyObject, Sendable {
     /// 退到后台：停同步，等正在发的发完，再放开 SDK 和数据库（共享容器里的库挂起时拿着文件锁，系统会杀掉 App）。
     /// 回到前台 `start()` 重建；打开着的会话的消息流会结束，界面重新打开。没有共享容器时和 `stop()` 一样。
     func suspend() async
+    /// 注册推送（docs/M4.md“推送”）：每次启动调一次，同一个 pushkey + appID 重复注册是覆盖，不会多出一条。
+    func registerPush(_ registration: PushRegistration) async throws
+    /// 删掉一条推送注册（退出登录、token 换了、换了推送环境）。
+    func unregisterPush(pushkey: String, appID: String) async throws
     /// 停止同步并删掉这个账号在本机的聊天数据库（退出登录时）。
     func wipe() async
     /// 停止同步、放开数据库，但不删（软退出后重新输入密码前，换新令牌要重建服务）。之后还能 `wipe()`。
@@ -699,6 +703,8 @@ public final class UnavailableChatService: ChatService {
     public func reconnect() async {}
     public func stop() async {}
     public func suspend() async {}
+    public func registerPush(_ registration: PushRegistration) async throws {}
+    public func unregisterPush(pushkey: String, appID: String) async throws {}
     public func wipe() async {}
 
     public func loadMoreRooms() async {}

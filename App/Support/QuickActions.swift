@@ -1,6 +1,7 @@
 #if os(iOS)
 import Observation
 import UIKit
+import UserNotifications
 
 /// 主屏长按 App 图标的快捷入口（`UIApplicationShortcutItems`）。
 enum QuickAction: String, Equatable {
@@ -33,7 +34,22 @@ final class QuickActionCenter {
     }
 }
 
+/// App 的 UIApplicationDelegate：快捷入口，加上推送（通知的代理要在启动完成前设好，冷启动点通知才接得到）。
 final class QuickActionAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = PushNotifications.shared
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushNotifications.shared.didRegister(token: deviceToken)
+    }
+
+    /// 拿不到 token（没网、模拟器）：不注册，下次启动再要。
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+
     func application(
         _ application: UIApplication,
         configurationForConnecting connectingSceneSession: UISceneSession,

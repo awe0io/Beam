@@ -20,7 +20,10 @@ public enum SharedContainer {
     /// 第一次用时把以前存在 App 自己那份里的这几项挪过来；没有就是 `.standard`。
     nonisolated(unsafe) public static let defaults: UserDefaults = {
         guard url != nil, let shared = UserDefaults(suiteName: groupID) else { return .standard }
-        moveSettings(from: .standard, to: shared)
+        // 只由主程序挪：通知扩展自己那份是空的，它要是先挪了，会记下“挪过了”，主程序的旧设置就再也挪不过来。
+        if Bundle.main.bundleURL.pathExtension != "appex" {
+            moveSettings(from: .standard, to: shared)
+        }
         return shared
     }()
 

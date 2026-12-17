@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+@testable import BeamCore
+
+@Suite struct PushTests {
+    private func makeDefaults() -> (UserDefaults, String) {
+        let name = "beam-test-\(UUID().uuidString)"
+        return (UserDefaults(suiteName: name)!, name)
+    }
+
+    @Test func defaultPayloadAsksForTheExtensionAndCarriesTheSession() throws {
+        let json = Push.defaultPayload(session: "S1")
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let aps = try #require(object["aps"] as? [String: Any])
+        #expect(aps["mutable-content"] as? Int == 1)
+        #expect((aps["alert"] as? [String: Any])?["loc-key"] as? String == "新消息")
+        #expect(aps["sound"] as? String == "default")
+        #expect((object["beam"] as? [String: Any])?["session"] as? String == "S1")
+    }
+
+    @Test func pushkeyIsBase64OfTheToken() {
+        #expect(Push.pushkey(token: Data([0xDE, 0xAD, 0xBE, 0xEF])) == "3q2+7w==")
+    }
+
+    /// Sygnal 发来的样子：default_payload 原样，顶层补 room_id、event_id、unread_count。
+    @Test func readsWhatSygnalSends() {
+        let userInfo: [AnyHashable: Any] = [
+            "aps": ["mutable-content": 1, "alert": ["loc-key": "新消息"]],
+            "beam": ["session": "S1"],
+            "room_id": "!r:beam.awe0.com",
+            "event_id": "$e",
+            "unread_count": NSNumber(value: 3),
+        ]
+        let payload = PushPayload(userInfo: userInfo)
+        #expect(payload == PushPayload(roomID: "!r:beam.awe0.com", eventID: "$e", unreadCount: 3, session: "S1"))
+    }
+
+    @Test func badgeOnlyPushHasNoEvent() {
+        let payload = PushPayload(userInfo: ["aps": ["badge": 0], "unread_count": NSNumber(value: -1), "room_id": ""])
+        #expect(payload.roomID == nil)
+        #expect(payload.eventID == nil)
+        #expect(payload.unreadCount == 0)
+        #expect(payload.session == nil)
+    }
+
+    @Test func onlyTheCurrentSessionIsTrusted() {
+        let (defaults, name) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let push = PushPayload(roomID: "!r", eventID: "$e", session: "old")
+        // 没登录（记号清掉了）：谁的都不认。
+        #expect(!push.isCurrent(defaults))
+        #expect(!PushPayload(roomID: "!r", eventID: "$e").isCurrent(defaults))
+
+        let session = PushSession.ensure(defaults)
+        #expect(PushSession.ensure(defaults) == session)
+        #expect(!push.isCurrent(defaults))
+        #expect(PushPayload(roomID: "!r", eventID: "$e", session: session).isCurrent(defaults))
+
+        PushSession.clear(defaults)
+        #expect(!PushPayload(roomID: "!r", eventID: "$e", session: session).isCurrent(defaults))
+        #expect(PushSession.ensure(defaults) != session)
+    }
+
+    @Test func remembersTheLastRegistration() {
+        let (defaults, name) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(PushRegistration.last(defaults) == nil)
+        PushRegistration(pushkey: "k", appID: Push.productionAppID, session: "s", deviceName: "iPhone", language: "zh-Hans")
+            .remember(defaults)
+        #expect(PushRegistration.last(defaults)?.pushkey == "k")
+        #expect(PushRegistration.last(defaults)?.appID == "io.awe0.beam.ios")
+        PushRegistration.forget(defaults)
+        #expect(PushRegistration.last(defaults) == nil)
+    }
+
+    @Test func directMessageTitleIsTheSender() {
+        let text = NotificationText.message(sender: "小林", room: "小林", isDirect: true, kind: .text("晚上见\n带伞"))
+        #expect(text == NotificationText(title: "小林", body: "晚上见 带伞"))
+    }
+
+    @Test func groupMessageTitleIsTheRoomAndSubtitleTheSender() {
+        let text = NotificationText.message(sender: "小林", room: "周末爬山", isDirect: false, kind: .text("几点集合"))
+        #expect(text == NotificationText(title: "周末爬山", subtitle: "小林", body: "几点集合"))
+    }
+
+    @Test func undecryptableOrEmptyBodyFallsBack() {
+        let unknown = NotificationText.message(sender: "小林", room: "", isDirect: true, kind: nil)
+        #expect(unknown.title == "小林")
+        #expect(unknown.body == Push.fallbackBody)
+        let empty = NotificationText.message(sender: "小林", room: "", isDirect: true, kind: .text("  \n "))
+        #expect(empty.body == Push.fallbackBody)
+        #expect(NotificationText.fallback == NotificationText(body: Push.fallbackBody))
+    }
+
+    @Test func fileShowsItsName() {
+        let file = Attachment(kind: .file, filename: "合同.pdf", source: "")
+        let text = NotificationText.message(sender: "小林", room: "", isDirect: true, kind: .attachment(file))
+        #expect(text.body.hasSuffix(" 合同.pdf"))
+    }
+
+    @Test func groupInviteNamesTheInviter() {
+        let text = NotificationText.invite(sender: "小林", room: "周末爬山", isDirect: false)
+        #expect(text.title == "周末爬山")
+        #expect(text.body.contains("小林"))
+        #expect(NotificationText.invite(sender: "小林", room: "", isDirect: true).title == "小林")
+    }
+
+    @Test func senderNameFallsBackToTheIDAndDisambiguates() {
+        #expect(NotificationText.senderName(displayName: nil, userID: "@lin:b", isAmbiguous: false) == "@lin:b")
+        #expect(NotificationText.senderName(displayName: "  ", userID: "@lin:b", isAmbiguous: false) == "@lin:b")
+        #expect(NotificationText.senderName(displayName: "小林", userID: "@lin:b", isAmbiguous: false) == "小林")
+        #expect(NotificationText.senderName(displayName: "小林", userID: "@lin:b", isAmbiguous: true) == "小林 (@lin:b)")
+    }
+}

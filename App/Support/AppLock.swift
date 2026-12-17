@@ -14,7 +14,7 @@ import AppKit
 @MainActor @Observable
 final class AppLock {
     static let shared = AppLock()
-    private static let key = "appLockEnabled"
+    private static let key = AppLockSetting.key
 
     private(set) var isEnabled: Bool
     private(set) var isLocked: Bool

@@ -1,6 +1,7 @@
 import BeamCore
 import Foundation
 import Observation
+import Synchronization
 import BeamMatrix
 #if os(iOS)
 import UIKit
@@ -166,6 +167,10 @@ final class AppModel {
         }
         if let session { pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(session)) }
         if session != nil { Task { await startChat() } }
+        // APNs 给了（新的）token：注册推送。
+        PushNotifications.shared.onToken = { [weak self] _ in
+            Task { await self?.registerPush() }
+        }
         // 断网又连上时，把没传成的昵称再传一次（同步自己会重连，但不经过这里）。
         _ = NetworkStatus.shared
         Task { [weak self] in
@@ -267,6 +272,7 @@ final class AppModel {
                     if !rooms.isEmpty { self.roomsSettled = true }
                     self.rooms = rooms.filter { !($0.isServerConsole && $0.membership == .joined) }
                     self.allRooms = rooms
+                    self.updateBadge()
                     self.updateServerConsole()
                     if rooms.contains(where: { $0.isServerConsole && $0.membership == .joined }), self.verifiedConsoleID == nil {
                         Task { await self.checkServerConsole() }
@@ -334,6 +340,7 @@ final class AppModel {
                 return
             }
             chatProblem = nil
+            Task { await registerPush() }
             await pushPendingName()
         } catch {
             chatProblem = "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试"
@@ -352,6 +359,82 @@ final class AppModel {
         while syncStatus != .online, current == nil || current === chat, ContinuousClock.now < deadline {
             // 下拉被取消（离开页面）：不再等。
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        }
+    }
+
+    // MARK: 推送
+
+    /// 这次启动给哪个聊天服务注册过哪一条推送：同一条不重复注册（回到前台、重连都会走到 `startChat`）。
+    @ObservationIgnored private var registeredPush: (service: ObjectIdentifier, registration: PushRegistration)?
+    @ObservationIgnored private var isRegisteringPush = false
+    @ObservationIgnored private var lastBadge: Int?
+
+    /// 注册推送（docs/M4.md“推送”）：聊天服务连上了、APNs 给了 token 才注册，每次启动一次。
+    /// token 换了、换了推送环境（开发包 → TestFlight），新的注册成功后删掉旧的那条。
+    func registerPush() async {
+        guard PushNotifications.isSupported, let chat, session != nil, !isSigningOut, !needsPassword, !accountLocked,
+              let token = PushNotifications.shared.token, !isRegisteringPush else { return }
+        #if os(iOS)
+        let deviceName = UIDevice.current.name
+        #else
+        let deviceName = Self.deviceName
+        #endif
+        let registration = PushRegistration(
+            pushkey: Push.pushkey(token: token), appID: PushEnvironment.appID, session: PushSession.ensure(),
+            deviceName: deviceName, language: Locale.preferredLanguages.first ?? "en")
+        if let done = registeredPush, done.service == ObjectIdentifier(chat), done.registration == registration { return }
+        isRegisteringPush = true
+        defer { isRegisteringPush = false }
+        do {
+            try await chat.registerPush(registration)
+        } catch {
+            return
+        }
+        // 注册期间退出了、换了服务：不记。
+        guard chat === self.chat, session != nil, !isSigningOut else { return }
+        registeredPush = (ObjectIdentifier(chat), registration)
+        if let last = PushRegistration.last(), last.pushkey != registration.pushkey || last.appID != registration.appID {
+            try? await chat.unregisterPush(pushkey: last.pushkey, appID: last.appID)
+        }
+        registration.remember()
+    }
+
+    /// 退出、令牌失效、注销：先换掉推送记号（之后到的推送通知扩展认不出，只显示“新消息”），清掉通知和角标，
+    /// 再限时删服务器上的推送注册（`unregister`，令牌还能用时）。离线删不掉不挡退出。
+    private func dropPush(unregister: Bool) async {
+        PushSession.clear()
+        PushNotifications.shared.clearAll()
+        registeredPush = nil
+        lastBadge = nil
+        let last = PushRegistration.last()
+        PushRegistration.forget()
+        guard unregister, let chat, let last else { return }
+        await Self.wait(atMost: .seconds(5)) {
+            try? await chat.unregisterPush(pushkey: last.pushkey, appID: last.appID)
+        }
+    }
+
+    /// 角标跟聊天列表的未读走：在这台设备或别的设备上读了，推送不一定会来改角标。
+    private func updateBadge() {
+        guard roomsSettled else { return }
+        let total = rooms.reduce(0) { $0 + ($1.membership == .joined ? $1.unreadCount : 0) }
+        guard total != lastBadge else { return }
+        lastBadge = total
+        PushNotifications.shared.setBadge(total)
+    }
+
+    /// 等 `work` 做完，最多等 `limit`；超时了它在后台接着做，这里不等了。
+    private static func wait(atMost limit: Duration, _ work: @escaping @Sendable () async -> Void) async {
+        let once = Once()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Task {
+                await work()
+                if once.claim() { continuation.resume() }
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                if once.claim() { continuation.resume() }
+            }
         }
     }
 
@@ -879,6 +962,8 @@ final class AppModel {
         guard session != nil, !isSigningOut else { return }
         isSigningOut = true
         await chat?.stop()
+        // 令牌已经不能用了，删不了服务器上的推送注册；Sygnal 推来的旧推送认不出记号，只显示“新消息”。
+        await dropPush(unregister: false)
         await matrix.signOut()
         await tearDownChat()
         isSigningOut = false
@@ -1141,6 +1226,7 @@ final class AppModel {
         guard session != nil, !isSigningOut, !isChangingRecovery else { return }
         isSigningOut = true
         await chat?.stop()
+        await dropPush(unregister: true)
         let removed = await matrix.signOut()
         await tearDownChat()
         isSigningOut = false
@@ -1162,6 +1248,8 @@ final class AppModel {
             throw error
         }
         await chat?.stop()
+        // 账号停用后服务器不再给它推送；本机这边忘掉记号、清掉通知。
+        await dropPush(unregister: false)
         await tearDownChat()
         isSigningOut = false
         signInNotice = "账号已注销"
@@ -1192,3 +1280,15 @@ private final class BackgroundTime {
     }
 }
 #endif
+
+/// 几条路谁先到谁算（见 `AppModel.wait(atMost:_:)`）。
+private final class Once: Sendable {
+    private let done = Mutex(false)
+
+    func claim() -> Bool {
+        done.withLock { done in
+            defer { done = true }
+            return !done
+        }
+    }
+}

@@ -35,7 +35,10 @@ struct MainView: View {
     /// “我”那一格用自己的头像（选中、没选中各一张），没画好之前用系统图标。
     @State private var meIcons: (normal: UIImage, selected: UIImage)?
     @State private var quickActions = QuickActionCenter.shared
-    @State private var openMyDevicesTrigger = 0
+    @State private var push = PushNotifications.shared
+    @State private var lock = AppLock.shared
+    /// 代码里要“聊天”栏直接进的会话（快捷入口进“我的设备”、点通知进会话）。
+    @State private var openRequest: OpenRequest?
     #else
     @State private var selection: AppSection? = .chats
     #endif
@@ -53,7 +56,7 @@ struct MainView: View {
         TabView(selection: $tab) {
             ForEach(AppSection.allCases) { section in
                 Tab(value: section) {
-                    SectionStack(section: section, openMyDevicesTrigger: section == .chats ? openMyDevicesTrigger : 0)
+                    SectionStack(section: section, openRequest: section == .chats ? openRequest : nil)
                 } label: {
                     tabLabel(section)
                 }
@@ -63,8 +66,12 @@ struct MainView: View {
         .onChange(of: quickActions.token, initial: true) {
             if quickActions.consumeRecent() == .sendToMyDevices {
                 tab = .chats
-                openMyDevicesTrigger += 1
+                openRequest = OpenRequest(route: .myDevices, id: (openRequest?.id ?? 0) + 1)
             }
+        }
+        // 点了通知：解锁以后、列表里有这个会话了再进（冷启动时列表还没出来）。
+        .onChange(of: PendingRoom(id: push.pendingRoomID, locked: lock.isLocked, rooms: app.rooms.count), initial: true) {
+            openPendingRoom()
         }
         .background {
             TabIconPlayer(selection: tab)
@@ -93,7 +100,37 @@ struct MainView: View {
 }
 
 #if os(iOS)
+/// 让某一栏直接进一个会话；`id` 每次加一，同一个会话再点一次通知也会重新进。
+struct OpenRequest: Equatable {
+    let route: ChatRoute
+    let id: Int
+}
+
+private struct PendingRoom: Equatable {
+    let id: String?
+    let locked: Bool
+    let rooms: Int
+}
+
 extension MainView {
+    private func openPendingRoom() {
+        guard let roomID = push.pendingRoomID, !lock.isLocked else { return }
+        guard let room = app.rooms.first(where: { $0.id == roomID }) else {
+            // 列表还没出来：等它；已经同步过了还是没有（退出了、被踢了），回到聊天列表就算了。
+            if app.roomsSettled, !app.rooms.isEmpty {
+                _ = push.consumePendingRoom()
+                tab = .chats
+            }
+            return
+        }
+        _ = push.consumePendingRoom()
+        tab = .chats
+        // 邀请：回到列表，在那里接受或拒绝。
+        guard room.membership == .joined else { return }
+        openRequest = OpenRequest(
+            route: .room(id: room.id, name: room.name, isDirect: room.isDirect), id: (openRequest?.id ?? 0) + 1)
+    }
+
     private var avatarName: String {
         app.pendingName ?? app.profile.displayName ?? app.session?.userID.localpart ?? ""
     }
@@ -209,7 +246,9 @@ private final class TabIconPlayerView: UIView {
 /// 和点列表进去的走同一个 `navigationDestination(for:)`，不再混用 `(item:)`（混用时两条路叠在一起，返回会乱）。
 private struct SectionStack: View {
     let section: AppSection
-    var openMyDevicesTrigger = 0
+    #if os(iOS)
+    var openRequest: OpenRequest?
+    #endif
     @State private var path = NavigationPath()
 
     var body: some View {
@@ -218,10 +257,12 @@ private struct SectionStack: View {
         }
         .environment(\.openChat) { route in path.append(route) }
         .environment(\.openMedia) { route in path.append(route) }
-        .onChange(of: openMyDevicesTrigger, initial: true) { _, trigger in
-            guard trigger > 0 else { return }
-            path = NavigationPath([ChatRoute.myDevices])
+        #if os(iOS)
+        .onChange(of: openRequest, initial: true) { _, request in
+            guard let request else { return }
+            path = NavigationPath([request.route])
         }
+        #endif
     }
 }
 
@@ -249,6 +290,10 @@ private struct RecoverySetupPrompt: ViewModifier {
     @Environment(AppModel.self) private var app
     @State private var isShowing = false
 
+    private var canAskForNotifications: Bool {
+        app.roomsSettled && !isShowing && !app.presentsRecoverySetup && !app.asksIfRecoverySaved
+    }
+
     func body(content: Content) -> some View {
         content
             .onChange(of: app.presentsRecoverySetup, initial: true) { _, presents in
@@ -258,6 +303,14 @@ private struct RecoverySetupPrompt: ViewModifier {
             }
             .sheet(isPresented: $isShowing) {
                 RecoveryKeySheet(isPresented: $isShowing)
+            }
+            // 通知权限：第一次进到聊天列表时问，不和存恢复密码的面板、询问撞在一起（docs/M4.md）。
+            // 等一会儿再问：刚注册完，恢复密码的面板可能马上就要弹出来。
+            .task(id: canAskForNotifications) {
+                guard canAskForNotifications else { return }
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled, canAskForNotifications else { return }
+                await PushNotifications.shared.requestAuthorizationIfNeeded()
             }
             .alert("上次的恢复密码存好了吗？", isPresented: Binding(get: { app.asksIfRecoverySaved }, set: { _ in })) {
                 Button("存好了") { Task { await app.answerRecoverySaved(true) } }
