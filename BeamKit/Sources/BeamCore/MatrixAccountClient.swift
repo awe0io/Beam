@@ -375,6 +375,58 @@ public struct MatrixAccountClient: Sendable {
         }
     }
 
+    // MARK: 通行密钥找回（直接读写服务器账号数据，不依赖本机同步缓存）
+
+    private func accountDataURL(type: String, credentials: MatrixCredentials) -> URL {
+        credentials.homeserver
+            .appending(path: "_matrix/client/v3/user")
+            .appending(component: credentials.userID)
+            .appending(path: "account_data")
+            .appending(component: type)
+    }
+
+    /// 读账号数据里保存的通行密钥记录；服务器还没存过（404）返回 nil，连不上或令牌失效抛错。
+    public func passkeyRecoveryStore(_ credentials: MatrixCredentials) async throws -> PasskeyRecoveryStore? {
+        let (data, response) = try await send(
+            "GET", accountDataURL(type: PasskeyRecovery.accountDataType, credentials: credentials), token: credentials.accessToken)
+        if response.statusCode == 404 { return nil }
+        guard response.statusCode == 200 else {
+            throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+        }
+        guard let store = try? JSONDecoder().decode(PasskeyRecoveryStore.self, from: data) else {
+            throw MatrixAccountError.invalidResponse
+        }
+        return store
+    }
+
+    /// 写账号数据 `io.awe0.beam.passkey_recovery`（多设备可能同时改，调用方写前先现读再合并）。
+    public func savePasskeyRecoveryStore(_ store: PasskeyRecoveryStore, credentials: MatrixCredentials) async throws {
+        let (data, response) = try await send(
+            "PUT", accountDataURL(type: PasskeyRecovery.accountDataType, credentials: credentials),
+            body: store, token: credentials.accessToken)
+        guard response.statusCode == 200 else {
+            throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+        }
+    }
+
+    /// 读当前 4S 默认密钥 ID（`m.secret_storage.default_key`）；没开恢复密码（404）返回 nil。
+    public func defaultSecretStorageKeyID(_ credentials: MatrixCredentials) async throws -> String? {
+        let (data, response) = try await send(
+            "GET", accountDataURL(type: PasskeyRecovery.defaultSecretStorageKeyType, credentials: credentials),
+            token: credentials.accessToken)
+        if response.statusCode == 404 { return nil }
+        guard response.statusCode == 200 else {
+            throw Self.error(from: data, status: response.statusCode, during: .authenticated)
+        }
+        guard let body = try? JSONDecoder().decode(DefaultSecretStorageKeyBody.self, from: data) else {
+            throw MatrixAccountError.invalidResponse
+        }
+        guard let trimmed = body.key?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     /// `DELETE /_matrix/client/v3/devices/{deviceId}`：让那台设备退出（令牌作废、设备删掉）。
     /// 服务器要先确认是本人（交互式认证，规范 v1.x 10.12.2）：
     /// - 不带 `password` 时服务器回 401 和可选的方式：有密码这一种就抛 `.needsPassword`，没有抛 `.needsBrowser`；
@@ -1006,6 +1058,10 @@ extension MatrixAccountClient {
         enum CodingKeys: String, CodingKey {
             case displayName = "display_name"
         }
+    }
+
+    private struct DefaultSecretStorageKeyBody: Decodable {
+        var key: String?
     }
 
     private struct PasswordAuthBody: Encodable {

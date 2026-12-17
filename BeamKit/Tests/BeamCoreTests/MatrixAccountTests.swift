@@ -1609,6 +1609,55 @@ extension MatrixAccountClientTests {
         let users = try await client.adminUsers(deactivated: true, credentials: credentials)
         #expect(users.map(\.name) == ["@alice:beam.example.com", "@conduit:beam.example.com"])
     }
+
+    // MARK: 通行密钥找回账号数据
+
+    @Test func passkeyRecoveryAccountDataRoundtripAnd404() async throws {
+        let saved = Locked<Data?>(nil)
+        let client = makeClient { request in
+            let expectedPath = "/_matrix/client/v3/user/@lin:beam.example.com/account_data/io.awe0.beam.passkey_recovery"
+            guard request.path == expectedPath else { return notFound }
+            #expect(request.authorization == "Bearer token-1")
+            if request.method == "PUT" {
+                saved.withLock { $0 = request.body }
+                return .json(200, "{}")
+            }
+            if request.method == "GET" {
+                if let body = saved.withLock({ $0 }), let text = String(data: body, encoding: .utf8) {
+                    return .json(200, text)
+                }
+                return notFound
+            }
+            return notFound
+        }
+
+        // 没存过：404 返回 nil。
+        #expect(try await client.passkeyRecoveryStore(credentials) == nil)
+
+        // 写入并读回。
+        let record = PasskeyRecoveryRecord(
+            credentialID: Data([1, 2, 3, 4]),
+            salt: Data(repeating: 9, count: 32),
+            secretStorageKeyID: "4s-key-1",
+            sealedBox: Data([5, 6, 7, 8]),
+            createdAt: 1_700_000_000_000
+        )
+        let store = PasskeyRecoveryStore(records: [record])
+        try await client.savePasskeyRecoveryStore(store, credentials: credentials)
+        #expect(try await client.passkeyRecoveryStore(credentials) == store)
+    }
+
+    @Test func defaultSecretStorageKeyIDReadsValueAndHandles404() async throws {
+        let present = Locked(false)
+        let client = makeClient { request in
+            let expectedPath = "/_matrix/client/v3/user/@lin:beam.example.com/account_data/m.secret_storage.default_key"
+            guard request.path == expectedPath, request.method == "GET" else { return notFound }
+            return present.withLock { $0 } ? .json(200, #"{"key":"  abc123  "}"#) : notFound
+        }
+        #expect(try await client.defaultSecretStorageKeyID(credentials) == nil)
+        present.withLock { $0 = true }
+        #expect(try await client.defaultSecretStorageKeyID(credentials) == "abc123")
+    }
 }
 
 /// 桩里跨请求记状态用（Mutex 不能被逃逸闭包捕获）。

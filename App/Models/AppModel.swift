@@ -34,6 +34,24 @@ enum VerificationStep: Equatable {
     }
 }
 
+/// 通行密钥找回记录的检查结果（直接向服务器查询，不依赖本机同步缓存）。
+enum PasskeyRecoveryAvailability: Equatable {
+    /// 正在向服务器查询。
+    case checking
+    /// 这个安装包不支持通行密钥（免签预览包、暂未签名的 Mac 包）。
+    case unsupported
+    /// 服务器上还没有保存过通行密钥记录。
+    case none
+    /// 有和当前恢复密码对得上的通行密钥记录。
+    case available([PasskeyRecoveryRecord])
+    /// 服务器上有记录，但恢复密码已经换过新的，旧记录已失效。
+    case outdated
+    /// 服务器上的记录来自更新版本的 Beam。
+    case newerVersion
+    /// 暂时连不上服务器，不确定有没有。
+    case unreachable
+}
+
 /// 整个 App 的状态：当前账号、聊天列表、聊天记录备份状态。界面只通过它碰 Matrix。
 @MainActor
 @Observable
@@ -58,6 +76,8 @@ final class AppModel {
     private(set) var asksIfRecoverySaved = false
     /// 问的是哪个账号（哪台设备）的：换了账号再回答就不算数，免得把新账号的恢复密码换掉。
     @ObservationIgnored private var recoveryQuestionSession: SessionInfo?
+    /// 换了恢复密码后在后台清理过期通行密钥记录的任务：写入或移除前先等它收尾，不撞车。
+    @ObservationIgnored private var passkeyCleanupTask: Task<Void, Never>?
     /// 登录页顶部的一句提醒，比如服务器说令牌失效、被退出了。
     private(set) var signInNotice: String?
     /// 启动时钥匙串读不出来（不等于没登录）：盖一页让用户重试或明确放弃，不直接进登录页。
@@ -919,6 +939,8 @@ final class AppModel {
         presentsRecoverySetup = false
         asksIfRecoverySaved = false
         recoveryQuestionSession = nil
+        passkeyCleanupTask?.cancel()
+        passkeyCleanupTask = nil
         if let session { UserDefaults.standard.removeObject(forKey: Self.recoverySetupKey(session)) }
         if let session { UserDefaults.standard.removeObject(forKey: Self.pendingNameKey(session)) }
         pendingName = nil
@@ -1188,8 +1210,139 @@ final class AppModel {
         guard !isChangingRecovery else { throw ChatServiceError.failed("正在处理，请稍等") }
         isChangingRecovery = true
         defer { isChangingRecovery = false }
+        let generation = sessionGeneration
         let key = try await action(chat)
         showRecoveryKey(key, from: chat)
+        // 换了新恢复密码后清掉服务器上对应旧 4S 密钥的通行密钥记录（docs/M4.md）。
+        passkeyCleanupTask?.cancel()
+        passkeyCleanupTask = Task { [weak self] in
+            await self?.clearStalePasskeyRecords(generation: generation)
+        }
+    }
+
+    // MARK: 通行密钥找回
+
+    /// 直接问服务器有没有可用的通行密钥找回记录（不读 SDK 本地缓存，新设备还没同步）。
+    func passkeyRecoveryAvailability() async -> PasskeyRecoveryAvailability {
+        guard PasskeyService.isSupported else { return .unsupported }
+        guard session != nil, !isSigningOut else { return .none }
+        let generation = sessionGeneration
+        await passkeyCleanupTask?.value
+        guard sessionGeneration == generation, session != nil, !isSigningOut else { return .none }
+        do {
+            guard let store = try await passkeyCall({ try await self.matrix.passkeyRecoveryStore() }),
+                  !store.records.isEmpty
+            else {
+                return .none
+            }
+            let currentKeyID = try await passkeyCall { try await self.matrix.defaultSecretStorageKeyID() }
+            let matching = store.matching(keyID: currentKeyID)
+            if !matching.isEmpty { return .available(matching) }
+            if store.records.contains(where: { $0.version == PasskeyRecovery.version }) {
+                return .outdated
+            }
+            return .newerVersion
+        } catch {
+            return .unreachable
+        }
+    }
+
+    /// 用通行密钥加密保存刚生成的或刚核对过的恢复密码，写前先现读服务器记录再合并（最多 5 条）。
+    @discardableResult
+    func saveRecoveryKeyWithPasskey(_ recoveryKey: String) async throws -> Int {
+        guard PasskeyService.isSupported else { throw PasskeyServiceError.unavailable }
+        guard let session, !isSigningOut else { throw ChatServiceError.unavailable }
+        let generation = sessionGeneration
+        await passkeyCleanupTask?.value
+        guard self.session == session, sessionGeneration == generation, !isSigningOut else {
+            throw ChatServiceError.unavailable
+        }
+        guard let keyID = try await passkeyCall({ try await self.matrix.defaultSecretStorageKeyID() }),
+              !keyID.isEmpty
+        else {
+            throw PasskeyRecoveryError.missingSecretStorageKey
+        }
+        let salt = try PasskeyRecovery.randomBytes()
+        let (credentialID, prfKey) = try await PasskeyService.shared.createAndDerive(
+            userID: session.userID.description,
+            salt: salt
+        )
+        guard self.session == session, sessionGeneration == generation, !isSigningOut else {
+            throw ChatServiceError.unavailable
+        }
+        let record = try PasskeyRecovery.seal(
+            recoveryKey: recoveryKey,
+            prfKey: prfKey,
+            salt: salt,
+            userID: session.userID.description,
+            credentialID: credentialID,
+            secretStorageKeyID: keyID
+        )
+        let existing = try await passkeyCall { try await self.matrix.passkeyRecoveryStore() } ?? PasskeyRecoveryStore()
+        let merged = existing.adding(record, currentKeyID: keyID)
+        try await passkeyCall { try await self.matrix.savePasskeyRecoveryStore(merged) }
+        return merged.records.count
+    }
+
+    /// 已经开启恢复密码的用户：先核对输入的恢复密码确实对得上当前备份，再用通行密钥加密保存（不静默重置）。
+    @discardableResult
+    func verifyAndSaveRecoveryKeyWithPasskey(_ recoveryKey: String) async throws -> Int {
+        guard let chat, session != nil, !isSigningOut else { throw ChatServiceError.unavailable }
+        try await chat.recover(with: recoveryKey)
+        return try await saveRecoveryKeyWithPasskey(recoveryKey)
+    }
+
+    /// 用通行密钥解开账号数据里的恢复密码，交给 SDK 找回以前的消息。
+    func recoverWithPasskey(records: [PasskeyRecoveryRecord]) async throws {
+        guard PasskeyService.isSupported else { throw PasskeyServiceError.unavailable }
+        guard let chat, let session, !isSigningOut else { throw ChatServiceError.unavailable }
+        let generation = sessionGeneration
+        let (credentialID, prfKey) = try await PasskeyService.shared.assertAndDerive(records: records)
+        guard let record = records.first(where: { $0.credentialID == credentialID }) else {
+            throw PasskeyServiceError.noMatchingCredential
+        }
+        guard self.session == session, sessionGeneration == generation, self.chat === chat, !isSigningOut else {
+            throw ChatServiceError.unavailable
+        }
+        // 解密前再核对一次最新的 4S 默认密钥 ID，防止进入页面后另一台设备换了恢复密码。
+        let latestKeyID = try await passkeyCall { try await self.matrix.defaultSecretStorageKeyID() }
+        let recoveryKey = try PasskeyRecovery.open(
+            record: record,
+            prfKey: prfKey,
+            userID: session.userID.description,
+            expectedSecretStorageKeyID: latestKeyID
+        )
+        try await chat.recover(with: recoveryKey)
+    }
+
+    /// 移除服务器上保存的所有通行密钥找回记录（不会让拷贝或存成文件的恢复密码失效）。
+    func removePasskeyRecoveryRecords() async throws {
+        guard session != nil, !isSigningOut else { throw ChatServiceError.unavailable }
+        let generation = sessionGeneration
+        await passkeyCleanupTask?.value
+        guard sessionGeneration == generation, session != nil, !isSigningOut else {
+            throw ChatServiceError.unavailable
+        }
+        try await passkeyCall { try await self.matrix.savePasskeyRecoveryStore(PasskeyRecoveryStore(records: [])) }
+    }
+
+    private func clearStalePasskeyRecords(generation: Int) async {
+        guard sessionGeneration == generation, session != nil, !isSigningOut else { return }
+        guard let store = try? await matrix.passkeyRecoveryStore(), !store.records.isEmpty else { return }
+        guard sessionGeneration == generation, session != nil, !isSigningOut, !Task.isCancelled else { return }
+        guard let currentKeyID = try? await matrix.defaultSecretStorageKeyID(), !currentKeyID.isEmpty else { return }
+        let kept = store.matching(keyID: currentKeyID)
+        guard kept.count != store.records.count else { return }
+        try? await matrix.savePasskeyRecoveryStore(PasskeyRecoveryStore(records: kept))
+    }
+
+    private func passkeyCall<T>(_ call: () async throws -> T) async throws -> T {
+        do {
+            return try await call()
+        } catch let error as MatrixAccountError where error == .invalidToken || error == .softLoggedOut {
+            Task { await validateSession() }
+            throw error
+        }
     }
 
     /// 忘了恢复密码：开始重置加密身份，返回要怎么确认是本人。

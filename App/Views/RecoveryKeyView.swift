@@ -9,9 +9,9 @@ import AppKit
 #endif
 
 /// 聊天恢复密码（Matrix 的恢复密钥 + 服务器上的密钥备份）：
-/// - 没开：说明一句，整行按钮“开启”，开好后把恢复密码给用户看一次，让他拷贝或存起来。
-/// - 开了：绿色状态，可以换一个新的（旧的作废）。
-/// - 这个账号开过、但这台设备还没拿到钥匙：让用户输入那时保存的恢复密码，找回以前的消息。
+/// - 没开：说明一句，整行按钮“开启”，开好后把恢复密码给用户看一次，让他用通行密钥保存、拷贝或存成文件。
+/// - 开了：绿色状态，支持管理通行密钥找回，也可以换一个新的（旧的作废）。
+/// - 这个账号开过、但这台设备还没拿到钥匙：优先用通行密钥找回，或者让用户输入那时保存的恢复密码。
 ///
 /// 只给系统生成的恢复密码（不让自设口令：弱口令容易被猜，也容易和登录密码搞混）。
 /// “我 → 聊天恢复密码”推入它；聊天页顶部的提醒用 Sheet 打开它。
@@ -28,6 +28,14 @@ struct RecoveryKeyView: View {
     @State private var copied = false
     /// 恢复密码展示页上核对过（点过）的组。
     @State private var checkedGroups: Set<Int> = []
+    @State private var passkeyState: PasskeyRecoveryAvailability = PasskeyService.isSupported ? .checking : .unsupported
+    @State private var isSavingPasskey = false
+    @State private var passkeySaved = false
+    @State private var isRemovingPasskeys = false
+    @State private var isConfirmingRemovePasskeys = false
+    @State private var isShowingSavePasskeySheet = false
+    @State private var passkeyError: String?
+    @State private var passkeySuccess: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -57,8 +65,25 @@ struct RecoveryKeyView: View {
         .confirmationDialog("换一个新的恢复密码？", isPresented: $isConfirmingReset, titleVisibility: .visible) {
             Button("换新的", role: .destructive) { run { try await $0.resetRecoveryKey() } }
         } message: {
-            Text("旧的恢复密码会作废。以前的消息还在，用新的恢复密码就能找回。")
+            if PasskeyService.isSupported {
+                Text("旧的恢复密码会作废，之前用通行密钥保存的记录也会清除，换好后可以重新保存。以前的消息还在，用新的恢复密码就能找回。")
+            } else {
+                Text("旧的恢复密码会作废。以前的消息还在，用新的恢复密码就能找回。")
+            }
         }
+        .confirmationDialog("移除已保存的通行密钥？", isPresented: $isConfirmingRemovePasskeys, titleVisibility: .visible) {
+            Button("移除", role: .destructive, action: removePasskeys)
+        } message: {
+            Text("这会清除服务器上的通行密钥找回记录，以后换设备需要手动输入恢复密码或用另一台设备验证。你拷贝或存成文件的恢复密码不受影响。")
+        }
+        .sheet(isPresented: $isShowingSavePasskeySheet) {
+            SavePasskeyRecoverySheet {
+                passkeySuccess = "已保存，换设备时可以用通行密钥找回聊天记录。"
+                Task { await refreshPasskey() }
+            }
+        }
+        .topNotice("通行密钥", message: $passkeyError, tone: .danger)
+        .topNotice("已用通行密钥保存", message: $passkeySuccess, tone: .success)
         .onChange(of: app.recovery) { error = nil }
         .onChange(of: justRecovered) { _, done in
             guard done else { return }
@@ -67,12 +92,21 @@ struct RecoveryKeyView: View {
                 justRecovered = false
             }
         }
+        .task(id: shouldLoadPasskeyStatus) {
+            guard shouldLoadPasskeyStatus else { return }
+            await refreshPasskey()
+        }
         .sensoryFeedback(.success, trigger: copied) { _, new in new }
+        .sensoryFeedback(.success, trigger: passkeySaved) { _, new in new }
         .onDisappear { RecoveryKeyExport.cleanUp() }
     }
 
     /// 自己在做，或者注册后的自动设置正在开（这时点按钮会撞上）。
     private var isBusy: Bool { isWorking || app.isChangingRecovery }
+
+    private var shouldLoadPasskeyStatus: Bool {
+        PasskeyService.isSupported && app.recovery == .enabled && app.unsavedRecoveryKey == nil
+    }
 
     // MARK: 各个状态
 
@@ -107,15 +141,117 @@ struct RecoveryKeyView: View {
         } footer: {
             Text("换手机或重装后，输入聊天恢复密码就能找回以前的消息。")
         }
+        if PasskeyService.isSupported {
+            passkeySection
+        }
         Section {
             Button {
                 isConfirmingReset = true
             } label: {
                 rowLabel("换一个新的恢复密码")
             }
-            .disabled(isBusy || app.chat == nil)
+            .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
         } footer: {
             footer("忘了恢复密码时用：旧的作废，给你一个新的。")
+        }
+    }
+
+    @ViewBuilder private var passkeySection: some View {
+        Section {
+            switch passkeyState {
+            case .checking:
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在检查通行密钥…")
+                        .foregroundStyle(.secondary)
+                }
+            case .available(let records):
+                StatusValueRow(
+                    title: "通行密钥",
+                    value: records.count == 1 ? "已保存" : "已保存 \(records.count) 个",
+                    tone: .success
+                )
+                if records.count < PasskeyRecovery.maxRecords {
+                    Button {
+                        isShowingSavePasskeySheet = true
+                    } label: {
+                        Text("再添一个通行密钥")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
+                }
+                Button(role: .destructive) {
+                    isConfirmingRemovePasskeys = true
+                } label: {
+                    HStack {
+                        Text("移除已保存的通行密钥")
+                        Spacer()
+                        if isRemovingPasskeys { ProgressView() }
+                    }
+                    .contentShape(.rect)
+                }
+                .disabled(isBusy || isRemovingPasskeys)
+            case .none:
+                StatusValueRow(title: "通行密钥", value: "未保存", tone: .neutral)
+                Button {
+                    isShowingSavePasskeySheet = true
+                } label: {
+                    Text("用通行密钥保存恢复密码")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .disabled(isBusy || app.chat == nil)
+            case .outdated:
+                StatusValueRow(title: "通行密钥", value: "已过期", tone: .danger)
+                Button {
+                    isShowingSavePasskeySheet = true
+                } label: {
+                    Text("重新用通行密钥保存")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
+                Button(role: .destructive) {
+                    isConfirmingRemovePasskeys = true
+                } label: {
+                    HStack {
+                        Text("移除旧的通行密钥记录")
+                        Spacer()
+                        if isRemovingPasskeys { ProgressView() }
+                    }
+                    .contentShape(.rect)
+                }
+                .disabled(isBusy || isRemovingPasskeys)
+            case .newerVersion:
+                StatusValueRow(title: "通行密钥", value: "版本较新", tone: .progress)
+            case .unreachable:
+                StatusValueRow(title: "通行密钥", value: "暂时查不到", tone: .progress)
+                Button("重试") {
+                    Task { await refreshPasskey() }
+                }
+            case .unsupported:
+                EmptyView()
+            }
+        } header: {
+            Text("通行密钥找回")
+        } footer: {
+            Text(passkeySectionFooter)
+        }
+    }
+
+    private var passkeySectionFooter: String {
+        switch passkeyState {
+        case .available:
+            "换设备时可以用通行密钥找回聊天记录。移除记录只会清掉通行密钥找回方式，不会让拷贝或存成文件的恢复密码失效。"
+        case .outdated:
+            "聊天恢复密码已经换过新的，旧的通行密钥记录不能再用了。核对新的恢复密码后即可重新保存。"
+        case .newerVersion:
+            "服务器上的通行密钥记录来自更新版本的 Beam，更新 App 后即可使用。"
+        case .unreachable:
+            "暂时连不上服务器，请稍后再试。"
+        case .checking, .none, .unsupported:
+            "用通行密钥加密保存恢复密码后，换设备时不用手动抄写。Beam 不保存恢复密码明文，添加前需先核对一次。"
         }
     }
 
@@ -154,15 +290,41 @@ struct RecoveryKeyView: View {
             .padding(.vertical, 8)
             .animation(Motion.snappy(reduceMotion), value: checkedGroups)
             .sensoryFeedback(.selection, trigger: checkedGroups)
-            .onChange(of: key) { checkedGroups = [] }
+            .onChange(of: key) {
+                checkedGroups = []
+                passkeySaved = false
+            }
         } header: {
             Text("你的聊天恢复密码")
         } footer: {
-            Text("抄写或核对时点一组打一个勾。只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它。忘了的话，在还登录着的设备上换一个新的；设备都退出了又忘了它，以前的消息就找不回了。")
+            if PasskeyService.isSupported {
+                Text("可以用通行密钥保存，换设备时更方便找回；也可以拷贝或存成文件备份。只显示这一次，Beam 和服务器都不保存明文。设备都退出了又忘了它，以前的消息就找不回了。")
+            } else {
+                Text("抄写或核对时点一组打一个勾。只显示这一次。存到安全的地方，比如“密码”App 的备注里，或者打印出来。Beam 和服务器都不保存它。忘了的话，在还登录着的设备上换一个新的；设备都退出了又忘了它，以前的消息就找不回了。")
+            }
         }
-        // 三个按钮一样高；放在同一个定宽容器里撑满，上面两个合起来和下面一个严格一样宽，大字号也不会截断。
+        // 按钮一样高；放在同一个定宽容器里撑满，上面两个合起来和下面一个严格一样宽，大字号也不会截断。
         Section {
             VStack(spacing: 12) {
+                if PasskeyService.isSupported {
+                    if passkeySaved {
+                        Label("已用通行密钥保存", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(StatusTone.success.color)
+                            .padding(.vertical, 6)
+                            .accessibilityIdentifier("recovery-key-passkey-saved")
+                    } else {
+                        Button {
+                            saveWithPasskey(key)
+                        } label: {
+                            ButtonLabel(title: "用通行密钥保存", systemImage: "person.badge.key.fill", width: nil, isWorking: isSavingPasskey)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .disabled(isSavingPasskey || isBusy)
+                        .accessibilityIdentifier("recovery-key-save-passkey")
+                    }
+                }
                 HStack(spacing: 12) {
                     Button {
                         copy(key)
@@ -175,19 +337,33 @@ struct RecoveryKeyView: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
-                Button {
-                    RecoveryKeyExport.cleanUp()
-                    app.recoveryKeySaved()
-                } label: {
-                    ButtonLabel(title: "我已经存好了", width: nil)
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
+                .disabled(isSavingPasskey)
+                savedConfirmButton
             }
             .frame(maxWidth: 300)
             .frame(maxWidth: .infinity)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
+            .animation(Motion.standard(reduceMotion), value: passkeySaved)
+        }
+    }
+
+    @ViewBuilder private var savedConfirmButton: some View {
+        let button = Button {
+            RecoveryKeyExport.cleanUp()
+            app.recoveryKeySaved()
+        } label: {
+            ButtonLabel(title: "我已经存好了", width: nil)
+        }
+        .buttonBorderShape(.capsule)
+        .disabled(isSavingPasskey)
+
+        // 同一屏只留一个蓝色主按钮：支持通行密钥且还没保存时，“用通行密钥保存”在首位高亮；
+        // 存完后或不支持通行密钥时，“我已经存好了”高亮。
+        if !PasskeyService.isSupported || passkeySaved {
+            button.buttonStyle(.glassProminent)
+        } else {
+            button.buttonStyle(.glass)
         }
     }
 
@@ -240,8 +416,47 @@ struct RecoveryKeyView: View {
                 // 存在 AppModel 里：开着的时候用户关了页面，回来还能看到这串恢复密码。
                 try await app.changeRecovery(action)
                 copied = false
+                passkeySaved = false
             } catch {
                 self.error = error.userMessage
+            }
+        }
+    }
+
+    private func saveWithPasskey(_ key: String) {
+        guard !isSavingPasskey, !isBusy else { return }
+        isSavingPasskey = true
+        passkeyError = nil
+        Task {
+            defer { isSavingPasskey = false }
+            do {
+                try await app.saveRecoveryKeyWithPasskey(key)
+                passkeySaved = true
+            } catch PasskeyServiceError.cancelled {
+                // 用户取消系统弹窗：静默返回。
+            } catch {
+                passkeyError = error.userMessage
+            }
+        }
+    }
+
+    private func refreshPasskey() async {
+        guard PasskeyService.isSupported else { return }
+        passkeyState = .checking
+        passkeyState = await app.passkeyRecoveryAvailability()
+    }
+
+    private func removePasskeys() {
+        guard !isRemovingPasskeys else { return }
+        isRemovingPasskeys = true
+        passkeyError = nil
+        Task {
+            defer { isRemovingPasskeys = false }
+            do {
+                try await app.removePasskeyRecoveryRecords()
+                await refreshPasskey()
+            } catch {
+                passkeyError = error.userMessage
             }
         }
     }
@@ -254,6 +469,216 @@ struct RecoveryKeyView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
             copied = false
+        }
+    }
+}
+
+/// 已经开启恢复密码的用户想补存通行密钥：先输入并核对现有恢复密码，再调通行密钥加密保存（docs/M4.md）。
+private struct SavePasskeyRecoverySheet: View {
+    let onSaved: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var input = ""
+    @State private var error: String?
+    @State private var isWorking = false
+    @State private var rejections = 0
+    @State private var isImporting = false
+    @FocusState private var focused: Bool
+
+    private var invalid: [Character] { RecoveryKeyFormat.invalidCharacters(input) }
+
+    private var invalidMessage: String {
+        let hints = invalid.compactMap { character in
+            RecoveryKeyFormat.suggestion(for: character).map { "“\(character)”可能是\($0)" }
+        }
+        guard hints.count == invalid.count else {
+            return "恢复密码里没有“\(String(invalid))”，看看是不是看错了"
+        }
+        return "恢复密码里没有容易看混的字符：" + hints.joined(separator: "，")
+    }
+
+    private var canSubmit: Bool {
+        !isWorking && app.chat != nil && !app.isChangingRecovery
+            && RecoveryKeyFormat.count(input) > 0 && invalid.isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Beam 不保存恢复密码明文。先输入你保存的聊天恢复密码核对一次，再用通行密钥加密保存。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 20)
+                    TextField("EsTc LW2K PGiF …", text: $input, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.body.monospaced())
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        #endif
+                        .lineLimit(3...4)
+                        .focused($focused)
+                        .onChange(of: input) { _, new in inputChanged(new) }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 14)
+                        .background(Color.beamSurface, in: .beamCard)
+                        .overlay {
+                            RoundedRectangle.beamCard
+                                .strokeBorder(Color.red, lineWidth: 1)
+                                .opacity(error == nil && invalid.isEmpty ? 0 : 1)
+                        }
+                        .overlay(alignment: .bottom) {
+                            GeometryReader { proxy in
+                                let fraction = min(Double(RecoveryKeyFormat.count(input)) / Double(RecoveryKeyFormat.length), 1)
+                                Capsule()
+                                    .fill(RecoveryKeyFormat.isComplete(input) ? StatusTone.success.color : Color.accentColor)
+                                    .frame(width: proxy.size.width * fraction, height: 2)
+                                    .animation(Motion.snappy(reduceMotion), value: fraction)
+                            }
+                            .frame(height: 2)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 6)
+                            .opacity(input.isEmpty ? 0 : 1)
+                            .accessibilityHidden(true)
+                        }
+                        .modifier(Shake(trigger: reduceMotion ? 0 : rejections))
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Group {
+                            if let error {
+                                Text(error).foregroundStyle(.red)
+                            } else if !invalid.isEmpty {
+                                Text(invalidMessage).foregroundStyle(.red)
+                            } else if RecoveryKeyFormat.isComplete(input) {
+                                Label("位数对了", systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(StatusTone.success.color)
+                            } else {
+                                Text("\(RecoveryKeyFormat.count(input)) / \(RecoveryKeyFormat.length)")
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .contentTransition(.numericText())
+                            }
+                        }
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("从文件", systemImage: "doc", action: importFile)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            #if os(macOS)
+                            .fileImporter(isPresented: $isImporting, allowedContentTypes: [.plainText, .text]) { result in
+                                if case .success(let url) = result { read(url) }
+                            }
+                            #endif
+                        PasteButton(payloadType: String.self) { strings in
+                            guard let text = strings.first else { return }
+                            Task { @MainActor in pasted(text) }
+                        }
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .labelStyle(.titleAndIcon)
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .padding(16)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.beamBackground)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button(action: submit) {
+                    OnboardingButtonLabel(title: "核对并保存", isWorking: isWorking)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .disabled(!canSubmit)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+            .navigationTitle("核对恢复密码")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .disabled(isWorking)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isWorking)
+        .sensoryFeedback(.error, trigger: rejections)
+        .onAppear { focused = true }
+    }
+
+    private func importFile() {
+        #if os(iOS)
+        DocumentPicker.present(types: [.plainText, .text], allowsMultipleSelection: false) { urls in
+            if let url = urls.first { read(url) }
+        }
+        #else
+        isImporting = true
+        #endif
+    }
+
+    private func read(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            OutgoingFiles.discardImported(url)
+        }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            error = "这个文件读不出来"
+            return
+        }
+        guard RecoveryKeyFormat.extract(from: text) != nil else {
+            error = "这个文件里没找到恢复密码"
+            return
+        }
+        pasted(text)
+    }
+
+    private func inputChanged(_ new: String) {
+        error = nil
+        let submitted = new.contains("\n")
+        if !RecoveryKeyFormat.invalidCharacters(new).isEmpty, let key = RecoveryKeyFormat.extract(from: new) {
+            input = key
+            return
+        }
+        let formatted = RecoveryKeyFormat.grouped(new)
+        if formatted != new { input = formatted }
+        if submitted, canSubmit { submit() }
+    }
+
+    private func pasted(_ text: String) {
+        error = nil
+        input = RecoveryKeyFormat.extract(from: text) ?? RecoveryKeyFormat.grouped(text)
+    }
+
+    private func submit() {
+        let key = input
+        guard canSubmit else { return }
+        focused = false
+        isWorking = true
+        error = nil
+        Task {
+            defer { isWorking = false }
+            do {
+                try await app.verifyAndSaveRecoveryKeyWithPasskey(key)
+                onSaved()
+                dismiss()
+            } catch PasskeyServiceError.cancelled {
+                // 用户取消系统弹窗：静默留在当前页。
+            } catch {
+                self.error = error.userMessage
+                rejections += 1
+            }
         }
     }
 }
@@ -310,4 +735,3 @@ struct RecoveryKeyExport: Transferable {
         try? FileManager.default.removeItem(at: folder)
     }
 }
-
