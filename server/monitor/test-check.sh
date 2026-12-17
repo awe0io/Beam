@@ -50,5 +50,7 @@ expect "最近一次数据库备份失败"           1 "$(health true 3 3 failed
 expect "超过 26 小时没成功"               1 "$(health true 30 30 ok ok ok '')"
 expect "旧格式的报错原文不外泄"           1 "$(health true 3 3 ok ok failed 'SECRET_MARKER /opt/x')"
 expect "演练失败也不外泄原文"             1 "$(health true 3 3 ok ok ok '' | jq '.drill = {last_ok: "", last_run: {status: "failed", failed_step: "restore", error: "SECRET_MARKER"}}')"
+expect "演练刚失败、上个月成功过"         1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 600)" '.drill = {last_ok: $t, last_run: {status: "failed", failed_step: "media", error: "SECRET_MARKER"}}')"
+expect "演练 25 天前成功、最近没再跑"      0 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 600)" '.drill = {last_ok: $t, last_run: {status: "ok", failed_step: null}}')"
 
 [ "$failures" -eq 0 ] && echo "全部通过" || { echo "$failures 项不对"; exit 1; }

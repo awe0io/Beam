@@ -2,7 +2,9 @@
 # 每月一次恢复演练（beam-restore-drill.timer 调它）。位置：/opt/beam/beam-restore-drill.sh。
 # 证明“坏盘以后真能从 R2 恢复”，而不是只证明“每天都在往上传”：
 #   1. 从 R2 把最新一份异地备份整份取回到 /opt/beam/drill（先确认磁盘够：要备份大小的 2.5 倍）。
-#   2. 媒体：取回的每个文件和正在用的同名文件比哈希（媒体写完就不再改）；正式服上已经删掉的跳过。
+#   2. 媒体：异地快照带标签 media-<日期>，取回的媒体和本机同一天的硬链接快照（/opt/beam/media-snapshots/<日期>）
+#      逐个比哈希，文件一个不能多、一个不能少。不和正在用的媒体目录比：那边每天在变，以前只比两边都有的，
+#      一个都没比上也算通过。
 #   3. 数据库：起一个断网的临时 tuwunel 容器（--network none，不监听、不连外网、不碰正式服数据），
 #      照官方恢复步骤 --restore-backup，清一次性密钥，数一下账号，关掉。打不开就算失败。
 #   4. 删掉 /opt/beam/drill。结果写 /opt/beam/status/drill.json，只记数字，不记账号名。
@@ -17,6 +19,7 @@ IMAGE=$(awk '/image:/ {print $2; exit}' /opt/beam/docker-compose.yml)
 mkdir -p "$STATUS_DIR"
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 t0=$(date +%s)
+SNAPSHOTS=/opt/beam/media-snapshots
 status=failed step=start snapshot="" checked=0 mismatched=0 users=0 db_backup_id=0 error=""
 
 finish() {
@@ -53,8 +56,11 @@ case "$need" in ''|*[!0-9]*) fail "连不上 R2 或读不到最新一份备份�
 avail=$(df --output=avail -B1 /opt/beam | tail -n 1 | tr -dc 0-9)
 [ "$avail" -gt $(( need * 5 / 2 )) ] || fail "磁盘不够：备份 $need 字节，要留 2.5 倍，只剩 $avail"
 step=restore
-snapshot=$(restic snapshots latest --json 2>/dev/null | jq -r '.[0].short_id // empty') || true
+latest=$(restic snapshots latest --json 2>/dev/null) || true
+snapshot=$(printf '%s' "$latest" | jq -r '.[0].short_id // empty' 2>/dev/null) || true
 [ -n "$snapshot" ] || fail "R2 上没有备份"
+media_day=$(printf '%s' "$latest" | jq -r '[.[0].tags[]? | select(test("^media-[0-9]{8}$"))][0] // "" | ltrimstr("media-")')
+[ -n "$media_day" ] || fail "最新一份异地备份没有 media-<日期> 标签（旧格式），等下一次备份后再演练"
 rm -rf "$DRILL"
 mkdir -p "$DRILL"
 restic restore latest --target "$DRILL/restore" --quiet || fail "从 R2 取回失败"
@@ -62,17 +68,21 @@ R=$DRILL/restore/opt/beam
 
 # ---- 2. 媒体比对 ----
 step=media
-[ -d "$R/data/media" ] || fail "取回的备份里没有媒体目录"
-for f in "$R"/data/media/*; do
-    [ -f "$f" ] || continue
-    live=/opt/beam/data/media/$(basename "$f")
-    [ -f "$live" ] || continue
-    checked=$((checked + 1))
-    if [ "$(sha256sum < "$f")" != "$(sha256sum < "$live")" ]; then
-        mismatched=$((mismatched + 1))
-    fi
-done
-[ "$mismatched" -eq 0 ] || fail "$mismatched 个媒体文件和正式服的不一致"
+[ -d "$R/media-snapshots/offsite" ] || fail "取回的备份里没有媒体目录"
+local_media=$SNAPSHOTS/$media_day
+[ -d "$local_media" ] || fail "本机没有 $media_day 的媒体快照（只留 7 天），比不了"
+# 两边各列一份“哈希  相对路径”，排好序比。文件名是 tuwunel 生成的 base64url，没有空格和换行。
+hashes() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum); }
+hashes "$R/media-snapshots/offsite" > "$DRILL/restored.sha256"
+hashes "$local_media" > "$DRILL/local.sha256"
+checked=$(wc -l < "$DRILL/local.sha256")
+# 哈希不同、只在一边有的，都按路径数一次。
+mismatched=$(diff "$DRILL/restored.sha256" "$DRILL/local.sha256" | awk '/^[<>]/ {print $3}' | sort -u | wc -l)
+[ "$mismatched" -eq 0 ] || fail "$mismatched 个媒体文件和本机 $media_day 的快照对不上（缺了、多了或内容不同）"
+# 快照是空的而正式服有媒体：备份那边出了问题，不能拿“0 个全对”当通过。
+if [ "$checked" -eq 0 ] && [ -n "$(ls -A /opt/beam/data/media 2>/dev/null)" ]; then
+    fail "本机 $media_day 的媒体快照是空的，正式服却有媒体"
+fi
 
 # ---- 3. 数据库：断网容器里照官方步骤恢复 ----
 step=database
