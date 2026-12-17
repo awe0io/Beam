@@ -55,6 +55,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now beam-cert-renew.time
 
 # 盯着 GitHub 的定时任务（ubuntu 用户的用户级定时器，用它的 gh 登录，要 workflow 权限；不是 root 的系统单元）
 # GitHub 因为仓库 60 天不活跃停掉定时工作流就重新启用；巡检 20 分钟没跑就手动触发（GitHub 的定时经常不触发）
+sudo loginctl enable-linger ubuntu   # 不登录也跑用户级定时器（正式服已开）
 sudo install -m 755 server/monitor/watch-github.sh /opt/beam/beam-watch-github.sh
 mkdir -p ~/.config/systemd/user && cp server/monitor/beam-watch-github.service server/monitor/beam-watch-github.timer ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now beam-watch-github.timer
