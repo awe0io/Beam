@@ -80,14 +80,17 @@ final class AppLock {
         #endif
     }
 
-    /// 回到前台、点“解锁”时调。设备后来把锁屏密码关了：没法验证，锁也就没意义了，直接关掉。
+    /// 回到前台、点“解锁”时调。设备后来把锁屏密码关了：没法验证，锁也就没意义了，直接关掉
+    /// （关锁屏密码要先输入它，等于已经验过本人）。别的原因暂时验不了（系统忙、正在打电话等）：
+    /// 照样锁着，等用户再点（第二轮审查：以前一律关掉，等于一失败就放行）。
     func unlock() async {
         guard isLocked, !isAuthenticating else { return }
         isAuthenticating = true
         defer { isAuthenticating = false }
         let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            disable()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            if (error as? LAError)?.code == .passcodeNotSet { disable() }
             return
         }
         let passed = (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
@@ -97,12 +100,24 @@ final class AppLock {
 }
 
 /// 锁屏：系统的空状态样式，一个小胶囊按钮（规范硬规则 11、19）。
+/// 没锁、只是暂时不在前台（多任务界面、App 里弹了系统的粘贴确认、权限框）时只盖一层底色，
+/// 不写“已锁定”、不放解锁按钮（Gemini 第二轮审查：开了应用锁后，弹系统框会闪一下“Beam 已锁定”）。
 struct AppLockScreen: View {
     let lock: AppLock
 
     var body: some View {
+        if lock.isLocked {
+            lockedView
+        } else {
+            Color.beamBackground
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var lockedView: some View {
         let method = AppLock.method
-        ContentUnavailableView {
+        return ContentUnavailableView {
             Label("Beam 已锁定", systemImage: "lock.fill")
         } description: {
             Text("解锁后才能看聊天。")

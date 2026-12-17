@@ -16,6 +16,7 @@ struct ConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = ConversationModel()
+    @State private var appLock = AppLock.shared
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
     /// 管理房间里点了“管理”：弹出发邀请码的面板。
@@ -151,7 +152,10 @@ struct ConversationView: View {
                 if case .serverConsole = route { model.consoleServer = app.session?.userID.server }
                 await model.run(route, chat: app.chat)
             }
-            .onChange(of: scenePhase, initial: true) { _, phase in model.setSceneActive(phase == .active) }
+            // 应用锁锁着时会话页还在下面，但人看不到：不算看过，不发已读回执，解锁后再发（第二轮审查）。
+            .onChange(of: scenePhase == .active && !appLock.isLocked, initial: true) { _, visible in
+                model.setSceneActive(visible)
+            }
             .onAppear {
                 model.setOnScreen(true)
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。

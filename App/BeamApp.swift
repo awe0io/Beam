@@ -99,7 +99,8 @@ struct RootView: View {
             switch phase {
             case .active:
                 Task { await app.sceneBecameActive(sceneID) }
-                if app.session == nil {
+                // 钥匙串暂时读不出来（session 也是 nil）不算没登录：读出来后直接进主界面，得还锁着（第二轮审查）。
+                if app.session == nil, app.restoreProblem != .keychainUnreadable {
                     lock.release()
                 } else if shouldPromptUnlock, lock.isLocked {
                     Task { await lock.unlock() }
@@ -121,7 +122,9 @@ struct RootView: View {
             }
         }
         // 退出登录后不锁；重新登录也不会马上被锁住。
-        .onChange(of: app.session == nil) { _, signedOut in if signedOut { lock.release() } }
+        .onChange(of: app.session == nil) { _, signedOut in
+            if signedOut, app.restoreProblem != .keychainUnreadable { lock.release() }
+        }
         #if os(iOS)
         .background { AppLockWindow(isShown: showsLock, lock: lock) }
         #else

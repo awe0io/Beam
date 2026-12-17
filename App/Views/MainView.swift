@@ -35,6 +35,7 @@ struct MainView: View {
     /// “我”那一格用自己的头像（选中、没选中各一张），没画好之前用系统图标。
     @State private var meIcons: (normal: UIImage, selected: UIImage)?
     @State private var quickActions = QuickActionCenter.shared
+    @State private var appLock = AppLock.shared
     @State private var openMyDevicesTrigger = 0
     #else
     @State private var selection: AppSection? = .chats
@@ -60,7 +61,9 @@ struct MainView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .onChange(of: quickActions.token, initial: true) {
+        // 锁着时先不跳（Gemini 第二轮审查：别人长按图标点快捷入口，没解锁就把原来开着的会话换掉了），解锁后再跳。
+        .onChange(of: QuickActionTrigger(token: quickActions.token, locked: appLock.isLocked), initial: true) { _, trigger in
+            guard !trigger.locked else { return }
             if quickActions.consumeRecent() == .sendToMyDevices {
                 tab = .chats
                 openMyDevicesTrigger += 1
@@ -267,3 +270,11 @@ private struct RecoverySetupPrompt: ViewModifier {
             }
     }
 }
+
+#if os(iOS)
+/// 快捷入口的触发和锁的状态一起看：锁着时来的，解锁后再处理。
+private struct QuickActionTrigger: Equatable {
+    let token: Int
+    let locked: Bool
+}
+#endif
