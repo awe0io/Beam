@@ -1939,7 +1939,7 @@ private struct MessageBubble: View {
             .accessibilityHint("看看怎么解开")
         case .redacted:
             hintBubble(Label("消息已撤回", systemImage: "arrow.uturn.backward"))
-        case .unsupported(let what):
+        case .unsupported(let what, _):
             hintBubble(Text("\(what)（Beam 还显示不了）"))
         }
     }

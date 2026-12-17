@@ -93,8 +93,9 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         case undecryptable
         /// 撤回了的消息（自己或对方撤回）。
         case redacted
-        /// Beam 还显示不了的消息（别的客户端发的贴纸、投票这类），参数是一句说明，比如“贴纸”。
-        case unsupported(String)
+        /// Beam 还显示不了的消息（别的客户端发的贴纸、投票这类）：界面上的一句说明（跟界面语言，比如“贴纸”/“Sticker”），
+        /// 和举报时交给服务器的固定中文说明（`report`，不随语言变）。
+        case unsupported(String, report: String)
     }
 
     /// 这条消息回复的是哪条：发的人和那条的一行预览。
@@ -188,7 +189,7 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             localized("无法解密的消息", locale: locale)
         case .redacted:
             localized("消息已撤回", locale: locale)
-        case .unsupported(let what):
+        case .unsupported(let what, _):
             "[\(what)]"
         }
     }
@@ -207,7 +208,7 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             }
         case .undecryptable: "无法解密的消息" // l10n: 不翻
         case .redacted: "消息已撤回" // l10n: 不翻
-        case .unsupported(let what): "[\(what)]"
+        case .unsupported(_, let report): "[\(report)]"
         }
     }
 }

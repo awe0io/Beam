@@ -2181,11 +2181,14 @@ enum MessageMapping {
         case .redacted:
             return .redacted
         case .sticker(let body, _, _):
-            return .unsupported(body.isEmpty ? localized("贴纸") : localized("贴纸 \(body)"))
+            return .unsupported(body.isEmpty ? localized("贴纸") : localized("贴纸 \(body)"),
+                                report: body.isEmpty ? "贴纸" : "贴纸 \(body)") // l10n: 不翻
         case .poll(let question, _, _, _, _, _, _):
-            return .unsupported(localized("投票 \(question)"))
+            return .unsupported(localized("投票 \(question)"),
+                                report: "投票 \(question)") // l10n: 不翻
         case .liveLocation:
-            return .unsupported(localized("实时位置"))
+            return .unsupported(localized("实时位置"),
+                                report: "实时位置") // l10n: 不翻
         case .other:
             return nil
         }

@@ -123,7 +123,11 @@ import Testing
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "合同.pdf", source: "{}")), locale: .zhHans) == "[文件] 合同.pdf")
         #expect(ChatMessage.preview(of: .undecryptable, locale: .zhHans) == "无法解密的消息")
         #expect(ChatMessage.preview(of: .redacted, locale: .zhHans) == "消息已撤回")
-        #expect(ChatMessage.preview(of: .unsupported("贴纸")) == "[贴纸]")
+        #expect(ChatMessage.preview(of: .unsupported("Sticker", report: "贴纸")) == "[Sticker]")
+        // 举报交给服务器的说明固定中文，不随界面语言变。
+        let sticker = ChatMessage(id: "$1", senderID: "@a:x", senderName: "A", isOwn: false,
+                                  kind: .unsupported("Sticker", report: "贴纸"), date: .now)
+        #expect(sticker.reportContent == "[贴纸]")
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "a.heic", source: "{}")), locale: .english) == "[Photo] a.heic")
     }
 }
