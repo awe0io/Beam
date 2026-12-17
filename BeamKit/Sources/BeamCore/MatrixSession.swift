@@ -171,7 +171,7 @@ public actor RESTMatrixSession: MatrixSession {
     /// - Parameter deviceName: 新登录的设备在“已登录的设备”里显示的名字，比如“Beam iPhone”。
     public init(
         store: any CredentialStore, deviceName: String, client: MatrixAccountClient = MatrixAccountClient(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = SharedContainer.defaults
     ) {
         self.store = store
         self.defaults = defaults
@@ -639,7 +639,7 @@ public actor PlaceholderMatrixSession: MatrixSession {
 public enum AbandonedStores {
     static let key = "credentials.abandonedStoreFolders"
 
-    public static func record(_ folder: String?, defaults: UserDefaults = .standard) {
+    public static func record(_ folder: String?, defaults: UserDefaults = SharedContainer.defaults) {
         guard let folder, isSafe(folder) else { return }
         var folders = pending(defaults: defaults)
         guard !folders.contains(folder) else { return }
@@ -647,11 +647,11 @@ public enum AbandonedStores {
         defaults.set(folders, forKey: key)
     }
 
-    public static func pending(defaults: UserDefaults = .standard) -> [String] {
+    public static func pending(defaults: UserDefaults = SharedContainer.defaults) -> [String] {
         (defaults.stringArray(forKey: key) ?? []).filter(isSafe)
     }
 
-    public static func removed(_ folder: String, defaults: UserDefaults = .standard) {
+    public static func removed(_ folder: String, defaults: UserDefaults = SharedContainer.defaults) {
         defaults.set(pending(defaults: defaults).filter { $0 != folder }, forKey: key)
     }
 

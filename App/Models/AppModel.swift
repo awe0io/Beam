@@ -189,7 +189,7 @@ final class AppModel {
             return AppModel(matrix: RESTMatrixSession(store: InMemoryCredentialStore(), deviceName: deviceName))
         }
         #endif
-        return AppModel(matrix: RESTMatrixSession(store: KeychainCredentialStore(), deviceName: deviceName))
+        return AppModel(matrix: RESTMatrixSession(store: SharedContainer.credentialStore(), deviceName: deviceName))
     }
 
     /// 在“已登录的设备”里显示的名字。
