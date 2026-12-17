@@ -2673,8 +2673,9 @@ final class MembershipGate: Sendable {
                     // 只能等一会儿。等完还没报过就当没问题；有“上次记着”的那条照样挡着，不在这里清。
                     try? await Task.sleep(for: .milliseconds(1500))
                     guard !Task.isCancelled else { return }
-                    let reported = state.withLock { $0.serviceViolations[id] != nil }
-                    if !reported { applyService(room, .clear, clearsHeld: false) }
+                    // 看“报过没有”和改状态在同一把锁里：不然正好这时 SDK 报来违规、先记成 blocked，
+                    // 又被这里的 clear 盖掉（Codex 审查 #154）。
+                    applyService(room, .clear, clearsHeld: false, unlessReported: true)
                     return
                 }
                 try? await Task.sleep(for: .seconds(min(60, 2 << min(attempt, 5))))
@@ -2704,11 +2705,13 @@ final class MembershipGate: Sendable {
         applyService(room, violations.isEmpty ? .clear : .blocked, clearsHeld: violations.isEmpty)
     }
 
-    private func applyService(_ room: Room, _ status: IdentityStatus, clearsHeld: Bool) {
+    /// - Parameter unlessReported: 服务的订阅已经报过（不管报的什么）就不动，以报来的为准。
+    private func applyService(_ room: Room, _ status: IdentityStatus, clearsHeld: Bool, unlessReported: Bool = false) {
         queueLock.withLock { _ in
             let id = room.id()
             let allowed = state.withLock { state -> Bool? in
                 guard state.serviceWatching.contains(id) else { return nil }
+                if unlessReported, state.serviceViolations[id] != nil { return nil }
                 var entries = state.identity[id] ?? [:]
                 entries[Self.serviceInstance] = status
                 if clearsHeld { entries.removeValue(forKey: Self.heldInstance) }
