@@ -19,11 +19,11 @@ public enum LivePhotoContent {
     public static let key = "io.awe0.beam.live_photo"
 
     /// 发送时放进 `m.image` 内容的附加字段（JSON 对象的字符串）。
-    public static func extraContentJSON(video: EncryptedMedia, url: String, mimeType: String) throws -> String {
+    public static func extraContentJSON(video: EncryptedFileKeys, url: String, mimeType: String) throws -> String {
         let object: [String: Any] = [
             key: [
                 "file": video.encryptedFile(url: url),
-                "info": ["mimetype": mimeType, "size": video.ciphertext.count],
+                "info": ["mimetype": mimeType, "size": video.size],
             ],
         ]
         return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
@@ -81,10 +81,7 @@ public struct EncryptedMedia: Sendable {
 
     /// 随机密钥和 IV（IV 后 8 字节为 0，计数器从那里开始）。
     public static func encrypt(_ plaintext: Data) throws -> EncryptedMedia {
-        let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        var iv = Data(count: 16)
-        let status = iv.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 8, $0.baseAddress!) }
-        guard status == errSecSuccess else { throw ChatServiceError.failed("没法加密实况照片的视频") }
+        let (key, iv) = try randomKeyAndIV()
         return try encrypt(plaintext, key: key, iv: iv)
     }
 
@@ -92,8 +89,55 @@ public struct EncryptedMedia: Sendable {
         EncryptedMedia(ciphertext: try aesCTR(plaintext, key: key, iv: iv), key: key, iv: iv)
     }
 
+    /// 消息里要写的密钥和校验值。
+    public var keys: EncryptedFileKeys {
+        EncryptedFileKeys(key: key, iv: iv, sha256: Data(SHA256.hash(data: ciphertext)), size: Int64(ciphertext.count))
+    }
+
+    /// 把文件一段一段加密写到 `output`，不整个读进内存（实况照片的视频，#118）。随机密钥和 IV。
+    public static func encryptFile(_ input: URL, to output: URL) throws -> EncryptedFileKeys {
+        let (key, iv) = try randomKeyAndIV()
+        return try encryptFile(input, to: output, key: key, iv: iv)
+    }
+
+    static func encryptFile(_ input: URL, to output: URL, key: Data, iv: Data, chunkSize: Int = 1 << 20) throws -> EncryptedFileKeys {
+        let reader = try FileHandle(forReadingFrom: input)
+        defer { try? reader.close() }
+        guard FileManager.default.createFile(atPath: output.path(percentEncoded: false), contents: nil) else {
+            throw ChatServiceError.failed("没法加密实况照片的视频")
+        }
+        let writer = try FileHandle(forWritingTo: output)
+        defer { try? writer.close() }
+        let cryptor = try makeCryptor(key: key, iv: iv)
+        defer { CCCryptorRelease(cryptor) }
+        var hasher = SHA256()
+        var size: Int64 = 0
+        while let chunk = try reader.read(upToCount: chunkSize), !chunk.isEmpty {
+            let encrypted = try update(cryptor, chunk)
+            hasher.update(data: encrypted)
+            try writer.write(contentsOf: encrypted)
+            size += Int64(encrypted.count)
+        }
+        try writer.synchronize()
+        return EncryptedFileKeys(key: key, iv: iv, sha256: Data(hasher.finalize()), size: size)
+    }
+
+    private static func randomKeyAndIV() throws -> (key: Data, iv: Data) {
+        let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        var iv = Data(count: 16)
+        let status = iv.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 8, $0.baseAddress!) }
+        guard status == errSecSuccess else { throw ChatServiceError.failed("没法加密实况照片的视频") }
+        return (key, iv)
+    }
+
     /// AES-CTR 加密和解密是同一个运算。
     static func aesCTR(_ input: Data, key: Data, iv: Data) throws -> Data {
+        let cryptor = try makeCryptor(key: key, iv: iv)
+        defer { CCCryptorRelease(cryptor) }
+        return try update(cryptor, input)
+    }
+
+    private static func makeCryptor(key: Data, iv: Data) throws -> CCCryptorRef {
         var cryptor: CCCryptorRef?
         let created = key.withUnsafeBytes { keyBytes in
             iv.withUnsafeBytes { ivBytes in
@@ -103,7 +147,11 @@ public struct EncryptedMedia: Sendable {
             }
         }
         guard created == kCCSuccess, let cryptor else { throw ChatServiceError.failed("没法加密实况照片的视频") }
-        defer { CCCryptorRelease(cryptor) }
+        return cryptor
+    }
+
+    /// CTR 是流模式：同一个 cryptor 接着喂下一段，计数器接着走，分段加密和一次加密结果一样。
+    private static func update(_ cryptor: CCCryptorRef, _ input: Data) throws -> Data {
         var output = Data(count: input.count)
         var moved = 0
         let updated = input.withUnsafeBytes { inBytes in
@@ -117,19 +165,7 @@ public struct EncryptedMedia: Sendable {
 
     /// 规范里的 EncryptedFile（v2）。
     public func encryptedFile(url: String) -> [String: Any] {
-        [
-            "url": url,
-            "key": [
-                "kty": "oct",
-                "key_ops": ["encrypt", "decrypt"],
-                "alg": "A256CTR",
-                "k": Self.base64URL(key),
-                "ext": true,
-            ],
-            "iv": Self.unpadded(iv.base64EncodedString()),
-            "hashes": ["sha256": Self.unpadded(Data(SHA256.hash(data: ciphertext)).base64EncodedString())],
-            "v": "v2",
-        ]
+        keys.encryptedFile(url: url)
     }
 
     static func unpadded(_ base64: String) -> String {
@@ -140,5 +176,30 @@ public struct EncryptedMedia: Sendable {
         unpadded(data.base64EncodedString())
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
+    }
+}
+
+/// 加密后的附件写进消息要的东西：密钥、IV、密文的 SHA-256 和大小（密文本身另外上传）。
+public struct EncryptedFileKeys: Sendable {
+    let key: Data
+    let iv: Data
+    let sha256: Data
+    public let size: Int64
+
+    /// 规范里的 EncryptedFile（v2）。
+    public func encryptedFile(url: String) -> [String: Any] {
+        [
+            "url": url,
+            "key": [
+                "kty": "oct",
+                "key_ops": ["encrypt", "decrypt"],
+                "alg": "A256CTR",
+                "k": EncryptedMedia.base64URL(key),
+                "ext": true,
+            ],
+            "iv": EncryptedMedia.unpadded(iv.base64EncodedString()),
+            "hashes": ["sha256": EncryptedMedia.unpadded(sha256.base64EncodedString())],
+            "v": "v2",
+        ]
     }
 }

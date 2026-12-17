@@ -90,7 +90,9 @@ public protocol MatrixSession: Sendable {
     /// 读出来的是没存上新令牌之前的旧凭据时清掉、抛 `RestoreProblem.tokensNotSaved`，要重新登录。
     func retryRestore() async throws -> SessionInfo?
     /// 不要读不出来的那份了，清掉，接着走正常登录（本机那个账号的聊天数据就打不开了）。
-    func discardUnreadableCredentials() async
+    /// 返回真的放弃了：已经登录着（另一个窗口刚恢复成功）时什么都不做，返回 false。
+    @discardableResult
+    func discardUnreadableCredentials() async -> Bool
     /// 用户填的服务器 → 客户端地址（`.well-known` 发现 + 确认是 Matrix 服务器）。
     func discoverHomeserver(_ input: String) async throws -> URL
     /// 注册前查用户名有没有被占。
@@ -227,9 +229,11 @@ public actor RESTMatrixSession: MatrixSession {
         return SessionInfo(saved)
     }
 
-    public func discardUnreadableCredentials() async {
-        guard current == nil else { return }
+    @discardableResult
+    public func discardUnreadableCredentials() async -> Bool {
+        guard current == nil else { return false }
         if (try? store.clear()) == nil { defaults.set(true, forKey: Self.pendingClearKey) }
+        return true
     }
 
     /// 现在的凭据，交给 matrix-rust-sdk 的 `restoreSession`。
@@ -558,7 +562,7 @@ public actor PlaceholderMatrixSession: MatrixSession {
 
     public func retryRestore() async throws -> SessionInfo? { nil }
 
-    public func discardUnreadableCredentials() async {}
+    public func discardUnreadableCredentials() async -> Bool { false }
 
     public func credentials() async -> MatrixCredentials? {
         nil
@@ -624,11 +628,12 @@ public actor PlaceholderMatrixSession: MatrixSession {
 }
 
 /// 凭据已经作废、再也打不开的本机聊天库目录（扫码登录的随机目录名）。记在钥匙串之外，App 启动时删，
-/// 删掉了再划掉；没删成下次再删。只记确认作废的（新令牌没存上），钥匙串读不出来的不算：那种还能恢复。
+/// 删掉了再划掉；没删成下次再删。只记确认作废的（新令牌没存上、退出登录、用户放弃了读不出来的钥匙串），
+/// 钥匙串只是一时读不出来的不算：那种还能恢复。
 public enum AbandonedStores {
     static let key = "credentials.abandonedStoreFolders"
 
-    static func record(_ folder: String?, defaults: UserDefaults) {
+    public static func record(_ folder: String?, defaults: UserDefaults = .standard) {
         guard let folder, isSafe(folder) else { return }
         var folders = pending(defaults: defaults)
         guard !folders.contains(folder) else { return }

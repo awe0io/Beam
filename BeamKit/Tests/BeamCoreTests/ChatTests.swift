@@ -198,9 +198,30 @@ import Testing
         #expect(try EncryptedMedia.aesCTR(media.ciphertext, key: media.key, iv: media.iv) == plaintext)
     }
 
+    /// 分段加密写文件（实况视频不整个读进内存）：和一次加密的结果、哈希都一样，段边界不在 16 字节上也对。
+    @Test func encryptFileMatchesInMemoryEncryption() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plaintext = Data((0..<100_003).map { UInt8($0 % 251) })
+        let input = folder.appending(path: "in.mov")
+        let output = folder.appending(path: "out.bin")
+        try plaintext.write(to: input)
+        let key = Data((0..<32).map { UInt8($0) })
+        var iv = Data((0..<8).map { UInt8(200 + $0) })
+        iv.append(Data(count: 8))
+        let keys = try EncryptedMedia.encryptFile(input, to: output, key: key, iv: iv, chunkSize: 1000 + 7)
+        let whole = try EncryptedMedia.encrypt(plaintext, key: key, iv: iv)
+        #expect(try Data(contentsOf: output) == whole.ciphertext)
+        #expect(keys.size == Int64(plaintext.count))
+        #expect(keys.sha256 == whole.keys.sha256)
+        let random = try EncryptedMedia.encryptFile(input, to: output)
+        #expect(try EncryptedMedia.aesCTR(try Data(contentsOf: output), key: random.key, iv: random.iv) == plaintext)
+    }
+
     @Test func extraContentRoundTripsThroughEventJSON() throws {
         let media = try EncryptedMedia.encrypt(Data(repeating: 7, count: 100))
-        let extra = try LivePhotoContent.extraContentJSON(video: media, url: "mxc://beam.awe0.com/abc", mimeType: "video/quicktime")
+        let extra = try LivePhotoContent.extraContentJSON(video: media.keys, url: "mxc://beam.awe0.com/abc", mimeType: "video/quicktime")
         let content = try #require(JSONSerialization.jsonObject(with: Data(extra.utf8)) as? [String: Any])
         let event = try JSONSerialization.data(withJSONObject: ["type": "m.room.message", "content": content.merging(["msgtype": "m.image"]) { $1 }])
         let video = try #require(LivePhotoContent.video(inEventJSON: String(decoding: event, as: UTF8.self)))
