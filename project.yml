@@ -12,6 +12,8 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+    # 编译时把界面字抽出来（xcodebuild -exportLocalizations 用它核对翻译表）。
+    SWIFT_EMIT_LOC_STRINGS: YES
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 packages:
   BeamKit:
@@ -45,8 +47,11 @@ targets:
       path: Generated/Beam-iOS-Info.plist
       properties:
         CFBundleDisplayName: Beam
-        CFBundleDevelopmentRegion: zh-Hans
+        # 开发语言写英文：系统语言既不是中文也不是英文时回落英文（全球上架）。代码里照旧写中文原句当 key，
+        # 中英两份表都在 App/Resources/*.lproj，见 docs/ARCHITECTURE.md“本地化”。
+        CFBundleDevelopmentRegion: en
         CFBundleLocalizations:
+          - en
           - zh-Hans
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -105,8 +110,11 @@ targets:
       path: Generated/Beam-macOS-Info.plist
       properties:
         CFBundleDisplayName: Beam
-        CFBundleDevelopmentRegion: zh-Hans
+        # 开发语言写英文：系统语言既不是中文也不是英文时回落英文（全球上架）。代码里照旧写中文原句当 key，
+        # 中英两份表都在 App/Resources/*.lproj，见 docs/ARCHITECTURE.md“本地化”。
+        CFBundleDevelopmentRegion: en
         CFBundleLocalizations:
+          - en
           - zh-Hans
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"

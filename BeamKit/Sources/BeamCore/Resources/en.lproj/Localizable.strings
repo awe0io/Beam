@@ -1,0 +1,11 @@
+// 英文译文。key 是代码里的中文原句；改了中文要同时改这里的 key。改完跑 scripts/l10n.py sync。
+
+// UserMessage：系统和网络错误换成人话
+"已取消" = "Cancelled";
+"没有网络，连上网后再试" = "You're offline. Try again once you're connected.";
+"等服务器太久了，稍后再试" = "The server took too long to respond. Try again later.";
+"连不上服务器，稍后再试" = "Can't reach the server. Try again later.";
+"手机存储空间不够了" = "Your device is out of storage.";
+"没有权限读写这个文件" = "Beam doesn't have permission to access this file.";
+"找不到这个文件了" = "This file can't be found.";
+"出了点问题，请稍后再试" = "Something went wrong. Try again later.";
