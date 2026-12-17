@@ -175,9 +175,14 @@ def swift_literals(path):
                         k, depth = j + 2, 1
                         while k < n and depth:
                             if line[k] == '"':
+                                # 插值里面的字面量（`Text("\\(Text("草稿：")…)")`）也要查：它自己就是一个 key。
+                                start = k + 1
                                 k += 1
                                 while k < n and line[k] != '"':
                                     k += 2 if line[k] == "\\" else 1
+                                inner = line[start:k]
+                                if HAN.search(inner):
+                                    out.append((no, inner, line))
                             elif line[k] == "(":
                                 depth += 1
                             elif line[k] == ")":

@@ -885,3 +885,17 @@
 "对消息点的表情回应（比如 👍）现在不加密（Beam 用的 Matrix SDK 不加密表情回应），服务器能看到你对哪条消息回应了哪个表情，看不到那条消息的内容。" = "Emoji reactions you add to messages (such as 👍) are currently not encrypted (the Matrix SDK Beam uses does not encrypt reactions). The server can see which emoji you reacted with and to which message, but not the message's content.";
 "你在哪些聊天里、聊天成员、消息的时间和大小、已读到哪一条（已读回执；“我”页关掉后别人看不到，服务器照样记着）。用于把消息送到对的人、同步你各台设备的已读状态；这部分不是加密的。" = "which conversations you are in, their members, message times and sizes, and how far you have read (read receipts; if you turn them off under \"Me\", others no longer see them, but the server still records them). Used to route messages to the right people and sync what you have read across your devices; this part is not encrypted.";
 "在聊天里，App 只看剪贴板里有没有图片（只看类型，不读内容），有就提示可以一键发送；你点了发送才读出图片，加密发出。" = "In a chat, the app only checks whether the clipboard holds an image (by its type, without reading the content) so it can offer to send it. The image is read, encrypted and sent only when you tap send.";
+// 不用翻、但编译器会抽出来的（Text 里写的非中文字面量）：原样，免得导出时报“没有英文”
+"草稿：" = "Draft: ";
+"%@%@" = "%1$@%2$@";
+"%lld" = "%lld";
+"%lld / %lld" = "%1$lld / %2$lld";
+"%lld%%" = "%lld%%";
+"00" = "00";
+"99+" = "99+";
+"Beam" = "Beam";
+"IP %@" = "IP %@";
+"Matrix SDK" = "Matrix SDK";
+"matrix.example.com" = "matrix.example.com";
+"·" = "·";
+"· %@" = "· %@";
