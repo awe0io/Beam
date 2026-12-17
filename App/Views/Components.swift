@@ -218,13 +218,7 @@ struct Avatar: View {
                     .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
                     .foregroundStyle(tint == nil ? Color.accentColor : Color.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background {
-                        if let tint {
-                            tint.gradient
-                        } else {
-                            Color.accentColor.opacity(0.15)
-                        }
-                    }
+                    .background(tint.map { AnyShapeStyle($0.gradient) } ?? AnyShapeStyle(Color.accentColor.opacity(0.15)))
             }
         }
         .frame(width: size, height: size)
