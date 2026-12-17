@@ -52,7 +52,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         # 收到的实况照片存回相册（只要“仅添加”权限）。
-        NSPhotoLibraryAddUsageDescription: 把聊天里收到的实况照片存到你的相册。
+        NSPhotoLibraryAddUsageDescription: 把聊天里收到的照片和实况照片原样存到你的相册。
         # 附件面板里自己画的相册网格（系统的内嵌相册半屏 ↔ 全屏会卡，见 PhotoGridModel）。只在本机读，不上传。
         NSPhotoLibraryUsageDescription: 在聊天里直接选照片和视频发送。照片只在你选中发送时才会加密发出。
         # 只给了部分照片时不让系统每次自动弹提示，网格顶上有“选更多照片”。
