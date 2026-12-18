@@ -206,7 +206,9 @@ struct ChatsView: View {
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
-            ScanToSignInView()
+            ScanToSignInView { roomID, name in
+                openChat(.room(id: roomID, name: name, isDirect: true))
+            }
         }
         .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
         #endif
@@ -250,16 +252,14 @@ struct ChatsView: View {
         .topNotice(String(localized: "没成功"), message: $inviteError)
     }
 
-    /// 右上角“＋”：添加好友、新建群聊、扫码登录电脑。
+    /// 右上角“＋”：添加好友、新建群聊、扫一扫（扫好友加好友、扫电脑登录码）。
     private var newMenu: some View {
         Menu {
             Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
             Button("新建群聊", systemImage: "person.3") { isCreatingGroup = true }
             #if os(iOS)
-            if app.supportsQRLogin {
-                Divider()
-                Button("扫码登录电脑", systemImage: "qrcode.viewfinder") { isScanningToSignIn = true }
-            }
+            Divider()
+            Button("扫一扫", systemImage: "qrcode.viewfinder") { isScanningToSignIn = true }
             #endif
         } label: {
             Label("新建", systemImage: "plus")

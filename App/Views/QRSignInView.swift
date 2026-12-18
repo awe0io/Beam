@@ -219,7 +219,7 @@ struct QRSignInView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 step(1, String(localized: "在 iPhone 上打开 Beam"))
-                step(2, String(localized: "点“我”→“扫码登录电脑”"))
+                step(2, String(localized: "点“我”→“扫一扫”"))
                 step(3, String(localized: "对准这个二维码"))
             }
             .frame(maxWidth: 260, alignment: .leading)

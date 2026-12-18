@@ -177,7 +177,9 @@ struct MeView: View {
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
-            ScanToSignInView()
+            ScanToSignInView { roomID, name in
+                openChat(.room(id: roomID, name: name, isDirect: true))
+            }
         }
         .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
         #endif
@@ -427,10 +429,9 @@ struct MeView: View {
         }
         items.append(SettingsSearchItem(id: "appLock", title: AppLock.method.lockTitle, systemImage: AppLock.method.systemImage,
                                         keywords: [String(localized: "锁"), String(localized: "应用锁")], target: .row("appLock")))
-        if app.supportsQRLogin {
-            items.append(SettingsSearchItem(id: "scan", title: String(localized: "扫码登录电脑"), systemImage: "qrcode.viewfinder",
-                                            keywords: [String(localized: "电脑"), String(localized: "扫码")], target: .scanToSignIn))
-        }
+        items.append(SettingsSearchItem(id: "scan", title: String(localized: "扫一扫"), systemImage: "qrcode.viewfinder",
+                                        keywords: [String(localized: "电脑"), String(localized: "扫码"), String(localized: "加好友")],
+                                        target: .scanToSignIn))
         items += [
             SettingsSearchItem(id: "recovery", title: String(localized: "聊天恢复密码"), systemImage: "key",
                                keywords: [String(localized: "恢复"), String(localized: "备份"), String(localized: "通行密钥")],
@@ -585,15 +586,13 @@ struct MeView: View {
                 #endif
                 MeDivider()
                 #if os(iOS)
-                // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
-                if app.supportsQRLogin {
-                    Button { isScanningToSignIn = true } label: {
-                        MeRow { SettingsRowLabel(String(localized: "扫码登录电脑"), systemImage: "qrcode.viewfinder") } trailing: { MeChevron() }
-                    }
-                    .buttonStyle(MeRowButtonStyle())
-                    .accessibilityIdentifier("me-scan-to-sign-in")
-                    MeDivider()
+                // 扫一扫：好友的二维码加好友；电脑登录码要服务器支持（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
+                Button { isScanningToSignIn = true } label: {
+                    MeRow { SettingsRowLabel(String(localized: "扫一扫"), systemImage: "qrcode.viewfinder") } trailing: { MeChevron() }
                 }
+                .buttonStyle(MeRowButtonStyle())
+                .accessibilityIdentifier("me-scan-to-sign-in")
+                MeDivider()
                 #endif
                 NavigationLink(value: MeRoute.recoveryKey) {
                     MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key") } trailing: {
@@ -792,63 +791,6 @@ private struct ScrollMetrics: Equatable {
     var visibleHeight: CGFloat
 }
 
-/// 列表里的一组：和系统分组列表一样的圆角卡片。
-private struct MeGroup<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .background(Color.beamSurface, in: .beamCard)
-            // 首尾两行按下的底色跟着卡片圆角裁掉。
-            .clipShape(.beamCard)
-    }
-}
-
-/// 组里的一行：左边内容，右边附件，整行可点。
-private struct MeRow<Leading: View, Trailing: View>: View {
-    @ViewBuilder let leading: Leading
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 12) {
-            leading
-            Spacer(minLength: 8)
-            trailing
-        }
-        // 照搬 iOS 设置：内容缩进 20、行高 53（docs/DESIGN.md“间距、布局、圆角”，#39）。
-        .padding(.horizontal, 20)
-        .frame(minHeight: 53)
-        .contentShape(.rect)
-    }
-}
-
-/// 分隔线：带图标块的行从 60 开始（20 缩进 + 28 图标块 + 12 间距），纯文字的行从 20。
-private struct MeDivider: View {
-    var inset: CGFloat = 60
-
-    var body: some View {
-        HairlineDivider(leading: inset)
-    }
-}
-
-/// 列表行按下时整行变灰（和系统列表一样），不可点时变淡。`.plain` 按下没有任何反馈（#39）。
-private struct MeRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Row(configuration: configuration)
-    }
-
-    private struct Row: View {
-        let configuration: Configuration
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .opacity(isEnabled ? 1 : 0.45)
-                .background(configuration.isPressed ? Color.beamPressed : .clear)
-        }
-    }
-}
-
 /// “我 → 通知”：系统设置里给没给通知权限。没问过就点一下问；关着就去系统设置里开。
 private struct NotificationsRow: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -901,45 +843,11 @@ private struct NotificationsRow: View {
     }
 }
 
-private struct MeChevron: View {
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tertiary)
-    }
-}
-
 /// 头像图重画的依据。
 private struct AvatarKey: Hashable {
     let name: String
     let data: Data?
     let colorScheme: ColorScheme
-}
-
-/// 设置列表的一行：单色线稿图标 + 名字（照 Luma，用户 2026-12-18 定，不再用系统设置那样的彩色小方块）。
-/// `color` 只留给要提醒的行（比如红色的退出登录），平常的行图标和文字同色。
-private struct SettingsRowLabel: View {
-    let title: String
-    let systemImage: String
-    let color: Color?
-
-    init(_ title: String, systemImage: String, color: Color? = nil) {
-        self.title = title
-        self.systemImage = systemImage
-        self.color = color
-    }
-
-    var body: some View {
-        // 不用 Label：它的图标和文字间距由系统定，分隔线对不齐；这里固定 12，图标占 28 宽（分隔线从 60 开始）。
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18))
-                .foregroundStyle(color ?? Color.primary)
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
-            Text(title)
-        }
-    }
 }
 
 #if os(iOS)

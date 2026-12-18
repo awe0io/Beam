@@ -1,8 +1,9 @@
 import SwiftUI
 
 #if os(iOS)
-/// 一级页面（聊天、文件）的顶栏，照 Luma（用户 2026-12-18“完全复刻”）：左上自己的头像（点了切到“我”）
-/// 挨着页面标题，右上的按钮由各页自己放进 `.topBarTrailing`（系统把相邻的几颗合成一颗玻璃胶囊）。
+/// 一级页面（聊天、文件）的顶栏，照 Luma（用户 2026-12-18“完全复刻”）：左上页面标题（24pt 粗体），
+/// 右上的按钮由各页自己放进 `.topBarTrailing`（系统把相邻的几颗合成一颗玻璃胶囊）。
+/// 不放自己的头像（用户 2026-12-18：每页都有个头像多余，“我”在底栏里）。
 /// 保留系统导航栏（不自画）：右滑返回、底栏随转场淡入淡出、旁白顺序都照系统的来；只把系统标题拿掉。
 struct RootHeader<Title: View>: ViewModifier {
     let title: String
@@ -16,10 +17,7 @@ struct RootHeader<Title: View>: ViewModifier {
             .toolbar(removing: .title)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 10) {
-                        MyAvatarButton()
-                        titleView()
-                    }
+                    titleView()
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -27,7 +25,7 @@ struct RootHeader<Title: View>: ViewModifier {
 }
 
 extension View {
-    /// 一级页面的顶栏：头像 + 标题（24pt 粗体）。
+    /// 一级页面的顶栏：左上标题（24pt 粗体）。
     func rootHeader(_ title: String) -> some View {
         modifier(RootHeader(title: title) {
             RootTitleText(title: title)
@@ -40,7 +38,7 @@ extension View {
     }
 }
 
-/// 顶栏的标题字：24pt 粗体（照 Luma），比系统大标题小，和头像放一行。
+/// 顶栏的标题字：24pt 粗体（照 Luma），比系统大标题小。
 struct RootTitleText: View {
     let title: String
 
@@ -52,31 +50,5 @@ struct RootTitleText: View {
     }
 }
 
-/// 左上角自己的头像，点了切到“我”。
-private struct MyAvatarButton: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.selectSection) private var selectSection
-
-    private var name: String {
-        app.pendingName ?? app.profile.displayName ?? app.session?.userID.localpart ?? ""
-    }
-
-    var body: some View {
-        Button {
-            selectSection(.me)
-        } label: {
-            Avatar(name: name, image: app.profile.avatar, size: 36)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("我")
-        .accessibilityHint("打开“我”")
-    }
-}
 #endif
 
-extension EnvironmentValues {
-    /// 切到底栏的某一栏（左上角头像点了去“我”）。
-    @Entry var selectSection: (AppSection) -> Void = { _ in }
-}

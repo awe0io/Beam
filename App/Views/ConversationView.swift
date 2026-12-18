@@ -114,7 +114,9 @@ struct ConversationView: View {
             #endif
             .background(Color.beamChatBackground)
             .navigationTitle(title)
+            #if os(macOS)
             .navigationSubtitle(subtitle)
+            #endif
             .task(id: route) {
                 guard case .myDevices = route else { return }
                 myDevices = try? await app.devices()
@@ -122,7 +124,8 @@ struct ConversationView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             // 保留系统导航栏（右滑返回、玻璃返回键照系统的），系统标题换成正中的头像 + 下面的名字胶囊。
-            .toolbar(removing: .title)
+            // 不用 `.toolbar(removing: .title)`：它连 `.principal` 的头像一起拿掉了（build 619 头像不见）；
+            // 放了 `.principal` 系统本来就不画标题。副标题在胶囊里，iOS 上不设 `navigationSubtitle`。
             .toolbar {
                 ToolbarItem(placement: .principal) { headerAvatar }
                     .sharedBackgroundVisibility(.hidden)

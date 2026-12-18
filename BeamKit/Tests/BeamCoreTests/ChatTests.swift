@@ -357,3 +357,22 @@ import Testing
         #expect(ChatMessage.readStatus(of: [message("1", own: true, state: .sending(progress: nil), onServer: false)]) == nil)
     }
 }
+
+@Suite struct UserQRCodeTests {
+    @Test(arguments: [
+        ("https://matrix.to/#/@amy:example.com", "@amy:example.com"),
+        ("https://matrix.to/#/%40amy%3Aexample.com", "@amy:example.com"),
+        ("https://matrix.to/#/@amy:example.com?via=example.com", "@amy:example.com"),
+        ("matrix:u/amy:example.com", "@amy:example.com"),
+        (" @Amy:example.com ", "@amy:example.com"),
+    ])
+    func parses(code: String, expected: String) {
+        #expect(MatrixUserID.fromQRCode(code)?.description == expected)
+    }
+
+    @Test(arguments: ["https://matrix.to/#/!room:example.com", "https://example.com/#/@amy:example.com",
+                      "MATRIX-QR-LOGIN", "", "amy"])
+    func rejects(code: String) {
+        #expect(MatrixUserID.fromQRCode(code) == nil)
+    }
+}

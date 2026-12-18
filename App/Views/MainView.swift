@@ -81,8 +81,6 @@ struct MainView: View {
         }
         // 底栏不随滚动缩成一个小胶囊（用户 2026-12-18 定，所有项目都不要），一直完整显示。
         .tabBarMinimizeBehavior(.never)
-        // 聊天、文件页左上角的头像点了切到“我”。
-        .environment(\.selectSection) { tab = $0 }
         // 锁着时先不跳（Gemini 第二轮审查：别人长按图标点快捷入口，没解锁就把原来开着的会话换掉了），解锁后再跳。
         .onChange(of: QuickActionTrigger(token: quickActions.token, locked: lock.isLocked), initial: true) { _, trigger in
             guard !trigger.locked else { return }
