@@ -95,6 +95,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         case text(String)
         /// 照片、视频、文件、语音。原文件，不压缩。
         case attachment(Attachment)
+        /// 别的客户端分享的位置（Beam 自己不发）。
+        case location(SharedLocation)
         /// 收到了但解不开（缺密钥）。
         case undecryptable
         /// 撤回了的消息（自己或对方撤回）。
@@ -202,6 +204,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
                 let name = attachment.filename.trimmingCharacters(in: .whitespacesAndNewlines)
                 return name.isEmpty ? label : "\(label) \(name)"
             }
+        case .location:
+            return localized("[位置]", locale: locale)
         case .undecryptable:
             return localized("无法解密的消息", locale: locale)
         case .redacted:
@@ -223,10 +227,57 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             case .audio: "[语音] \(attachment.filename)" // l10n: 不翻
             case .file: "[文件] \(attachment.filename)" // l10n: 不翻
             }
+        case .location(let location): "[位置] \(location.coordinateText)" // l10n: 不翻
         case .undecryptable: "无法解密的消息" // l10n: 不翻
         case .redacted: "消息已撤回" // l10n: 不翻
         case .unsupported(_, let report): "[\(report)]"
         }
+    }
+}
+
+/// 位置消息（`m.location`）：坐标从 geo URI（RFC 5870，比如 `geo:30.72,111.30;u=9.1`）里读，
+/// 只在本机显示坐标，不请求地图；点了才交给“地图”打开。
+public struct SharedLocation: Sendable, Equatable, Hashable {
+    public var latitude: Double
+    public var longitude: Double
+    /// 发的人写的说明（地点名），没有就是 nil。
+    public var title: String?
+
+    public init(latitude: Double, longitude: Double, title: String? = nil) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.title = title
+    }
+
+    /// 读不出坐标（不是 geo URI、数不对、超出范围）就是 nil。
+    public init?(geoURI: String, title: String? = nil) {
+        let trimmed = geoURI.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("geo:") else { return nil }
+        let coordinates = trimmed.dropFirst(4).prefix { $0 != ";" && $0 != "?" }
+        let parts = coordinates.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2 || parts.count == 3,
+              let latitude = Double(parts[0]), let longitude = Double(parts[1]),
+              (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
+        self.latitude = latitude
+        self.longitude = longitude
+        let note = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = note?.isEmpty == false ? note : nil
+    }
+
+    /// “30.72281, 111.30551”：小数点后 5 位（约 1 米），不随界面语言变。
+    public var coordinateText: String {
+        String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+    }
+
+    /// 在“地图”App 里打开这个点（`maps:`，两个平台都认；不用 https 的地图链接，
+    /// 不然会被会话页的应用内浏览器接走，打开的是网页版）。
+    public var mapsURL: URL {
+        var components = URLComponents()
+        var items = [URLQueryItem(name: "ll", value: String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude))]
+        if let title { items.append(URLQueryItem(name: "q", value: title)) }
+        components.queryItems = items
+        let query = (components.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        return URL(string: "maps://?" + query)!
     }
 }
 

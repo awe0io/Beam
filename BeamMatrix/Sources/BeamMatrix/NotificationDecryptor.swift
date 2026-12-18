@@ -113,7 +113,10 @@ public actor NotificationDecryptor {
             case .video(let video): return attachment(.video, video.filename)
             case .audio(let audio): return attachment(.audio, audio.filename)
             case .file(let file): return attachment(.file, file.filename)
-            case .location: return .unsupported(localized("位置"), report: "")
+            case .location(let location):
+                return SharedLocation(geoURI: location.geoUri, title: location.description).map { .location($0) }
+                    ?? .unsupported(localized("位置"), report: "")
+            case .other(let msgtype, _) where msgtype == MessageMapping.verificationRequestMsgType: return nil
             case .other(_, let body): return body.isEmpty ? nil : .text(body)
             }
         case .sticker: return .unsupported(localized("贴纸"), report: "")

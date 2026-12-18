@@ -2411,6 +2411,9 @@ enum MessageMapping {
         return ChatMessage.Reply(senderName: "", preview: localized("原消息"))
     }
 
+    /// 聊天里的身份验证请求（`m.key.verification.request`），正文是给不支持的客户端看的英文说明。
+    static let verificationRequestMsgType = "m.key.verification.request"
+
     /// 只认消息类的事件；进群退群、改名这些状态事件现在不显示。
     /// 撤回的显示“消息已撤回”，贴纸、投票这些显示一行说明，不然会出现“有未读、点进去什么都没有”。
     static func kind(of content: TimelineItemContent) -> ChatMessage.Kind? {
@@ -2437,6 +2440,15 @@ enum MessageMapping {
                 return .attachment(Attachment(
                     kind: .file, filename: file.filename, mimeType: file.info?.mimetype, size: int64(file.info?.size),
                     source: file.source.toJson()))
+            case .location(let location):
+                // 别的客户端分享的位置：读出坐标画成位置卡片；读不出就照旧显示原文。
+                if let shared = SharedLocation(geoURI: location.geoUri, title: location.description) {
+                    return .location(shared)
+                }
+                return .text(message.body)
+            case .other(let msgtype, _) where msgtype == verificationRequestMsgType:
+                // 身份验证请求（验证对方时 SDK 发进私聊的）：验证有自己的界面，不在聊天里显示那句英文的兼容说明。
+                return nil
             default: return .text(message.body)
             }
         case .unableToDecrypt:

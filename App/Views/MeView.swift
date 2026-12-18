@@ -399,6 +399,10 @@ struct MeView: View {
         Task { await app.rename(trimmed) }
     }
 
+    private var attachmentCacheLabel: some View {
+        SettingsRowLabel(String(localized: "附件缓存"), systemImage: "internaldrive.fill", color: .gray)
+    }
+
     private var rows: some View {
         // 分组之间空 24（docs/DESIGN.md“间距、布局、圆角”）。
         VStack(alignment: .leading, spacing: 24) {
@@ -536,19 +540,26 @@ struct MeView: View {
                     .pickerStyle(.menu)
                 }
                 MeDivider()
-                Button { isConfirmingCacheClear = true } label: {
-                    MeRow { SettingsRowLabel(String(localized: "附件缓存"), systemImage: "internaldrive.fill", color: .gray) } trailing: {
-                        if let attachmentCacheSize {
-                            Text(attachmentCacheSize == 0 ? String(localized: "空") : FileSize.string(bytes: attachmentCacheSize))
+                // 没东西可清（还没算出来的 nil 也算，不先弹出“清理”确认框，#67）时是一行普通的字，不能点；
+                // 不用 .disabled：那样整行连图标一起变灰，像坏了（2026-12-18 录屏）。
+                if app.chat != nil, let attachmentCacheSize, attachmentCacheSize > 0 {
+                    Button { isConfirmingCacheClear = true } label: {
+                        MeRow { attachmentCacheLabel } trailing: {
+                            Text(FileSize.string(bytes: attachmentCacheSize))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
                     }
+                    .buttonStyle(MeRowButtonStyle())
+                    .accessibilityHint("清理下载过的原文件")
+                } else {
+                    MeRow { attachmentCacheLabel } trailing: {
+                        if attachmentCacheSize == 0 {
+                            Text("空").foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
                 }
-                .buttonStyle(MeRowButtonStyle())
-                // 还没算出来（nil）时也不让点，不先弹出“清理”确认框（#67）。
-                .disabled(app.chat == nil || (attachmentCacheSize ?? 0) == 0)
-                .accessibilityHint("清理下载过的原文件")
                 if let console = app.serverConsole {
                     MeDivider()
                     NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {

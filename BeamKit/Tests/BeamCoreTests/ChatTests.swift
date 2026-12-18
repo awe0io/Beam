@@ -135,6 +135,32 @@ import Testing
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .image, filename: "a.heic", source: "{}")), locale: .english) == "[Photo]")
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "report.pdf", source: "{}")), locale: .english) == "[File] report.pdf")
     }
+
+    /// 别的客户端分享的位置：从 geo URI 读坐标（2026-12-18 录屏里原样显示成了 “Location was shared at geo:…”）。
+    @Test func sharedLocation() throws {
+        let location = try #require(SharedLocation(geoURI: "geo:30.7228122674785,111.3055133573;u=9.14682017077289"))
+        #expect(location.latitude == 30.7228122674785)
+        #expect(location.longitude == 111.3055133573)
+        #expect(location.title == nil)
+        #expect(location.coordinateText == "30.72281, 111.30551")
+        #expect(location.mapsURL.absoluteString == "maps://?ll=30.722812,111.305513")
+        // 带高度、带地点名（空白的名字当没有）。
+        let named = try #require(SharedLocation(geoURI: " GEO:-33.8,151.2,40 ", title: "悉尼 A+B"))
+        #expect(named.title == "悉尼 A+B")
+        #expect(named.mapsURL.absoluteString.hasPrefix("maps://?ll=-33.800000,151.200000&q="))
+        #expect(!named.mapsURL.absoluteString.contains("+"))
+        #expect(SharedLocation(geoURI: "geo:1,2", title: "  ")?.title == nil)
+        // 读不出坐标的不算位置。
+        #expect(SharedLocation(geoURI: "https://maps.apple.com/?ll=1,2") == nil)
+        #expect(SharedLocation(geoURI: "geo:91,0") == nil)
+        #expect(SharedLocation(geoURI: "geo:abc,1") == nil)
+        #expect(SharedLocation(geoURI: "geo:1") == nil)
+
+        #expect(ChatMessage.preview(of: .location(location), locale: .zhHans) == "[位置]")
+        #expect(ChatMessage.preview(of: .location(location), locale: .english) == "[Location]")
+        let message = ChatMessage(id: "$1", senderID: "@a:x", senderName: "A", isOwn: false, kind: .location(location), date: .now)
+        #expect(message.reportContent == "[位置] 30.72281, 111.30551")
+    }
 }
 
 /// 照片、有小图的视频能直接显示；没小图的视频和别的文件不能（不拿原视频当图片下）。

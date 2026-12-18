@@ -911,3 +911,7 @@
 "没有登录密码？到账号管理网页注销" = "No password? Delete on the account management page";
 "正在存到相册" = "Saving to Photos";
 "下载没成功。" = "Download failed.";
+"位置" = "Location";
+"位置 %@" = "Location %@";
+"在“地图”里打开" = "Opens in Maps";
+"%lld 条消息已撤回" = "%lld messages deleted";

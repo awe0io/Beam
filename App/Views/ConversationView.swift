@@ -1805,6 +1805,9 @@ struct MessageRow: Identifiable {
     let content: Content
     /// 一段连着发的消息（同一人、5 分钟内）的最后一条：气泡下面写时间（#39）。
     var showsTime = false
+    /// 同一段里连着撤回的几条只占一行“4 条消息已撤回”，不然一串一模一样的灰框很乱（2026-12-18 录屏）。
+    /// 行的 ID 用这串的第一条，后面再撤回一条时这一行不重建；显示的时间用最后一条的。
+    var redactedCount = 1
 
     /// `now` 只用来算日期分隔写“今天”还是“昨天”，界面传 `DayClock.shared.today`，过了零点会重画。
     static func rows(for messages: [ChatMessage], showsSenderNames: Bool, now: Date = .now,
@@ -1820,6 +1823,13 @@ struct MessageRow: Identifiable {
             let sameSender = !newDay && previous?.senderID == message.senderID
                 && message.date.timeIntervalSince(previous?.date ?? .distantPast) < 300
             let name = showsSenderNames && !message.isOwn && !sameSender ? message.senderName : nil
+            if sameSender, message.kind == .redacted, let last = lastMessageIndex,
+               case .message(let earlier, let earlierName, let joins) = rows[last].content, earlier.kind == .redacted {
+                rows[last] = MessageRow(id: rows[last].id, content: .message(message, senderName: earlierName, joinsPrevious: joins),
+                                        redactedCount: rows[last].redactedCount + 1)
+                previous = message
+                continue
+            }
             // 这条另起一段：上一段的最后一条写时间。
             if !sameSender, let last = lastMessageIndex { rows[last].showsTime = true }
             rows.append(MessageRow(id: message.id, content: .message(message, senderName: name, joinsPrevious: sameSender)))
@@ -1845,7 +1855,8 @@ private struct MessageRowView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         case .message(let message, let senderName, let joinsPrevious):
-            MessageBubble(message: message, senderName: senderName, showsTime: row.showsTime, model: model)
+            MessageBubble(message: message, senderName: senderName, showsTime: row.showsTime,
+                          redactedCount: row.redactedCount, model: model)
                 .padding(.top, joinsPrevious ? 2 : 8)
         }
     }
@@ -1857,7 +1868,11 @@ private struct MessageBubble: View {
     let message: ChatMessage
     let senderName: String?
     let showsTime: Bool
+    /// 同一人连着撤回的几条合成一行（`MessageRow.rows`），这里是条数。
+    var redactedCount = 1
     let model: ConversationModel
+
+    @Environment(\.openURL) private var openURL
 
     private var isSending: Bool {
         if case .sending = message.sendState { return true }
@@ -2041,6 +2056,21 @@ private struct MessageBubble: View {
                 textBubble(Text(Self.linkified(body)).textSelection(.enabled)
                     .tint(message.isOwn ? Color.white : Color.accentColor))
             }
+        case .location(let location):
+            // 别的客户端分享的位置：只显示地点和坐标，不在本机请求地图（不把位置发给地图服务）；点了交给“地图”打开。
+            Button { openURL(location.mapsURL) } label: {
+                LocationCardView(location: location, isOwn: message.isOwn)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(message.isOwn ? Color.ownBubble : Color.incomingBubble,
+                                in: .beamMedium)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(location.title.map { String(localized: "位置 \($0)") } ?? String(localized: "位置"))
+            .accessibilityHint("在“地图”里打开")
+            .accessibilityAddTraits(.isButton)
         case .undecryptable:
             // 点了看为什么、怎么办：这台设备没验证就去验证，没输恢复密码就去输，都好了就是对方还没把钥匙给过来（#39）。
             Button { model.explainUndecryptable() } label: {
@@ -2049,7 +2079,8 @@ private struct MessageBubble: View {
             .buttonStyle(.plain)
             .accessibilityHint("看看怎么解开")
         case .redacted:
-            hintBubble(Label("消息已撤回", systemImage: "arrow.uturn.backward"))
+            hintBubble(Label(redactedCount > 1 ? String(localized: "\(redactedCount) 条消息已撤回") : String(localized: "消息已撤回"),
+                             systemImage: "arrow.uturn.backward"))
         case .unsupported(let what, _):
             hintBubble(Text("\(what)（Beam 还显示不了）"))
         }
@@ -2412,6 +2443,36 @@ private struct FileAttachmentView: View {
                         .foregroundStyle(isOwn ? Color.white.opacity(0.8) : .secondary)
                         .monospacedDigit()
                 }
+            }
+        }
+        .foregroundStyle(isOwn ? Color.white : Color.primary)
+        .frame(maxWidth: 260, alignment: .leading)
+    }
+}
+
+/// 位置卡片：和文件卡片同一个样子，左边圆里一个定位针，右边地点名（没有就写“位置”）和坐标。
+private struct LocationCardView: View {
+    let location: SharedLocation
+    let isOwn: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(isOwn ? Color.white : Color.accentColor)
+            }
+            .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(location.title ?? String(localized: "位置"))
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                Text(location.coordinateText)
+                    .font(.caption)
+                    .foregroundStyle(isOwn ? Color.white.opacity(0.8) : .secondary)
+                    .monospacedDigit()
             }
         }
         .foregroundStyle(isOwn ? Color.white : Color.primary)

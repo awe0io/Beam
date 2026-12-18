@@ -468,10 +468,12 @@ private struct AddFriendSheet: View {
             }
             .onChange(of: input) { error = nil }
         }
+        // 一打开就弹键盘（2026-12-18 录屏：没弹键盘时半屏里只有一个输入框，“开始聊天”孤零零沉在底下）。
+        // 键盘升起后面板跟着上移，按钮紧挨键盘上方。
+        .onAppear { focused = true }
         #if os(iOS)
         .presentationDetents([.medium, .large])
         #else
-        .onAppear { focused = true }
         .frame(minWidth: 420, minHeight: 260)
         #endif
     }
