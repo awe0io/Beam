@@ -122,7 +122,7 @@ jobs:
     name: Build and test
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}

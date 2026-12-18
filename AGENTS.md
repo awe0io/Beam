@@ -88,7 +88,7 @@
   - 截图只手动跑：`gh workflow run screenshots.yml --ref <分支>`，用户要看才跑。
   - `pr-size.yml` 按改动行数打 `size/XS`…`size/XL`（用 REST 打标签）。
   - `rerun-stranded.yml`：mac 没分到机器被取消的任务自动重跑。有它在，会话不手动 `gh run rerun`，免得重复排队。
-- mac 任务跑在 `macos-26` 镜像。
+- mac 任务跑在 GitHub 的 Xcode 27 镜像（`runs-on: xcode-27`，macOS 27，`setup-xcode` 选 `latest-stable`），用 iOS 27 SDK 编译（用户 2026-12-18 定：App Store Connect 2027 年 4 月起只收 iOS 27 SDK 编的包，提前换）。原来的 `macos-26` 镜像只有 Xcode 26。
 
 ## SwiftUI 踩过的坑
 
