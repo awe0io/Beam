@@ -23,7 +23,7 @@ struct DevicesView: View {
     @State private var loadGeneration = 0
 
     var body: some View {
-        Form {
+        BeamForm {
             if let devices {
                 list(devices)
             } else if let loadError {
@@ -335,7 +335,7 @@ private struct RemoveDevicePasswordSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            BeamForm {
                 Section {
                     LabeledContent("设备", value: name)
                     SecureField("登录密码", text: $password)

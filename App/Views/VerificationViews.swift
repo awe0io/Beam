@@ -135,7 +135,7 @@ struct VerifyDeviceSheet: View {
     }
 
     private var choices: some View {
-        List {
+        BeamForm {
             Section {
                 DisclosureButtonRow {
                     Task { await app.startVerification() }
@@ -154,7 +154,6 @@ struct VerifyDeviceSheet: View {
                 Text("验证后能看到以前的消息，你的其他设备也会信任它。")
             }
         }
-        .beamGroupedList()
     }
 
     /// 没有别的设备、也没开恢复密码：唯一的出路是重置加密身份（这台设备成了已验证，顺便开好恢复密码）。

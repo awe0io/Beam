@@ -243,7 +243,7 @@
 "打不开这个聊天" = "Can't Open This Chat";
 "先别发" = "Hold Off Sending";
 "这里不加密" = "Not Encrypted";
-"服务器能看到这里的内容，别在这里聊天。发邀请码点输入栏左边的按钮。" = "The server can see what's here, so don't chat here. To create invite codes, tap the button left of the message field.";
+"这里的对方就是服务器自己的管理程序，加了密它就读不懂命令，所以不加密。别在这里聊别的；发邀请码点输入栏左边的按钮。" = "The other side here is the server's own admin program. It can't read encrypted commands, so this chat isn't encrypted. Don't chat about anything else here. To create invite codes, tap the button left of the message field.";
 "没加载出更早的消息，点一下重试" = "Couldn't load earlier messages. Tap to retry.";
 "还没有互传过" = "Nothing Sent Yet";
 "发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。" = "Photos, files and messages sent here reach all your devices, with original files uncompressed.";

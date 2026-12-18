@@ -354,3 +354,25 @@ extension View {
         modifier(TopNoticeModifier(title: title, message: message, tone: tone))
     }
 }
+
+/// 设置这类分组表单：所有页面一个底色（iOS 纯白 / 纯黑，用户 2026-12-18 定，见 docs/DESIGN.md 硬规则 16），
+/// 分组卡片是浅灰的 `beamSurface`。系统 Form 默认是灰底白卡片，和聊天页一推一返就有色差，所以统一在这里换掉。
+/// 某一行自己写了 `.listRowBackground(...)`（比如透明的按钮行）照旧以它自己的为准。
+struct BeamForm<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(iOS)
+        Form {
+            Group { content }
+                .listRowBackground(Color.beamSurface)
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.beamBackground)
+        #else
+        Form { content }
+            .formStyle(.grouped)
+        #endif
+    }
+}

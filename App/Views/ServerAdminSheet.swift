@@ -32,7 +32,7 @@ struct ServerAdminSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            BeamForm {
                 issueSection
                 tokensSection
                 ResetPasswordSection(onError: { error = $0 }, onCopied: { notice = $0 }, record: record)

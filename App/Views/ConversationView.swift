@@ -232,7 +232,7 @@ struct ConversationView: View {
                         if let warning = model.membershipWarning {
                             FloatingStatus(tone: .danger, title: String(localized: "先别发"), detail: warning)
                         } else if case .serverConsole = route {
-                            FloatingStatus(tone: .progress, title: String(localized: "这里不加密"), detail: String(localized: "服务器能看到这里的内容，别在这里聊天。发邀请码点输入栏左边的按钮。"))
+                            FloatingStatus(tone: .progress, title: String(localized: "这里不加密"), detail: String(localized: "这里的对方就是服务器自己的管理程序，加了密它就读不懂命令，所以不加密。别在这里聊别的；发邀请码点输入栏左边的按钮。"))
                         }
                         // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
                         if model.membershipWarning == nil, !model.identityChanges.isEmpty {
@@ -2674,7 +2674,7 @@ private struct IdentityChangesSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            BeamForm {
                 Section {
                     ForEach(model.identityChanges) { change in
                         HStack(spacing: 12) {

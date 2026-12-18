@@ -43,7 +43,7 @@ struct RecoveryKeyView: View {
             if app.unsavedRecoveryKey == nil, app.recovery == .needsRecoveryKey || justRecovered {
                 RecoveryKeyEntry(succeeded: $justRecovered)
             } else {
-                Form {
+                BeamForm {
                     if let key = app.unsavedRecoveryKey {
                         reveal(key)
                     } else {

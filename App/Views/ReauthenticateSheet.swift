@@ -13,7 +13,7 @@ struct ReauthenticateSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            BeamForm {
                 Section {
                     StatusCard(
                         tone: .progress,

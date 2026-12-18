@@ -898,7 +898,7 @@ private struct AdvancedView: View {
     }
 
     var body: some View {
-        Form {
+        BeamForm {
             Section {
                 if let session = app.session {
                     LabeledContent("服务器", value: session.homeserver.absoluteString)
@@ -969,7 +969,7 @@ private struct BlockedUsersView: View {
     @State private var error: String?
 
     var body: some View {
-        Form {
+        BeamForm {
             if let users {
                 if users.isEmpty {
                     Text("没有拉黑任何人").foregroundStyle(.secondary)

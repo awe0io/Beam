@@ -18,7 +18,7 @@ struct DeactivateAccountView: View {
     private var usesBrowser: Bool { needsBrowser }
 
     var body: some View {
-        Form {
+        BeamForm {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("注销后：", systemImage: "exclamationmark.triangle.fill")

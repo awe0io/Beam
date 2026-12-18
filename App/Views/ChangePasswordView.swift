@@ -18,7 +18,7 @@ struct ChangePasswordView: View {
     private enum Field { case current, new, repeated }
 
     var body: some View {
-        Form {
+        BeamForm {
             if isDone {
                 done
             } else {

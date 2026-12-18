@@ -28,7 +28,7 @@ struct RoomDetailsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            BeamForm {
                 if let details {
                     content(details)
                 } else if let loadError {

@@ -81,23 +81,17 @@ enum Motion {
 }
 
 extension Color {
-    /// 页面底色（浅 #F2F2F7 / 深 #000000），同 iOS 设置。
+    /// 页面底色：iOS 所有页面一个颜色，纯白 / 纯黑（用户 2026-12-18 定：原来聊天页白、文件和“我”灰，切页有色差）。
     static var beamBackground: Color {
-        #if os(iOS)
-        Color(uiColor: .systemGroupedBackground)
-        #else
-        Color(nsColor: .windowBackgroundColor)
-        #endif
-    }
-
-    /// 聊天列表和会话页的底色：iOS 用纯白 / 纯黑（同系统“信息”和主流聊天 App），两端一致，推入返回无色差（硬规则 16）。
-    static var beamChatBackground: Color {
         #if os(iOS)
         Color(uiColor: .systemBackground)
         #else
         Color(nsColor: .windowBackgroundColor)
         #endif
     }
+
+    /// 聊天列表和会话页的底色：和别的页面同一个（`beamBackground`），推入返回无色差（硬规则 16）。
+    static var beamChatBackground: Color { beamBackground }
 
     /// 自己发的消息气泡底色（浅 #0070E8 / 深 #0A6EE3）：比主题蓝深一点，白字对比度过 4.5:1（主题蓝只有 4.0 / 3.65，#67）。
     static let ownBubble = Color("OwnBubble")
@@ -124,10 +118,10 @@ extension Color {
         #endif
     }
 
-    /// 卡片、分组、输入框的纯色表面（浅 #FFFFFF / 深 #1C1C1E）。
+    /// 卡片、分组、输入框的纯色表面：白底上的浅灰（浅 #F2F2F7 / 深 #1C1C1E）。
     static var beamSurface: Color {
         #if os(iOS)
-        Color(uiColor: .secondarySystemGroupedBackground)
+        Color(uiColor: .secondarySystemBackground)
         #else
         Color(nsColor: .controlBackgroundColor)
         #endif
@@ -166,15 +160,6 @@ enum StatusTone {
 }
 
 extension View {
-    /// 平台各自的列表样式：iOS 用分组卡片，macOS 用系统默认。
-    @ViewBuilder func beamGroupedList() -> some View {
-        #if os(iOS)
-        listStyle(.insetGrouped)
-        #else
-        self
-        #endif
-    }
-
     /// 聊天列表样式：iOS 用通栏平铺列表并隐藏行尾箭头（同系统“信息”），macOS 保持系统默认。
     @ViewBuilder func beamChatList() -> some View {
         #if os(iOS)
