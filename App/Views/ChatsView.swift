@@ -27,6 +27,7 @@ struct ChatsView: View {
     @State private var invite: RoomSummary?
     @State private var inviteError: String?
     @State private var isShowingRecovery = false
+    @State private var isReconnecting = false
     @State private var isScanningToSignIn = false
     @State private var isVerifyingDevice = false
     /// 提前查好有没有别的设备在线，点验证提醒时直接到对的那一步，不先转圈。
@@ -70,8 +71,25 @@ struct ChatsView: View {
                 }
             }
             if let problem = app.chatProblem {
-                StatusCard(tone: .danger, title: String(localized: "没连上服务器"), detail: problem)
-                    .chatListRow()
+                // 点一下马上重连（原来是整页下拉，用户 2026-12-18 不要下拉刷新）。重连中转圈，不重复点。
+                Button {
+                    guard !isReconnecting else { return }
+                    isReconnecting = true
+                    Task {
+                        await app.reconnectNow()
+                        isReconnecting = false
+                    }
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        StatusCard(tone: .danger, title: String(localized: "没连上服务器"), detail: problem)
+                        Spacer(minLength: 0)
+                        if isReconnecting { ProgressView().padding(.top, 4) }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("马上重新连接")
+                .chatListRow()
             }
             if app.rooms.isEmpty, !app.roomsSettled {
                 // 还没载入完：不说“还没有聊天”，免得冷启动先闪一下。
@@ -136,8 +154,6 @@ struct ChatsView: View {
             }
         }
         .beamChatList()
-        // 下拉马上重连：断网恢复后不用等退避（最长 60 秒）或切到后台再回来（Gemini 优化审查）。
-        .refreshable { await app.reconnectNow() }
         .navigationTitle("聊天")
         .beamLargeTitle()
         .searchable(text: $query, prompt: String(localized: "搜索聊天"))

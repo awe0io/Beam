@@ -39,7 +39,6 @@ struct DevicesView: View {
         #endif
         .hidesTabBarWithTransition()
         .task { await load(explicit: false) }
-        .refreshable { await load(explicit: true) }
         // 从浏览器的账号管理页回来：那边可能刚移除了设备。
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await load(explicit: false) } }
@@ -242,7 +241,7 @@ struct DevicesView: View {
 
     // MARK: 动作
 
-    /// - Parameter explicit: 用户自己点的重试、下拉刷新：失败要说。自动刷新失败就保留旧列表不打扰。
+    /// - Parameter explicit: 用户自己点的重试：失败要说。自动刷新失败就保留旧列表不打扰。
     private func load(explicit: Bool) async {
         loadGeneration += 1
         let generation = loadGeneration

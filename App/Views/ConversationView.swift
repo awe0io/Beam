@@ -290,7 +290,9 @@ struct ConversationView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
-        .animation(Motion.snappy(reduceMotion), value: model.messages)
+        // 只有末尾的变化（新消息、发送状态、表情回应）带动画；第一次填进来和往前翻到的旧消息直接到位，
+        // 不然一进会话整页内容跟着动画往上跑（2026-12-18 录屏）。
+        .animation(model.animatesMessageChanges ? Motion.snappy(reduceMotion) : nil, value: model.messages)
         // 空会话的说明放在上三分之一（硬规则 11）：放进滚动内容会跟着底部锚点沉到输入栏上面。
         .overlay {
             if model.messages.isEmpty, model.reachedStart {
@@ -553,6 +555,8 @@ final class ConversationModel {
 
     private(set) var phase: Phase = .loading
     private(set) var messages: [ChatMessage] = []
+    /// 这次 `messages` 的变化要不要带动画：开头那条没变（只是后面加了、改了）才带。
+    private(set) var animatesMessageChanges = false
     private(set) var reachedStart = false
     /// 上一次加载更早的消息失败了（等用户点重试）。
     private(set) var olderFailed = false
@@ -804,6 +808,7 @@ final class ConversationModel {
         }
         defer { identityTask.cancel() }
         for await messages in room.messages() {
+            animatesMessageChanges = !self.messages.isEmpty && self.messages.first?.id == messages.first?.id
             self.messages = messages
             markReadIfNeeded()
         }

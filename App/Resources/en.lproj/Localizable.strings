@@ -68,7 +68,7 @@
 "这台设备上找不到和当前账号匹配的通行密钥，请手动输入恢复密码或用另一台设备验证。" = "No matching passkey for this account was found on this device. Enter your recovery key manually or verify with another device.";
 // 账号、登录状态
 "上次换的登录凭据没存好，为了账号安全请重新登录" = "Your new sign-in credentials weren't saved. To keep your account safe, please sign in again.";
-"暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试" = "Can't reach the server right now. Chats will sync later. Pull down to retry now.";
+"暂时连不上服务器，聊天记录稍后同步。点这里马上重试" = "Can't reach the server right now. Chats will sync later. Tap to retry now.";
 "还没连上服务器，稍后再试" = "Not connected to the server yet. Try again later.";
 "两边的表情不一样，已停止验证。可能有人冒充，先别信任那台设备。" = "The emoji don't match, so verification was stopped. Someone may be impersonating you. Don't trust that device yet.";
 "两边的数字不一样，已停止验证。可能有人冒充，先别信任那台设备。" = "The numbers don't match, so verification was stopped. Someone may be impersonating you. Don't trust that device yet.";
