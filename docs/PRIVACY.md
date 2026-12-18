@@ -30,7 +30,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 设备：设备名、设备 ID、最近一次使用的时间和 IP 地址 | 在“已登录的设备”里给你看，发现陌生设备 |
 | 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
 | 通行密钥找回记录（开启并用通行密钥保存后才有）：凭据 ID、随机盐、加密后的恢复密码密文 | 换设备时用通行密钥解开恢复密码、找回以前的消息。服务器只见密文，解不开；可随时在“聊天恢复密码”里移除 |
-| 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小、已读到哪一条（已读回执；“我”页关掉后别人看不到，服务器照样记着） | 把消息送到对的人、同步你各台设备的已读状态；这部分不是加密的 |
+| 聊天的元数据：你在哪些聊天里、聊天成员、消息的时间和大小、已读到哪一条（已读回执；“我”页关掉后别人看不到，服务器照样记着）；你对聊天的设置（置顶、静音、标为未读） | 把消息送到对的人、同步你各台设备的已读状态和聊天设置；这部分不是加密的 |
 | 举报：谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容 | 审核和处理举报。存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志。管理员怎么处理的（时间、动作、对象，比如“锁定了某个账号”）也记在这个房间里 |
 | 推送注册（开了通知才有）：这台手机的推送令牌（Apple 给的设备 token）、App 标识、语言、手机名 | 有新消息时通知你。退出登录时删除 |
 | 访问日志：IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID） | 排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天 |
@@ -105,7 +105,7 @@ To make messaging work, the server has to store the following (as required by th
 | Devices: device name, device ID, last-seen time and IP address | Showing you your signed-in devices so you can spot unknown ones |
 | Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
 | Passkey recovery records (only if you choose to save your recovery key with a passkey): credential ID, random salt and encrypted recovery key ciphertext | Recovering your past messages on another device with your passkey. The server stores only ciphertext it cannot decrypt; you can remove these records anytime under Recovery Key |
-| Conversation metadata: which conversations you are in, their members, message times and sizes, and how far you have read (read receipts; if you turn them off under "Me", others no longer see them, but the server still records them) | Routing messages to the right people and syncing what you have read across your devices; this part is not encrypted |
+| Conversation metadata: which conversations you are in, their members, message times and sizes, and how far you have read (read receipts; if you turn them off under "Me", others no longer see them, but the server still records them), and your chat settings (pinned, muted, marked as unread) | Routing messages to the right people and syncing what you have read and your chat settings across your devices; this part is not encrypted |
 | Reports: who reported, the reported message / user / conversation, the reason and the message content the app attaches | Reviewing and acting on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs. How administrators handled it (time, action and target, such as "locked an account") is recorded in the same room |
 | Push registration (only if you allow notifications): this phone's push token (the device token from Apple), app identifier, language and phone name | Notifying you of new messages. Removed when you sign out |
 | Access logs: IP address, time, requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs) | Troubleshooting failures and slowness, preventing abuse (such as password guessing); rotated daily and kept for 7 days |

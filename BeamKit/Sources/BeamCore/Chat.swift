@@ -29,12 +29,22 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var inviterID: String?
     /// 已加入的私聊里对方的完整 ID（`@amy:example.com`），建群、拉人时直接列出已有好友供勾选。
     public var directUserID: String?
+    /// 置顶（Matrix 的 `m.favourite` 标签，别的客户端也认）：排在“我的设备”下面、别的聊天上面。
+    public var isPinned: Bool
+    /// 静音（这个聊天的推送规则设成不提醒）：不推送、不弹本地通知、不算进角标，未读数变灰。
+    public var isMuted: Bool
+    /// 手动标成未读（`m.marked_unread`）：没有新消息也显示一个未读标记。
+    public var isMarkedUnread: Bool
 
     public init(
         id: String, name: String, preview: String? = nil, lastSenderName: String? = nil, lastMessageIsOwn: Bool = false,
         lastActivity: Date? = nil, unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined,
-        isServerConsole: Bool = false, inviterID: String? = nil, directUserID: String? = nil
+        isServerConsole: Bool = false, inviterID: String? = nil, directUserID: String? = nil,
+        isPinned: Bool = false, isMuted: Bool = false, isMarkedUnread: Bool = false
     ) {
+        self.isPinned = isPinned
+        self.isMuted = isMuted
+        self.isMarkedUnread = isMarkedUnread
         self.inviterID = inviterID
         self.directUserID = directUserID
         self.id = id
@@ -47,6 +57,14 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
         self.isDirect = isDirect
         self.membership = membership
         self.isServerConsole = isServerConsole
+    }
+
+    /// 列表里算不算“有未读”：有未读消息，或者手动标成了未读（左右滑“标为未读”）。
+    public var hasUnread: Bool { unreadCount > 0 || isMarkedUnread }
+
+    /// 聊天列表的顺序：置顶的在前，其余照旧（服务器给的按最近活动排的顺序），两组内部顺序都不变。
+    public static func pinnedFirst(_ rooms: [RoomSummary]) -> [RoomSummary] {
+        rooms.filter(\.isPinned) + rooms.filter { !$0.isPinned }
     }
 
     /// tuwunel 管理房间的别名：`#admins:` + 服务器名（带端口的话连端口）。
@@ -692,6 +710,12 @@ public protocol ChatService: AnyObject, Sendable {
     func renameRoom(roomID: String, to name: String) async throws
     /// 退出会话并从列表里删掉（私聊对方那边还在）。
     func leave(roomID: String) async throws
+    /// 置顶 / 取消置顶（聊天列表左右滑）。
+    func setPinned(roomID: String, _ pinned: Bool) async throws
+    /// 静音 / 取消静音：改这个聊天的推送规则（服务器不再推送），别的设备也跟着静音。
+    func setMuted(roomID: String, _ muted: Bool) async throws
+    /// 标为已读（发已读回执、清掉“标为未读”；`publicly` 同会话里的已读回执设置）/ 标为未读。
+    func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws
     /// 拉黑：服务器不再把对方的消息和邀请发给我（Matrix 的忽略用户），已有的消息也看不到了。
     func block(userID: String) async throws
     func unblock(userID: String) async throws
@@ -798,6 +822,9 @@ public final class UnavailableChatService: ChatService {
     public func roomDetails(roomID: String) async throws -> RoomDetails { throw ChatServiceError.unavailable }
     public func renameRoom(roomID: String, to name: String) async throws { throw ChatServiceError.unavailable }
     public func leave(roomID: String) async throws { throw ChatServiceError.unavailable }
+    public func setPinned(roomID: String, _ pinned: Bool) async throws { throw ChatServiceError.unavailable }
+    public func setMuted(roomID: String, _ muted: Bool) async throws { throw ChatServiceError.unavailable }
+    public func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws { throw ChatServiceError.unavailable }
     public func block(userID: String) async throws { throw ChatServiceError.unavailable }
     public func unblock(userID: String) async throws { throw ChatServiceError.unavailable }
     public func blockedUsers() async -> [String] { [] }

@@ -136,6 +136,20 @@ import Testing
         #expect(ChatMessage.preview(of: .attachment(Attachment(kind: .file, filename: "report.pdf", source: "{}")), locale: .english) == "[File] report.pdf")
     }
 
+    /// 置顶的排前面，两组内部保持服务器给的顺序；手动标成未读也算有未读。
+    @Test func pinnedFirstAndMarkedUnread() {
+        let rooms = [
+            RoomSummary(id: "!1", name: "A"),
+            RoomSummary(id: "!2", name: "B", isPinned: true),
+            RoomSummary(id: "!3", name: "C"),
+            RoomSummary(id: "!4", name: "D", isPinned: true),
+        ]
+        #expect(RoomSummary.pinnedFirst(rooms).map(\.id) == ["!2", "!4", "!1", "!3"])
+        #expect(!RoomSummary(id: "!1", name: "A").hasUnread)
+        #expect(RoomSummary(id: "!1", name: "A", unreadCount: 2).hasUnread)
+        #expect(RoomSummary(id: "!1", name: "A", isMarkedUnread: true).hasUnread)
+    }
+
     /// 别的客户端分享的位置：从 geo URI 读坐标（2026-12-18 录屏里原样显示成了 “Location was shared at geo:…”）。
     @Test func sharedLocation() throws {
         let location = try #require(SharedLocation(geoURI: "geo:30.7228122674785,111.3055133573;u=9.14682017077289"))

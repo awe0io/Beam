@@ -918,3 +918,16 @@
 "马上重新连接" = "Reconnects now";
 "筛选" = "Filter";
 "看哪个聊天" = "Chat";
+"删除“%@”？" = "Delete “%@”?";
+"删除并退出" = "Delete and Leave";
+"会退出这个聊天、从列表里删掉，这台设备上的聊天记录也不留。对方那边的聊天还在。" = "You'll leave this chat and it will be removed from your list, along with its history on this device. The other person keeps their copy.";
+"会退出这个群、从列表里删掉，这台设备上的聊天记录也不留。要回来得有人重新邀请你。" = "You'll leave this group and it will be removed from your list, along with its history on this device. To come back, someone has to invite you again.";
+"已读" = "Read";
+"未读" = "Unread";
+"取消置顶" = "Unpin";
+"置顶" = "Pin";
+"取消静音" = "Unmute";
+"静音" = "Mute";
+"已静音" = "Muted";
+"标为未读" = "Marked as unread";
+"已置顶" = "Pinned";

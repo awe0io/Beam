@@ -109,6 +109,8 @@ public struct LocalNotificationPlanner: Sendable {
                     continue
                 }
                 guard !room.lastMessageIsOwn else { continue }
+                // 静音了的聊天不弹（推送那边服务器也不推）。
+                guard !room.isMuted else { continue }
 
                 let shouldNotify: Bool
                 if let previous {

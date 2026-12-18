@@ -117,3 +117,9 @@
 "电脑没登录成功，在电脑上重新开始" = "Your computer couldn't sign in. Start again on your computer.";
 "这个二维码不是电脑登录用的" = "This QR code isn't for signing in a computer.";
 "没成功，在电脑上重新生成二维码再试一次" = "That didn't work. Generate a new QR code on your computer and try again.";
+"没能置顶，请稍后再试" = "Couldn't pin. Try again later.";
+"没能取消置顶，请稍后再试" = "Couldn't unpin. Try again later.";
+"没能静音，请稍后再试" = "Couldn't mute. Try again later.";
+"没能取消静音，请稍后再试" = "Couldn't unmute. Try again later.";
+"没能标为已读，请稍后再试" = "Couldn't mark as read. Try again later.";
+"没能标为未读，请稍后再试" = "Couldn't mark as unread. Try again later.";
