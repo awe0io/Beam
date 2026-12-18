@@ -391,7 +391,7 @@ final class AppModel {
             Task { await reconcilePush() }
             await pushPendingName()
         } catch {
-            chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试")
+            chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。点这里马上重试")
         }
     }
 
