@@ -44,7 +44,7 @@
   - `Views/RootHeader.swift`：聊天、文件两个一级页面的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
   - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页和聊天详情共用。
   - `Views/ScanToSignInView.swift`：“扫一扫”（聊天页“＋”菜单和“我”页都能进）：扫好友的“我的二维码”（matrix.to 链接，`MatrixUserID.fromQRCode`）直接开私聊；扫电脑上 Beam 的登录码（以 `MATRIX` 开头）先验证机主再让电脑登录。
-  - `Views/MeTopBar.swift`：“我”页顶栏（参考 WhatsApp）：左上搜设置（`SettingsSearchSheet`），右上胶囊里“我的二维码”（`MyQRCodeSheet`，matrix.to 链接）和编辑昵称。
+  - `Views/MeTopBar.swift`：“我”页顶栏 `MeToolbar`（参考 WhatsApp，放在系统导航栏里，不藏导航栏）：左上搜设置（`SettingsSearchSheet`），右上胶囊里“我的二维码”（`MyQRCodeSheet`，matrix.to 链接）和编辑昵称。
   - `Support/AvatarCache.swift`：聊天列表头像（`RoomAvatar`）的内存缓存，退出登录清空；下载和本机存储交给 SDK（`ChatService.avatarThumbnail`）。
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/AppLock.swift`：应用锁（“我”页的“Face ID 锁”）。开着时退到后台就锁，回来自动弹一次 Face ID（不行用锁屏密码）；iPhone 上不在前台就盖住界面，多任务界面看不到聊天；锁屏放在单独的高层级窗口里，盖得住弹着的面板和全屏看图。
@@ -76,6 +76,7 @@
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
   - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动），`source` 进来用。
+  - `asc-dev-certs.py`：吊销云端传 TestFlight 时 Xcode 自动建的开发证书（“Created via API”；每轮新 runner 建一张，私钥随 runner 删掉，攒到上限签名就失败，2026-12-18）。`apple.yml` 每轮开头清掉超过 2 小时的、传完吊销这一轮建的；人在 Xcode 里建的证书不碰。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
   - `launch-logo.py`：从应用图标抠出开屏标志（浅色、深色两套，透明底），换了图标重跑。
   - `l10n.py`：翻译表工具（`sync` 生成中文表、`check [--strict]` 核对、`missing` 列还没翻的）；`l10n-xliff.py`：Mac 上按 `-exportLocalizations` 导出的 key 核对英文表。

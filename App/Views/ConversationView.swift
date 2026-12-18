@@ -232,20 +232,20 @@ struct ConversationView: View {
         return nil
     }
 
-    /// 导航栏正中的头像（照 Luma）：对方 / 群的头像；“我的设备”、服务器管理用图标。点了进详情。
+    /// 导航栏正中的头像（照 Luma，46pt，下沿压住名字胶囊的上沿）：对方 / 群的头像；“我的设备”、服务器管理用图标。点了进详情。
     @ViewBuilder private var headerAvatar: some View {
         let avatar = Group {
             switch route {
             case .room(let id, let name, _):
                 RoomAvatar(name: title.isEmpty ? name : title,
-                           url: app.rooms.first { $0.id == id }?.avatarURL, size: 36, colorSeed: id)
+                           url: app.rooms.first { $0.id == id }?.avatarURL, size: Self.headerAvatarSize, colorSeed: id)
             case .myDevices:
                 headerIcon("laptopcomputer.and.iphone", tint: .accentColor)
             case .serverConsole:
                 headerIcon("server.rack", tint: .gray)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 48, height: 48)
         .contentShape(Circle())
         if let detailsRoute {
             NavigationLink(value: detailsRoute) { avatar }
@@ -257,11 +257,13 @@ struct ConversationView: View {
         }
     }
 
+    private static let headerAvatarSize: CGFloat = 46
+
     private func headerIcon(_ systemImage: String, tint: Color) -> some View {
         Image(systemName: systemImage)
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(size: 19, weight: .medium))
             .foregroundStyle(.white)
-            .frame(width: 36, height: 36)
+            .frame(width: Self.headerAvatarSize, height: Self.headerAvatarSize)
             .background(tint.gradient, in: Circle())
     }
 
@@ -270,25 +272,25 @@ struct ConversationView: View {
         let label = VStack(spacing: 1) {
             HStack(spacing: 3) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .lineLimit(1)
                 if detailsRoute != nil {
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(.tertiary)
                 }
             }
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .monospacedDigit()
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .frame(minHeight: 36)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .frame(minHeight: 38)
         .contentShape(Capsule())
         Group {
             if let detailsRoute {
@@ -302,7 +304,8 @@ struct ConversationView: View {
         }
         .accessibilityElement(children: .combine)
         .frame(maxWidth: 260)
-        .padding(.top, 2)
+        // 往上提一点塞到头像下面（照 Luma：头像下沿压住胶囊上沿几个点；导航栏在上层，头像盖着胶囊）。
+        .padding(.top, -6)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
     }
@@ -1927,11 +1930,15 @@ struct MessageRow: Identifiable {
 
     let id: String
     let content: Content
-    /// 一段连着发的消息（同一人、5 分钟内）的最后一条：气泡下面写时间（#39）。
-    var showsTime = false
+    /// 一段连着发的消息（同一人、5 分钟内）的最后一条：气泡带“冒泡”尾巴。
+    /// 时间不再写在气泡下面（照 Luma，2026-12-18），隔得久了插一行“今天，16:59”，见 `timeGap`。
+    var endsGroup = false
     /// 同一段里连着撤回的几条只占一行“4 条消息已撤回”，不然一串一模一样的灰框很乱（2026-12-18 录屏）。
     /// 行的 ID 用这串的第一条，后面再撤回一条时这一行不重建；显示的时间用最后一条的。
     var redactedCount = 1
+
+    /// 和上一条隔了这么久（或者跨了天）就插一行时间分隔“今天，16:59”（照 Luma：气泡下面不写时间）。
+    static let timeGap: TimeInterval = 15 * 60
 
     /// `now` 只用来算日期分隔写“今天”还是“昨天”，界面传 `DayClock.shared.today`，过了零点会重画。
     static func rows(for messages: [ChatMessage], showsSenderNames: Bool, now: Date = .now,
@@ -1941,8 +1948,9 @@ struct MessageRow: Identifiable {
         var lastMessageIndex: Int?
         for message in messages {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
-            if newDay {
-                // “今天，16:59”：日期后面带这一天第一条的钟点（照 Luma）。
+            let gap = previous.map { message.date.timeIntervalSince($0.date) } ?? .infinity
+            if newDay || gap >= timeGap {
+                // “今天，16:59”：日期后面带这一段第一条的钟点（照 Luma）。
                 let day = RelativeDay.title(for: message.date, now: now, calendar: calendar)
                 rows.append(MessageRow(id: "day-\(message.id)", content: .day(String(localized: "\(day)，\(ChatTime.clock(message.date))"))))
             }
@@ -1956,13 +1964,13 @@ struct MessageRow: Identifiable {
                 previous = message
                 continue
             }
-            // 这条另起一段：上一段的最后一条写时间。
-            if !sameSender, let last = lastMessageIndex { rows[last].showsTime = true }
+            // 这条另起一段：上一段的最后一条带尾巴。
+            if !sameSender, let last = lastMessageIndex { rows[last].endsGroup = true }
             rows.append(MessageRow(id: message.id, content: .message(message, senderName: name, joinsPrevious: sameSender)))
             lastMessageIndex = rows.count - 1
             previous = message
         }
-        if let last = lastMessageIndex { rows[last].showsTime = true }
+        if let last = lastMessageIndex { rows[last].endsGroup = true }
         return rows
     }
 }
@@ -1984,7 +1992,7 @@ private struct MessageRowView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         case .message(let message, let senderName, let joinsPrevious):
-            MessageBubble(message: message, senderName: senderName, showsTime: row.showsTime,
+            MessageBubble(message: message, senderName: senderName, endsGroup: row.endsGroup,
                           redactedCount: row.redactedCount, receipt: receipt, model: model)
                 .padding(.top, joinsPrevious ? 2 : 8)
         }
@@ -1996,7 +2004,8 @@ private struct MessageRowView: View {
 private struct MessageBubble: View {
     let message: ChatMessage
     let senderName: String?
-    let showsTime: Bool
+    /// 一段的最后一条：带“冒泡”尾巴。
+    let endsGroup: Bool
     /// 同一人连着撤回的几条合成一行（`MessageRow.rows`），这里是条数。
     var redactedCount = 1
     /// 自己最后一条下面的“已读”“已发送”。
@@ -2079,7 +2088,7 @@ private struct MessageBubble: View {
                 if !message.reactions.isEmpty {
                     reactionsRow
                 }
-                if showsTime || message.isEdited || message.editFailed {
+                if message.isEdited || message.editFailed {
                     footer
                 }
                 if let receipt {
@@ -2109,7 +2118,7 @@ private struct MessageBubble: View {
     }
 
     /// 气泡下面的表情回应：一个表情一颗小胶囊，带人数；自己点过的蓝底蓝边，点一下撤掉，别的点一下加上。
-    /// 气泡下面一行小字：“已编辑”、时间。
+    /// 气泡下面一行小字：“已编辑”或“没改成”。时间不写在这里（照 Luma，见 `MessageRow.timeGap`）。
     private var footer: some View {
         HStack(spacing: 4) {
             if message.editFailed {
@@ -2119,8 +2128,6 @@ private struct MessageBubble: View {
             } else if message.isEdited {
                 Text("已编辑")
             }
-            if showsTime && (message.isEdited || message.editFailed) { Text("·") }
-            if showsTime { Text(message.date, format: .dateTime.hour().minute()).monospacedDigit() }
         }
         .font(.caption2)
         .foregroundStyle(.tertiary)
@@ -2286,7 +2293,7 @@ private struct MessageBubble: View {
         .foregroundStyle(message.isOwn ? Color.white : Color.primary)
         .padding(.horizontal, 13)
         .padding(.vertical, 8)
-        .background { BubbleBackground(isOwn: message.isOwn, hasTail: showsTime) }
+        .background { BubbleBackground(isOwn: message.isOwn, hasTail: endsGroup) }
     }
 
     /// 撤回了的、显示不了的：灰字、描边，不像正常消息那样有底色。
