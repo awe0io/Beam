@@ -134,7 +134,7 @@ struct RecoveryKeyEntry: View {
                 if let passkeyError {
                     Text(passkeyError)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
                 }
@@ -203,7 +203,7 @@ struct RecoveryKeyEntry: View {
             .background(Color.beamSurface, in: .beamCard)
             .overlay {
                 RoundedRectangle.beamCard
-                    .strokeBorder(Color.red, lineWidth: 1)
+                    .strokeBorder(Color.beamDanger, lineWidth: 1)
                     .opacity(error == nil && invalid.isEmpty ? 0 : 1)
             }
             // 底部一条细进度线：输了多少（满 48 位变绿），不用盯着数字看（#39）。
@@ -234,10 +234,10 @@ struct RecoveryKeyEntry: View {
                         .foregroundStyle(StatusTone.success.color)
                 } else if let error {
                     Text(error)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                 } else if !invalid.isEmpty {
                     Text(invalidMessage)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                 } else if RecoveryKeyFormat.isComplete(input) {
                     Label("位数对了", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(StatusTone.success.color)
@@ -549,7 +549,7 @@ private struct IdentityResetPasswordSheet: View {
                     .accessibilityIdentifier("identity-reset-password")
                 Group {
                     if let error {
-                        Text(error).foregroundStyle(.red)
+                        Text(error).foregroundStyle(Color.beamDanger)
                     } else {
                         Text("服务器要确认是你本人在重置。")
                             .foregroundStyle(.secondary)
@@ -562,7 +562,7 @@ private struct IdentityResetPasswordSheet: View {
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
-                .tint(.red)
+                .tint(Color.beamDanger)
                 .disabled(isWorking || password.isEmpty)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)

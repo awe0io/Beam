@@ -22,14 +22,12 @@ struct ConversationView: View {
     @State private var isAttaching = false
     /// 管理房间里点了“管理”：弹出发邀请码的面板。
     @State private var isAdministering = false
-    @State private var isShowingDetails = false
     /// 好几个人的加密身份都变了：列出每个人（名字和账号），一个个确认（#70）。
     @State private var isListingIdentityChanges = false
     /// 打开失败后点“重试”加一，`run` 重新跑。
     @State private var openAttempt = 0
     /// “我的设备”副标题用的设备列表；读不到就不写副标题。
     @State private var myDevices: [AccountDevice]?
-    @Environment(\.dismiss) private var dismissPage
     /// 群聊里刚拉黑了一个人：顶上提示一下。
     @State private var blockedNotice: String?
     #if os(macOS)
@@ -110,6 +108,10 @@ struct ConversationView: View {
 
     var body: some View {
         content
+            #if os(iOS)
+            // 顶上正中：头像在导航栏里，名字胶囊挂在它下面（照 Luma），点了进聊天详情。
+            .safeAreaInset(edge: .top, spacing: 0) { headerPill }
+            #endif
             .background(Color.beamChatBackground)
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
@@ -119,21 +121,28 @@ struct ConversationView: View {
             }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // 保留系统导航栏（右滑返回、玻璃返回键照系统的），系统标题换成正中的头像 + 下面的名字胶囊。
+            .toolbar(removing: .title)
+            .toolbar {
+                ToolbarItem(placement: .principal) { headerAvatar }
+                    .sharedBackgroundVisibility(.hidden)
+            }
             #endif
             // 二级页面隐藏底栏，底栏跟着推入、返回的进度淡出淡入（硬规则 8）。
             .hidesTabBarWithTransition()
-            // 普通会话右上角进详情：对方的完整 ID、举报、拉黑、删除聊天。
+            #if os(macOS)
+            // Mac 右上角进详情：对方的完整 ID、举报、拉黑、删除聊天。
             .toolbar {
                 if case .room(let id, _, _) = route {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("聊天详情", systemImage: "info.circle") { isShowingDetails = true }
-                            .accessibilityIdentifier("conversation-details")
-                            .sheet(isPresented: $isShowingDetails) {
-                                RoomDetailsView(roomID: id) { dismissPage() }
-                            }
+                        NavigationLink(value: RoomDetailsRoute(id: id)) {
+                            Label("聊天详情", systemImage: "info.circle")
+                        }
+                        .accessibilityIdentifier("conversation-details")
                     }
                 }
             }
+            #endif
             // 长按消息选“举报”：选一个原因。
             .confirmationDialog(
                 String(localized: "举报这条消息"),
@@ -148,7 +157,7 @@ struct ConversationView: View {
                 Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
             }
             .topNotice(String(localized: "已举报"), message: Binding(
-                get: { model.reported ? (model.isGroup ? String(localized: "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。") : String(localized: "服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。")) : nil },
+                get: { model.reported ? (model.isGroup ? String(localized: "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。") : String(localized: "服务器管理员会看到。不想再收到对方的消息，点顶上的名字进聊天详情就能拉黑。")) : nil },
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
             // 群聊里长按别人的消息选“拉黑”：确认后这个人在哪儿说的话、发的邀请都不再收到，群聊还留着。
@@ -212,6 +221,89 @@ struct ConversationView: View {
             .topNotice(String(localized: "没成功"), message: $model.error)
             .modifier(UndecryptableHelp(model: model))
     }
+
+    #if os(iOS)
+    /// 能进聊天详情的会话（“我的设备”、服务器管理没有详情页）。
+    private var detailsRoute: RoomDetailsRoute? {
+        if case .room(let id, _, _) = route { return RoomDetailsRoute(id: id) }
+        return nil
+    }
+
+    /// 导航栏正中的头像（照 Luma）：对方 / 群的头像；“我的设备”、服务器管理用图标。点了进详情。
+    @ViewBuilder private var headerAvatar: some View {
+        let avatar = Group {
+            switch route {
+            case .room(let id, let name, _):
+                RoomAvatar(name: title.isEmpty ? name : title,
+                           url: app.rooms.first { $0.id == id }?.avatarURL, size: 36, colorSeed: id)
+            case .myDevices:
+                headerIcon("laptopcomputer.and.iphone", tint: .accentColor)
+            case .serverConsole:
+                headerIcon("server.rack", tint: .gray)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Circle())
+        if let detailsRoute {
+            NavigationLink(value: detailsRoute) { avatar }
+                .buttonStyle(.plain)
+                .accessibilityLabel("聊天详情")
+                .accessibilityIdentifier("conversation-details")
+        } else {
+            avatar.accessibilityHidden(true)
+        }
+    }
+
+    private func headerIcon(_ systemImage: String, tint: Color) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 36, height: 36)
+            .background(tint.gradient, in: Circle())
+    }
+
+    /// 头像下面的玻璃胶囊：名字（能进详情的带“›”），第二行小字是副标题（连不上服务器、“我的设备”的设备和传送进度）。
+    @ViewBuilder private var headerPill: some View {
+        let label = VStack(spacing: 1) {
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if detailsRoute != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(minHeight: 36)
+        .contentShape(Capsule())
+        Group {
+            if let detailsRoute {
+                NavigationLink(value: detailsRoute) { label }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .accessibilityHint("打开聊天详情")
+            } else {
+                label.glassEffect(.regular, in: Capsule())
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .frame(maxWidth: 260)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+    }
+    #endif
 
     @ViewBuilder private var content: some View {
         switch model.phase {
@@ -277,8 +369,9 @@ struct ConversationView: View {
                             .onAppear { model.loadOlder() }
                     }
                 }
+                let receipt = receiptText
                 ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames, now: DayClock.shared.today)) { row in
-                    MessageRowView(row: row, model: model)
+                    MessageRowView(row: row, model: model, receipt: row.id == receipt?.messageID ? receipt?.text : nil)
                 }
                 // 最底下的这条线露出来，才算用户看到了最后一条消息（已读回执看它）。
                 Color.clear
@@ -308,6 +401,20 @@ struct ConversationView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    /// 自己最后一条下面的小字（照 Luma）：私聊“已读”，群聊“3 人已读”，还没人读“已发送”（Matrix 没有送达回执）。
+    /// “我的设备”和服务器管理不写：都是自己的设备、机器人，读没读没意义。
+    private var receiptText: (messageID: String, text: String)? {
+        guard case .room(_, _, let isDirect) = route, let status = ChatMessage.readStatus(of: model.messages) else { return nil }
+        let text: String = if status.readers == 0 {
+            String(localized: "已发送")
+        } else if isDirect {
+            String(localized: "已读")
+        } else {
+            String(localized: "\(status.readers) 人已读")
+        }
+        return (status.messageID, text)
     }
 
     @ViewBuilder private var emptyHint: some View {
@@ -480,15 +587,16 @@ struct ConversationView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 // 服务器管理不加密：只收发文字，不给发照片和文件。
                 if !isServerConsole {
+                    // 照 Luma：左边一颗玻璃圆，灰色的相册图标，点了弹附件面板（相册 + 文件，硬规则 24）。
                     Button {
                         inputFocused = false
                         isAttaching = true
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
+                        Image(systemName: "photo.fill")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.secondary)
                             .frame(width: 44, height: 44)
-                            // .plain 按钮只认标签里画出来的像素：不加这行只有中间的“+”字形能点，
+                            // .plain 按钮只认标签里画出来的像素：不加这行只有中间的图标能点，
                             // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
                             .contentShape(Circle())
                     }
@@ -513,28 +621,36 @@ struct ConversationView: View {
                     .accessibilityLabel("管理：发邀请码")
                     .accessibilityIdentifier("conversation-admin")
                 }
-                TextField("消息", text: $model.draft, axis: .vertical)
-                    // Mac 默认的带框样式会在玻璃里再画一圈框。
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...6)
-                    .focused($inputFocused)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .frame(minHeight: 44)
-                    .glassEffect(.regular.interactive(), in: .beamCard)
-                    .accessibilityIdentifier("conversation-input")
-                Button(action: model.send) {
-                    Image(systemName: model.editing == nil ? "arrow.up" : "checkmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(model.canSend ? .white : .secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                // 输入框和发送键在同一块玻璃里（照 Luma）：发送键是框里右端的小圆，没字灰、有字蓝。
+                HStack(alignment: .bottom, spacing: 4) {
+                    TextField("消息…", text: $model.draft, axis: .vertical)
+                        // Mac 默认的带框样式会在玻璃里再画一圈框。
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...6)
+                        .focused($inputFocused)
+                        .padding(.vertical, 11)
+                        .accessibilityIdentifier("conversation-input")
+                    Button(action: model.send) {
+                        Image(systemName: model.editing == nil ? "arrow.up" : "checkmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(model.canSend ? Color.ownBubble : Color.secondary.opacity(0.25), in: Circle())
+                            .frame(width: 38, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.canSend)
+                    .animation(Motion.snappy(reduceMotion), value: model.canSend)
+                    .accessibilityLabel(model.editing == nil ? String(localized: "发送") : String(localized: "保存修改"))
+                    .accessibilityIdentifier("conversation-send")
                 }
-                .buttonStyle(.plain)
-                .glassEffect(model.canSend ? .regular.tint(.accentColor).interactive() : .regular, in: Circle())
-                .disabled(!model.canSend)
-                .accessibilityLabel(model.editing == nil ? String(localized: "发送") : String(localized: "保存修改"))
-                .accessibilityIdentifier("conversation-send")
+                .padding(.leading, 16)
+                .padding(.trailing, 4)
+                .frame(minHeight: 44)
+                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .onTapGesture { inputFocused = true }
             }
         }
         .padding(.horizontal, 12)
@@ -620,7 +736,7 @@ final class ConversationModel {
     /// 群聊里长按选了“拉黑”的那条（拉黑发它的人），等确认。
     var blocking: ChatMessage?
     /// 群聊（不是私聊、不是“我的设备”、不是服务器管理房间）：长按别人的消息能拉黑发消息的人。
-    /// 私聊在右上角聊天详情里拉黑（同时删掉聊天）。
+    /// 私聊在聊天详情（点顶上的名字）里拉黑（同时删掉聊天）。
     private(set) var isGroup = false
     var error: String?
     /// 发出去了、但打了折扣（实况照片只发了静态图）：不是“没成功”，标题另说。
@@ -1823,7 +1939,9 @@ struct MessageRow: Identifiable {
         for message in messages {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             if newDay {
-                rows.append(MessageRow(id: "day-\(message.id)", content: .day(RelativeDay.title(for: message.date, now: now, calendar: calendar))))
+                // “今天，16:59”：日期后面带这一天第一条的钟点（照 Luma）。
+                let day = RelativeDay.title(for: message.date, now: now, calendar: calendar)
+                rows.append(MessageRow(id: "day-\(message.id)", content: .day(String(localized: "\(day)，\(ChatTime.clock(message.date))"))))
             }
             let sameSender = !newDay && previous?.senderID == message.senderID
                 && message.date.timeIntervalSince(previous?.date ?? .distantPast) < 300
@@ -1849,19 +1967,22 @@ struct MessageRow: Identifiable {
 private struct MessageRowView: View {
     let row: MessageRow
     let model: ConversationModel
+    /// 自己最后一条下面的“已读”“已发送”。
+    var receipt: String?
 
     var body: some View {
         switch row.content {
         case .day(let title):
             Text(title)
-                .font(.footnote.weight(.medium))
+                .font(.footnote)
                 .foregroundStyle(.secondary)
+                .monospacedDigit()
                 .frame(maxWidth: .infinity)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         case .message(let message, let senderName, let joinsPrevious):
             MessageBubble(message: message, senderName: senderName, showsTime: row.showsTime,
-                          redactedCount: row.redactedCount, model: model)
+                          redactedCount: row.redactedCount, receipt: receipt, model: model)
                 .padding(.top, joinsPrevious ? 2 : 8)
         }
     }
@@ -1875,6 +1996,8 @@ private struct MessageBubble: View {
     let showsTime: Bool
     /// 同一人连着撤回的几条合成一行（`MessageRow.rows`），这里是条数。
     var redactedCount = 1
+    /// 自己最后一条下面的“已读”“已发送”。
+    var receipt: String?
     let model: ConversationModel
 
     @Environment(\.openURL) private var openURL
@@ -1911,7 +2034,7 @@ private struct MessageBubble: View {
                 } label: {
                     // 图标 28pt，点按范围 44pt（规范：点按范围至少 44×44）。
                     Image(systemName: "exclamationmark.circle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                         .frame(width: 28, height: 28)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
@@ -1956,6 +2079,13 @@ private struct MessageBubble: View {
                 if showsTime || message.isEdited || message.editFailed {
                     footer
                 }
+                if let receipt {
+                    Text(receipt)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .transition(.opacity)
+                }
             }
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
             .accessibilityElement(children: .combine)
@@ -1982,7 +2112,7 @@ private struct MessageBubble: View {
             if message.editFailed {
                 Label("没改成，长按再改一次", systemImage: "exclamationmark.circle.fill")
                     .labelStyle(.titleAndIcon)
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(Color.beamDanger)
             } else if message.isEdited {
                 Text("已编辑")
             }
@@ -2151,10 +2281,9 @@ private struct MessageBubble: View {
         }
         .font(.body)
         .foregroundStyle(message.isOwn ? Color.white : Color.primary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(message.isOwn ? Color.ownBubble : Color.incomingBubble,
-                    in: .beamMedium)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .background { BubbleBackground(isOwn: message.isOwn, hasTail: showsTime) }
     }
 
     /// 撤回了的、显示不了的：灰字、描边，不像正常消息那样有底色。
@@ -2203,6 +2332,35 @@ private struct MessageBubble: View {
         if !message.isOwn, model.isGroup {
             Button("拉黑 \(message.senderName)", systemImage: "hand.raised", role: .destructive) { model.blocking = message }
         }
+    }
+}
+
+/// 文字气泡的底（照 Luma）：圆角 18，单行是两头全圆的胶囊；一段的最后一条带“冒泡”的尾巴：
+/// 气泡下角鼓出一个小圆，外面再跟一个小圆点。自己的在右下，对方的在左下。
+private struct BubbleBackground: View {
+    let isOwn: Bool
+    let hasTail: Bool
+
+    var body: some View {
+        let color = isOwn ? Color.ownBubble : Color.incomingBubble
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(color)
+            .overlay(alignment: isOwn ? .bottomTrailing : .bottomLeading) {
+                if hasTail {
+                    ZStack {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 10, height: 10)
+                            .offset(x: isOwn ? 1 : -1, y: -1)
+                        Circle()
+                            .fill(color)
+                            .frame(width: 4.5, height: 4.5)
+                            .offset(x: isOwn ? 7.5 : -7.5, y: 2.5)
+                    }
+                    .frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
+                }
+            }
     }
 }
 

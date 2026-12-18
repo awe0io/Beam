@@ -234,7 +234,7 @@
 "消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。" = "Messages are encrypted and the server can't see them. Reporting sends this message's text to the server admin.";
 "已举报" = "Reported";
 "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。" = "The server admin will see it. To stop getting messages from this person, long-press a message and choose “Block”.";
-"服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。" = "The server admin will see it. To stop getting their messages, block them in Chat Details at the top right.";
+"服务器管理员会看到。不想再收到对方的消息，点顶上的名字进聊天详情就能拉黑。" = "The server admin will see it. To stop getting their messages, tap their name at the top to open Chat Details and block them.";
 "拉黑 %@？" = "Block %@?";
 "拉黑" = "Block";
 "%@ 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。" = "You won't get messages or invites from %@. This group stays. You can unblock them later in Me → Advanced → Blocked People.";
@@ -948,3 +948,9 @@
 "缓存" = "Cache";
 "空间" = "Storage";
 "删除账号" = "Delete Account";
+"打开聊天详情" = "Opens chat details";
+"消息…" = "Message…";
+"%lld 位成员" = "%lld members";
+"打开“我”" = "Opens Me";
+"已发送" = "Sent";
+"%lld 人已读" = "Read by %lld";

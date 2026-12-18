@@ -502,7 +502,7 @@ struct MeView: View {
     }
 
     private var attachmentCacheLabel: some View {
-        SettingsRowLabel(String(localized: "附件缓存"), systemImage: "internaldrive.fill", color: .gray)
+        SettingsRowLabel(String(localized: "附件缓存"), systemImage: "internaldrive")
     }
 
     private var rows: some View {
@@ -532,7 +532,7 @@ struct MeView: View {
                 if let avatarError {
                     Text(avatarError)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                         .padding(.horizontal, 16)
                 }
             }
@@ -540,12 +540,12 @@ struct MeView: View {
 
             MeGroup {
                 NavigationLink(value: MeRoute.devices) {
-                    MeRow { SettingsRowLabel(String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone") } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 MeDivider()
                 NavigationLink(value: MeRoute.password) {
-                    MeRow { SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation", color: .teal) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation") } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
@@ -557,7 +557,7 @@ struct MeView: View {
                     MeDivider()
                 }
                 MeRow {
-                    SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage, color: .green)
+                    SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage)
                 } trailing: {
                     AppLockToggle(problem: $appLockProblem)
                 }
@@ -567,7 +567,7 @@ struct MeView: View {
                     MeDivider()
                     // 单选用系统菜单，改了立即生效（硬规则 1、5、10）。
                     MeRow {
-                        SettingsRowLabel("自动锁定", systemImage: "timer", color: .green)
+                        SettingsRowLabel("自动锁定", systemImage: "timer")
                     } trailing: {
                         Picker("自动锁定", selection: Binding(
                             get: { AppLock.shared.macTimeout },
@@ -588,7 +588,7 @@ struct MeView: View {
                 // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
                 if app.supportsQRLogin {
                     Button { isScanningToSignIn = true } label: {
-                        MeRow { SettingsRowLabel(String(localized: "扫码登录电脑"), systemImage: "qrcode.viewfinder", color: .indigo) } trailing: { MeChevron() }
+                        MeRow { SettingsRowLabel(String(localized: "扫码登录电脑"), systemImage: "qrcode.viewfinder") } trailing: { MeChevron() }
                     }
                     .buttonStyle(MeRowButtonStyle())
                     .accessibilityIdentifier("me-scan-to-sign-in")
@@ -596,7 +596,7 @@ struct MeView: View {
                 }
                 #endif
                 NavigationLink(value: MeRoute.recoveryKey) {
-                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key.fill", color: .blue) } trailing: {
+                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key") } trailing: {
                         recoveryStatus
                         MeChevron()
                     }
@@ -606,7 +606,7 @@ struct MeView: View {
                 if app.storeUnencrypted {
                     MeDivider()
                     Button { isExplainingStoreEncryption = true } label: {
-                        MeRow { SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock.fill", color: .gray) } trailing: {
+                        MeRow { SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock") } trailing: {
                             Text("未加密").foregroundStyle(Color.accentColor)
                             MeChevron()
                         }
@@ -620,7 +620,7 @@ struct MeView: View {
             MeGroup {
                 // 常用设置放在“我”首页，单选用系统菜单、改了立即生效（硬规则 1、5、10）。
                 MeRow {
-                    SettingsRowLabel(String(localized: "外观"), systemImage: "circle.lefthalf.filled", color: .purple)
+                    SettingsRowLabel(String(localized: "外观"), systemImage: "circle.lefthalf.filled")
                 } trailing: {
                     Picker("外观", selection: $appearance) {
                         ForEach(AppAppearance.allCases) { option in
@@ -635,7 +635,7 @@ struct MeView: View {
                 MeDivider()
                 // 单选用系统菜单，改了就生效（硬规则 1、10）。
                 MeRow {
-                    SettingsRowLabel(String(localized: "自动下载文件"), systemImage: "arrow.down.circle.fill", color: .green)
+                    SettingsRowLabel(String(localized: "自动下载文件"), systemImage: "arrow.down.circle")
                 } trailing: {
                     Picker("自动下载文件", selection: $autoDownload) {
                         ForEach(AutoDownload.allCases) { option in
@@ -674,7 +674,7 @@ struct MeView: View {
                     MeDivider()
                     NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
                         MeRow {
-                            SettingsRowLabel(String(localized: "服务器管理"), systemImage: "server.rack", color: .blue)
+                            SettingsRowLabel(String(localized: "服务器管理"), systemImage: "server.rack")
                         } trailing: {
                             if console.unreadCount > 0 {
                                 Text("\(console.unreadCount) 条新通知")
@@ -689,7 +689,7 @@ struct MeView: View {
                 }
                 MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
-                    MeRow { SettingsRowLabel(String(localized: "高级"), systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "高级"), systemImage: "gearshape") } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
             }
@@ -701,7 +701,7 @@ struct MeView: View {
                     checkSignOut()
                 } label: {
                     MeRow {
-                        Text("退出登录").foregroundStyle(.red)
+                        Text("退出登录").foregroundStyle(Color.beamDanger)
                     } trailing: {
                         if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { ProgressView() }
                     }
@@ -713,7 +713,7 @@ struct MeView: View {
                 MeDivider(inset: 20)
                 // 上架要求 App 内能注销（#49）。放在退出登录下面，同样红字。
                 NavigationLink(value: MeRoute.deactivate) {
-                    MeRow { Text("注销账号").foregroundStyle(.red) } trailing: { MeChevron() }
+                    MeRow { Text("注销账号").foregroundStyle(Color.beamDanger) } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 .disabled(app.isSigningOut || app.isChangingRecovery)
@@ -779,7 +779,7 @@ struct MeView: View {
         switch app.recovery {
         // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
         case .enabled: Text("已开启").foregroundStyle(StatusTone.success.color)
-        case .disabled: Text("未开启").foregroundStyle(.red)
+        case .disabled: Text("未开启").foregroundStyle(Color.beamDanger)
         case .needsRecoveryKey: Text("待输入").foregroundStyle(Color.accentColor)
         case .unknown: EmptyView()
         }
@@ -868,7 +868,7 @@ private struct NotificationsRow: View {
 
     var body: some View {
         Button(action: open) {
-            MeRow { SettingsRowLabel("通知", systemImage: "bell.badge.fill", color: .red) } trailing: {
+            MeRow { SettingsRowLabel("通知", systemImage: "bell.badge") } trailing: {
                 Text(push.isAllowed ? "已开启" : "未开启")
                     .foregroundStyle(push.isAllowed ? Color.green : Color.accentColor)
                 MeChevron()
@@ -916,27 +916,26 @@ private struct AvatarKey: Hashable {
     let colorScheme: ColorScheme
 }
 
-/// 设置列表的一行：系统设置那样的彩色小方块图标 + 名字。
+/// 设置列表的一行：单色线稿图标 + 名字（照 Luma，用户 2026-12-18 定，不再用系统设置那样的彩色小方块）。
+/// `color` 只留给要提醒的行（比如红色的退出登录），平常的行图标和文字同色。
 private struct SettingsRowLabel: View {
     let title: String
     let systemImage: String
-    let color: Color
+    let color: Color?
 
-    init(_ title: String, systemImage: String, color: Color) {
+    init(_ title: String, systemImage: String, color: Color? = nil) {
         self.title = title
         self.systemImage = systemImage
         self.color = color
     }
 
     var body: some View {
-        // 不用 Label：它的图标和文字间距由系统定，分隔线对不齐；这里固定 12。
+        // 不用 Label：它的图标和文字间距由系统定，分隔线对不齐；这里固定 12，图标占 28 宽（分隔线从 60 开始）。
         HStack(spacing: 12) {
-            // 图标块 28pt、圆角 7（docs/DESIGN.md“颜色”）。
             Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(.system(size: 18))
+                .foregroundStyle(color ?? Color.primary)
                 .frame(width: 28, height: 28)
-                .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .accessibilityHidden(true)
             Text(title)
         }

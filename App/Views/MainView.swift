@@ -81,6 +81,8 @@ struct MainView: View {
         }
         // 底栏不随滚动缩成一个小胶囊（用户 2026-12-18 定，所有项目都不要），一直完整显示。
         .tabBarMinimizeBehavior(.never)
+        // 聊天、文件页左上角的头像点了切到“我”。
+        .environment(\.selectSection) { tab = $0 }
         // 锁着时先不跳（Gemini 第二轮审查：别人长按图标点快捷入口，没解锁就把原来开着的会话换掉了），解锁后再跳。
         .onChange(of: QuickActionTrigger(token: quickActions.token, locked: lock.isLocked), initial: true) { _, trigger in
             guard !trigger.locked else { return }
@@ -283,6 +285,7 @@ private struct SectionStack: View {
         }
         .environment(\.openChat) { route in path.append(route) }
         .environment(\.openMeRoute) { route in path.append(route) }
+        .environment(\.popToRoot) { path = NavigationPath() }
         .onChange(of: openRequest, initial: true) { _, request in
             guard let request else { return }
             path = request.route.map { NavigationPath([$0]) } ?? NavigationPath()
@@ -296,6 +299,8 @@ extension EnvironmentValues {
     @Entry var openChat: (ChatRoute) -> Void = { _ in }
     /// 从代码里推进“我”页的一页（搜设置选中的那项）。
     @Entry var openMeRoute: (MeRoute) -> Void = { _ in }
+    /// 退回这一栏的首页（聊天详情里删了聊天、拉黑后，会话页也不用留）。
+    @Entry var popToRoot: () -> Void = {}
 }
 
 private struct SectionRoot: View {

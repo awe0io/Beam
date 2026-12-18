@@ -2458,6 +2458,8 @@ enum MessageMapping {
             // 只改文字（附件的说明 Beam 还不发）。
             if case .text = content.msgType { message.canEdit = event.isOwn && event.isEditable }
         }
+        // 读回执：每个人挂在他读到的最新一条上（主时间线默认就跟踪，见 `room.timeline()`）；自己的不算。
+        message.readBy = Set(event.readReceipts.keys.filter { $0 != ownUserID })
         message.reactions = event.reactions.compactMap { reaction in
             guard !reaction.senders.isEmpty else { return nil }
             return ChatMessage.Reaction(key: reaction.key, count: reaction.senders.count,

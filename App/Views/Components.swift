@@ -45,7 +45,7 @@ struct HairlineDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(.separator)
+            .fill(Color.beamSeparator)
             .frame(height: 1 / max(displayScale, 1))
             .padding(.leading, leading)
             .padding(.trailing, 20)
@@ -366,8 +366,13 @@ struct BeamForm<Content: View>: View {
         Form {
             Group { content }
                 .listRowBackground(Color.beamSurface)
+                .listRowSeparatorTint(Color.beamSeparator)
         }
         .formStyle(.grouped)
+        // 照 Luma：很浅的灰底、白卡片，卡片之间空 20，一行 52 高（用户 2026-12-18 定）。
+        // 保留系统 Form（键盘避让、菜单、输入框焦点、左右滑都照系统的），只改样子。
+        .listSectionSpacing(20)
+        .environment(\.defaultMinListRowHeight, 52)
         .scrollContentBackground(.hidden)
         .background(Color.beamBackground)
         #else

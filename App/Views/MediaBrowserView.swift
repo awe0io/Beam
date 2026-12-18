@@ -28,7 +28,7 @@ struct MediaBrowserView: View {
 
     var body: some View {
         content
-            .background(Color.beamBackground)
+            .background(Color.beamChatBackground)
             .task(id: openAttempt) { await model.run(route, chat: app.chat) }
             .quickLookPreviewUnlessLocked($model.previewURL)
             #if os(iOS)
@@ -117,7 +117,7 @@ struct MediaBrowserView: View {
                     FileRow(item: item, model: model)
                 }
             }
-            .background(Color.beamSurface, in: .beamCard)
+            .background(Color.incomingBubble, in: .beamCard)
             .clipShape(.beamCard)
             .padding(.horizontal, 16)
             .padding(.top, section.media.isEmpty ? 0 : 8)
@@ -178,7 +178,7 @@ private struct MediaCell: View {
         Button {
             model.open(item.attachment, messageID: item.messageID)
         } label: {
-            Color.beamSurface
+            Color.incomingBubble
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     if let image {

@@ -347,7 +347,7 @@ private struct RemoveDevicePasswordSheet: View {
                         .accessibilityIdentifier("remove-device-password")
                 } footer: {
                     if let error {
-                        Text(error).foregroundStyle(.red)
+                        Text(error).foregroundStyle(Color.beamDanger)
                     } else {
                         Text("服务器要确认是你本人在操作。")
                     }
@@ -358,7 +358,7 @@ private struct RemoveDevicePasswordSheet: View {
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
-                    .tint(.red)
+                    .tint(Color.beamDanger)
                     .disabled(isWorking || password.isEmpty)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)

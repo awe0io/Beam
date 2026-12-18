@@ -81,30 +81,53 @@ enum Motion {
 }
 
 extension Color {
-    /// 页面底色：iOS 所有页面一个颜色，浅灰 #F2F2F7 / 纯黑（用户 2026-12-18 定，参考 WhatsApp：
-    /// 原来聊天页白、文件和“我”灰，切页有色差；聊天列表和会话页也一起用灰底）。
+    /// 浅色、深色各一个 sRGB 值的动态颜色（Mac 上同样跟着系统外观走）。
+    static func dynamic(light: UInt32, dark: UInt32) -> Color {
+        func components(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
+            (CGFloat((hex >> 16) & 0xFF) / 255, CGFloat((hex >> 8) & 0xFF) / 255, CGFloat(hex & 0xFF) / 255)
+        }
+        let (lr, lg, lb) = components(light)
+        let (dr, dg, db) = components(dark)
+        #if os(iOS)
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: dr, green: dg, blue: db, alpha: 1)
+                : UIColor(red: lr, green: lg, blue: lb, alpha: 1)
+        })
+        #else
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: dr, green: dg, blue: db, alpha: 1)
+                : NSColor(srgbRed: lr, green: lg, blue: lb, alpha: 1)
+        })
+        #endif
+    }
+
+    /// 详情、设置这类页面的底色：很浅的灰 #F6F7F8 / 纯黑，上面放白卡片（照 Luma，用户 2026-12-18 定）。
     static var beamBackground: Color {
         #if os(iOS)
-        Color(uiColor: .systemGroupedBackground)
+        dynamic(light: 0xF6F7F8, dark: 0x000000)
         #else
         Color(nsColor: .windowBackgroundColor)
         #endif
     }
 
-    /// 聊天列表和会话页的底色：和别的页面同一个（`beamBackground`），推入返回无色差（硬规则 16）。
-    static var beamChatBackground: Color { beamBackground }
+    /// 列表类页面（聊天列表、会话、文件）的底色：纯白 / 纯黑（照 Luma）。
+    static var beamChatBackground: Color {
+        #if os(iOS)
+        dynamic(light: 0xFFFFFF, dark: 0x000000)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
 
-    /// 自己发的消息气泡底色（浅 #0070E8 / 深 #0A6EE3）：比主题蓝深一点，白字对比度过 4.5:1（主题蓝只有 4.0 / 3.65，#67）。
+    /// 自己发的消息气泡底色 #0956ED（照 Luma，白字对比度 5.9:1）。
     static let ownBubble = Color("OwnBubble")
 
-    /// 对方消息气泡、会话里文件卡片与占位的底色：灰底会话上用白（浅 #FFFFFF，同 WhatsApp）/ 深 #262629。
+    /// 对方消息气泡、会话里文件卡片与占位的底色：白底会话上用浅灰 #F0F0F2 / 深 #262629。
     static var incomingBubble: Color {
         #if os(iOS)
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0x26 / 255.0, green: 0x26 / 255.0, blue: 0x29 / 255.0, alpha: 1)
-                : UIColor.white
-        })
+        dynamic(light: 0xF0F0F2, dark: 0x262629)
         #else
         Color.beamSurface
         #endif
@@ -113,20 +136,32 @@ extension Color {
     /// 列表行按下时的底色（同系统列表的按下高亮）。
     static var beamPressed: Color {
         #if os(iOS)
-        Color(uiColor: .systemGray4)
+        Color(uiColor: .systemGray5)
         #else
         Color(nsColor: .quaternaryLabelColor)
         #endif
     }
 
-    /// 卡片、分组、输入框的纯色表面：灰底上的白（浅 #FFFFFF / 深 #1C1C1E）。
+    /// 卡片、分组的纯色表面：浅灰底上的白（浅 #FFFFFF / 深 #1C1C1E）。
     static var beamSurface: Color {
         #if os(iOS)
-        Color(uiColor: .secondarySystemGroupedBackground)
+        dynamic(light: 0xFFFFFF, dark: 0x1C1C1E)
         #else
         Color(nsColor: .controlBackgroundColor)
         #endif
     }
+
+    /// 分隔线：很淡的 #EFEFF0 / #2C2C2E（照 Luma）。
+    static var beamSeparator: Color {
+        #if os(iOS)
+        dynamic(light: 0xEFEFF0, dark: 0x2C2C2E)
+        #else
+        Color(nsColor: .separatorColor)
+        #endif
+    }
+
+    /// 危险、出错的红：偏暗一点的 #D7332A（照 Luma），深色 #FF453A。
+    static var beamDanger: Color { dynamic(light: 0xD7332A, dark: 0xFF453A) }
 }
 
 /// 圆角只用这几档（DESIGN.md「间距、布局、圆角」），一律连续曲率；按钮、标签、状态用胶囊。
@@ -154,7 +189,7 @@ enum StatusTone {
         switch self {
         case .success: .green
         case .progress: .accentColor
-        case .danger: .red
+        case .danger: .beamDanger
         case .neutral: .secondary
         }
     }

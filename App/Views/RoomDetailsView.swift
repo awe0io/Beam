@@ -1,14 +1,18 @@
 import BeamCore
 import SwiftUI
 
-/// 会话详情（会话页右上角进来）：对方的完整 ID、成员、加密状态；举报、拉黑、退出会话。
-/// 拉黑或退出后回到聊天列表（`onLeft`）。
+/// 推进聊天详情用的路径值（会话页顶上点头像或名字）。
+struct RoomDetailsRoute: Hashable {
+    let id: String
+}
+
+/// 聊天详情（会话页点顶上的头像或名字推进来，照 Luma）：大头像和名字，照片和文件、对方的完整 ID、成员、
+/// 加密状态；举报、拉黑、退出会话。拉黑或退出后直接回到聊天列表（会话页也不留）。
 struct RoomDetailsView: View {
     let roomID: String
-    let onLeft: () -> Void
 
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.popToRoot) private var popToRoot
     @State private var details: RoomDetails?
     @State private var loadError: String?
     @State private var error: String?
@@ -26,52 +30,93 @@ struct RoomDetailsView: View {
     @State private var newName = ""
     @State private var verifyingPeer: RoomDetails.Member?
 
+    private var summary: RoomSummary? { app.rooms.first { $0.id == roomID } }
+
     var body: some View {
-        NavigationStack {
-            BeamForm {
-                if let details {
-                    content(details)
-                } else if let loadError {
-                    Section { Text(loadError).foregroundStyle(.red) }
-                } else {
-                    Section { ProgressView().frame(maxWidth: .infinity) }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle(details?.name ?? String(localized: "聊天详情"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .disabled(isWorking)
-            // 群聊右上角“+”邀请成员（硬规则 17：“添加”放导航栏右上角，不占整行）。私聊不能加人。
-            .toolbar {
-                if let details, !details.isDirect {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("邀请成员", systemImage: "person.badge.plus") { isInviting = true }
-                            .accessibilityIdentifier("room-invite")
-                    }
-                }
-            }
-            .sheet(isPresented: $isInviting) {
-                InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) {
-                    noticeTitle = String(localized: "已邀请")
-                    notice = String(localized: "邀请发出去了，对方接受后就会出现在成员里。")
-                }
-            }
-            .sheet(item: $verifyingPeer, onDismiss: { Task { await load() } }) { peer in
-                VerifyPeerSheet(userID: peer.id, name: peer.name)
+        BeamForm {
+            header
+            if let details {
+                content(details)
+            } else if let loadError {
+                Section { Text(loadError).foregroundStyle(Color.beamDanger) }
+            } else {
+                Section { ProgressView().frame(maxWidth: .infinity) }
             }
         }
-        .task { await load() }
-        .presentationDetents([.medium, .large])
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 420)
+        .navigationTitle(details?.name ?? summary?.name ?? String(localized: "聊天详情"))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        // 名字已经大大地写在头像下面，导航栏不再写一遍（硬规则 15）。
+        .toolbar(removing: .title)
         #endif
+        // 二级页面隐藏底栏，跟着转场淡入淡出（硬规则 8）。
+        .hidesTabBarWithTransition()
+        .disabled(isWorking)
+        // 群聊右上角“+”邀请成员（硬规则 17：“添加”放导航栏右上角，不占整行）。私聊不能加人。
+        .toolbar {
+            if let details, !details.isDirect {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("邀请成员", systemImage: "person.badge.plus") { isInviting = true }
+                        .accessibilityIdentifier("room-invite")
+                }
+            }
+        }
+        .sheet(isPresented: $isInviting) {
+            InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) {
+                noticeTitle = String(localized: "已邀请")
+                notice = String(localized: "邀请发出去了，对方接受后就会出现在成员里。")
+            }
+        }
+        .sheet(item: $verifyingPeer, onDismiss: { Task { await load() } }) { peer in
+            VerifyPeerSheet(userID: peer.id, name: peer.name)
+        }
+        .task { await load() }
         .topNotice(noticeTitle, message: Binding(get: { error == nil ? notice : nil }, set: { if $0 == nil { notice = nil } }), tone: .success)
         .topNotice(String(localized: "没成功"), message: $error)
     }
 
+    /// 顶上：大头像（80pt）、名字（22pt 粗体）、下面一行小字（私聊是对方的完整账号，群是人数）。照 Luma，不放卡片。
+    private var header: some View {
+        Section {
+            VStack(spacing: 6) {
+                RoomAvatar(name: details?.name ?? summary?.name ?? "", url: summary?.avatarURL, size: 80, colorSeed: roomID)
+                    .padding(.bottom, 6)
+                Text(details?.name ?? summary?.name ?? "")
+                    .font(.title2.weight(.bold))
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                if let details {
+                    Text(details.otherUser?.id ?? String(localized: "\(details.members.count) 位成员"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+    }
+
     @ViewBuilder private func content(_ details: RoomDetails) -> some View {
+        // 这个聊天里收发过的照片、视频、文件，按日期排（#39 文件页轻量版）。
+        Section {
+            NavigationLink {
+                MediaBrowserView(roomID: roomID)
+                    .navigationTitle("照片和文件")
+                    // 详情页已经藏了底栏，推进来的这页也要藏，不然底栏跟着冒出来。
+                    .hidesTabBarWithTransition()
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
+            } label: {
+                Label("照片和文件", systemImage: "photo.on.rectangle")
+            }
+            .accessibilityIdentifier("room-media")
+        }
+
         if let other = details.otherUser {
             Section {
                 LabeledContent("昵称", value: other.name)
@@ -155,20 +200,6 @@ struct RoomDetailsView: View {
             }
         }
 
-        // 这个聊天里收发过的照片、视频、文件，按日期排（#39 文件页轻量版）。
-        Section {
-            NavigationLink {
-                MediaBrowserView(roomID: roomID)
-                    .navigationTitle("照片和文件")
-                    #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
-            } label: {
-                Label("照片和文件", systemImage: "photo.on.rectangle")
-            }
-            .accessibilityIdentifier("room-media")
-        }
-
         Section {
             Label(details.isEncrypted ? String(localized: "端到端加密") : String(localized: "没有加密"),
                   systemImage: details.isEncrypted ? "lock.fill" : "lock.open.fill")
@@ -225,7 +256,7 @@ struct RoomDetailsView: View {
         }
 
         Section {
-            Button("举报", role: .destructive) { isChoosingReportReason = true }
+            Button("举报", systemImage: "flag", role: .destructive) { isChoosingReportReason = true }
                 .confirmationDialog("举报的原因", isPresented: $isChoosingReportReason, titleVisibility: .visible) {
                     ForEach(ReportReason.allCases) { reason in
                         Button(reason.title) { report(details, reason: reason) }
@@ -234,14 +265,15 @@ struct RoomDetailsView: View {
                     Text("举报会发给服务器管理员。要举报某一条消息，在消息上长按。")
                 }
             if let other = details.otherUser {
-                Button("拉黑 \(other.name)", role: .destructive) { isConfirmingBlock = true }
+                Button("拉黑 \(other.name)", systemImage: "nosign", role: .destructive) { isConfirmingBlock = true }
                     .confirmationDialog("拉黑 \(other.name)？", isPresented: $isConfirmingBlock, titleVisibility: .visible) {
                         Button("拉黑并删除聊天", role: .destructive) { block(other.id) }
                     } message: {
                         Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 高级 → 拉黑的人”里取消。")
                     }
             }
-            Button(details.isDirect ? String(localized: "删除聊天") : String(localized: "退出群聊"), role: .destructive) { isConfirmingLeave = true }
+            Button(details.isDirect ? String(localized: "删除聊天") : String(localized: "退出群聊"),
+                   systemImage: details.isDirect ? "trash" : "rectangle.portrait.and.arrow.right", role: .destructive) { isConfirmingLeave = true }
                 .confirmationDialog(details.isDirect ? String(localized: "删除这个聊天？") : String(localized: "退出这个群聊？"),
                                     isPresented: $isConfirmingLeave, titleVisibility: .visible) {
                     Button(details.isDirect ? String(localized: "删除") : String(localized: "退出"), role: .destructive) { leave() }
@@ -310,8 +342,7 @@ struct RoomDetailsView: View {
                     self.error = String(localized: "已拉黑对方，但没能删掉这个聊天：\(error.userMessage)")
                     return
                 }
-                dismiss()
-                onLeft()
+                popToRoot()
             } catch {
                 self.error = error.userMessage
             }
@@ -341,8 +372,7 @@ struct RoomDetailsView: View {
             defer { isWorking = false }
             do {
                 try await chat.leave(roomID: roomID)
-                dismiss()
-                onLeft()
+                popToRoot()
             } catch {
                 self.error = error.userMessage
             }

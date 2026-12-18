@@ -419,7 +419,7 @@ struct ScanToSignInView: View {
                 } else {
                     Image(systemName: hint == nil ? "qrcode" : "exclamationmark.triangle.fill")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(hint == nil ? Color.white : Color.red)
+                        .foregroundStyle(hint == nil ? Color.white : Color.beamDanger)
                 }
             }
             .frame(width: 28, height: 28)

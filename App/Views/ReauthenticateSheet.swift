@@ -34,7 +34,7 @@ struct ReauthenticateSheet: View {
                         .accessibilityIdentifier("reauth-password")
                 } footer: {
                     if let error {
-                        Text(error).foregroundStyle(.red)
+                        Text(error).foregroundStyle(Color.beamDanger)
                     }
                 }
                 // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17），不是一行灰字。

@@ -36,6 +36,8 @@ struct ChatsView: View {
     @State private var otherDeviceOnline: Bool?
     /// 搜索框里的字：按聊天名字筛（消息是端到端加密的，服务器搜不了内容）。
     @State private var query = ""
+    /// iPhone 上点了右上角的搜索：搜索框才出来，关掉就收起（照 Luma，平时不占顶上的地方）。
+    @State private var isSearchPresented = false
 
     private var isSearching: Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -159,32 +161,36 @@ struct ChatsView: View {
             }
         }
         .beamChatList()
+        #if os(iOS)
+        // 照 Luma：左上头像 + “聊天”，右上一颗胶囊放“＋”和搜索；搜索框点了搜索才出来（平时不占地方）。
+        .rootHeader(String(localized: "聊天"))
+        .modifier(PresentedSearch(isPresented: $isSearchPresented, text: $query, prompt: String(localized: "搜索聊天")))
+        .onChange(of: isSearchPresented) { _, presented in if !presented { query = "" } }
+        #else
         .navigationTitle("聊天")
-        .beamLargeTitle()
         .searchable(text: $query, prompt: String(localized: "搜索聊天"))
+        #endif
         // 列表是一页页要的（200 个一页）：搜的时候把后面的页都要来，不然没加载的聊天搜不到。
         // 每到一页再要下一页，最后一页不满就停（Codex 审查）。
         .onChange(of: isSearching) { _, searching in if searching { app.loadMoreRooms() } }
         .onChange(of: app.rooms.count) { if isSearching { app.loadMoreRooms() } }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
-                    Button("新建群聊", systemImage: "person.3") { isCreatingGroup = true }
-                    #if os(iOS)
-                    if app.supportsQRLogin {
-                        Divider()
-                        Button("扫码登录电脑", systemImage: "qrcode.viewfinder") { isScanningToSignIn = true }
-                    }
-                    #endif
-                } label: {
-                    Label("新建", systemImage: "plus")
-                }
-                .accessibilityIdentifier("chats-add")
+            #if os(iOS)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                newMenu
+                Button("搜索", systemImage: "magnifyingglass") { isSearchPresented = true }
+                    .accessibilityIdentifier("chats-search")
             }
+            #else
+            ToolbarItem(placement: .primaryAction) { newMenu }
+            #endif
         }
         .navigationDestination(for: ChatRoute.self) { route in
             ConversationView(route: route)
+        }
+        // 会话页点顶上的头像或名字推进聊天详情（照 Luma，不再是半屏面板）。
+        .navigationDestination(for: RoomDetailsRoute.self) { route in
+            RoomDetailsView(roomID: route.id)
         }
         .sheet(isPresented: $isCreatingGroup) {
             NewGroupSheet { roomID, name in
@@ -242,6 +248,23 @@ struct ChatsView: View {
                  : "会退出这个群、从列表里删掉，这台设备上的聊天记录也不留。要回来得有人重新邀请你。")
         }
         .topNotice(String(localized: "没成功"), message: $inviteError)
+    }
+
+    /// 右上角“＋”：添加好友、新建群聊、扫码登录电脑。
+    private var newMenu: some View {
+        Menu {
+            Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
+            Button("新建群聊", systemImage: "person.3") { isCreatingGroup = true }
+            #if os(iOS)
+            if app.supportsQRLogin {
+                Divider()
+                Button("扫码登录电脑", systemImage: "qrcode.viewfinder") { isScanningToSignIn = true }
+            }
+            #endif
+        } label: {
+            Label("新建", systemImage: "plus")
+        }
+        .accessibilityIdentifier("chats-add")
     }
 
     private func delete(_ room: RoomSummary) {
@@ -331,10 +354,30 @@ private struct RoomSwipeActions: ViewModifier {
     }
 }
 
+#if os(iOS)
+/// 点了搜索按钮才挂上系统搜索框（挂上就进入搜索、弹键盘），取消后拿掉（搜索的字由页面清空）。
+private struct PresentedSearch: ViewModifier {
+    @Binding var isPresented: Bool
+    @Binding var text: String
+    let prompt: String
+
+    func body(content: Content) -> some View {
+        if isPresented {
+            content
+                .searchable(text: $text, isPresented: $isPresented,
+                            placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        } else {
+            content
+        }
+    }
+}
+#endif
+
 private enum ChatListMetrics {
     #if os(iOS)
-    static let avatarSize: CGFloat = 54
-    static let previewLineLimit = 2
+    /// 照 Luma：头像 44、一行 68 高，摘要一行（用户 2026-12-18“完全复刻”）。
+    static let avatarSize: CGFloat = 44
+    static let previewLineLimit = 1
     #else
     static let avatarSize: CGFloat = 44
     static let previewLineLimit = 1
@@ -344,8 +387,9 @@ private enum ChatListMetrics {
 private extension View {
     @ViewBuilder func chatListRow() -> some View {
         #if os(iOS)
-        listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+        listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 16))
             .listRowBackground(Color.beamChatBackground)
+            .listRowSeparatorTint(Color.beamSeparator)
         #else
         self
         #endif
@@ -406,10 +450,17 @@ private struct RoomRow: View {
                     if let date = room.lastActivity {
                         // 今天的写钟点、昨天的写“昨天”：过了零点要跟着变（DayClock）。
                         Text(ChatTime.listLabel(for: date, now: max(DayClock.shared.today, .now)))
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
+                    #if os(iOS)
+                    // 时间后面一个淡灰小箭头（照 Luma）。
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                    #endif
                 }
                 HStack(alignment: .top, spacing: 8) {
                     previewText
@@ -539,14 +590,14 @@ private struct AddFriendSheet: View {
                     .background(Color.beamSurface, in: .beamCard)
                     .overlay {
                         RoundedRectangle.beamCard
-                            .strokeBorder(Color.red.opacity(error == nil ? 0 : 1), lineWidth: 1)
+                            .strokeBorder(Color.beamDanger.opacity(error == nil ? 0 : 1), lineWidth: 1)
                     }
                     .animation(Motion.snappy(reduceMotion), value: contact != nil)
 
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.beamDanger)
                             .padding(.horizontal, 4)
                             .transition(.opacity)
                     } else if let server = app.session?.userID.server {

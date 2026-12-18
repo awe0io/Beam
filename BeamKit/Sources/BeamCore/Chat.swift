@@ -167,6 +167,18 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public var canEdit = false
     /// 表情回应，按第一次出现的先后。
     public var reactions: [Reaction] = []
+    /// 读到这一条为止的别人（读回执挂在每个人读到的最新一条上，不含自己）。
+    public var readBy: Set<String> = []
+
+    /// 自己最后一条发到服务器的消息读到了没有：那条和它后面的消息上，别人的读回执合起来有几个人。
+    /// 没有自己发的、最后一条还没到服务器（还在发、发失败）时是 nil，气泡下面不写。
+    /// Matrix 没有“送达”回执，读的人数是 0 就是“已发送”。
+    public static func readStatus(of messages: [ChatMessage]) -> (messageID: String, readers: Int)? {
+        guard let index = messages.lastIndex(where: { $0.isOwn }), messages[index].isOnServer,
+              case .sent = messages[index].sendState else { return nil }
+        let readers = messages[index...].reduce(into: Set<String>()) { $0.formUnion($1.readBy) }
+        return (messages[index].id, readers.count)
+    }
 
     /// 一种表情回应：表情、几个人点了、有没有自己（自己点过的再点一下就撤掉）。
     public struct Reaction: Sendable, Equatable, Hashable, Identifiable {

@@ -322,3 +322,38 @@ import Testing
         #expect(contacts.map(\.name) == ["小美", "bob"])
     }
 }
+
+@Suite struct ReadStatusTests {
+    private func message(_ id: String, own: Bool, readBy: Set<String> = [], state: ChatMessage.SendState = .sent,
+                         onServer: Bool = true) -> ChatMessage {
+        var message = ChatMessage(id: id, senderID: own ? "@me:x" : "@a:x", senderName: own ? "我" : "A", isOwn: own,
+                                  kind: .text("hi"), date: .now, sendState: state, isOnServer: onServer)
+        message.readBy = readBy
+        return message
+    }
+
+    @Test func noOwnMessage() {
+        #expect(ChatMessage.readStatus(of: [message("1", own: false)]) == nil)
+    }
+
+    @Test func unreadIsSent() throws {
+        let status = try #require(ChatMessage.readStatus(of: [message("1", own: false, readBy: ["@a:x"]), message("2", own: true)]))
+        #expect(status.messageID == "2")
+        #expect(status.readers == 0)
+    }
+
+    /// 对方读完又回了一条：他的回执挂在他自己那条上，也算读过自己那条。
+    @Test func readersAfterOwnMessageCount() throws {
+        let messages = [
+            message("1", own: true, readBy: ["@b:x"]),
+            message("2", own: false, readBy: ["@a:x"]),
+        ]
+        let status = try #require(ChatMessage.readStatus(of: messages))
+        #expect(status.messageID == "1")
+        #expect(status.readers == 2)
+    }
+
+    @Test func stillSendingShowsNothing() {
+        #expect(ChatMessage.readStatus(of: [message("1", own: true, state: .sending(progress: nil), onServer: false)]) == nil)
+    }
+}

@@ -268,7 +268,7 @@ struct QRSignInView: View {
             .background(Color.beamSurface, in: .beamCard)
             .overlay {
                 RoundedRectangle.beamCard
-                    .strokeBorder(Color.red.opacity(model.codeError == nil ? 0 : 1), lineWidth: 1)
+                    .strokeBorder(Color.beamDanger.opacity(model.codeError == nil ? 0 : 1), lineWidth: 1)
             }
             .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
             .animation(Motion.snappy(reduceMotion), value: model.codeIsComplete)
@@ -282,7 +282,7 @@ struct QRSignInView: View {
             if let error = model.codeError {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.beamDanger)
             }
             Button(action: submit) {
                 OnboardingButtonLabel(title: String(localized: "确认"), isWorking: model.isSendingCode)
