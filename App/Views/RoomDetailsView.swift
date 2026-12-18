@@ -1,14 +1,19 @@
 import BeamCore
 import SwiftUI
 
-/// 会话详情（会话页右上角进来）：对方的完整 ID、成员、加密状态；举报、拉黑、退出会话。
-/// 拉黑或退出后回到聊天列表（`onLeft`）。
+/// 推进聊天详情用的路径值（会话页顶上点头像或名字）。
+struct RoomDetailsRoute: Hashable {
+    let id: String
+}
+
+/// 聊天详情（会话页点顶上的头像或名字推进来，照 Luma，用户 2026-12-18“完全复刻”）：浅灰底，顶上大头像和名字，
+/// 下面一张张白卡片：照片和文件、成员、加密与验证、静音、置顶、拉黑 / 举报、删除。往上滚过名字，导航栏正中才出名字。
+/// 拉黑或退出后直接回到聊天列表（会话页也不留）。
 struct RoomDetailsView: View {
     let roomID: String
-    let onLeft: () -> Void
 
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.popToRoot) private var popToRoot
     @State private var details: RoomDetails?
     @State private var loadError: String?
     @State private var error: String?
@@ -25,229 +30,384 @@ struct RoomDetailsView: View {
     @State private var isRenaming = false
     @State private var newName = ""
     @State private var verifyingPeer: RoomDetails.Member?
+    /// 名字滚出去了：导航栏正中显示名字（照 Luma）。
+    @State private var showsTitle = false
+    /// 刚点的静音、置顶开关（聊天列表跟上之前先按点的显示，不让开关跳回去）。
+    @State private var mutedOverride: Bool?
+    @State private var pinnedOverride: Bool?
+
+    private var summary: RoomSummary? { app.rooms.first { $0.id == roomID } }
+    private var name: String { details?.name ?? summary?.name ?? "" }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        ScrollView {
+            // 卡片之间空 20、左右 20（照 Luma 实测）。
+            VStack(spacing: 20) {
+                header
                 if let details {
                     content(details)
                 } else if let loadError {
-                    Section { Text(loadError).foregroundStyle(.red) }
+                    Text(loadError)
+                        .foregroundStyle(Color.beamDanger)
+                        .frame(maxWidth: .infinity)
                 } else {
-                    Section { ProgressView().frame(maxWidth: .infinity) }
+                    ProgressView().frame(maxWidth: .infinity)
                 }
             }
-            .formStyle(.grouped)
-            .navigationTitle(details?.name ?? String(localized: "聊天详情"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .disabled(isWorking)
-            // 群聊右上角“+”邀请成员（硬规则 17：“添加”放导航栏右上角，不占整行）。私聊不能加人。
-            .toolbar {
-                if let details, !details.isDirect {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("邀请成员", systemImage: "person.badge.plus") { isInviting = true }
-                            .accessibilityIdentifier("room-invite")
-                    }
-                }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 32)
+        }
+        .background(Color.beamBackground)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            // 名字（头像 80 + 上下间距）滚过导航栏下沿。
+            geometry.contentOffset.y + geometry.contentInsets.top > 120
+        } action: { _, scrolled in
+            showsTitle = scrolled
+        }
+        .navigationTitle(name.isEmpty ? String(localized: "聊天详情") : name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        // `.principal` 压过系统标题：顶上已经大大地写了名字，滚走了再在导航栏里出（硬规则 15 的例外）。
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .opacity(showsTitle ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: showsTitle)
+                    .accessibilityHidden(!showsTitle)
             }
-            .sheet(isPresented: $isInviting) {
-                InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) {
-                    noticeTitle = String(localized: "已邀请")
-                    notice = String(localized: "邀请发出去了，对方接受后就会出现在成员里。")
+            .sharedBackgroundVisibility(.hidden)
+        }
+        #endif
+        // 二级页面隐藏底栏，跟着转场淡入淡出（硬规则 8）。
+        .hidesTabBarWithTransition()
+        .disabled(isWorking)
+        // 群聊右上角“+”邀请成员（硬规则 17：“添加”放导航栏右上角，不占整行）。私聊不能加人。
+        .toolbar {
+            if let details, !details.isDirect {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("邀请成员", systemImage: "person.badge.plus") { isInviting = true }
+                        .accessibilityIdentifier("room-invite")
                 }
-            }
-            .sheet(item: $verifyingPeer, onDismiss: { Task { await load() } }) { peer in
-                VerifyPeerSheet(userID: peer.id, name: peer.name)
             }
         }
+        .alert("修改群名", isPresented: $isRenaming) {
+            TextField("群名", text: $newName)
+            Button("取消", role: .cancel) {}
+            Button("保存") { if let details { rename(details) } }
+                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("群里的人都会看到新名字。")
+        }
+        .sheet(isPresented: $isInviting) {
+            InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) {
+                noticeTitle = String(localized: "已邀请")
+                notice = String(localized: "邀请发出去了，对方接受后就会出现在成员里。")
+            }
+        }
+        .sheet(item: $verifyingPeer, onDismiss: { Task { await load() } }) { peer in
+            VerifyPeerSheet(userID: peer.id, name: peer.name)
+        }
         .task { await load() }
-        .presentationDetents([.medium, .large])
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 420)
-        #endif
         .topNotice(noticeTitle, message: Binding(get: { error == nil ? notice : nil }, set: { if $0 == nil { notice = nil } }), tone: .success)
         .topNotice(String(localized: "没成功"), message: $error)
     }
 
-    @ViewBuilder private func content(_ details: RoomDetails) -> some View {
-        if let other = details.otherUser {
-            Section {
-                LabeledContent("昵称", value: other.name)
+    // MARK: 顶上
+
+    /// 大头像（80pt）、名字（22pt 粗体；能改群名的带“›”，点了改名）、下面一行小字（私聊是对方的完整账号，点了拷贝；
+    /// 群是人数）。照 Luma，不放卡片。
+    private var header: some View {
+        VStack(spacing: 4) {
+            RoomAvatar(name: name, url: summary?.avatarURL, size: 80, colorSeed: roomID)
+                .padding(.bottom, 8)
+            if let details, details.canRename {
                 Button {
-                    Clipboard.copy(other.id)
-                    copied = true
+                    newName = details.name
+                    isRenaming = true
                 } label: {
-                    LabeledContent("账号") {
-                        Text(copied ? String(localized: "已拷贝") : other.id)
-                            .foregroundStyle(copied ? StatusTone.success.color : .secondary)
-                            .textSelection(.enabled)
+                    HStack(spacing: 4) {
+                        nameText
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.tertiary)
                     }
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("拷贝账号")
-            } footer: {
-                Text("账号（@ 开头的完整 ID）别人改不了，昵称谁都能改。拿不准是不是本人，看账号。")
+                .accessibilityHint("修改群名")
+                .accessibilityIdentifier("room-rename")
+            } else {
+                nameText
             }
-        } else {
-            // 群名：有权限（群主、管理员）才能点着改，系统输入弹窗，和“我”页改昵称一样。
-            if details.canRename {
-                Section {
+            if let details {
+                if let other = details.otherUser {
+                    // 账号（@ 开头的完整 ID）别人改不了，昵称谁都能改：给人看账号，点一下拷贝。
                     Button {
-                        newName = details.name
-                        isRenaming = true
+                        Clipboard.copy(other.id)
+                        copied = true
                     } label: {
-                        LabeledContent("群名") {
-                            HStack(spacing: 6) {
-                                Text(details.name).foregroundStyle(.secondary)
-                                Image(systemName: "pencil").foregroundStyle(.tertiary)
-                            }
-                        }
-                        .contentShape(.rect)
+                        Text(copied ? String(localized: "已拷贝") : other.id)
+                            .font(.subheadline)
+                            .foregroundStyle(copied ? StatusTone.success.color : .secondary)
+                            .multilineTextAlignment(.center)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("修改群名")
-                    .accessibilityIdentifier("room-rename")
+                    .accessibilityLabel(other.id)
+                    .accessibilityHint("拷贝账号")
+                } else {
+                    Text("\(details.members.count) 位成员")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                .alert("修改群名", isPresented: $isRenaming) {
-                    TextField("群名", text: $newName)
-                    Button("取消", role: .cancel) {}
-                    Button("保存") { rename(details) }
-                        .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } message: {
-                    Text("群里的人都会看到新名字。")
-                }
-            }
-            Section {
-                ForEach(details.members) { member in
-                    if member.id == app.session?.userID.description {
-                        LabeledContent(member.name, value: member.id)
-                    } else {
-                        // 点别人那一行：拷贝账号、拉黑（审核要求聊天里能拉黑，群聊没有私聊那样的详情页）。
-                        Menu {
-                            Button("拷贝账号", systemImage: "doc.on.doc") { Clipboard.copy(member.id) }
-                            Button("拉黑 \(member.name)", systemImage: "hand.raised", role: .destructive) {
-                                blockingMember = member
-                            }
-                        } label: {
-                            LabeledContent(member.name, value: member.id)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("拷贝账号或拉黑")
-                    }
-                }
-            } header: {
-                Text("成员（\(details.members.count)）")
-            } footer: {
-                Text("点一个人可以拷贝账号或拉黑。")
-            }
-            .confirmationDialog(
-                blockingMember.map { String(localized: "拉黑 \($0.name)？") } ?? "",
-                isPresented: Binding(get: { blockingMember != nil }, set: { if !$0 { blockingMember = nil } }),
-                titleVisibility: .visible,
-                presenting: blockingMember
-            ) { member in
-                Button("拉黑", role: .destructive) { blockInGroup(member) }
-            } message: { member in
-                Text("\(member.id) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+    }
 
+    private var nameText: some View {
+        Text(name)
+            .font(.system(size: 22, weight: .bold))
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: 卡片
+
+    @ViewBuilder private func content(_ details: RoomDetails) -> some View {
         // 这个聊天里收发过的照片、视频、文件，按日期排（#39 文件页轻量版）。
-        Section {
+        MeGroup {
             NavigationLink {
                 MediaBrowserView(roomID: roomID)
                     .navigationTitle("照片和文件")
+                    // 详情页已经藏了底栏，推进来的这页也要藏，不然底栏跟着冒出来。
+                    .hidesTabBarWithTransition()
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
                     #endif
             } label: {
-                Label("照片和文件", systemImage: "photo.on.rectangle")
+                MeRow { SettingsRowLabel(String(localized: "照片和文件"), systemImage: "photo.on.rectangle") } trailing: { MeChevron() }
             }
+            .buttonStyle(MeRowButtonStyle())
             .accessibilityIdentifier("room-media")
         }
 
-        Section {
-            Label(details.isEncrypted ? String(localized: "端到端加密") : String(localized: "没有加密"),
-                  systemImage: details.isEncrypted ? "lock.fill" : "lock.open.fill")
-                .foregroundStyle(details.isEncrypted ? StatusTone.success.color : StatusTone.danger.color)
-            if details.isEncrypted, let other = details.otherUser {
-                switch details.peerVerification {
-                case .verified:
-                    StatusValueRow(title: String(localized: "对方身份"), value: String(localized: "已验证"), tone: .success)
-                case .violation:
-                    StatusValueRow(title: String(localized: "对方身份"), value: String(localized: "身份已变化"), tone: .danger)
-                    Button {
-                        verifyingPeer = other
-                    } label: {
-                        HStack {
-                            Text("重新验证对方身份")
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .contentShape(.rect)
-                    }
-                    .accessibilityIdentifier("room-verify-peer")
-                case .unverified:
-                    Button {
-                        verifyingPeer = other
-                    } label: {
-                        HStack {
-                            Text("验证对方身份")
-                                .foregroundStyle(.primary)
-                            Spacer(minLength: 8)
-                            Text("未验证")
-                                .foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("room-verify-peer")
+        if !details.isDirect {
+            members(details)
+        }
+
+        encryption(details)
+
+        if let summary {
+            MeGroup {
+                toggleRow(String(localized: "静音"), systemImage: "bell.slash",
+                          isOn: mutedOverride ?? summary.isMuted) { muted in
+                    mutedOverride = muted
+                    run(revert: { mutedOverride = nil }) { try await $0.setMuted(roomID: roomID, muted) }
                 }
             }
-        } footer: {
-            if !details.isEncrypted {
-                Text("服务器能看到这里的内容。")
-            } else if let other = details.otherUser {
-                Text(details.peerVerification == .verified
-                     ? String(localized: "消息和文件只有你们能看到。你们已核对过表情，以后对方的加密身份要是变了会立刻提醒你。")
-                     : String(localized: "消息和文件只有你们能看到。当面或语音比对一次 7 个表情，就能确认对面是 \(other.name) 本人。"))
-            } else {
-                Text("消息和文件只有这个聊天里的人能看到，服务器也看不到。")
+            MeGroup {
+                toggleRow(String(localized: "置顶"), systemImage: "pin",
+                          isOn: pinnedOverride ?? summary.isPinned) { pinned in
+                    pinnedOverride = pinned
+                    run(revert: { pinnedOverride = nil }) { try await $0.setPinned(roomID: roomID, pinned) }
+                }
             }
         }
 
-        Section {
-            Button("举报", role: .destructive) { isChoosingReportReason = true }
-                .confirmationDialog("举报的原因", isPresented: $isChoosingReportReason, titleVisibility: .visible) {
-                    ForEach(ReportReason.allCases) { reason in
-                        Button(reason.title) { report(details, reason: reason) }
-                    }
-                } message: {
-                    Text("举报会发给服务器管理员。要举报某一条消息，在消息上长按。")
-                }
+        MeGroup {
             if let other = details.otherUser {
-                Button("拉黑 \(other.name)", role: .destructive) { isConfirmingBlock = true }
-                    .confirmationDialog("拉黑 \(other.name)？", isPresented: $isConfirmingBlock, titleVisibility: .visible) {
-                        Button("拉黑并删除聊天", role: .destructive) { block(other.id) }
-                    } message: {
-                        Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 高级 → 拉黑的人”里取消。")
-                    }
-            }
-            Button(details.isDirect ? String(localized: "删除聊天") : String(localized: "退出群聊"), role: .destructive) { isConfirmingLeave = true }
-                .confirmationDialog(details.isDirect ? String(localized: "删除这个聊天？") : String(localized: "退出这个群聊？"),
-                                    isPresented: $isConfirmingLeave, titleVisibility: .visible) {
-                    Button(details.isDirect ? String(localized: "删除") : String(localized: "退出"), role: .destructive) { leave() }
-                } message: {
-                    Text("聊天记录会从你的设备上删掉，对方那边还在。")
+                Button { isConfirmingBlock = true } label: {
+                    MeRow { SettingsRowLabel(String(localized: "拉黑 \(other.name)"), systemImage: "nosign") } trailing: { EmptyView() }
                 }
+                .buttonStyle(MeRowButtonStyle())
+                .accessibilityIdentifier("room-block")
+                .confirmationDialog("拉黑 \(other.name)？", isPresented: $isConfirmingBlock, titleVisibility: .visible) {
+                    Button("拉黑并删除聊天", role: .destructive) { block(other.id) }
+                } message: {
+                    Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+                }
+                MeDivider()
+            }
+            Button { isChoosingReportReason = true } label: {
+                MeRow { dangerLabel(String(localized: "举报"), systemImage: "flag") } trailing: { EmptyView() }
+            }
+            .buttonStyle(MeRowButtonStyle())
+            .accessibilityIdentifier("room-report")
+            .confirmationDialog("举报的原因", isPresented: $isChoosingReportReason, titleVisibility: .visible) {
+                ForEach(ReportReason.allCases) { reason in
+                    Button(reason.title) { report(details, reason: reason) }
+                }
+            } message: {
+                Text("举报会发给服务器管理员。要举报某一条消息，在消息上长按。")
+            }
+        }
+
+        MeGroup {
+            Button { isConfirmingLeave = true } label: {
+                MeRow {
+                    dangerLabel(details.isDirect ? String(localized: "删除聊天") : String(localized: "退出群聊"),
+                                systemImage: details.isDirect ? "trash" : "rectangle.portrait.and.arrow.right")
+                } trailing: { EmptyView() }
+            }
+            .buttonStyle(MeRowButtonStyle())
+            .accessibilityIdentifier("room-leave")
+            .confirmationDialog(details.isDirect ? String(localized: "删除这个聊天？") : String(localized: "退出这个群聊？"),
+                                isPresented: $isConfirmingLeave, titleVisibility: .visible) {
+                Button(details.isDirect ? String(localized: "删除") : String(localized: "退出"), role: .destructive) { leave() }
+            } message: {
+                Text("聊天记录会从你的设备上删掉，对方那边还在。")
+            }
+        }
+    }
+
+    /// 群成员：卡片顶上一行小字“成员（n）”（照 Luma 卡片里的“关于”），每人一行头像、名字、完整账号。
+    /// 点别人那一行：拷贝账号、拉黑（审核要求聊天里能拉黑，群聊没有私聊那样的详情页）。
+    private func members(_ details: RoomDetails) -> some View {
+        MeGroup {
+            cardCaption(String(localized: "成员（\(details.members.count)）"))
+            ForEach(details.members) { member in
+                MeDivider(inset: member.id == details.members.first?.id ? 20 : 64)
+                if member.id == app.session?.userID.description {
+                    memberRow(member, isMe: true)
+                } else {
+                    Menu {
+                        Button("拷贝账号", systemImage: "doc.on.doc") { Clipboard.copy(member.id) }
+                        Button("拉黑 \(member.name)", systemImage: "hand.raised", role: .destructive) {
+                            blockingMember = member
+                        }
+                    } label: {
+                        memberRow(member, isMe: false)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("拷贝账号或拉黑")
+                }
+            }
+        }
+        .confirmationDialog(
+            blockingMember.map { String(localized: "拉黑 \($0.name)？") } ?? "",
+            isPresented: Binding(get: { blockingMember != nil }, set: { if !$0 { blockingMember = nil } }),
+            titleVisibility: .visible,
+            presenting: blockingMember
+        ) { member in
+            Button("拉黑", role: .destructive) { blockInGroup(member) }
+        } message: { member in
+            Text("\(member.id) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+        }
+    }
+
+    private func memberRow(_ member: RoomDetails.Member, isMe: Bool) -> some View {
+        MeRow {
+            HStack(spacing: 12) {
+                Avatar(name: member.name, size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(member.name).lineLimit(1)
+                    Text(member.id)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } trailing: {
+            if !isMe {
+                Image(systemName: "ellipsis")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 加密：一行加密状态（绿 / 红），私聊再一行“对方身份”（没验证、身份变了点了去验证）；下面一句小字说明。
+    private func encryption(_ details: RoomDetails) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MeGroup {
+                MeRow {
+                    SettingsRowLabel(details.isEncrypted ? String(localized: "端到端加密") : String(localized: "没有加密"),
+                                     systemImage: details.isEncrypted ? "lock" : "lock.open",
+                                     color: details.isEncrypted ? StatusTone.success.color : Color.beamDanger)
+                } trailing: { EmptyView() }
+                .accessibilityElement(children: .combine)
+                if details.isEncrypted, let other = details.otherUser {
+                    MeDivider()
+                    let status: (String, StatusTone) = switch details.peerVerification {
+                    case .verified: (String(localized: "已验证"), .success)
+                    case .violation: (String(localized: "身份已变化"), .danger)
+                    case .unverified: (String(localized: "未验证"), .neutral)
+                    }
+                    let row = MeRow { SettingsRowLabel(String(localized: "对方身份"), systemImage: "checkmark.shield") } trailing: {
+                        Text(status.0)
+                            .foregroundStyle(status.1 == .neutral ? Color.secondary : status.1.color)
+                        if details.peerVerification != .verified { MeChevron() }
+                    }
+                    if details.peerVerification == .verified {
+                        row.accessibilityElement(children: .combine)
+                    } else {
+                        Button { verifyingPeer = other } label: { row }
+                            .buttonStyle(MeRowButtonStyle())
+                            .accessibilityHint(details.peerVerification == .violation ? "重新验证对方身份" : "验证对方身份")
+                            .accessibilityIdentifier("room-verify-peer")
+                    }
+                }
+            }
+            Group {
+                if !details.isEncrypted {
+                    Text("服务器能看到这里的内容。")
+                } else if let other = details.otherUser {
+                    Text(details.peerVerification == .verified
+                         ? String(localized: "消息和文件只有你们能看到。你们已核对过表情，以后对方的加密身份要是变了会立刻提醒你。")
+                         : String(localized: "消息和文件只有你们能看到。当面或语音比对一次 7 个表情，就能确认对面是 \(other.name) 本人。"))
+                } else {
+                    Text("消息和文件只有这个聊天里的人能看到，服务器也看不到。")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func toggleRow(_ title: String, systemImage: String, isOn: Bool, set: @escaping (Bool) -> Void) -> some View {
+        MeRow { SettingsRowLabel(title, systemImage: systemImage) } trailing: {
+            Toggle(title, isOn: Binding(get: { isOn }, set: set))
+                .labelsHidden()
+        }
+    }
+
+    /// 卡片顶上的一行小字（照 Luma 卡片里的“关于”）。
+    private func cardCaption(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 红色的一行（举报、删除）：图标和字都用 `beamDanger`。
+    private func dangerLabel(_ title: String, systemImage: String) -> some View {
+        SettingsRowLabel(title, systemImage: systemImage, color: .beamDanger)
+            .foregroundStyle(Color.beamDanger)
+    }
+
+    /// 静音、置顶：失败了开关退回去，说一句。
+    private func run(revert: @escaping () -> Void, _ action: @escaping (any ChatService) async throws -> Void) {
+        guard let chat = app.chat else {
+            revert()
+            return
+        }
+        Task {
+            do {
+                try await action(chat)
+            } catch {
+                revert()
+                self.error = error.userMessage
+            }
         }
     }
 
@@ -310,8 +470,7 @@ struct RoomDetailsView: View {
                     self.error = String(localized: "已拉黑对方，但没能删掉这个聊天：\(error.userMessage)")
                     return
                 }
-                dismiss()
-                onLeft()
+                popToRoot()
             } catch {
                 self.error = error.userMessage
             }
@@ -341,8 +500,7 @@ struct RoomDetailsView: View {
             defer { isWorking = false }
             do {
                 try await chat.leave(roomID: roomID)
-                dismiss()
-                onLeft()
+                popToRoot()
             } catch {
                 self.error = error.userMessage
             }

@@ -219,7 +219,7 @@ struct QRSignInView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 step(1, String(localized: "在 iPhone 上打开 Beam"))
-                step(2, String(localized: "点“我”→“扫码登录电脑”"))
+                step(2, String(localized: "点“我”→“扫一扫”"))
                 step(3, String(localized: "对准这个二维码"))
             }
             .frame(maxWidth: 260, alignment: .leading)
@@ -268,7 +268,7 @@ struct QRSignInView: View {
             .background(Color.beamSurface, in: .beamCard)
             .overlay {
                 RoundedRectangle.beamCard
-                    .strokeBorder(Color.red.opacity(model.codeError == nil ? 0 : 1), lineWidth: 1)
+                    .strokeBorder(Color.beamDanger.opacity(model.codeError == nil ? 0 : 1), lineWidth: 1)
             }
             .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))
             .animation(Motion.snappy(reduceMotion), value: model.codeIsComplete)
@@ -282,7 +282,7 @@ struct QRSignInView: View {
             if let error = model.codeError {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.beamDanger)
             }
             Button(action: submit) {
                 OnboardingButtonLabel(title: String(localized: "确认"), isWorking: model.isSendingCode)

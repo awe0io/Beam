@@ -17,6 +17,7 @@
 "[视频]" = "[Video]";
 "[语音]" = "[Audio]";
 "[文件]" = "[File]";
+"[位置]" = "[Location]";
 "这台设备上暂时不能聊天" = "Chat isn't available on this device right now.";
 "找不到这个用户，检查一下用户名" = "Couldn't find this user. Check the username.";
 "这是你自己，自己的设备之间用“我的设备”互传" = "That's you. To send things between your own devices, use My Devices.";

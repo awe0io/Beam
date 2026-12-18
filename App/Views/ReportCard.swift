@@ -62,7 +62,7 @@ struct ReportCard: View {
             if let error {
                 Text(error)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.beamDanger)
             }
         }
         .padding(14)

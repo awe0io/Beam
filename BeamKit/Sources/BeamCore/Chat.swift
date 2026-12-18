@@ -29,12 +29,22 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var inviterID: String?
     /// 已加入的私聊里对方的完整 ID（`@amy:example.com`），建群、拉人时直接列出已有好友供勾选。
     public var directUserID: String?
+    /// 置顶（Matrix 的 `m.favourite` 标签，别的客户端也认）：排在“我的设备”下面、别的聊天上面。
+    public var isPinned: Bool
+    /// 静音（这个聊天的推送规则设成不提醒）：不推送、不弹本地通知、不算进角标，未读数变灰。
+    public var isMuted: Bool
+    /// 手动标成未读（`m.marked_unread`）：没有新消息也显示一个未读标记。
+    public var isMarkedUnread: Bool
 
     public init(
         id: String, name: String, preview: String? = nil, lastSenderName: String? = nil, lastMessageIsOwn: Bool = false,
         lastActivity: Date? = nil, unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined,
-        isServerConsole: Bool = false, inviterID: String? = nil, directUserID: String? = nil
+        isServerConsole: Bool = false, inviterID: String? = nil, directUserID: String? = nil,
+        isPinned: Bool = false, isMuted: Bool = false, isMarkedUnread: Bool = false
     ) {
+        self.isPinned = isPinned
+        self.isMuted = isMuted
+        self.isMarkedUnread = isMarkedUnread
         self.inviterID = inviterID
         self.directUserID = directUserID
         self.id = id
@@ -47,6 +57,14 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
         self.isDirect = isDirect
         self.membership = membership
         self.isServerConsole = isServerConsole
+    }
+
+    /// 列表里算不算“有未读”：有未读消息，或者手动标成了未读（左右滑“标为未读”）。
+    public var hasUnread: Bool { unreadCount > 0 || isMarkedUnread }
+
+    /// 聊天列表的顺序：置顶的在前，其余照旧（服务器给的按最近活动排的顺序），两组内部顺序都不变。
+    public static func pinnedFirst(_ rooms: [RoomSummary]) -> [RoomSummary] {
+        rooms.filter(\.isPinned) + rooms.filter { !$0.isPinned }
     }
 
     /// tuwunel 管理房间的别名：`#admins:` + 服务器名（带端口的话连端口）。
@@ -95,6 +113,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         case text(String)
         /// 照片、视频、文件、语音。原文件，不压缩。
         case attachment(Attachment)
+        /// 别的客户端分享的位置（Beam 自己不发）。
+        case location(SharedLocation)
         /// 收到了但解不开（缺密钥）。
         case undecryptable
         /// 撤回了的消息（自己或对方撤回）。
@@ -147,6 +167,18 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public var canEdit = false
     /// 表情回应，按第一次出现的先后。
     public var reactions: [Reaction] = []
+    /// 读到这一条为止的别人（读回执挂在每个人读到的最新一条上，不含自己）。
+    public var readBy: Set<String> = []
+
+    /// 自己最后一条发到服务器的消息读到了没有：那条和它后面的消息上，别人的读回执合起来有几个人。
+    /// 没有自己发的、最后一条还没到服务器（还在发、发失败）时是 nil，气泡下面不写。
+    /// Matrix 没有“送达”回执，读的人数是 0 就是“已发送”。
+    public static func readStatus(of messages: [ChatMessage]) -> (messageID: String, readers: Int)? {
+        guard let index = messages.lastIndex(where: { $0.isOwn }), messages[index].isOnServer,
+              case .sent = messages[index].sendState else { return nil }
+        let readers = messages[index...].reduce(into: Set<String>()) { $0.formUnion($1.readBy) }
+        return (messages[index].id, readers.count)
+    }
 
     /// 一种表情回应：表情、几个人点了、有没有自己（自己点过的再点一下就撤掉）。
     public struct Reaction: Sendable, Equatable, Hashable, Identifiable {
@@ -202,6 +234,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
                 let name = attachment.filename.trimmingCharacters(in: .whitespacesAndNewlines)
                 return name.isEmpty ? label : "\(label) \(name)"
             }
+        case .location:
+            return localized("[位置]", locale: locale)
         case .undecryptable:
             return localized("无法解密的消息", locale: locale)
         case .redacted:
@@ -223,10 +257,57 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             case .audio: "[语音] \(attachment.filename)" // l10n: 不翻
             case .file: "[文件] \(attachment.filename)" // l10n: 不翻
             }
+        case .location(let location): "[位置] \(location.coordinateText)" // l10n: 不翻
         case .undecryptable: "无法解密的消息" // l10n: 不翻
         case .redacted: "消息已撤回" // l10n: 不翻
         case .unsupported(_, let report): "[\(report)]"
         }
+    }
+}
+
+/// 位置消息（`m.location`）：坐标从 geo URI（RFC 5870，比如 `geo:30.72,111.30;u=9.1`）里读，
+/// 只在本机显示坐标，不请求地图；点了才交给“地图”打开。
+public struct SharedLocation: Sendable, Equatable, Hashable {
+    public var latitude: Double
+    public var longitude: Double
+    /// 发的人写的说明（地点名），没有就是 nil。
+    public var title: String?
+
+    public init(latitude: Double, longitude: Double, title: String? = nil) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.title = title
+    }
+
+    /// 读不出坐标（不是 geo URI、数不对、超出范围）就是 nil。
+    public init?(geoURI: String, title: String? = nil) {
+        let trimmed = geoURI.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("geo:") else { return nil }
+        let coordinates = trimmed.dropFirst(4).prefix { $0 != ";" && $0 != "?" }
+        let parts = coordinates.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2 || parts.count == 3,
+              let latitude = Double(parts[0]), let longitude = Double(parts[1]),
+              (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
+        self.latitude = latitude
+        self.longitude = longitude
+        let note = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = note?.isEmpty == false ? note : nil
+    }
+
+    /// “30.72281, 111.30551”：小数点后 5 位（约 1 米），不随界面语言变。
+    public var coordinateText: String {
+        String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+    }
+
+    /// 在“地图”App 里打开这个点（`maps:`，两个平台都认；不用 https 的地图链接，
+    /// 不然会被会话页的应用内浏览器接走，打开的是网页版）。
+    public var mapsURL: URL {
+        var components = URLComponents()
+        var items = [URLQueryItem(name: "ll", value: String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude))]
+        if let title { items.append(URLQueryItem(name: "q", value: title)) }
+        components.queryItems = items
+        let query = (components.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        return URL(string: "maps://?" + query)!
     }
 }
 
@@ -641,6 +722,12 @@ public protocol ChatService: AnyObject, Sendable {
     func renameRoom(roomID: String, to name: String) async throws
     /// 退出会话并从列表里删掉（私聊对方那边还在）。
     func leave(roomID: String) async throws
+    /// 置顶 / 取消置顶（聊天列表左右滑）。
+    func setPinned(roomID: String, _ pinned: Bool) async throws
+    /// 静音 / 取消静音：改这个聊天的推送规则（服务器不再推送），别的设备也跟着静音。
+    func setMuted(roomID: String, _ muted: Bool) async throws
+    /// 标为已读（发已读回执、清掉“标为未读”；`publicly` 同会话里的已读回执设置）/ 标为未读。
+    func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws
     /// 拉黑：服务器不再把对方的消息和邀请发给我（Matrix 的忽略用户），已有的消息也看不到了。
     func block(userID: String) async throws
     func unblock(userID: String) async throws
@@ -747,6 +834,9 @@ public final class UnavailableChatService: ChatService {
     public func roomDetails(roomID: String) async throws -> RoomDetails { throw ChatServiceError.unavailable }
     public func renameRoom(roomID: String, to name: String) async throws { throw ChatServiceError.unavailable }
     public func leave(roomID: String) async throws { throw ChatServiceError.unavailable }
+    public func setPinned(roomID: String, _ pinned: Bool) async throws { throw ChatServiceError.unavailable }
+    public func setMuted(roomID: String, _ muted: Bool) async throws { throw ChatServiceError.unavailable }
+    public func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws { throw ChatServiceError.unavailable }
     public func block(userID: String) async throws { throw ChatServiceError.unavailable }
     public func unblock(userID: String) async throws { throw ChatServiceError.unavailable }
     public func blockedUsers() async -> [String] { [] }

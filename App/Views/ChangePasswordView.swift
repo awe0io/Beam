@@ -18,7 +18,7 @@ struct ChangePasswordView: View {
     private enum Field { case current, new, repeated }
 
     var body: some View {
-        Form {
+        BeamForm {
             if isDone {
                 done
             } else {
@@ -67,7 +67,7 @@ struct ChangePasswordView: View {
                 .accessibilityIdentifier("password-repeat")
         } footer: {
             if let error {
-                Text(error).foregroundStyle(.red)
+                Text(error).foregroundStyle(Color.beamDanger)
             } else {
                 Text("至少 8 位。聊天恢复密码不受影响。")
             }

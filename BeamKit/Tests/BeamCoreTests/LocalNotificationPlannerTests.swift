@@ -31,6 +31,26 @@ import Testing
         #expect(afterArm.clearRoomIDs.isEmpty)
     }
 
+    /// 静音了的聊天（聊天列表左滑“静音”）来了新消息也不弹。
+    @Test func mutedRoomsNeverNotify() {
+        var planner = LocalNotificationPlanner()
+        var room = RoomSummary(
+            id: "!m:b", name: "群", preview: "早", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime.addingTimeInterval(-60),
+            unreadCount: 0, isMuted: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+        room.unreadCount = 2
+        room.lastActivity = baseTime.addingTimeInterval(5)
+        #expect(planner.process(rooms: [room], hideDetails: false, now: baseTime.addingTimeInterval(6)).post.isEmpty)
+        // 取消静音后的新消息照常弹。
+        room.isMuted = false
+        room.unreadCount = 3
+        room.lastActivity = baseTime.addingTimeInterval(10)
+        #expect(planner.process(rooms: [room], hideDetails: false, now: baseTime.addingTimeInterval(11)).post.count == 1)
+    }
+
     @Test func notifiesOnNewDirectAndGroupMessages() {
         var planner = LocalNotificationPlanner()
         let dm = RoomSummary(

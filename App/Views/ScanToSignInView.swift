@@ -6,9 +6,11 @@ import LocalAuthentication
 import Observation
 import SwiftUI
 
-/// 手机扫电脑上的二维码，让电脑登录这个账号（docs/M2.md §1）。
+/// “扫一扫”（用户 2026-12-18 把“扫码登录电脑”合并成这个）：扫好友的“我的二维码”直接开私聊；
+/// 扫电脑上的二维码，让电脑登录这个账号（docs/M2.md §1）。
 ///
-/// 先验证机主 → 扫码 → 显示两位数核对码 → 在浏览器里点“允许” → 把密钥交给电脑 → 完成。
+/// 登录电脑：扫码 → 验证机主 → 显示两位数核对码 → 在浏览器里点“允许” → 把密钥交给电脑 → 完成。
+/// 机主验证挪到扫到登录码以后：只是加好友不用验证面容。
 @MainActor
 @Observable
 final class ScanToSignInModel {
@@ -21,6 +23,8 @@ final class ScanToSignInModel {
         /// 相机开不起来（被别的 App 占用、出错）。
         case cameraFailed
         case scanning
+        /// 扫到好友的二维码，正在开私聊。
+        case addingFriend
         case connecting
         case checkCode(String)
         case approve
@@ -38,6 +42,10 @@ final class ScanToSignInModel {
     private(set) var approvalURL: URL?
     /// 每成功一次加一，界面给成功触感。
     private(set) var successes = 0
+    /// 扫好友二维码开好的私聊：界面看到就关掉“扫一扫”、进这个聊天。
+    private(set) var openedChat: (roomID: String, name: String)?
+    /// 这次打开“扫一扫”已经验证过机主（重新扫不再问）。
+    @ObservationIgnored private var ownerConfirmed = false
 
     @ObservationIgnored let scanner = QRScannerEngine()
     @ObservationIgnored private var grant: (any QRGrant)?
@@ -49,21 +57,12 @@ final class ScanToSignInModel {
         scanner.onCameraFailed = { [weak self] in self?.cameraFailed() }
     }
 
-    /// 进页面：先确认是机主本人（手机解锁时被别人拿到，也不能顺手把整个账号导到别人电脑上），再要相机权限。
-    /// 已经有相机权限时趁面容验证的空档先把采集管线配好，验证一过立刻开镜头，省去等约一秒才出画面的停顿。
+    /// 进页面：要相机权限、开镜头。确认机主本人（手机解锁时被别人拿到，也不能顺手把整个账号导到别人电脑上）
+    /// 等扫到电脑登录码再做，只加好友不用验证。
     func start() async {
         phase = .confirmingOwner
         if AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
             scanner.prepare()
-        }
-        switch await confirmOwner() {
-        case .confirmed: break
-        case .noPasscode:
-            phase = .passcodeNotSet
-            return
-        case .failed:
-            phase = .ownerNotConfirmed
-            return
         }
         guard await cameraAllowed() else {
             phase = .cameraDenied
@@ -98,9 +97,32 @@ final class ScanToSignInModel {
         }
     }
 
-    /// 相机扫到一个二维码。
+    /// 相机扫到一个二维码：好友的二维码开私聊，别的当电脑登录码。
     func scanned(_ code: Data, app: AppModel) {
         guard phase == .scanning, code != rejectedCode else { return }
+        if let text = String(data: code, encoding: .utf8), let user = MatrixUserID.fromQRCode(text) {
+            guard user != app.session?.userID else {
+                rejectedCode = code
+                scanHint = String(localized: "这是你自己的二维码")
+                return
+            }
+            phase = .addingFriend
+            scanHint = nil
+            runTask = Task { [weak self] in
+                await self?.addFriend(user, app: app)
+            }
+            return
+        }
+        // 电脑登录码（MSC4108）以 ASCII “MATRIX” 开头：不是的直接说认不出，不为乱扫的码弹面容验证。
+        guard code.starts(with: Data("MATRIX".utf8)) else {
+            rejectNotRecognized(code)
+            return
+        }
+        guard app.supportsQRLogin else {
+            rejectedCode = code
+            scanHint = String(localized: "你的服务器不支持扫码登录电脑")
+            return
+        }
         phase = .connecting
         scanHint = nil
         runTask = Task { [weak self] in
@@ -108,15 +130,50 @@ final class ScanToSignInModel {
         }
     }
 
+    private func rejectNotRecognized(_ code: Data) {
+        rejectedCode = code
+        scanHint = String(localized: "认不出这个二维码。能扫好友的“我的二维码”，或电脑上 Beam 的登录二维码。")
+        phase = .scanning
+    }
+
+    private func addFriend(_ user: MatrixUserID, app: AppModel) async {
+        guard let chat = app.chat else {
+            phase = .failed(String(localized: "还没连上服务器，稍后再扫。"))
+            return
+        }
+        do {
+            let roomID = try await chat.directChat(with: user)
+            guard !Task.isCancelled else { return }
+            scanner.setScanning(false)
+            successes += 1
+            openedChat = (roomID, user.localpart)
+        } catch {
+            guard !Task.isCancelled else { return }
+            phase = .failed(Self.message(error))
+        }
+    }
+
     private func run(_ code: Data, app: AppModel) async {
+        // 要让电脑登录：先确认是机主本人（这次打开验证过就不再问）。
+        if !ownerConfirmed {
+            switch await confirmOwner() {
+            case .confirmed:
+                ownerConfirmed = true
+            case .noPasscode:
+                phase = .passcodeNotSet
+                return
+            case .failed:
+                phase = .ownerNotConfirmed
+                return
+            }
+            guard !Task.isCancelled else { return }
+        }
         let grant: any QRGrant
         do {
             grant = try await app.grantQRLogin(code)
         } catch let error as QRLoginError where error == .notLoginCode {
             // 扫到别的二维码：说一句，接着扫（同一个码不再反复提示）。
-            rejectedCode = code
-            scanHint = error.message
-            phase = .scanning
+            rejectNotRecognized(code)
             return
         } catch {
             phase = .failed(Self.message(error))
@@ -233,6 +290,9 @@ final class ScanToSignInModel {
 }
 
 struct ScanToSignInView: View {
+    /// 扫好友二维码开好了私聊：关掉“扫一扫”后进这个聊天。
+    var onOpenChat: (_ roomID: String, _ name: String) -> Void = { _, _ in }
+
     @Environment(AppModel.self) private var app
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.openURL) private var openURL
@@ -244,7 +304,7 @@ struct ScanToSignInView: View {
     @State private var torchOn = false
 
     /// 扫码这一步：相机铺满整个 Sheet，导航栏藏起来，按钮和说明浮在相机上（照用户的 Tempo“扫码配对”）。
-    private var showsCamera: Bool { model.phase == .scanning || model.phase == .connecting }
+    private var showsCamera: Bool { model.phase == .scanning || model.phase == .connecting || model.phase == .addingFriend }
 
     var body: some View {
         NavigationStack {
@@ -262,7 +322,7 @@ struct ScanToSignInView: View {
                     .background(Color.beamBackground)
                 }
             }
-            .navigationTitle("扫码登录电脑")
+            .navigationTitle("扫一扫")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(showsCamera ? .hidden : .visible, for: .navigationBar)
             .animation(Motion.snappy(reduceMotion), value: model.phase)
@@ -270,6 +330,11 @@ struct ScanToSignInView: View {
         .presentationDragIndicator(showsCamera ? .visible : .automatic)
         .onChange(of: model.phase) { _, phase in
             if phase != .scanning { torchOn = false }
+        }
+        .onChange(of: model.openedChat?.roomID) { _, roomID in
+            guard let roomID, let name = model.openedChat?.name else { return }
+            dismiss()
+            onOpenChat(roomID, name)
         }
         .task { await model.start() }
         .task(id: model.browserURL) { await openBrowser() }
@@ -288,7 +353,7 @@ struct ScanToSignInView: View {
             } description: {
                 Text("电脑登录后能看到你全部的聊天记录，所以要先验证面容或锁屏密码。")
             } actions: {
-                Button("再试一次") { Task { await model.start() } }
+                Button("再试一次") { model.scanAgain() }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
             }
@@ -299,7 +364,7 @@ struct ScanToSignInView: View {
             } description: {
                 Text("电脑登录后能看到你全部的聊天记录，要先用面容或锁屏密码确认是你本人。在“设置 → 面容 ID 与密码”里设置后再来。")
             } actions: {
-                Button("再试一次") { Task { await model.start() } }
+                Button("再试一次") { model.scanAgain() }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
             }
@@ -308,7 +373,7 @@ struct ScanToSignInView: View {
             ContentUnavailableView {
                 Label("没有相机权限", systemImage: "camera")
             } description: {
-                Text("在设置里允许 Beam 使用相机，才能扫电脑上的二维码。")
+                Text("在设置里允许 Beam 使用相机，才能扫二维码。")
             } actions: {
                 Button("去设置") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -328,7 +393,7 @@ struct ScanToSignInView: View {
                     .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
-        case .scanning, .connecting:
+        case .scanning, .connecting, .addingFriend:
             // 相机另外铺满整个 Sheet（见 body）。
             EmptyView()
         case .checkCode(let code):
@@ -362,7 +427,7 @@ struct ScanToSignInView: View {
             QRScannerView(
                 engine: model.scanner,
                 isScanning: model.phase == .scanning,
-                isConfirmed: model.phase == .connecting,
+                isConfirmed: model.phase == .connecting || model.phase == .addingFriend,
                 torchOn: torchOn,
                 onTorchFailed: { torchOn = false }
             ) { code in
@@ -379,7 +444,7 @@ struct ScanToSignInView: View {
     private var cameraChrome: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text("扫码登录电脑")
+                Text("扫一扫")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.35), radius: 6)
@@ -409,7 +474,7 @@ struct ScanToSignInView: View {
     }
 
     private var hintCard: some View {
-        let connecting = model.phase == .connecting
+        let connecting = model.phase == .connecting || model.phase == .addingFriend
         let hint = connecting ? nil : model.scanHint
         return HStack(alignment: .top, spacing: 12) {
             Group {
@@ -419,15 +484,16 @@ struct ScanToSignInView: View {
                 } else {
                     Image(systemName: hint == nil ? "qrcode" : "exclamationmark.triangle.fill")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(hint == nil ? Color.white : Color.red)
+                        .foregroundStyle(hint == nil ? Color.white : Color.beamDanger)
                 }
             }
             .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 4) {
-                Text(connecting ? String(localized: "正在连接电脑…") : hint ?? String(localized: "将电脑上的二维码放入框内"))
+                Text(model.phase == .addingFriend ? String(localized: "正在打开聊天…")
+                     : connecting ? String(localized: "正在连接电脑…") : hint ?? String(localized: "将二维码放入框内"))
                     .font(.headline)
                     .foregroundStyle(.white)
-                Text("在电脑上打开 Beam，选“用手机扫码登录”")
+                Text("扫好友的“我的二维码”加好友；扫电脑上 Beam 的二维码登录电脑")
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.72))
             }

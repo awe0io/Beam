@@ -352,7 +352,7 @@ final class AppModel {
                         await self.pushPendingName()
                     case .offline:
                         self.roomsSettled = true
-                        self.chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试")
+                        self.chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。点这里马上重试")
                     case .connecting:
                         break
                     }
@@ -391,11 +391,11 @@ final class AppModel {
             Task { await reconcilePush() }
             await pushPendingName()
         } catch {
-            chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。下拉可以马上重试")
+            chatProblem = String(localized: "暂时连不上服务器，聊天记录稍后同步。点这里马上重试")
         }
     }
 
-    /// 聊天列表下拉：马上重连，连上了（或者等了 8 秒还没连上）才收起转圈。已经连着就直接收起。
+    /// 点聊天列表顶上的“没连上服务器”：马上重连，连上了（或者等了 8 秒还没连上）才收起转圈。已经连着就直接收起。
     func reconnectNow() async {
         guard session != nil else { return }
         let deadline = ContinuousClock.now + .seconds(8)
@@ -522,7 +522,8 @@ final class AppModel {
     /// 角标跟聊天列表的未读走：在这台设备或别的设备上读了，推送不一定会来改角标。
     private func updateBadge() {
         guard roomsSettled else { return }
-        let total = rooms.reduce(0) { $0 + ($1.membership == .joined ? $1.unreadCount : 0) }
+        // 静音了的聊天不算进角标（服务器那边也不推送它）。
+        let total = rooms.reduce(0) { $0 + ($1.membership == .joined && !$1.isMuted ? $1.unreadCount : 0) }
         guard total != lastBadge else { return }
         lastBadge = total
         PushNotifications.shared.setBadge(total)

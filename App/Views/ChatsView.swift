@@ -27,12 +27,17 @@ struct ChatsView: View {
     @State private var invite: RoomSummary?
     @State private var inviteError: String?
     @State private var isShowingRecovery = false
+    @State private var isReconnecting = false
+    /// 左滑点了“删除”、等确认的那个聊天。
+    @State private var deleting: RoomSummary?
     @State private var isScanningToSignIn = false
     @State private var isVerifyingDevice = false
     /// 提前查好有没有别的设备在线，点验证提醒时直接到对的那一步，不先转圈。
     @State private var otherDeviceOnline: Bool?
     /// 搜索框里的字：按聊天名字筛（消息是端到端加密的，服务器搜不了内容）。
     @State private var query = ""
+    /// iPhone 上点了右上角的搜索：搜索框才出来，关掉就收起（照 Luma，平时不占顶上的地方）。
+    @State private var isSearchPresented = false
 
     private var isSearching: Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -40,8 +45,10 @@ struct ChatsView: View {
 
     private var visibleRooms: [RoomSummary] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return app.rooms }
-        return app.rooms.filter { $0.name.localizedStandardContains(text) }
+        // 置顶的排在前面（“我的设备”固定在它们上面）。
+        let rooms = RoomSummary.pinnedFirst(app.rooms)
+        guard !text.isEmpty else { return rooms }
+        return rooms.filter { $0.name.localizedStandardContains(text) }
     }
 
     var body: some View {
@@ -70,8 +77,25 @@ struct ChatsView: View {
                 }
             }
             if let problem = app.chatProblem {
-                StatusCard(tone: .danger, title: String(localized: "没连上服务器"), detail: problem)
-                    .chatListRow()
+                // 点一下马上重连（原来是整页下拉，用户 2026-12-18 不要下拉刷新）。重连中转圈，不重复点。
+                Button {
+                    guard !isReconnecting else { return }
+                    isReconnecting = true
+                    Task {
+                        await app.reconnectNow()
+                        isReconnecting = false
+                    }
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        StatusCard(tone: .danger, title: String(localized: "没连上服务器"), detail: problem)
+                        Spacer(minLength: 0)
+                        if isReconnecting { ProgressView().padding(.top, 4) }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("马上重新连接")
+                .chatListRow()
             }
             if app.rooms.isEmpty, !app.roomsSettled {
                 // 还没载入完：不说“还没有聊天”，免得冷启动先闪一下。
@@ -130,40 +154,43 @@ struct ChatsView: View {
                     #if os(iOS)
                     .listRowSeparator(isSearching && room.id == visibleRooms.first?.id ? .hidden : .visible, edges: .top)
                     #endif
+                    .modifier(RoomSwipeActions(room: room, onDelete: { deleting = room }, onError: { inviteError = $0 }))
                     // 滑到最后一个了：会话很多时要下一页。
                     .onAppear { if room.id == visibleRooms.last?.id { app.loadMoreRooms() } }
                 }
             }
         }
         .beamChatList()
-        // 下拉马上重连：断网恢复后不用等退避（最长 60 秒）或切到后台再回来（Gemini 优化审查）。
-        .refreshable { await app.reconnectNow() }
+        #if os(iOS)
+        // 照 Luma：左上头像 + “聊天”，右上一颗胶囊放“＋”和搜索；搜索框点了搜索才出来（平时不占地方）。
+        .rootHeader(String(localized: "聊天"))
+        .modifier(PresentedSearch(isPresented: $isSearchPresented, text: $query, prompt: String(localized: "搜索聊天")))
+        .onChange(of: isSearchPresented) { _, presented in if !presented { query = "" } }
+        #else
         .navigationTitle("聊天")
-        .beamLargeTitle()
         .searchable(text: $query, prompt: String(localized: "搜索聊天"))
+        #endif
         // 列表是一页页要的（200 个一页）：搜的时候把后面的页都要来，不然没加载的聊天搜不到。
         // 每到一页再要下一页，最后一页不满就停（Codex 审查）。
         .onChange(of: isSearching) { _, searching in if searching { app.loadMoreRooms() } }
         .onChange(of: app.rooms.count) { if isSearching { app.loadMoreRooms() } }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
-                    Button("新建群聊", systemImage: "person.3") { isCreatingGroup = true }
-                    #if os(iOS)
-                    if app.supportsQRLogin {
-                        Divider()
-                        Button("扫码登录电脑", systemImage: "qrcode.viewfinder") { isScanningToSignIn = true }
-                    }
-                    #endif
-                } label: {
-                    Label("新建", systemImage: "plus")
-                }
-                .accessibilityIdentifier("chats-add")
+            #if os(iOS)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                newMenu
+                Button("搜索", systemImage: "magnifyingglass") { isSearchPresented = true }
+                    .accessibilityIdentifier("chats-search")
             }
+            #else
+            ToolbarItem(placement: .primaryAction) { newMenu }
+            #endif
         }
         .navigationDestination(for: ChatRoute.self) { route in
             ConversationView(route: route)
+        }
+        // 会话页点顶上的头像或名字推进聊天详情（照 Luma，不再是半屏面板）。
+        .navigationDestination(for: RoomDetailsRoute.self) { route in
+            RoomDetailsView(roomID: route.id)
         }
         .sheet(isPresented: $isCreatingGroup) {
             NewGroupSheet { roomID, name in
@@ -179,7 +206,9 @@ struct ChatsView: View {
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
-            ScanToSignInView()
+            ScanToSignInView { roomID, name in
+                openChat(.room(id: roomID, name: name, isDirect: true))
+            }
         }
         .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
         #endif
@@ -208,7 +237,45 @@ struct ChatsView: View {
                 Text("对方的账号是 \(inviter)。不认识就拒绝，昵称可以随便改，看账号。")
             }
         }
+        .confirmationDialog(
+            deleting.map { String(localized: "删除“\($0.name)”？") } ?? "",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            titleVisibility: .visible,
+            presenting: deleting
+        ) { room in
+            Button("删除并退出", role: .destructive) { delete(room) }
+        } message: { room in
+            Text(room.isDirect
+                 ? "会退出这个聊天、从列表里删掉，这台设备上的聊天记录也不留。对方那边的聊天还在。"
+                 : "会退出这个群、从列表里删掉，这台设备上的聊天记录也不留。要回来得有人重新邀请你。")
+        }
         .topNotice(String(localized: "没成功"), message: $inviteError)
+    }
+
+    /// 右上角“＋”：添加好友、新建群聊、扫一扫（扫好友加好友、扫电脑登录码）。
+    private var newMenu: some View {
+        Menu {
+            Button("添加好友", systemImage: "person.badge.plus") { isAddingFriend = true }
+            Button("新建群聊", systemImage: "person.3") { isCreatingGroup = true }
+            #if os(iOS)
+            Divider()
+            Button("扫一扫", systemImage: "qrcode.viewfinder") { isScanningToSignIn = true }
+            #endif
+        } label: {
+            Label("新建", systemImage: "plus")
+        }
+        .accessibilityIdentifier("chats-add")
+    }
+
+    private func delete(_ room: RoomSummary) {
+        guard let chat = app.chat else { return }
+        Task {
+            do {
+                try await chat.leave(roomID: room.id)
+            } catch {
+                inviteError = error.userMessage
+            }
+        }
     }
 
     private func respond(to room: RoomSummary, accept: Bool, blocking inviter: String? = nil) {
@@ -232,10 +299,85 @@ struct ChatsView: View {
     }
 }
 
+/// 聊天列表的左右滑（照 Telegram，用户 2026-12-18 定）：往右滑“已读 / 未读”“置顶”，往左滑“删除”“静音”。
+/// 往右滑到底直接标已读 / 未读；往左滑到底不直接删（删了回不来），点了“删除”还要确认。邀请没有滑动操作。
+private struct RoomSwipeActions: ViewModifier {
+    let room: RoomSummary
+    let onDelete: () -> Void
+    let onError: (String) -> Void
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        if room.membership == .joined {
+            content
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    Button {
+                        run { try await $0.setRead(roomID: room.id, room.hasUnread, publicly: ReadReceipts.sendsPublicly) }
+                    } label: {
+                        room.hasUnread
+                            ? Label("已读", systemImage: "message")
+                            : Label("未读", systemImage: "message.badge")
+                    }
+                    .tint(.accentColor)
+                    Button {
+                        run { try await $0.setPinned(roomID: room.id, !room.isPinned) }
+                    } label: {
+                        room.isPinned
+                            ? Label("取消置顶", systemImage: "pin.slash")
+                            : Label("置顶", systemImage: "pin")
+                    }
+                    .tint(.green)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive, action: onDelete) {
+                        Label("删除", systemImage: "trash")
+                    }
+                    Button {
+                        run { try await $0.setMuted(roomID: room.id, !room.isMuted) }
+                    } label: {
+                        room.isMuted
+                            ? Label("取消静音", systemImage: "bell")
+                            : Label("静音", systemImage: "bell.slash")
+                    }
+                    .tint(.gray)
+                }
+        } else {
+            content
+        }
+    }
+
+    private func run(_ action: @escaping (any ChatService) async throws -> Void) {
+        guard let chat = app.chat else { return }
+        Task {
+            do { try await action(chat) } catch { onError(error.userMessage) }
+        }
+    }
+}
+
+#if os(iOS)
+/// 点了搜索按钮才挂上系统搜索框（挂上就进入搜索、弹键盘），取消后拿掉（搜索的字由页面清空）。
+private struct PresentedSearch: ViewModifier {
+    @Binding var isPresented: Bool
+    @Binding var text: String
+    let prompt: String
+
+    func body(content: Content) -> some View {
+        if isPresented {
+            content
+                .searchable(text: $text, isPresented: $isPresented,
+                            placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        } else {
+            content
+        }
+    }
+}
+#endif
+
 private enum ChatListMetrics {
     #if os(iOS)
-    static let avatarSize: CGFloat = 54
-    static let previewLineLimit = 2
+    /// 照 Luma：头像 44、一行 68 高，摘要一行（用户 2026-12-18“完全复刻”）。
+    static let avatarSize: CGFloat = 44
+    static let previewLineLimit = 1
     #else
     static let avatarSize: CGFloat = 44
     static let previewLineLimit = 1
@@ -245,8 +387,9 @@ private enum ChatListMetrics {
 private extension View {
     @ViewBuilder func chatListRow() -> some View {
         #if os(iOS)
-        listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+        listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 16))
             .listRowBackground(Color.beamChatBackground)
+            .listRowSeparatorTint(Color.beamSeparator)
         #else
         self
         #endif
@@ -297,27 +440,55 @@ private struct RoomRow: View {
                     Text(room.name)
                         .font(.body.weight(.semibold))
                         .lineLimit(1)
+                    if room.isMuted {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityLabel("已静音")
+                    }
                     Spacer(minLength: 8)
                     if let date = room.lastActivity {
                         // 今天的写钟点、昨天的写“昨天”：过了零点要跟着变（DayClock）。
                         Text(ChatTime.listLabel(for: date, now: max(DayClock.shared.today, .now)))
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
+                    #if os(iOS)
+                    // 时间后面一个淡灰小箭头（照 Luma）。
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                    #endif
                 }
                 HStack(alignment: .top, spacing: 8) {
                     previewText
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    // 静音了的未读数是灰的（还在，但不催你）；手动标成未读的是一个没有数字的圆点。
                     if room.unreadCount > 0 {
                         Text(room.unreadCount > 99 ? "99+" : "\(room.unreadCount)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .frame(minWidth: 20, minHeight: 20)
-                            .background(Color.accentColor, in: Capsule())
+                            .background(room.isMuted ? Color.gray : Color.accentColor, in: Capsule())
                             .padding(.top, 1)
                             .accessibilityLabel("\(room.unreadCount) 条未读")
+                    } else if room.isMarkedUnread {
+                        Circle()
+                            .fill(room.isMuted ? Color.gray : Color.accentColor)
+                            .frame(width: 20, height: 20)
+                            .padding(.top, 1)
+                            .accessibilityLabel("标为未读")
+                    } else if room.isPinned {
+                        // 和“我的设备”那行一样的斜图钉。
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(45))
+                            .padding(.top, 4)
+                            .accessibilityLabel("已置顶")
                     }
                 }
             }
@@ -419,14 +590,14 @@ private struct AddFriendSheet: View {
                     .background(Color.beamSurface, in: .beamCard)
                     .overlay {
                         RoundedRectangle.beamCard
-                            .strokeBorder(Color.red.opacity(error == nil ? 0 : 1), lineWidth: 1)
+                            .strokeBorder(Color.beamDanger.opacity(error == nil ? 0 : 1), lineWidth: 1)
                     }
                     .animation(Motion.snappy(reduceMotion), value: contact != nil)
 
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.beamDanger)
                             .padding(.horizontal, 4)
                             .transition(.opacity)
                     } else if let server = app.session?.userID.server {
@@ -468,10 +639,12 @@ private struct AddFriendSheet: View {
             }
             .onChange(of: input) { error = nil }
         }
+        // 一打开就弹键盘（2026-12-18 录屏：没弹键盘时半屏里只有一个输入框，“开始聊天”孤零零沉在底下）。
+        // 键盘升起后面板跟着上移，按钮紧挨键盘上方。
+        .onAppear { focused = true }
         #if os(iOS)
         .presentationDetents([.medium, .large])
         #else
-        .onAppear { focused = true }
         .frame(minWidth: 420, minHeight: 260)
         #endif
     }

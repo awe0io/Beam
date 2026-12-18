@@ -2,7 +2,7 @@
 // 中文表 zh-Hans.lproj/InfoPlist.strings 手写，和 project.yml 里的中文保持一致。
 "NSPhotoLibraryAddUsageDescription" = "Save photos and Live Photos you receive in chats to your library, exactly as they were sent.";
 "NSPhotoLibraryUsageDescription" = "Pick photos and videos to send in chats. Photos are encrypted and sent only when you choose to send them.";
-"NSCameraUsageDescription" = "Scan the QR code on your computer to sign it in to Beam, or scan a recovery key on paper.";
+"NSCameraUsageDescription" = "Scan a friend's QR code to add them, scan the QR code on your computer to sign it in to Beam, or scan a recovery key on paper.";
 "NSFaceIDUsageDescription" = "Confirm it's you when opening Beam (App Lock) and before signing in on a computer.";
 "发给我的设备" = "Send to My Devices";
 

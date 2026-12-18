@@ -23,7 +23,7 @@ struct DevicesView: View {
     @State private var loadGeneration = 0
 
     var body: some View {
-        Form {
+        BeamForm {
             if let devices {
                 list(devices)
             } else if let loadError {
@@ -39,7 +39,6 @@ struct DevicesView: View {
         #endif
         .hidesTabBarWithTransition()
         .task { await load(explicit: false) }
-        .refreshable { await load(explicit: true) }
         // 从浏览器的账号管理页回来：那边可能刚移除了设备。
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await load(explicit: false) } }
@@ -242,7 +241,7 @@ struct DevicesView: View {
 
     // MARK: 动作
 
-    /// - Parameter explicit: 用户自己点的重试、下拉刷新：失败要说。自动刷新失败就保留旧列表不打扰。
+    /// - Parameter explicit: 用户自己点的重试：失败要说。自动刷新失败就保留旧列表不打扰。
     private func load(explicit: Bool) async {
         loadGeneration += 1
         let generation = loadGeneration
@@ -336,7 +335,7 @@ private struct RemoveDevicePasswordSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            BeamForm {
                 Section {
                     LabeledContent("设备", value: name)
                     SecureField("登录密码", text: $password)
@@ -348,7 +347,7 @@ private struct RemoveDevicePasswordSheet: View {
                         .accessibilityIdentifier("remove-device-password")
                 } footer: {
                     if let error {
-                        Text(error).foregroundStyle(.red)
+                        Text(error).foregroundStyle(Color.beamDanger)
                     } else {
                         Text("服务器要确认是你本人在操作。")
                     }
@@ -359,7 +358,7 @@ private struct RemoveDevicePasswordSheet: View {
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
-                    .tint(.red)
+                    .tint(Color.beamDanger)
                     .disabled(isWorking || password.isEmpty)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)

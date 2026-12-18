@@ -22,14 +22,12 @@ struct ConversationView: View {
     @State private var isAttaching = false
     /// 管理房间里点了“管理”：弹出发邀请码的面板。
     @State private var isAdministering = false
-    @State private var isShowingDetails = false
     /// 好几个人的加密身份都变了：列出每个人（名字和账号），一个个确认（#70）。
     @State private var isListingIdentityChanges = false
     /// 打开失败后点“重试”加一，`run` 重新跑。
     @State private var openAttempt = 0
     /// “我的设备”副标题用的设备列表；读不到就不写副标题。
     @State private var myDevices: [AccountDevice]?
-    @Environment(\.dismiss) private var dismissPage
     /// 群聊里刚拉黑了一个人：顶上提示一下。
     @State private var blockedNotice: String?
     #if os(macOS)
@@ -110,30 +108,44 @@ struct ConversationView: View {
 
     var body: some View {
         content
+            #if os(iOS)
+            // 顶上正中：头像在导航栏里，名字胶囊挂在它下面（照 Luma），点了进聊天详情。
+            .safeAreaInset(edge: .top, spacing: 0) { headerPill }
+            #endif
             .background(Color.beamChatBackground)
             .navigationTitle(title)
+            #if os(macOS)
             .navigationSubtitle(subtitle)
+            #endif
             .task(id: route) {
                 guard case .myDevices = route else { return }
                 myDevices = try? await app.devices()
             }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // 保留系统导航栏（右滑返回、玻璃返回键照系统的），系统标题换成正中的头像 + 下面的名字胶囊。
+            // 不用 `.toolbar(removing: .title)`：它连 `.principal` 的头像一起拿掉了（build 619 头像不见）；
+            // 放了 `.principal` 系统本来就不画标题。副标题在胶囊里，iOS 上不设 `navigationSubtitle`。
+            .toolbar {
+                ToolbarItem(placement: .principal) { headerAvatar }
+                    .sharedBackgroundVisibility(.hidden)
+            }
             #endif
             // 二级页面隐藏底栏，底栏跟着推入、返回的进度淡出淡入（硬规则 8）。
             .hidesTabBarWithTransition()
-            // 普通会话右上角进详情：对方的完整 ID、举报、拉黑、删除聊天。
+            #if os(macOS)
+            // Mac 右上角进详情：对方的完整 ID、举报、拉黑、删除聊天。
             .toolbar {
                 if case .room(let id, _, _) = route {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("聊天详情", systemImage: "info.circle") { isShowingDetails = true }
-                            .accessibilityIdentifier("conversation-details")
-                            .sheet(isPresented: $isShowingDetails) {
-                                RoomDetailsView(roomID: id) { dismissPage() }
-                            }
+                        NavigationLink(value: RoomDetailsRoute(id: id)) {
+                            Label("聊天详情", systemImage: "info.circle")
+                        }
+                        .accessibilityIdentifier("conversation-details")
                     }
                 }
             }
+            #endif
             // 长按消息选“举报”：选一个原因。
             .confirmationDialog(
                 String(localized: "举报这条消息"),
@@ -148,7 +160,7 @@ struct ConversationView: View {
                 Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
             }
             .topNotice(String(localized: "已举报"), message: Binding(
-                get: { model.reported ? (model.isGroup ? String(localized: "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。") : String(localized: "服务器管理员会看到。不想再收到对方的消息，可以在右上角的聊天详情里拉黑。")) : nil },
+                get: { model.reported ? (model.isGroup ? String(localized: "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。") : String(localized: "服务器管理员会看到。不想再收到对方的消息，点顶上的名字进聊天详情就能拉黑。")) : nil },
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
             // 群聊里长按别人的消息选“拉黑”：确认后这个人在哪儿说的话、发的邀请都不再收到，群聊还留着。
@@ -213,6 +225,89 @@ struct ConversationView: View {
             .modifier(UndecryptableHelp(model: model))
     }
 
+    #if os(iOS)
+    /// 能进聊天详情的会话（“我的设备”、服务器管理没有详情页）。
+    private var detailsRoute: RoomDetailsRoute? {
+        if case .room(let id, _, _) = route { return RoomDetailsRoute(id: id) }
+        return nil
+    }
+
+    /// 导航栏正中的头像（照 Luma）：对方 / 群的头像；“我的设备”、服务器管理用图标。点了进详情。
+    @ViewBuilder private var headerAvatar: some View {
+        let avatar = Group {
+            switch route {
+            case .room(let id, let name, _):
+                RoomAvatar(name: title.isEmpty ? name : title,
+                           url: app.rooms.first { $0.id == id }?.avatarURL, size: 36, colorSeed: id)
+            case .myDevices:
+                headerIcon("laptopcomputer.and.iphone", tint: .accentColor)
+            case .serverConsole:
+                headerIcon("server.rack", tint: .gray)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Circle())
+        if let detailsRoute {
+            NavigationLink(value: detailsRoute) { avatar }
+                .buttonStyle(.plain)
+                .accessibilityLabel("聊天详情")
+                .accessibilityIdentifier("conversation-details")
+        } else {
+            avatar.accessibilityHidden(true)
+        }
+    }
+
+    private func headerIcon(_ systemImage: String, tint: Color) -> some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 36, height: 36)
+            .background(tint.gradient, in: Circle())
+    }
+
+    /// 头像下面的玻璃胶囊：名字（能进详情的带“›”），第二行小字是副标题（连不上服务器、“我的设备”的设备和传送进度）。
+    @ViewBuilder private var headerPill: some View {
+        let label = VStack(spacing: 1) {
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if detailsRoute != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(minHeight: 36)
+        .contentShape(Capsule())
+        Group {
+            if let detailsRoute {
+                NavigationLink(value: detailsRoute) { label }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .accessibilityHint("打开聊天详情")
+            } else {
+                label.glassEffect(.regular, in: Capsule())
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .frame(maxWidth: 260)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+    }
+    #endif
+
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
@@ -232,7 +327,7 @@ struct ConversationView: View {
                         if let warning = model.membershipWarning {
                             FloatingStatus(tone: .danger, title: String(localized: "先别发"), detail: warning)
                         } else if case .serverConsole = route {
-                            FloatingStatus(tone: .progress, title: String(localized: "这里不加密"), detail: String(localized: "服务器能看到这里的内容，别在这里聊天。发邀请码点输入栏左边的按钮。"))
+                            FloatingStatus(tone: .progress, title: String(localized: "这里不加密"), detail: String(localized: "这里的对方就是服务器自己的管理程序，加了密它就读不懂命令，所以不加密。别在这里聊别的；发邀请码点输入栏左边的按钮。"))
                         }
                         // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
                         if model.membershipWarning == nil, !model.identityChanges.isEmpty {
@@ -277,8 +372,9 @@ struct ConversationView: View {
                             .onAppear { model.loadOlder() }
                     }
                 }
+                let receipt = receiptText
                 ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames, now: DayClock.shared.today)) { row in
-                    MessageRowView(row: row, model: model)
+                    MessageRowView(row: row, model: model, receipt: row.id == receipt?.messageID ? receipt?.text : nil)
                 }
                 // 最底下的这条线露出来，才算用户看到了最后一条消息（已读回执看它）。
                 Color.clear
@@ -290,7 +386,9 @@ struct ConversationView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
-        .animation(Motion.snappy(reduceMotion), value: model.messages)
+        // 只有末尾的变化（新消息、发送状态、表情回应）带动画；第一次填进来和往前翻到的旧消息直接到位，
+        // 不然一进会话整页内容跟着动画往上跑（2026-12-18 录屏）。
+        .animation(model.animatesMessageChanges ? Motion.snappy(reduceMotion) : nil, value: model.messages)
         // 空会话的说明放在上三分之一（硬规则 11）：放进滚动内容会跟着底部锚点沉到输入栏上面。
         .overlay {
             if model.messages.isEmpty, model.reachedStart {
@@ -306,6 +404,20 @@ struct ConversationView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    /// 自己最后一条下面的小字（照 Luma）：私聊“已读”，群聊“3 人已读”，还没人读“已发送”（Matrix 没有送达回执）。
+    /// “我的设备”和服务器管理不写：都是自己的设备、机器人，读没读没意义。
+    private var receiptText: (messageID: String, text: String)? {
+        guard case .room(_, _, let isDirect) = route, let status = ChatMessage.readStatus(of: model.messages) else { return nil }
+        let text: String = if status.readers == 0 {
+            String(localized: "已发送")
+        } else if isDirect {
+            String(localized: "已读")
+        } else {
+            String(localized: "\(status.readers) 人已读")
+        }
+        return (status.messageID, text)
     }
 
     @ViewBuilder private var emptyHint: some View {
@@ -478,15 +590,16 @@ struct ConversationView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 // 服务器管理不加密：只收发文字，不给发照片和文件。
                 if !isServerConsole {
+                    // 照 Luma：左边一颗玻璃圆，灰色的相册图标，点了弹附件面板（相册 + 文件，硬规则 24）。
                     Button {
                         inputFocused = false
                         isAttaching = true
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
+                        Image(systemName: "photo.fill")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.secondary)
                             .frame(width: 44, height: 44)
-                            // .plain 按钮只认标签里画出来的像素：不加这行只有中间的“+”字形能点，
+                            // .plain 按钮只认标签里画出来的像素：不加这行只有中间的图标能点，
                             // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
                             .contentShape(Circle())
                     }
@@ -511,28 +624,36 @@ struct ConversationView: View {
                     .accessibilityLabel("管理：发邀请码")
                     .accessibilityIdentifier("conversation-admin")
                 }
-                TextField("消息", text: $model.draft, axis: .vertical)
-                    // Mac 默认的带框样式会在玻璃里再画一圈框。
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...6)
-                    .focused($inputFocused)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .frame(minHeight: 44)
-                    .glassEffect(.regular.interactive(), in: .beamCard)
-                    .accessibilityIdentifier("conversation-input")
-                Button(action: model.send) {
-                    Image(systemName: model.editing == nil ? "arrow.up" : "checkmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(model.canSend ? .white : .secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                // 输入框和发送键在同一块玻璃里（照 Luma）：发送键是框里右端的小圆，没字灰、有字蓝。
+                HStack(alignment: .bottom, spacing: 4) {
+                    TextField("消息…", text: $model.draft, axis: .vertical)
+                        // Mac 默认的带框样式会在玻璃里再画一圈框。
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...6)
+                        .focused($inputFocused)
+                        .padding(.vertical, 11)
+                        .accessibilityIdentifier("conversation-input")
+                    Button(action: model.send) {
+                        Image(systemName: model.editing == nil ? "arrow.up" : "checkmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(model.canSend ? Color.ownBubble : Color.secondary.opacity(0.25), in: Circle())
+                            .frame(width: 38, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.canSend)
+                    .animation(Motion.snappy(reduceMotion), value: model.canSend)
+                    .accessibilityLabel(model.editing == nil ? String(localized: "发送") : String(localized: "保存修改"))
+                    .accessibilityIdentifier("conversation-send")
                 }
-                .buttonStyle(.plain)
-                .glassEffect(model.canSend ? .regular.tint(.accentColor).interactive() : .regular, in: Circle())
-                .disabled(!model.canSend)
-                .accessibilityLabel(model.editing == nil ? String(localized: "发送") : String(localized: "保存修改"))
-                .accessibilityIdentifier("conversation-send")
+                .padding(.leading, 16)
+                .padding(.trailing, 4)
+                .frame(minHeight: 44)
+                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .onTapGesture { inputFocused = true }
             }
         }
         .padding(.horizontal, 12)
@@ -553,6 +674,8 @@ final class ConversationModel {
 
     private(set) var phase: Phase = .loading
     private(set) var messages: [ChatMessage] = []
+    /// 这次 `messages` 的变化要不要带动画：开头那条没变（只是后面加了、改了）才带。
+    private(set) var animatesMessageChanges = false
     private(set) var reachedStart = false
     /// 上一次加载更早的消息失败了（等用户点重试）。
     private(set) var olderFailed = false
@@ -616,7 +739,7 @@ final class ConversationModel {
     /// 群聊里长按选了“拉黑”的那条（拉黑发它的人），等确认。
     var blocking: ChatMessage?
     /// 群聊（不是私聊、不是“我的设备”、不是服务器管理房间）：长按别人的消息能拉黑发消息的人。
-    /// 私聊在右上角聊天详情里拉黑（同时删掉聊天）。
+    /// 私聊在聊天详情（点顶上的名字）里拉黑（同时删掉聊天）。
     private(set) var isGroup = false
     var error: String?
     /// 发出去了、但打了折扣（实况照片只发了静态图）：不是“没成功”，标题另说。
@@ -804,6 +927,7 @@ final class ConversationModel {
         }
         defer { identityTask.cancel() }
         for await messages in room.messages() {
+            animatesMessageChanges = !self.messages.isEmpty && self.messages.first?.id == messages.first?.id
             self.messages = messages
             markReadIfNeeded()
         }
@@ -1805,6 +1929,9 @@ struct MessageRow: Identifiable {
     let content: Content
     /// 一段连着发的消息（同一人、5 分钟内）的最后一条：气泡下面写时间（#39）。
     var showsTime = false
+    /// 同一段里连着撤回的几条只占一行“4 条消息已撤回”，不然一串一模一样的灰框很乱（2026-12-18 录屏）。
+    /// 行的 ID 用这串的第一条，后面再撤回一条时这一行不重建；显示的时间用最后一条的。
+    var redactedCount = 1
 
     /// `now` 只用来算日期分隔写“今天”还是“昨天”，界面传 `DayClock.shared.today`，过了零点会重画。
     static func rows(for messages: [ChatMessage], showsSenderNames: Bool, now: Date = .now,
@@ -1815,11 +1942,20 @@ struct MessageRow: Identifiable {
         for message in messages {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             if newDay {
-                rows.append(MessageRow(id: "day-\(message.id)", content: .day(RelativeDay.title(for: message.date, now: now, calendar: calendar))))
+                // “今天，16:59”：日期后面带这一天第一条的钟点（照 Luma）。
+                let day = RelativeDay.title(for: message.date, now: now, calendar: calendar)
+                rows.append(MessageRow(id: "day-\(message.id)", content: .day(String(localized: "\(day)，\(ChatTime.clock(message.date))"))))
             }
             let sameSender = !newDay && previous?.senderID == message.senderID
                 && message.date.timeIntervalSince(previous?.date ?? .distantPast) < 300
             let name = showsSenderNames && !message.isOwn && !sameSender ? message.senderName : nil
+            if sameSender, message.kind == .redacted, let last = lastMessageIndex,
+               case .message(let earlier, let earlierName, let joins) = rows[last].content, earlier.kind == .redacted {
+                rows[last] = MessageRow(id: rows[last].id, content: .message(message, senderName: earlierName, joinsPrevious: joins),
+                                        redactedCount: rows[last].redactedCount + 1)
+                previous = message
+                continue
+            }
             // 这条另起一段：上一段的最后一条写时间。
             if !sameSender, let last = lastMessageIndex { rows[last].showsTime = true }
             rows.append(MessageRow(id: message.id, content: .message(message, senderName: name, joinsPrevious: sameSender)))
@@ -1834,18 +1970,22 @@ struct MessageRow: Identifiable {
 private struct MessageRowView: View {
     let row: MessageRow
     let model: ConversationModel
+    /// 自己最后一条下面的“已读”“已发送”。
+    var receipt: String?
 
     var body: some View {
         switch row.content {
         case .day(let title):
             Text(title)
-                .font(.footnote.weight(.medium))
+                .font(.footnote)
                 .foregroundStyle(.secondary)
+                .monospacedDigit()
                 .frame(maxWidth: .infinity)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
         case .message(let message, let senderName, let joinsPrevious):
-            MessageBubble(message: message, senderName: senderName, showsTime: row.showsTime, model: model)
+            MessageBubble(message: message, senderName: senderName, showsTime: row.showsTime,
+                          redactedCount: row.redactedCount, receipt: receipt, model: model)
                 .padding(.top, joinsPrevious ? 2 : 8)
         }
     }
@@ -1857,7 +1997,13 @@ private struct MessageBubble: View {
     let message: ChatMessage
     let senderName: String?
     let showsTime: Bool
+    /// 同一人连着撤回的几条合成一行（`MessageRow.rows`），这里是条数。
+    var redactedCount = 1
+    /// 自己最后一条下面的“已读”“已发送”。
+    var receipt: String?
     let model: ConversationModel
+
+    @Environment(\.openURL) private var openURL
 
     private var isSending: Bool {
         if case .sending = message.sendState { return true }
@@ -1891,7 +2037,7 @@ private struct MessageBubble: View {
                 } label: {
                     // 图标 28pt，点按范围 44pt（规范：点按范围至少 44×44）。
                     Image(systemName: "exclamationmark.circle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                         .frame(width: 28, height: 28)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
@@ -1936,6 +2082,13 @@ private struct MessageBubble: View {
                 if showsTime || message.isEdited || message.editFailed {
                     footer
                 }
+                if let receipt {
+                    Text(receipt)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .transition(.opacity)
+                }
             }
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
             .accessibilityElement(children: .combine)
@@ -1962,7 +2115,7 @@ private struct MessageBubble: View {
             if message.editFailed {
                 Label("没改成，长按再改一次", systemImage: "exclamationmark.circle.fill")
                     .labelStyle(.titleAndIcon)
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(Color.beamDanger)
             } else if message.isEdited {
                 Text("已编辑")
             }
@@ -2041,6 +2194,21 @@ private struct MessageBubble: View {
                 textBubble(Text(Self.linkified(body)).textSelection(.enabled)
                     .tint(message.isOwn ? Color.white : Color.accentColor))
             }
+        case .location(let location):
+            // 别的客户端分享的位置：只显示地点和坐标，不在本机请求地图（不把位置发给地图服务）；点了交给“地图”打开。
+            Button { openURL(location.mapsURL) } label: {
+                LocationCardView(location: location, isOwn: message.isOwn)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(message.isOwn ? Color.ownBubble : Color.incomingBubble,
+                                in: .beamMedium)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(location.title.map { String(localized: "位置 \($0)") } ?? String(localized: "位置"))
+            .accessibilityHint("在“地图”里打开")
+            .accessibilityAddTraits(.isButton)
         case .undecryptable:
             // 点了看为什么、怎么办：这台设备没验证就去验证，没输恢复密码就去输，都好了就是对方还没把钥匙给过来（#39）。
             Button { model.explainUndecryptable() } label: {
@@ -2049,7 +2217,8 @@ private struct MessageBubble: View {
             .buttonStyle(.plain)
             .accessibilityHint("看看怎么解开")
         case .redacted:
-            hintBubble(Label("消息已撤回", systemImage: "arrow.uturn.backward"))
+            hintBubble(Label(redactedCount > 1 ? String(localized: "\(redactedCount) 条消息已撤回") : String(localized: "消息已撤回"),
+                             systemImage: "arrow.uturn.backward"))
         case .unsupported(let what, _):
             hintBubble(Text("\(what)（Beam 还显示不了）"))
         }
@@ -2115,10 +2284,9 @@ private struct MessageBubble: View {
         }
         .font(.body)
         .foregroundStyle(message.isOwn ? Color.white : Color.primary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(message.isOwn ? Color.ownBubble : Color.incomingBubble,
-                    in: .beamMedium)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .background { BubbleBackground(isOwn: message.isOwn, hasTail: showsTime) }
     }
 
     /// 撤回了的、显示不了的：灰字、描边，不像正常消息那样有底色。
@@ -2167,6 +2335,35 @@ private struct MessageBubble: View {
         if !message.isOwn, model.isGroup {
             Button("拉黑 \(message.senderName)", systemImage: "hand.raised", role: .destructive) { model.blocking = message }
         }
+    }
+}
+
+/// 文字气泡的底（照 Luma）：圆角 18，单行是两头全圆的胶囊；一段的最后一条带“冒泡”的尾巴：
+/// 气泡下角鼓出一个小圆，外面再跟一个小圆点。自己的在右下，对方的在左下。
+private struct BubbleBackground: View {
+    let isOwn: Bool
+    let hasTail: Bool
+
+    var body: some View {
+        let color = isOwn ? Color.ownBubble : Color.incomingBubble
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(color)
+            .overlay(alignment: isOwn ? .bottomTrailing : .bottomLeading) {
+                if hasTail {
+                    ZStack {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 10, height: 10)
+                            .offset(x: isOwn ? 1 : -1, y: -1)
+                        Circle()
+                            .fill(color)
+                            .frame(width: 4.5, height: 4.5)
+                            .offset(x: isOwn ? 7.5 : -7.5, y: 2.5)
+                    }
+                    .frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
+                }
+            }
     }
 }
 
@@ -2419,6 +2616,36 @@ private struct FileAttachmentView: View {
     }
 }
 
+/// 位置卡片：和文件卡片同一个样子，左边圆里一个定位针，右边地点名（没有就写“位置”）和坐标。
+private struct LocationCardView: View {
+    let location: SharedLocation
+    let isOwn: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(isOwn ? Color.white : Color.accentColor)
+            }
+            .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(location.title ?? String(localized: "位置"))
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                Text(location.coordinateText)
+                    .font(.caption)
+                    .foregroundStyle(isOwn ? Color.white.opacity(0.8) : .secondary)
+                    .monospacedDigit()
+            }
+        }
+        .foregroundStyle(isOwn ? Color.white : Color.primary)
+        .frame(maxWidth: 260, alignment: .leading)
+    }
+}
+
 private extension ChatMessage.AttachmentKind {
     var systemImage: String {
         switch self {
@@ -2608,7 +2835,7 @@ private struct IdentityChangesSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            BeamForm {
                 Section {
                     ForEach(model.identityChanges) { change in
                         HStack(spacing: 12) {

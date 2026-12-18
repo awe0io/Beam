@@ -45,7 +45,7 @@ struct HairlineDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(.separator)
+            .fill(Color.beamSeparator)
             .frame(height: 1 / max(displayScale, 1))
             .padding(.leading, leading)
             .padding(.trailing, 20)
@@ -352,5 +352,32 @@ extension View {
     /// `message` 不是 nil 时在顶上提示，收起时置回 nil。错误用 `.danger`，提醒用 `.progress`，做成了用 `.success`。
     func topNotice(_ title: String, message: Binding<String?>, tone: StatusTone = .danger) -> some View {
         modifier(TopNoticeModifier(title: title, message: message, tone: tone))
+    }
+}
+
+/// 设置这类分组表单：底色、卡片色和别的页面用同一套（`beamBackground` / `beamSurface`，docs/DESIGN.md 硬规则 16），
+/// 以后再调颜色只改 Theme 一处，表单跟着变。
+/// 某一行自己写了 `.listRowBackground(...)`（比如透明的按钮行）照旧以它自己的为准。
+struct BeamForm<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(iOS)
+        Form {
+            Group { content }
+                .listRowBackground(Color.beamSurface)
+                .listRowSeparatorTint(Color.beamSeparator)
+        }
+        .formStyle(.grouped)
+        // 照 Luma：很浅的灰底、白卡片，卡片之间空 20，一行 52 高（用户 2026-12-18 定）。
+        // 保留系统 Form（键盘避让、菜单、输入框焦点、左右滑都照系统的），只改样子。
+        .listSectionSpacing(20)
+        .environment(\.defaultMinListRowHeight, 52)
+        .scrollContentBackground(.hidden)
+        .background(Color.beamBackground)
+        #else
+        Form { content }
+            .formStyle(.grouped)
+        #endif
     }
 }

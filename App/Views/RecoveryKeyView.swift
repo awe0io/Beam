@@ -43,7 +43,7 @@ struct RecoveryKeyView: View {
             if app.unsavedRecoveryKey == nil, app.recovery == .needsRecoveryKey || justRecovered {
                 RecoveryKeyEntry(succeeded: $justRecovered)
             } else {
-                Form {
+                BeamForm {
                     if let key = app.unsavedRecoveryKey {
                         reveal(key)
                     } else {
@@ -400,7 +400,7 @@ struct RecoveryKeyView: View {
 
     @ViewBuilder private func footer(_ text: String?) -> some View {
         if let error {
-            Text(error).foregroundStyle(.red)
+            Text(error).foregroundStyle(Color.beamDanger)
         } else if let text {
             Text(text)
         }
@@ -529,7 +529,7 @@ private struct SavePasskeyRecoverySheet: View {
                         .background(Color.beamSurface, in: .beamCard)
                         .overlay {
                             RoundedRectangle.beamCard
-                                .strokeBorder(Color.red, lineWidth: 1)
+                                .strokeBorder(Color.beamDanger, lineWidth: 1)
                                 .opacity(error == nil && invalid.isEmpty ? 0 : 1)
                         }
                         .overlay(alignment: .bottom) {
@@ -550,9 +550,9 @@ private struct SavePasskeyRecoverySheet: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Group {
                             if let error {
-                                Text(error).foregroundStyle(.red)
+                                Text(error).foregroundStyle(Color.beamDanger)
                             } else if !invalid.isEmpty {
-                                Text(invalidMessage).foregroundStyle(.red)
+                                Text(invalidMessage).foregroundStyle(Color.beamDanger)
                             } else if RecoveryKeyFormat.isComplete(input) {
                                 Label("位数对了", systemImage: "checkmark.circle.fill")
                                     .foregroundStyle(StatusTone.success.color)
@@ -694,11 +694,11 @@ struct RecoveryReminder: View {
     var body: some View {
         DisclosureButtonRow(action: action) {
             if unsaved {
-                IconRow(systemImage: "key.fill", tint: .red, title: String(localized: "存好聊天恢复密码"), subtitle: String(localized: "还没存，换手机会丢聊天记录"), iconSize: iconSize)
+                IconRow(systemImage: "key.fill", tint: Color.beamDanger, title: String(localized: "存好聊天恢复密码"), subtitle: String(localized: "还没存，换手机会丢聊天记录"), iconSize: iconSize)
             } else if status == .needsRecoveryKey {
                 IconRow(systemImage: "key.fill", title: String(localized: "输入恢复密码"), subtitle: String(localized: "找回以前的消息"), iconSize: iconSize)
             } else {
-                IconRow(systemImage: "key.fill", tint: .red, title: String(localized: "开启聊天恢复密码"), subtitle: String(localized: "聊天记录还没备份，换手机会丢"), iconSize: iconSize)
+                IconRow(systemImage: "key.fill", tint: Color.beamDanger, title: String(localized: "开启聊天恢复密码"), subtitle: String(localized: "聊天记录还没备份，换手机会丢"), iconSize: iconSize)
             }
         }
         .accessibilityIdentifier("recovery-reminder")

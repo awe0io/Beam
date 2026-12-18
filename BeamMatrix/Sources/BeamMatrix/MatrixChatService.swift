@@ -582,9 +582,10 @@ public actor MatrixChatService: ChatService {
         let generation = roomListGeneration
         let userID = credentials.userID
         let diffs = batch.map { ListDiff<Room>($0) }
+        let settings = await client?.getNotificationSettings()
         var summaryDiffs: [ListDiff<RoomSummary?>] = []
         for diff in diffs {
-            summaryDiffs.append(await diff.asyncMap { await Self.summaryWithAvatar(of: $0, userID: userID) })
+            summaryDiffs.append(await diff.asyncMap { await Self.summaryWithAvatar(of: $0, userID: userID, settings: settings) })
         }
         guard generation == roomListGeneration else { return }
         roomEntries.apply(diffs)
@@ -600,13 +601,31 @@ public actor MatrixChatService: ChatService {
     }
 
     /// 摘要加上头像：群用群头像；私聊一般不设群头像，用对方的（Element X 也这样）。
-    private static func summaryWithAvatar(of room: Room, userID: String) async -> RoomSummary? {
+    /// 静音不看 `RoomInfo` 里缓存的提醒方式（改了推送规则后不一定马上跟着变），直接问推送规则。
+    private static func summaryWithAvatar(of room: Room, userID: String, settings: NotificationSettings?) async -> RoomSummary? {
         guard var summary = await summary(of: room, userID: userID) else { return nil }
         summary.avatarURL = room.avatarUrl()
         if summary.avatarURL == nil, summary.isDirect {
             summary.avatarURL = await room.heroes().first { $0.userId != userID }?.avatarUrl
         }
+        if let settings, let mode = try? await settings.getUserDefinedRoomNotificationMode(roomId: summary.id) {
+            summary.isMuted = mode == .mute
+        }
         return summary
+    }
+
+    /// 置顶、静音、标为已读 / 未读之后马上重算这一个聊天的摘要推给界面：标签、推送规则的变化
+    /// 不一定会让 SDK 的聊天列表发增量，等它的话列表要到下一条消息才变。
+    private func refreshSummary(roomID: String) async {
+        guard let index = roomEntries.firstIndex(where: { $0.id() == roomID }) else { return }
+        let generation = roomListGeneration
+        let settings = await client?.getNotificationSettings()
+        let summary = await Self.summaryWithAvatar(of: roomEntries[index], userID: credentials.userID, settings: settings)
+        // 等的时候列表变了（退出、增量挪了位置）：这次作废，后面的增量会带上新状态。
+        guard generation == roomListGeneration, index < roomEntries.count, roomEntries[index].id() == roomID,
+              index < roomSummaries.count else { return }
+        roomSummaries[index] = summary
+        publishRooms()
     }
 
     private static func summary(of room: Room, userID: String) async -> RoomSummary? {
@@ -667,7 +686,10 @@ public actor MatrixChatService: ChatService {
             membership: membership,
             isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID),
             inviterID: inviterID,
-            directUserID: directUserID
+            directUserID: directUserID,
+            isPinned: info.isFavourite,
+            isMuted: info.cachedUserDefinedNotificationMode == .mute,
+            isMarkedUnread: info.isMarkedUnread
         )
     }
 
@@ -1154,6 +1176,50 @@ public actor MatrixChatService: ChatService {
         do { try await room.leave() } catch { throw ChatServiceError.failed(localized("没能退出，请稍后再试")) }
         // 退出后再“忘掉”，列表里就不再有它；失败了也只是还留着一条已退出的记录。
         try? await room.forget()
+    }
+
+    public func setPinned(roomID: String, _ pinned: Bool) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do {
+            try await room.setIsFavourite(isFavourite: pinned, tagOrder: nil)
+        } catch {
+            throw ChatServiceError.failed(pinned ? localized("没能置顶，请稍后再试") : localized("没能取消置顶，请稍后再试"))
+        }
+        await refreshSummary(roomID: roomID)
+    }
+
+    public func setMuted(roomID: String, _ muted: Bool) async throws {
+        let client = try await readyClient()
+        let settings = await client.getNotificationSettings()
+        do {
+            // 取消静音回到默认的提醒方式（私聊、群聊各自的默认），不自己挑一种。
+            if muted {
+                try await settings.setRoomNotificationMode(roomId: roomID, mode: .mute)
+            } else {
+                try await settings.restoreDefaultRoomNotificationMode(roomId: roomID)
+            }
+        } catch {
+            throw ChatServiceError.failed(muted ? localized("没能静音，请稍后再试") : localized("没能取消静音，请稍后再试"))
+        }
+        await refreshSummary(roomID: roomID)
+    }
+
+    public func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws {
+        let client = try await readyClient()
+        guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
+        do {
+            if read {
+                // 发已读回执到最新一条（SDK 也会清掉“标为未读”）；再显式清一次，回执没变时也清得掉。
+                try await room.markAsRead(receiptType: publicly ? .read : .readPrivate)
+                try await room.setUnreadFlag(newValue: false)
+            } else {
+                try await room.setUnreadFlag(newValue: true)
+            }
+        } catch {
+            throw ChatServiceError.failed(read ? localized("没能标为已读，请稍后再试") : localized("没能标为未读，请稍后再试"))
+        }
+        await refreshSummary(roomID: roomID)
     }
 
     public func block(userID: String) async throws {
@@ -2392,6 +2458,8 @@ enum MessageMapping {
             // 只改文字（附件的说明 Beam 还不发）。
             if case .text = content.msgType { message.canEdit = event.isOwn && event.isEditable }
         }
+        // 读回执：每个人挂在他读到的最新一条上（主时间线默认就跟踪，见 `room.timeline()`）；自己的不算。
+        message.readBy = Set(event.readReceipts.keys.filter { $0 != ownUserID })
         message.reactions = event.reactions.compactMap { reaction in
             guard !reaction.senders.isEmpty else { return nil }
             return ChatMessage.Reaction(key: reaction.key, count: reaction.senders.count,
@@ -2410,6 +2478,9 @@ enum MessageMapping {
         }
         return ChatMessage.Reply(senderName: "", preview: localized("原消息"))
     }
+
+    /// 聊天里的身份验证请求（`m.key.verification.request`），正文是给不支持的客户端看的英文说明。
+    static let verificationRequestMsgType = "m.key.verification.request"
 
     /// 只认消息类的事件；进群退群、改名这些状态事件现在不显示。
     /// 撤回的显示“消息已撤回”，贴纸、投票这些显示一行说明，不然会出现“有未读、点进去什么都没有”。
@@ -2437,6 +2508,15 @@ enum MessageMapping {
                 return .attachment(Attachment(
                     kind: .file, filename: file.filename, mimeType: file.info?.mimetype, size: int64(file.info?.size),
                     source: file.source.toJson()))
+            case .location(let location):
+                // 别的客户端分享的位置：读出坐标画成位置卡片；读不出就照旧显示原文。
+                if let shared = SharedLocation(geoURI: location.geoUri, title: location.description) {
+                    return .location(shared)
+                }
+                return .text(message.body)
+            case .other(let msgtype, _) where msgtype == verificationRequestMsgType:
+                // 身份验证请求（验证对方时 SDK 发进私聊的）：验证有自己的界面，不在聊天里显示那句英文的兼容说明。
+                return nil
             default: return .text(message.body)
             }
         case .unableToDecrypt:

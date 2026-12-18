@@ -125,7 +125,7 @@ private struct MemberPickerBody: View {
                 if let error = model.error {
                     Label(error, systemImage: "exclamationmark.circle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                         .padding(.horizontal, 20)
                         .transition(.opacity)
                 }
@@ -182,7 +182,7 @@ private struct MemberPickerBody: View {
         .background(Color.beamSurface, in: .beamCard)
         .overlay {
             RoundedRectangle.beamCard
-                .strokeBorder(Color.red.opacity(model.error == nil ? 0 : 1), lineWidth: 1)
+                .strokeBorder(Color.beamDanger.opacity(model.error == nil ? 0 : 1), lineWidth: 1)
         }
         .disabled(isLocked)
         .modifier(Shake(trigger: reduceMotion ? 0 : model.rejections))

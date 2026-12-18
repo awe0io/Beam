@@ -61,6 +61,13 @@ struct MeView: View {
     @State private var copiedAccount = 0
     @State private var showsCopied = false
     @State private var appLockProblem: String?
+    @State private var isSearchingSettings = false
+    @State private var isShowingQRCode = false
+    /// 从搜索跳过来、要滚到并闪一下的那一行。
+    @State private var scrollTarget: String?
+    @State private var highlightedRow: String?
+    @Environment(\.openChat) private var openChat
+    @Environment(\.openMeRoute) private var openMeRoute
     /// 列表往上滚了多少（原位是 0，往下拉是负数）。
     @State private var offset: CGFloat = 0
     /// 列表能看到的高度（去掉状态栏、底栏）。
@@ -101,6 +108,14 @@ struct MeView: View {
         .background(Color.beamBackground)
         #if os(iOS)
         .toolbarVisibility(.hidden, for: .navigationBar)
+        .sheet(isPresented: $isSearchingSettings) {
+            SettingsSearchSheet(items: searchItems) { openSearchResult($0) }
+        }
+        .sheet(isPresented: $isShowingQRCode) {
+            if let session = app.session {
+                MyQRCodeSheet(userID: session.userID, name: displayName, avatar: app.profile.avatar)
+            }
+        }
         #else
         .navigationTitle("我")
         .toolbar {
@@ -162,7 +177,9 @@ struct MeView: View {
         }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
-            ScanToSignInView()
+            ScanToSignInView { roomID, name in
+                openChat(.room(id: roomID, name: name, isDirect: true))
+            }
         }
         .task(id: app.chat == nil) { await app.refreshQRLoginSupport() }
         #endif
@@ -221,7 +238,12 @@ struct MeView: View {
     }
     private var headerBottomPadding: CGFloat { interpolate(0, 18) }
     /// 展开 16（和页面边距一样），收起 88（让出右上角“编辑”）。
-    private var headerHorizontalPadding: CGFloat { 16 + 88 - interpolate(16, 88) }
+    #if os(iOS)
+    private static let reservedTopWidth = MeTopBar.reservedWidth
+    #else
+    private static let reservedTopWidth: CGFloat = 88
+    #endif
+    private var headerHorizontalPadding: CGFloat { 16 + Self.reservedTopWidth - interpolate(16, Self.reservedTopWidth) }
 
     private func interpolate(_ minValue: CGFloat, _ maxValue: CGFloat) -> CGFloat {
         let value = minValue + (maxValue - minValue) * ((100 - percentage) / 100)
@@ -264,6 +286,17 @@ struct MeView: View {
             // 第一次滚动之前也要有：按列表自己的尺寸先算一个（比真实可见高度大一点也没关系，只是底下多空一点）。
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 if visibleHeight == 0 { visibleHeight = height }
+            }
+            // 搜设置选了首页的一行：滚过去，闪一下再淡掉。
+            .onChange(of: scrollTarget) { _, target in
+                guard let target else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .center) }
+                highlightedRow = target
+                scrollTarget = nil
+                Task {
+                    try? await Task.sleep(for: .seconds(1.2))
+                    if highlightedRow == target { highlightedRow = nil }
+                }
             }
             .onScrollPhaseChange { _, phase in
                 // 停在半截就自动展开或收起，不会卡在头像半大不小的样子。
@@ -368,14 +401,84 @@ struct MeView: View {
     }
 
     #if os(iOS)
-    /// 原项目的顶栏：没有系统导航栏，右上角自己放“编辑”。
+    /// 顶栏：没有系统导航栏。左边搜设置，右边一颗胶囊放“我的二维码”和“编辑”（参考 WhatsApp）。
     private var topBar: some View {
-        HStack {
-            Spacer()
-            editButton
+        MeTopBar(isEnabled: app.chat != nil && app.session != nil) {
+            isSearchingSettings = true
+        } onShowQRCode: {
+            isShowingQRCode = true
+        } onEdit: {
+            editingName = displayName
+            isEditingName = true
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 2)
+    }
+
+    /// 能搜到的设置：首页上的每一行，加上“高级”里的几项。条件和首页一致（没有的行不列）。
+    private var searchItems: [SettingsSearchItem] {
+        var items: [SettingsSearchItem] = [
+            SettingsSearchItem(id: "avatar", title: String(localized: "更换头像"), systemImage: "camera",
+                               keywords: [String(localized: "头像")], target: .row("avatar")),
+            SettingsSearchItem(id: "devices", title: String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone",
+                               keywords: [String(localized: "设备")], target: .route(.devices)),
+            SettingsSearchItem(id: "password", title: String(localized: "登录密码"), systemImage: "lock.rotation",
+                               keywords: [String(localized: "密码")], target: .route(.password)),
+        ]
+        if PushNotifications.isSupported {
+            items.append(SettingsSearchItem(id: "notifications", title: String(localized: "通知"), systemImage: "bell",
+                                            keywords: [String(localized: "推送")], target: .row("notifications")))
+        }
+        items.append(SettingsSearchItem(id: "appLock", title: AppLock.method.lockTitle, systemImage: AppLock.method.systemImage,
+                                        keywords: [String(localized: "锁"), String(localized: "应用锁")], target: .row("appLock")))
+        items.append(SettingsSearchItem(id: "scan", title: String(localized: "扫一扫"), systemImage: "qrcode.viewfinder",
+                                        keywords: [String(localized: "电脑"), String(localized: "扫码"), String(localized: "加好友")],
+                                        target: .scanToSignIn))
+        items += [
+            SettingsSearchItem(id: "recovery", title: String(localized: "聊天恢复密码"), systemImage: "key",
+                               keywords: [String(localized: "恢复"), String(localized: "备份"), String(localized: "通行密钥")],
+                               target: .route(.recoveryKey)),
+            SettingsSearchItem(id: "appearance", title: String(localized: "外观"), systemImage: "circle.lefthalf.filled",
+                               keywords: [String(localized: "深色"), String(localized: "浅色")], target: .row("appearance")),
+            SettingsSearchItem(id: "autoDownload", title: String(localized: "自动下载文件"), systemImage: "arrow.down.circle",
+                               keywords: [String(localized: "下载")], target: .row("autoDownload")),
+            SettingsSearchItem(id: "cache", title: String(localized: "附件缓存"), systemImage: "internaldrive",
+                               keywords: [String(localized: "缓存"), String(localized: "空间")], target: .row("attachmentCache")),
+        ]
+        if let console = app.serverConsole {
+            items.append(SettingsSearchItem(id: "console", title: String(localized: "服务器管理"), systemImage: "server.rack",
+                                            keywords: [String(localized: "邀请码")], target: .serverConsole(id: console.id)))
+        }
+        let advanced = String(localized: "高级")
+        items += [
+            SettingsSearchItem(id: "advanced", title: advanced, systemImage: "gearshape", target: .route(.advanced)),
+            SettingsSearchItem(id: "receipts", title: String(localized: "发送已读回执"), parent: advanced, systemImage: "checkmark.message",
+                               keywords: [String(localized: "已读")], target: .route(.advanced)),
+            SettingsSearchItem(id: "blocked", title: String(localized: "拉黑的人"), parent: advanced, systemImage: "hand.raised",
+                               keywords: [String(localized: "拉黑")], target: .route(.advanced)),
+            SettingsSearchItem(id: "privacy", title: String(localized: "隐私政策"), parent: advanced, systemImage: "hand.raised.square",
+                               target: .route(.advanced)),
+            SettingsSearchItem(id: "terms", title: String(localized: "用户协议"), parent: advanced, systemImage: "doc.text",
+                               target: .route(.advanced)),
+            SettingsSearchItem(id: "acknowledgements", title: String(localized: "开源致谢"), parent: advanced, systemImage: "heart",
+                               target: .route(.advanced)),
+            SettingsSearchItem(id: "signOut", title: String(localized: "退出登录"), systemImage: "rectangle.portrait.and.arrow.right",
+                               target: .row("signOut")),
+            SettingsSearchItem(id: "deactivate", title: String(localized: "注销账号"), systemImage: "person.crop.circle.badge.xmark",
+                               keywords: [String(localized: "删除账号")], target: .route(.deactivate)),
+        ]
+        return items
+    }
+
+    private func openSearchResult(_ target: SettingsSearchTarget) {
+        // 等搜索面板收起再走，推页和滚动都不跟面板的收起动画抢。
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            switch target {
+            case .route(let route): openMeRoute(route)
+            case .row(let id): scrollTarget = id
+            case .scanToSignIn: isScanningToSignIn = true
+            case .serverConsole(let id): openChat(.serverConsole(id: id))
+            }
+        }
     }
     #endif
 
@@ -397,6 +500,10 @@ struct MeView: View {
         let trimmed = editingName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != displayName, app.chat != nil else { return }
         Task { await app.rename(trimmed) }
+    }
+
+    private var attachmentCacheLabel: some View {
+        SettingsRowLabel(String(localized: "附件缓存"), systemImage: "internaldrive")
     }
 
     private var rows: some View {
@@ -421,11 +528,12 @@ struct MeView: View {
                     }
                     .buttonStyle(MeRowButtonStyle())
                     .disabled(isUploadingAvatar || app.chat == nil)
+                    .searchHighlight("avatar", highlightedRow)
                 }
                 if let avatarError {
                     Text(avatarError)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.beamDanger)
                         .padding(.horizontal, 16)
                 }
             }
@@ -433,12 +541,12 @@ struct MeView: View {
 
             MeGroup {
                 NavigationLink(value: MeRoute.devices) {
-                    MeRow { SettingsRowLabel(String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone", color: .orange) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone") } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 MeDivider()
                 NavigationLink(value: MeRoute.password) {
-                    MeRow { SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation", color: .teal) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation") } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
@@ -446,19 +554,21 @@ struct MeView: View {
                 // iPhone 上只有签名包有（免签包没有 App Group，收不到）；Mac 上走本地通知。
                 if PushNotifications.isSupported {
                     NotificationsRow()
+                        .searchHighlight("notifications", highlightedRow)
                     MeDivider()
                 }
                 MeRow {
-                    SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage, color: .green)
+                    SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage)
                 } trailing: {
                     AppLockToggle(problem: $appLockProblem)
                 }
+                .searchHighlight("appLock", highlightedRow)
                 #if os(macOS)
                 if AppLock.shared.isEnabled {
                     MeDivider()
                     // 单选用系统菜单，改了立即生效（硬规则 1、5、10）。
                     MeRow {
-                        SettingsRowLabel("自动锁定", systemImage: "timer", color: .green)
+                        SettingsRowLabel("自动锁定", systemImage: "timer")
                     } trailing: {
                         Picker("自动锁定", selection: Binding(
                             get: { AppLock.shared.macTimeout },
@@ -476,18 +586,16 @@ struct MeView: View {
                 #endif
                 MeDivider()
                 #if os(iOS)
-                // 服务器支持才显示（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
-                if app.supportsQRLogin {
-                    Button { isScanningToSignIn = true } label: {
-                        MeRow { SettingsRowLabel(String(localized: "扫码登录电脑"), systemImage: "qrcode.viewfinder", color: .indigo) } trailing: { MeChevron() }
-                    }
-                    .buttonStyle(MeRowButtonStyle())
-                    .accessibilityIdentifier("me-scan-to-sign-in")
-                    MeDivider()
+                // 扫一扫：好友的二维码加好友；电脑登录码要服务器支持（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
+                Button { isScanningToSignIn = true } label: {
+                    MeRow { SettingsRowLabel(String(localized: "扫一扫"), systemImage: "qrcode.viewfinder") } trailing: { MeChevron() }
                 }
+                .buttonStyle(MeRowButtonStyle())
+                .accessibilityIdentifier("me-scan-to-sign-in")
+                MeDivider()
                 #endif
                 NavigationLink(value: MeRoute.recoveryKey) {
-                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key.fill", color: .blue) } trailing: {
+                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key") } trailing: {
                         recoveryStatus
                         MeChevron()
                     }
@@ -497,7 +605,7 @@ struct MeView: View {
                 if app.storeUnencrypted {
                     MeDivider()
                     Button { isExplainingStoreEncryption = true } label: {
-                        MeRow { SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock.fill", color: .gray) } trailing: {
+                        MeRow { SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock") } trailing: {
                             Text("未加密").foregroundStyle(Color.accentColor)
                             MeChevron()
                         }
@@ -511,7 +619,7 @@ struct MeView: View {
             MeGroup {
                 // 常用设置放在“我”首页，单选用系统菜单、改了立即生效（硬规则 1、5、10）。
                 MeRow {
-                    SettingsRowLabel(String(localized: "外观"), systemImage: "circle.lefthalf.filled", color: .purple)
+                    SettingsRowLabel(String(localized: "外观"), systemImage: "circle.lefthalf.filled")
                 } trailing: {
                     Picker("外观", selection: $appearance) {
                         ForEach(AppAppearance.allCases) { option in
@@ -522,10 +630,11 @@ struct MeView: View {
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("me-appearance")
                 }
+                .searchHighlight("appearance", highlightedRow)
                 MeDivider()
                 // 单选用系统菜单，改了就生效（硬规则 1、10）。
                 MeRow {
-                    SettingsRowLabel(String(localized: "自动下载文件"), systemImage: "arrow.down.circle.fill", color: .green)
+                    SettingsRowLabel(String(localized: "自动下载文件"), systemImage: "arrow.down.circle")
                 } trailing: {
                     Picker("自动下载文件", selection: $autoDownload) {
                         ForEach(AutoDownload.allCases) { option in
@@ -535,25 +644,36 @@ struct MeView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                 }
+                .searchHighlight("autoDownload", highlightedRow)
                 MeDivider()
-                Button { isConfirmingCacheClear = true } label: {
-                    MeRow { SettingsRowLabel(String(localized: "附件缓存"), systemImage: "internaldrive.fill", color: .gray) } trailing: {
-                        if let attachmentCacheSize {
-                            Text(attachmentCacheSize == 0 ? String(localized: "空") : FileSize.string(bytes: attachmentCacheSize))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                // 没东西可清（还没算出来的 nil 也算，不先弹出“清理”确认框，#67）时是一行普通的字，不能点；
+                // 不用 .disabled：那样整行连图标一起变灰，像坏了（2026-12-18 录屏）。
+                Group {
+                    if app.chat != nil, let attachmentCacheSize, attachmentCacheSize > 0 {
+                        Button { isConfirmingCacheClear = true } label: {
+                            MeRow { attachmentCacheLabel } trailing: {
+                                Text(FileSize.string(bytes: attachmentCacheSize))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
                         }
+                        .buttonStyle(MeRowButtonStyle())
+                        .accessibilityHint("清理下载过的原文件")
+                    } else {
+                        MeRow { attachmentCacheLabel } trailing: {
+                            if attachmentCacheSize == 0 {
+                                Text("空").foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
-                .buttonStyle(MeRowButtonStyle())
-                // 还没算出来（nil）时也不让点，不先弹出“清理”确认框（#67）。
-                .disabled(app.chat == nil || (attachmentCacheSize ?? 0) == 0)
-                .accessibilityHint("清理下载过的原文件")
+                .searchHighlight("attachmentCache", highlightedRow)
                 if let console = app.serverConsole {
                     MeDivider()
                     NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
                         MeRow {
-                            SettingsRowLabel(String(localized: "服务器管理"), systemImage: "server.rack", color: .blue)
+                            SettingsRowLabel(String(localized: "服务器管理"), systemImage: "server.rack")
                         } trailing: {
                             if console.unreadCount > 0 {
                                 Text("\(console.unreadCount) 条新通知")
@@ -568,7 +688,7 @@ struct MeView: View {
                 }
                 MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
-                    MeRow { SettingsRowLabel(String(localized: "高级"), systemImage: "gearshape.fill", color: .gray) } trailing: { MeChevron() }
+                    MeRow { SettingsRowLabel(String(localized: "高级"), systemImage: "gearshape") } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
             }
@@ -580,18 +700,19 @@ struct MeView: View {
                     checkSignOut()
                 } label: {
                     MeRow {
-                        Text("退出登录").foregroundStyle(.red)
+                        Text("退出登录").foregroundStyle(Color.beamDanger)
                     } trailing: {
                         if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { ProgressView() }
                     }
                 }
                 .buttonStyle(MeRowButtonStyle())
+                .searchHighlight("signOut", highlightedRow)
                 // 正在换恢复密码时不能退：服务器换好了旧的就作废，新的还没交到用户手上（#69）。
                 .disabled(app.isSigningOut || isCheckingSignOut || app.isChangingRecovery)
                 MeDivider(inset: 20)
                 // 上架要求 App 内能注销（#49）。放在退出登录下面，同样红字。
                 NavigationLink(value: MeRoute.deactivate) {
-                    MeRow { Text("注销账号").foregroundStyle(.red) } trailing: { MeChevron() }
+                    MeRow { Text("注销账号").foregroundStyle(Color.beamDanger) } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 .disabled(app.isSigningOut || app.isChangingRecovery)
@@ -657,7 +778,7 @@ struct MeView: View {
         switch app.recovery {
         // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
         case .enabled: Text("已开启").foregroundStyle(StatusTone.success.color)
-        case .disabled: Text("未开启").foregroundStyle(.red)
+        case .disabled: Text("未开启").foregroundStyle(Color.beamDanger)
         case .needsRecoveryKey: Text("待输入").foregroundStyle(Color.accentColor)
         case .unknown: EmptyView()
         }
@@ -668,63 +789,6 @@ struct MeView: View {
 private struct ScrollMetrics: Equatable {
     var offset: CGFloat
     var visibleHeight: CGFloat
-}
-
-/// 列表里的一组：和系统分组列表一样的圆角卡片。
-private struct MeGroup<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .background(Color.beamSurface, in: .beamCard)
-            // 首尾两行按下的底色跟着卡片圆角裁掉。
-            .clipShape(.beamCard)
-    }
-}
-
-/// 组里的一行：左边内容，右边附件，整行可点。
-private struct MeRow<Leading: View, Trailing: View>: View {
-    @ViewBuilder let leading: Leading
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 12) {
-            leading
-            Spacer(minLength: 8)
-            trailing
-        }
-        // 照搬 iOS 设置：内容缩进 20、行高 53（docs/DESIGN.md“间距、布局、圆角”，#39）。
-        .padding(.horizontal, 20)
-        .frame(minHeight: 53)
-        .contentShape(.rect)
-    }
-}
-
-/// 分隔线：带图标块的行从 60 开始（20 缩进 + 28 图标块 + 12 间距），纯文字的行从 20。
-private struct MeDivider: View {
-    var inset: CGFloat = 60
-
-    var body: some View {
-        HairlineDivider(leading: inset)
-    }
-}
-
-/// 列表行按下时整行变灰（和系统列表一样），不可点时变淡。`.plain` 按下没有任何反馈（#39）。
-private struct MeRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Row(configuration: configuration)
-    }
-
-    private struct Row: View {
-        let configuration: Configuration
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .opacity(isEnabled ? 1 : 0.45)
-                .background(configuration.isPressed ? Color.beamPressed : .clear)
-        }
-    }
 }
 
 /// “我 → 通知”：系统设置里给没给通知权限。没问过就点一下问；关着就去系统设置里开。
@@ -746,7 +810,7 @@ private struct NotificationsRow: View {
 
     var body: some View {
         Button(action: open) {
-            MeRow { SettingsRowLabel("通知", systemImage: "bell.badge.fill", color: .red) } trailing: {
+            MeRow { SettingsRowLabel("通知", systemImage: "bell.badge") } trailing: {
                 Text(push.isAllowed ? "已开启" : "未开启")
                     .foregroundStyle(push.isAllowed ? Color.green : Color.accentColor)
                 MeChevron()
@@ -779,46 +843,11 @@ private struct NotificationsRow: View {
     }
 }
 
-private struct MeChevron: View {
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.tertiary)
-    }
-}
-
 /// 头像图重画的依据。
 private struct AvatarKey: Hashable {
     let name: String
     let data: Data?
     let colorScheme: ColorScheme
-}
-
-/// 设置列表的一行：系统设置那样的彩色小方块图标 + 名字。
-private struct SettingsRowLabel: View {
-    let title: String
-    let systemImage: String
-    let color: Color
-
-    init(_ title: String, systemImage: String, color: Color) {
-        self.title = title
-        self.systemImage = systemImage
-        self.color = color
-    }
-
-    var body: some View {
-        // 不用 Label：它的图标和文字间距由系统定，分隔线对不齐；这里固定 12。
-        HStack(spacing: 12) {
-            // 图标块 28pt、圆角 7（docs/DESIGN.md“颜色”）。
-            Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .accessibilityHidden(true)
-            Text(title)
-        }
-    }
 }
 
 #if os(iOS)
@@ -887,7 +916,7 @@ private struct AdvancedView: View {
     }
 
     var body: some View {
-        Form {
+        BeamForm {
             Section {
                 if let session = app.session {
                     LabeledContent("服务器", value: session.homeserver.absoluteString)
@@ -958,7 +987,7 @@ private struct BlockedUsersView: View {
     @State private var error: String?
 
     var body: some View {
-        Form {
+        BeamForm {
             if let users {
                 if users.isEmpty {
                     Text("没有拉黑任何人").foregroundStyle(.secondary)

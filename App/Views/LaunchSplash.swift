@@ -3,7 +3,8 @@ import SwiftUI
 
 /// 开屏的接续：系统开屏（Info.plist 的 `UILaunchScreen`：`LaunchBackground` 底色 + 正中的 `LaunchLogo`）
 /// 一撤掉，这里先画一模一样的一帧，再让气泡朝你放大一点、整层淡出，露出下面已经画好的界面。
-/// 不额外等待：只等这一帧上屏（约 0.1 秒），下面的界面和它同时出来。
+/// 气泡先停 0.5 秒再走：原来只等一帧（约 0.1 秒）就淡出，开屏看着只闪了一下（用户 2026-12-18 录屏）。
+/// 下面的界面同时在画，停的这会儿正好让聊天列表载好。
 ///
 /// 系统开屏只跟随系统外观，App 里选了浅色 / 深色也不管，所以这层也按系统外观画，接得上不闪。
 struct LaunchSplash: View {
@@ -33,8 +34,8 @@ struct LaunchSplash: View {
                     return
                 }
                 #endif
-                // 先让和系统开屏一样的这一帧上屏，再开始动画。
-                try? await Task.sleep(for: .milliseconds(100))
+                // 和系统开屏一样的这一帧停一会儿，再开始动画。
+                try? await Task.sleep(for: .milliseconds(500))
                 withAnimation(Motion.launch(reduceMotion)) {
                     progress = 1
                 } completion: {

@@ -35,6 +35,24 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         }
     }
 
+    /// “扫一扫”扫到的好友二维码：`https://matrix.to/#/@amy:example.com`（“我的二维码”就是这个，别的 Matrix 客户端也用），
+    /// 也认 `matrix:u/amy:example.com` 和直接写的 `@amy:example.com`。后面带的 `?via=` 之类不管。不是用户的返回 nil。
+    public static func fromQRCode(_ text: String) -> MatrixUserID? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidate: String?
+        if let url = URL(string: trimmed), url.host?.lowercased() == "matrix.to", let fragment = url.fragment {
+            var path = fragment.removingPercentEncoding ?? fragment
+            if path.hasPrefix("/") { path.removeFirst() }
+            candidate = path.split(separator: "?", maxSplits: 1).first.map(String.init)
+        } else if trimmed.lowercased().hasPrefix("matrix:u/") {
+            let rest = trimmed.dropFirst("matrix:u/".count)
+            candidate = rest.split(separator: "?", maxSplits: 1).first.map { "@" + ($0.removingPercentEncoding ?? String($0)) }
+        } else if trimmed.hasPrefix("@") {
+            candidate = trimmed
+        }
+        return candidate.flatMap { MatrixUserID($0.lowercased()) }
+    }
+
     /// “添加好友”里填的人：只填用户名就当作和自己同一台服务器（`lin` → `@lin:beam.awe0.com`），
     /// 填完整 ID（`@lin:example.com`，`@` 可省）就照填的。去掉空白、转小写；不合规返回 nil。
     public static func contact(fromInput input: String, defaultServer: String) -> MatrixUserID? {
