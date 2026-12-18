@@ -81,10 +81,11 @@ enum Motion {
 }
 
 extension Color {
-    /// 页面底色：iOS 所有页面一个颜色，纯白 / 纯黑（用户 2026-12-18 定：原来聊天页白、文件和“我”灰，切页有色差）。
+    /// 页面底色：iOS 所有页面一个颜色，浅灰 #F2F2F7 / 纯黑（用户 2026-12-18 定，参考 WhatsApp：
+    /// 原来聊天页白、文件和“我”灰，切页有色差；聊天列表和会话页也一起用灰底）。
     static var beamBackground: Color {
         #if os(iOS)
-        Color(uiColor: .systemBackground)
+        Color(uiColor: .systemGroupedBackground)
         #else
         Color(nsColor: .windowBackgroundColor)
         #endif
@@ -96,13 +97,13 @@ extension Color {
     /// 自己发的消息气泡底色（浅 #0070E8 / 深 #0A6EE3）：比主题蓝深一点，白字对比度过 4.5:1（主题蓝只有 4.0 / 3.65，#67）。
     static let ownBubble = Color("OwnBubble")
 
-    /// 对方消息气泡、会话里文件卡片与占位的底色：在纯白 / 纯黑会话底上清晰可辨（同系统“信息”浅 #E9E9EB / 深 #262629）。
+    /// 对方消息气泡、会话里文件卡片与占位的底色：灰底会话上用白（浅 #FFFFFF，同 WhatsApp）/ 深 #262629。
     static var incomingBubble: Color {
         #if os(iOS)
         Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0x26 / 255.0, green: 0x26 / 255.0, blue: 0x29 / 255.0, alpha: 1)
-                : UIColor(red: 0xE9 / 255.0, green: 0xE9 / 255.0, blue: 0xEB / 255.0, alpha: 1)
+                : UIColor.white
         })
         #else
         Color.beamSurface
@@ -118,10 +119,10 @@ extension Color {
         #endif
     }
 
-    /// 卡片、分组、输入框的纯色表面：白底上的浅灰（浅 #F2F2F7 / 深 #1C1C1E）。
+    /// 卡片、分组、输入框的纯色表面：灰底上的白（浅 #FFFFFF / 深 #1C1C1E）。
     static var beamSurface: Color {
         #if os(iOS)
-        Color(uiColor: .secondarySystemBackground)
+        Color(uiColor: .secondarySystemGroupedBackground)
         #else
         Color(nsColor: .controlBackgroundColor)
         #endif
