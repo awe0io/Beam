@@ -76,6 +76,7 @@
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
   - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动），`source` 进来用。
+  - `asc-dev-certs.py`：吊销云端传 TestFlight 时 Xcode 自动建的开发证书（“Created via API”；每轮新 runner 建一张，私钥随 runner 删掉，攒到上限签名就失败，2026-12-18）。`apple.yml` 每轮开头清掉超过 2 小时的、传完吊销这一轮建的；人在 Xcode 里建的证书不碰。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
   - `launch-logo.py`：从应用图标抠出开屏标志（浅色、深色两套，透明底），换了图标重跑。
   - `l10n.py`：翻译表工具（`sync` 生成中文表、`check [--strict]` 核对、`missing` 列还没翻的）；`l10n-xliff.py`：Mac 上按 `-exportLocalizations` 导出的 key 核对英文表。
