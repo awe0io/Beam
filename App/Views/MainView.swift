@@ -282,7 +282,6 @@ private struct SectionStack: View {
             SectionRoot(section: section)
         }
         .environment(\.openChat) { route in path.append(route) }
-        .environment(\.openMedia) { route in path.append(route) }
         .onChange(of: openRequest, initial: true) { _, request in
             guard let request else { return }
             path = request.route.map { NavigationPath([$0]) } ?? NavigationPath()
@@ -294,8 +293,6 @@ private struct SectionStack: View {
 extension EnvironmentValues {
     /// 从代码里打开一个会话（压进当前栏的导航路径）。
     @Entry var openChat: (ChatRoute) -> Void = { _ in }
-    /// 打开某个会话的“照片和文件”（文件页右上角挑一个聊天）。
-    @Entry var openMedia: (MediaRoute) -> Void = { _ in }
 }
 
 private struct SectionRoot: View {

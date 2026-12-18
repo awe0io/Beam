@@ -3,13 +3,11 @@ import QuickLook
 import SwiftUI
 
 /// 一个会话的“照片和文件”（聊天详情里进来；文件页放“我的设备”的）：按天分组、从新到旧，
-/// 照片和视频排成网格，文档和语音排成列表；顶部筛选胶囊 全部 / 照片 / 视频 / 文档（docs/DESIGN.md“文件页”）。
+/// 照片和视频排成网格，文档和语音排成列表；右上角一个筛选菜单 全部 / 照片 / 视频 / 文档（docs/DESIGN.md“文件页”）。
 /// 数据是 SDK 只留附件的时间线（`ChatService.openMedia`），往下滑到底接着往前翻。点开和会话里一样：下载原文件再打开。
 struct MediaBrowserView: View {
     /// nil：“我的设备”。
     let roomID: String?
-    /// 筛选胶囊下面的一句说明（文件页用）。
-    var note: String?
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,9 +15,8 @@ struct MediaBrowserView: View {
     @State private var filter: MediaLibrary.Filter = .all
     @State private var openAttempt = 0
 
-    init(roomID: String?, note: String? = nil) {
+    init(roomID: String?) {
         self.roomID = roomID
-        self.note = note
         let model = ConversationModel()
         model.mediaOnly = true
         _model = State(initialValue: model)
@@ -39,6 +36,10 @@ struct MediaBrowserView: View {
             #endif
             .sheet(item: $model.livePhoto) { LivePhotoViewer(files: $0) }
             .topNotice(String(localized: "没成功"), message: $model.error)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) { filterMenu }
+            }
+            .sensoryFeedback(.selection, trigger: filter)
     }
 
     @ViewBuilder private var content: some View {
@@ -61,15 +62,6 @@ struct MediaBrowserView: View {
         let sections = MediaLibrary.sections(model.messages, filter: filter, now: DayClock.shared.today)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                filterBar
-                    .padding(.vertical, 3)
-                if let note {
-                    Text(note)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 4)
-                }
                 ForEach(sections) { section in
                     sectionView(section)
                 }
@@ -82,38 +74,21 @@ struct MediaBrowserView: View {
 
     // MARK: 筛选
 
-    /// 一排玻璃胶囊（docs/DESIGN.md“快捷选项”）：选中的叠一层淡强调色、字用强调色，字重不变；大字号下贴满左右边横向滚。
-    private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(MediaLibrary.Filter.allCases) { option in
-                        let selected = option == filter
-                        Button {
-                            filter = option
-                        } label: {
-                            Text(option.title)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(selected ? Color.accentColor : .primary)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 34)
-                                .glassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.22)).interactive() : .regular.interactive(),
-                                             in: Capsule())
-                                // 胶囊 34 高，上下各补 5 的透明边到 44 好点（第二轮审查）。在横向 ScrollView 里，
-                                // 补出去的点不到，所以真占排版：外面的上下边距相应减 5，整体位置不变。
-                                .padding(.vertical, 5)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
+    /// 右上角一个系统菜单（硬规则 1：单选用菜单）。筛了不是“全部”时图标换成实心的，看得出现在筛着。
+    private var filterMenu: some View {
+        Menu {
+            Picker("筛选", selection: $filter) {
+                ForEach(MediaLibrary.Filter.allCases) { option in
+                    Label(option.title, systemImage: option.systemImage).tag(option)
                 }
-                .padding(.horizontal, 16)
             }
+        } label: {
+            Label("筛选", systemImage: filter == .all
+                  ? "line.3.horizontal.decrease"
+                  : "line.3.horizontal.decrease.circle.fill")
         }
-        .sensoryFeedback(.selection, trigger: filter)
+        .accessibilityValue(filter.title)
+        .accessibilityIdentifier("media-filter")
     }
 
     // MARK: 一天
@@ -327,5 +302,16 @@ private struct FileRow: View {
         parts.append(item.isOwn ? String(localized: "自己") : item.senderName)
         parts.append(item.date.formatted(date: .omitted, time: .shortened))
         return parts.joined(separator: " · ")
+    }
+}
+
+private extension MediaLibrary.Filter {
+    var systemImage: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .photos: "photo"
+        case .videos: "video"
+        case .documents: "doc"
+        }
     }
 }
