@@ -6,7 +6,7 @@
     磁盘空间（SDK 引用了 statfs / statvfs / fstatfs，用来看写库、写附件前空间够不够，E174.1）。
     SDK 用到哪些是 2026-12-17 拿 26.12.07 的 MatrixSDKFFI.xcframework 用 llvm-nm -u 扫出来的，升级 SDK 时再扫一遍（#162）。
   - 收集的数据：只算默认服务器 beam.awe0.com 上我们能看到的。端到端加密的消息、文件、钥匙备份我们解不开，按 Apple 的定义不算收集。
-    账号（用户名）、设备 ID（“已登录的设备”；开了通知还有推送令牌，交给 Beam 的推送网关和 Apple 送通知）、昵称、头像（Matrix 的头像不加密）、举报时随附的消息内容；都和账号关联，只为让 App 能用，不追踪。
+    账号（用户名）、注册时的邮箱（服务器要求验证时）、设备 ID（“已登录的设备”；开了通知还有推送令牌，交给 Beam 的推送网关和 Apple 送通知）、昵称、头像（Matrix 的头像不加密）、举报时随附的消息内容；都和账号关联，只为让 App 能用，不追踪。
 -->
 <plist version="1.0">
 <dict>
@@ -44,6 +44,18 @@
 	</array>
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeEmailAddress</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeUserID</string>

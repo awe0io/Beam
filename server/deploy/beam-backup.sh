@@ -143,11 +143,15 @@ set +a
 # 返回码表示失败在哪一步：2 连仓库（init），3 推备份，4 清旧的。
 run_offsite() {
     restic cat config >/dev/null 2>&1 || restic init || return 2
+    # 邮箱验证码服务（server/mailcode/）的配置，没装就跳过；发信密码不推。
+    mailcode=
+    [ ! -d "$ROOT/mailcode" ] || mailcode="$ROOT/mailcode"
     # --ignore-ctime：每天拍快照都会给媒体文件多加一个硬链接，ctime 跟着变；只看 ctime 的话
     # restic 每天都要把所有媒体重读一遍。媒体写完就不再改，大小、修改时间、inode 没变就是没变。
+    # shellcheck disable=SC2086  空的时候不能留一个空参数
     restic backup --quiet --tag daily --tag "media-$today" --ignore-ctime \
-        --exclude "$ROOT/tuwunel/registration_token" \
-        "$BACKUP" "$OFFSITE_MEDIA" "$ROOT/tuwunel" "$ROOT/sygnal" "$ROOT/docker-compose.yml" || return 3
+        --exclude "$ROOT/tuwunel/registration_token" --exclude "$ROOT/mailcode/smtp-password" \
+        "$BACKUP" "$OFFSITE_MEDIA" "$ROOT/tuwunel" "$ROOT/sygnal" "$ROOT/docker-compose.yml" $mailcode || return 3
     # 每周日清一次旧的（prune 要读写不少对象，没必要天天跑）。
     # --group-by host：默认还按路径分组，2026-12 以前的快照推的是 data/media，单独成组就永远不过期。
     if [ "$(date -u +%u)" = 7 ]; then

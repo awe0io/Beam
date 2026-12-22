@@ -10,7 +10,8 @@
 | tuwunel | Docker 容器 `beam-tuwunel`，镜像 `ghcr.io/matrix-construct/tuwunel:v2.1.1`（2026-12-16 从 v2.1.0 升上来），只监听 `127.0.0.1:6167`；compose 在 `/opt/beam/docker-compose.yml` |
 | 配置 | `/opt/beam/tuwunel/tuwunel.toml`（本目录 `tuwunel.toml`） |
 | 数据 | `/opt/beam/data`（RocksDB） |
-| 注册令牌 | 平时用管理员房间发的动态邀请码（见下面“发邀请码”）；`/opt/beam/tuwunel/registration_token` 是固定的保底令牌（只有 root 能读，不进仓库，不外发） |
+| 邮箱验证码 | Docker 容器 `beam-mailcode`（`server/mailcode/`，在服务器上构建），只监听 `127.0.0.1:6168`，反代转 `/_beam/email` 和 `/_beam/email/verify`。做法和上线步骤见下面“邮箱验证码” |
+| 注册令牌 | 开了邮箱验证以后不再用 `token_file`，要不要邀请码由 App 里的开关管（见下面“邀请码开关”）。以前：平时用管理员房间发的动态邀请码（见下面“发邀请码”）；`/opt/beam/tuwunel/registration_token` 是固定的保底令牌（只有 root 能读，不进仓库，不外发） |
 | 反向代理 | 1Panel 的 OpenResty，`/opt/1panel/www/conf.d/beam.awe0.com.conf`（本目录 `nginx-beam.awe0.com.conf`），日志在 `/opt/1panel/www/sites/beam/log/`，只有 `timing.log`（来源 IP、时间、接口种类、状态码、耗时和收发字节数；路径只记接口种类，不记令牌和设备、聊天、文件的 ID）。2026-12-16 起不再写 `access.log`（它记完整路径，和隐私政策对不上）。`/etc/logrotate.d/beam`（本目录 `logrotate-beam`）每天轮转、留 7 天 |
 | 备份 | `beam-backup.timer` 每天日本时间 04:00 跑 `/opt/beam/beam-backup.sh`（本目录同名文件），三步：① 给容器发 SIGUSR2 让 tuwunel 做 RocksDB 增量热备份到 `/opt/beam/backup`，留 7 份，等新的一份出现才算成功；② 媒体（`/opt/beam/data/media`，数据库备份不含它）用硬链接拍快照到 `/opt/beam/media-snapshots/<日期>`，留 7 份，几乎不占空间，防误删；③ 有 `/opt/beam/restic.env`（照 `restic.env.example`）才用 restic 推到 Cloudflare R2 桶 `beam-backup`，留 7 天 + 4 周：推数据库备份、配置和②拍下的当天媒体快照（不推正在写的媒体目录，和数据库备份只差几秒；硬链接同步到固定路径 `/opt/beam/media-snapshots/offsite` 再推，restic 才认得出昨天那份、不用每天重读所有文件），每份带标签 `media-<日期>`。结果写 `/opt/beam/status/backup.json`。①② 和数据同盘，防误删不防坏盘，坏盘靠 ③ |
 | 巡检、告警 | `beam-health.timer` 每 5 分钟跑 `/opt/beam/beam-health.sh`，把容器状态、磁盘、媒体量、备份结果写成 `/opt/1panel/www/sites/beam/health/health.json`，反代在 `/_beam/health` 返回（要带令牌，没带 404；令牌在 `/opt/beam/health-token` 和仓库 Secret `BEAM_HEALTH_TOKEN`，nginx 用的在 `/opt/1panel/www/sites/beam/health-token.map`）。GitHub Actions `server-health.yml` 每 15 分钟从外面跑 `server/monitor/check.sh`，有一项不对就失败，GitHub 给仓库主人发邮件 |
@@ -131,9 +132,42 @@ App 的“我 → 服务器管理”会做成按钮（发码、列表、收回�
 
 配置文件里还有一个固定的（`/opt/beam/tuwunel/registration_token`，`token_file`），撤销不了、不过期，只当保底：别发给别人，泄露了就换掉文件内容再重启容器。
 
+## 邀请码开关
+
+tuwunel 没有这个开关：服务器上只要还有一个能用的邀请码，注册就要填；一个都没有就不要（`src/service/registration_tokens` 的 `is_enabled`，马上生效，不用重启）。App 的“服务器管理 → 注册要邀请码”就靠它：
+
+- **打开**：建一个不限次数、不过期、名字随机的常驻码（`beam-invite-required-…`），App 里不显示。没有它，发出去的码用完、过期了就等于自动放开注册。
+- **关掉**：收回所有邀请码，常驻码最后收，中途断了也还是要邀请码。服务器注册不验证邮箱时不让关。
+- 配置里不能有 `token` / `token_file`：那种码接口收不回来，开关就关不掉。
+- 关着时开始、打开后才填完的注册不用邀请码（tuwunel 记的是开始时的流程），邮箱照样要验证。
+- 看现在要什么：`curl -s -XPOST https://beam.awe0.com/_matrix/client/v3/register -H 'Content-Type: application/json' -d '{"username":"probe-x","password":"probe-x-123"}' | jq .flows`（不会真的注册）。
+
+## 邮箱验证码
+
+注册先验证邮箱。tuwunel 自己只会发英文的链接邮件，所以让它把信交给 `beam-mailcode`，换成中英文的 6 位验证码再经真正的邮件服务器发出去；App 把验证码交给 `beam-mailcode`，它替用户向 tuwunel 完成验证。码 10 分钟有效、错 5 次作废，只放内存（重启要重新发）；同一个邮箱每小时 5 封、全站每天 200 封（`BEAM_MAIL_DAILY_LIMIT`），反代按来源 IP 每分钟 6 次。日志不记邮箱和验证码。
+
+服务器上的文件（都不进仓库，发信地址和邮件服务器只写在这里）：`/opt/beam/mailcode/mail.env`（照 `server/mailcode/mail.env.example`，root 600）、`/opt/beam/mailcode/smtp-password`（只有密码，属主 10001、权限 400）、`/opt/beam/mailcode/src`（`server/mailcode/` 的副本，构建用）。
+
+**旧版 App 不会邮箱这一步，开了以后用旧版不能注册（登录不受影响）：先发新版 App 再开。** 顺序不能乱，前一步核对过再做下一步：
+
+```bash
+sudo mkdir -p /opt/beam/mailcode/src && sudo cp server/mailcode/{Dockerfile,requirements.txt,mailcode.py} /opt/beam/mailcode/src/
+# 写好 mail.env、smtp-password；备份旧的 tuwunel.toml、docker-compose.yml、反代配置
+sudo cp server/deploy/docker-compose.yml /opt/beam/docker-compose.yml
+cd /opt/beam && sudo docker compose build mailcode && sudo docker compose up -d --no-deps mailcode
+curl -s http://127.0.0.1:6168/_beam/email                      # {"code_length": 6, ...}
+# 反代：换配置、docker exec 测试、重载（见“常用操作”），再看 https://beam.awe0.com/_beam/email
+# App 里建常驻码要先有邮箱验证，所以第一个用接口建（管理员令牌见“发邀请码”），token 自己起：
+#   POST /_synapse/admin/v1/registration_tokens/new  {"token":"beam-invite-required-<随机>"}
+sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker compose up -d tuwunel   # 断十几秒
+# 看 flows：应该是 m.login.registration_token 和 m.login.email.identity 两步都在
+```
+
+回滚：放回旧的 `tuwunel.toml` 和 `docker-compose.yml`，`sudo docker compose up -d tuwunel`，再看一眼 flows 里有 `m.login.registration_token`。注册过的账号不受影响。升级 tuwunel 先跑 `server/tests/run.sh`：它的邮件格式、验证页文案变了，验证码就发不出来或验不过。
+
 ## 帮人重置密码
 
-Beam 不收邮箱，忘了密码只能找管理员。在 App 的“我 → 服务器管理 → 管理”里填他的用户名，选“已登录的设备不动”或“让他所有设备退出”（怀疑被盗时）。新密码在本机随机生成（16 位，去掉 0 o 1 l i），调 `POST /_synapse/admin/v1/reset_password/{userId}` 设上，只显示在这台设备上，拷贝或分享给他。别在管理房间里发 `!admin users reset-password`：新密码会明文留在房间历史里。
+还没有自助找回，忘了密码只能找管理员。在 App 的“我 → 服务器管理 → 管理”里填他的用户名，选“已登录的设备不动”或“让他所有设备退出”（怀疑被盗时）。新密码在本机随机生成（16 位，去掉 0 o 1 l i），调 `POST /_synapse/admin/v1/reset_password/{userId}` 设上，只显示在这台设备上，拷贝或分享给他。别在管理房间里发 `!admin users reset-password`：新密码会明文留在房间历史里。
 
 ## 处理举报
 
@@ -211,7 +245,8 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
    - 机器还在、只是库坏了或误删：直接用本机的 `/opt/beam/backup`（数据库，留 7 份）和 `/opt/beam/media-snapshots/<日期>`（媒体，选和最新一份数据库备份同一天的）。
    - 整台没了：新机器上装 Docker、restic，照 `restic.env.example` 写 `/opt/beam/restic.env`，仓库密码用用户另存的那份写进 `/opt/beam/restic-password`，然后 `sudo sh -c 'set -a; . /opt/beam/restic.env; restic restore latest --target /'`，会取回 `/opt/beam/backup`、`/opt/beam/media-snapshots/offsite`（媒体）、`/opt/beam/tuwunel`、`/opt/beam/sygnal`（推送网关配置和 APNs 钥匙，2026-12-17 起备份）、`/opt/beam/docker-compose.yml`。2026-12-17 以前的备份里没有 `sygnal`：照上面“常用操作”的推送网关那几行，用管理机 `~/.config/apns/` 的钥匙重建。
    不在备份里、要重新弄的：
-   - 注册令牌：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。
+   - 验证码服务的发信密码：在邮件服务器上给发信账号重设一个，写进 `/opt/beam/mailcode/smtp-password`（属主 10001、权限 400），再 `docker compose build mailcode`。
+   - 注册令牌（还在用 `token_file` 时才要）：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。
    - 巡检令牌：新生成一个，写进 `/opt/beam/health-token`、`/opt/1panel/www/sites/beam/health-token.map`（格式见反代配置里 `$beam_health_ok` 那段），再 `gh secret set BEAM_HEALTH_TOKEN`。
    - 维护账号令牌 `/opt/beam/ops-token`：数据库恢复后 `@beam-ops` 还在，在 App 的“服务器管理”里给它重置密码，按下面“注销和已停用账号的文件”那段重新登录写令牌。
    - 反代配置、systemd 定时任务（含 ubuntu 用户的 `beam-watch-github.timer`，要先 `gh auth login`，令牌要 workflow 权限）从仓库按上面“常用操作”装，证书重新签。

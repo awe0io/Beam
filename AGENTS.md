@@ -39,7 +39,7 @@
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
   - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView` + `SignInBrandViews`，25.6° 折射光束品牌动效与底部光束导轨分步填写，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
-  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（登录 / 注册 → 用户名 → 密码 →（注册且服务器要求时）邀请码，一次一项；注册先不带邀请码试一次。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
+  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（登录 / 注册 → 用户名 → 密码 →（注册且服务器要求时）邮箱 → 6 位验证码 → 邀请码，一次一项；注册先什么都不带试一次，看服务器还要什么。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
   - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`，2026-12-18 起照 Luma：顶上正中头像 + 名字玻璃胶囊，点了推进聊天详情 `RoomDetailsView`；消息气泡、日期分隔、自己最后一条下面“已读 / 已发送”、悬浮玻璃输入栏；左边相册按钮弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开；iPhone 上左滑气泡回复（`SwipeToReply`，只认往左横着拖，不抢列表滚动和返回手势））、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填用户名开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，列名字和完整 ID），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝；已加入的聊天左右滑：已读 / 未读、置顶、静音、删除（`RoomSwipeActions`）。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组，右上角菜单筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页默认放“我的设备”的，点标题换别的聊天。
   - `Views/RootHeader.swift`：聊天、文件两个一级页面的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
   - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页和聊天详情共用。
@@ -71,6 +71,7 @@
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
+- `server/mailcode/`：注册用的邮箱验证码服务（Python，`beam-mailcode` 容器）：收 tuwunel 发的验证邮件，换成 6 位验证码经真正的邮件服务器发出去，用户填对了替他完成验证。发信地址、邮件服务器、密码只写在服务器的 `/opt/beam/mailcode/`，仓库里一律 example.com（用户 2026-12-22 定：代码公开，不带个人信息）。改了在 `server/mailcode` 里跑 `python3 -m unittest` 和 `server/tests/run.sh`。
 - `server/monitor/`：外部巡检 `check.sh`（`server-health.yml` 每 15 分钟跑，日志在公开仓库里，只写状态不写服务器报错原文）；改了它跑一下 `test-check.sh`（不联网，造几种备份出错的健康数据核对告警）。`watch-github.sh`（正式服上 ubuntu 用户的定时器 `beam-watch-github.timer` 每 15 分钟跑）反过来盯 GitHub：巡检 20 分钟没跑就触发，定时工作流因仓库不活跃被停就重新启用；改了跑 `test-watch-github.sh`。
 - `server/tests/`：服务器协议测试。`run.sh [版本]` 用 `server/deploy/tuwunel.toml` 和 `docker-compose.yml` 里的版本在 Docker 里起一台全新的 tuwunel，`protocol.py` 逐条核对 App 和运维脚本依赖的服务器行为（注册、邀请码、举报格式、管理接口、注销、上传上限、SIGUSR2 备份）。App 新依赖了服务器的什么行为，顺手在这里加一条。升级 tuwunel 先过这套。`test-backup.sh`（不联网）在临时目录里跑 `beam-backup.sh`、`beam-media-cleanup.sh`，造几种出错的情况；改了这两个脚本跑一下。
 - `scripts/`：开发和 CI 脚本。

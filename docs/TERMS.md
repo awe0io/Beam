@@ -1,6 +1,6 @@
 # Beam 用户协议 / Terms of Use
 
-最后更新 / Last updated: 2026-12-14
+最后更新 / Last updated: 2026-12-22
 
 [中文](#中文) · [English](#english)
 
@@ -12,7 +12,7 @@
 
 ### 账号
 
-- 注册需要邀请码。你要对自己账号下的活动负责，保管好密码和恢复密码；恢复密码丢了，我们无法帮你找回加密的聊天记录。
+- 注册可能需要验证邮箱、填邀请码（注册时会告诉你要哪些）。你要对自己账号下的活动负责，保管好密码和恢复密码；恢复密码丢了，我们无法帮你找回加密的聊天记录。
 - 你需要满足所在地区使用这类服务的最低年龄（不低于 13 岁，欧盟不低于 16 岁）。
 
 ### 不允许的内容和行为（零容忍）
@@ -56,7 +56,7 @@ By using the Beam app and the default server `beam.awe0.com` (the "Service"), yo
 
 ### Accounts
 
-- Registration requires an invite code. You are responsible for activity on your account and for keeping your password and recovery key safe; if you lose your recovery key we cannot recover your encrypted message history.
+- Registration may require verifying your email address and entering an invite code (you are told which when signing up). You are responsible for activity on your account and for keeping your password and recovery key safe; if you lose your recovery key we cannot recover your encrypted message history.
 - You must meet the minimum age to use such services where you live (at least 13, or 16 in the EU).
 
 ### Prohibited content and conduct (zero tolerance)

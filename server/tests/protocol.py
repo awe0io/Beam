@@ -4,7 +4,8 @@
 对着一台**全新的**测试服跑（第一个注册的账号会成为管理员），由 server/tests/run.sh 用正式服同一份
 配置、同一个版本的镜像起好再调本脚本。只用标准库。
 
-    python3 server/tests/protocol.py --base http://127.0.0.1:18991 --token <注册令牌> \
+    python3 server/tests/protocol.py --base http://127.0.0.1:18991 \
+        --code-base http://127.0.0.1:18992 --mails <假邮件服务器存信的目录> \
         [--logs-cmd "docker logs X"] [--signal-cmd "docker kill -s USR2 X"] [--backup-dir DIR]
 
 每一项对应 App 或运维脚本里的一处假设（注释里写了在哪）。失败就是升级 / 改配置会弄坏的东西，
@@ -12,10 +13,13 @@
 """
 
 import argparse
+import email
+import email.policy
 import json
 import os
 import queue
 import re
+import secrets
 import shlex
 import struct
 import subprocess
@@ -31,6 +35,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SERVER = "beam.test"
 MiB = 1024 * 1024
+REGISTER = "/_matrix/client/v3/register"
+TOKENS = "/_synapse/admin/v1/registration_tokens"
+EMAIL, INVITE = "m.login.email.identity", "m.login.registration_token"
 
 
 class Failure(Exception):
@@ -46,10 +53,10 @@ class Server:
     def __init__(self, base):
         self.base = base.rstrip("/")
 
-    def request(self, method, path, body=None, token=None, raw=None, content_type=None, timeout=60):
+    def request(self, method, path, body=None, token=None, raw=None, content_type=None, timeout=60, ip="127.0.0.1"):
         url = self.base + path
         data = None
-        headers = {"X-Real-IP": "127.0.0.1"}  # 正式配置 ip_source = "x_real_ip"，平时由反代加
+        headers = {"X-Real-IP": ip}  # 正式配置 ip_source = "x_real_ip"，平时由反代加
         if raw is not None:
             data = raw
             headers["Content-Type"] = content_type or "application/octet-stream"
@@ -103,7 +110,11 @@ def q(value):
 class Suite:
     def __init__(self, args):
         self.s = Server(args.base)
+        self.codes = Server(args.code_base)
         self.args = args
+        self.keeper = None  # 常驻码（邀请码开关），见 t_registration
+        self.addresses = 0
+        self.emails = {}  # localpart -> 注册用的邮箱
         self.users = {}  # localpart -> token
         self.passwords = {}
         self.results = []
@@ -123,13 +134,70 @@ class Suite:
         check(ok, f"{what}：应为 {status} {errcode or ''}，实际 {code} {json.dumps(body, ensure_ascii=False)[:300]}")
         return body
 
+    def next_ip(self):
+        """tuwunel 按来源 IP 限发码，测试里每次换一个。"""
+        self.addresses += 1
+        return f"203.0.113.{self.addresses % 250 + 1}"
+
+    def request_code(self, address, secret=None, attempt=1, ip=None):
+        """App 发验证码（MatrixAccountClient.requestEmailCode）。返回 (状态码, 回应, client_secret)。"""
+        secret = secret or secrets.token_hex(16)
+        got = self.s.request("POST", REGISTER + "/email/requestToken",
+                             {"client_secret": secret, "email": address, "send_attempt": attempt}, ip=ip or self.next_ip())
+        return *got, secret
+
+    def mailed_code(self, address):
+        """收件人在信里看到的验证码。requestToken 回来时信已经发出去了，不用等。"""
+        path = os.path.join(self.args.mails, address.lower() + ".eml")
+        check(os.path.exists(path), f"没收到发给 {address} 的信")
+        with open(path, "rb") as file:
+            mail = email.message_from_binary_file(file, policy=email.policy.default)
+        found = re.match(r"(\d{6}) ", mail["Subject"])
+        check(found, f"标题里没有验证码：{mail['Subject']}")
+        check(found[1] in mail.get_body(("plain",)).get_content(), "正文里没有验证码")
+        return found[1]
+
+    def verify_code(self, creds, code, ip=None):
+        return self.codes.request("POST", "/_beam/email/verify", {**creds, "code": code}, ip=ip or self.next_ip())
+
+    def verified_email(self, address):
+        """发码、读信、核对，返回注册要带的 threepid_creds。"""
+        status, body, secret = self.request_code(address)
+        self.expect((status, body), 200, what=f"发验证码给 {address}")
+        creds = {"sid": body["sid"], "client_secret": secret}
+        self.expect(self.verify_code(creds, self.mailed_code(address)), 200, what="核对验证码")
+        return creds
+
+    def register_step(self, name, password, session, auth):
+        return self.s.request("POST", REGISTER, {"username": name, "password": password, "auth": {**auth, "session": session}})
+
     def register(self, name, token, password=None):
+        """照 App 的顺序注册：先交邮箱，服务器还要邀请码再交 token。"""
         password = password or f"pw-{name}-123456"
-        first = self.s.request("POST", "/_matrix/client/v3/register", {"username": name, "password": password})
-        session = self.expect(first, 401, what="注册第一轮")["session"]
-        body = {"username": name, "password": password,
-                "auth": {"type": "m.login.registration_token", "token": token, "session": session}}
-        return self.s.request("POST", "/_matrix/client/v3/register", body), password
+        first = self.expect(self.s.request("POST", REGISTER, {"username": name, "password": password}), 401, what="注册第一轮")
+        session, stages = first["session"], first["flows"][0]["stages"]
+        check("m.login.email.identity" in stages, f"注册没有要求验证邮箱：{stages}")
+        self.emails[name] = f"{name}-{secrets.token_hex(3)}@example.com"
+        creds = self.verified_email(self.emails[name])
+        got = self.register_step(name, password, session, {"type": "m.login.email.identity", "threepid_creds": creds})
+        if "m.login.registration_token" in stages:
+            self.expect(got, 401, what="只交了邮箱")
+            check(got[1].get("completed") == ["m.login.email.identity"], f"邮箱这步没算完成：{got[1]}")
+            got = self.register_step(name, password, session, {"type": "m.login.registration_token", "token": token})
+        return got, password
+
+    def stages(self):
+        body = self.expect(self.s.request("POST", REGISTER, {"username": "flowcheck", "password": "x" * 12}), 401, what="看注册流程")
+        check(len(body["flows"]) == 1, f"注册流程应该只有一条：{body['flows']}")
+        return set(body["flows"][0]["stages"])
+
+    def new_keeper(self):
+        """打开邀请码：建一个不限次数、不过期、不给人看的常驻码（ServerAdmin 的 inviteKeeper）。"""
+        name = "beam-invite-required-" + secrets.token_hex(12)
+        body = self.expect(self.call("POST", TOKENS + "/new", {"token": name, "uses_allowed": None, "expiry_time": None}, "adm"),
+                           200, what="建常驻码")
+        check(body["token"] == name and body["uses_allowed"] is None and body["expiry_time"] is None, f"常驻码不对：{body}")
+        self.keeper = name
 
     def add_user(self, name, token):
         got, password = self.register(name, token)
@@ -206,20 +274,90 @@ class Suite:
         check("m.homeserver" in wk, f".well-known 没有 m.homeserver：{wk}")
 
     def t_registration(self):
-        """注册：令牌 UIAA（SignInModel / MatrixAccountClient.register），第一个账号成为管理员。"""
-        got = self.s.request("GET", "/_matrix/client/v3/register/available?username=adm")
+        """注册：邮箱、邀请码 UIAA（SignInModel / MatrixAccountClient.register），第一个账号成为管理员。"""
+        got = self.s.request("GET", REGISTER + "/available?username=adm")
         check(self.expect(got, 200, what="用户名可用")["available"] is True, "adm 应该可用")
-        first = self.s.request("POST", "/_matrix/client/v3/register", {"username": "adm", "password": "x" * 12})
-        body = self.expect(first, 401, what="不带令牌注册")
-        check(["m.login.registration_token"] in [f["stages"] for f in body.get("flows", [])],
-              f"注册的认证流程里没有 m.login.registration_token：{body.get('flows')}")
+        check(self.stages() == {EMAIL}, f"还没有邀请码时应该只要邮箱：{self.stages()}")
+        self.add_user("adm", None)
+        self.new_keeper()
+        check(self.stages() == {EMAIL, INVITE}, f"有常驻码以后应该要邀请码：{self.stages()}")
         wrong, _ = self.register("mallory", "not-the-token")
         self.expect(wrong, 401, "M_FORBIDDEN", what="错的邀请码（App 认 401 + M_FORBIDDEN 为“邀请码不对”）")
-        self.add_user("adm", self.args.token)
-        self.add_user("alice", self.args.token)
-        self.add_user("bob", self.args.token)
-        got = self.s.request("GET", "/_matrix/client/v3/register/available?username=alice")
+        check(wrong[1]["completed"] == [EMAIL], f"邀请码错了，邮箱那步应该还算完成：{wrong[1]}")
+        self.add_user("alice", self.keeper)
+        self.add_user("bob", self.keeper)
+        got = self.s.request("GET", REGISTER + "/available?username=alice")
         self.expect(got, 400, "M_USER_IN_USE", what="已被占用的用户名")
+
+    def t_email_code(self):
+        """邮箱验证码（server/mailcode + App 的邮箱、验证码两步）。"""
+        self.expect(self.codes.request("GET", "/_beam/email"), 200, what="App 认服务器会不会发验证码")
+        password = "pw-erin-123456"
+        session = self.expect(self.s.request("POST", REGISTER, {"username": "erin", "password": password}), 401, what="erin 第一轮")["session"]
+        status, body, secret = self.request_code("Erin@example.com")
+        creds = {"sid": self.expect((status, body), 200, what="发验证码")["sid"], "client_secret": secret}
+        auth = {"type": EMAIL, "threepid_creds": creds}
+        self.expect(self.register_step("erin", password, session, auth), 401, "M_FORBIDDEN", what="没核对就拿去注册")
+        first = self.mailed_code("erin@example.com")
+        # 同一个 send_attempt 不会再发信，加一才会，而且旧码作废。
+        self.expect(self.request_code("erin@example.com", secret)[:2], 200, what="同一次重复请求")
+        check(self.mailed_code("erin@example.com") == first, "send_attempt 没变却又发了一封")
+        self.expect(self.request_code("erin@example.com", secret, 2)[:2], 200, what="重新发送")
+        code = self.mailed_code("erin@example.com")
+        wrong = f"{(int(code) + 1) % 10 ** 6:06}"
+        body = self.expect(self.verify_code(creds, wrong), 400, "IO.AWE0.BEAM_CODE_WRONG", what="验证码不对")
+        check(body["tries_left"] == 4, f"还能试几次不对：{body}")
+        self.expect(self.verify_code({**creds, "client_secret": "x"}, code), 400, "IO.AWE0.BEAM_CODE_EXPIRED", what="别人的会话")
+        self.expect(self.verify_code(creds, code), 200, what="核对验证码")
+        self.expect(self.verify_code(creds, code), 200, what="回应丢了再核对一次")
+        self.expect(self.register_step("erin", password, session, auth), 401, what="交邮箱")
+        # App 接着注册时只带 session，服务器要说得出做完了哪几步。
+        resumed = self.expect(self.register_step("erin", password, session, {}), 401, what="只带 session")
+        check(resumed.get("completed") == [EMAIL], f"只带 session 时没说邮箱做完了：{resumed}")
+        self.expect(self.register_step("erin", password, "gone", {}), 403, "M_FORBIDDEN", what="没有的 session")
+        done = self.expect(self.register_step("erin", password, session, {"type": INVITE, "token": self.keeper}), 200, what="注册 erin")
+        self.users["erin"], self.passwords["erin"] = done["access_token"], password
+        self.expect(self.request_code("ERIN@example.com")[:2], 400, "M_THREEPID_IN_USE", what="用过的邮箱")
+        # 试满五次作废。
+        status, body, secret = self.request_code("frank@example.com")
+        creds = {"sid": self.expect((status, body), 200, what="发验证码")["sid"], "client_secret": secret}
+        code = self.mailed_code("frank@example.com")
+        wrong = f"{(int(code) + 1) % 10 ** 6:06}"
+        for _ in range(5):
+            last = self.verify_code(creds, wrong)
+        self.expect(last, 400, "IO.AWE0.BEAM_CODE_EXPIRED", what="试满五次")
+        self.expect(self.verify_code(creds, code), 400, "IO.AWE0.BEAM_CODE_EXPIRED", what="试满以后对的码也不行")
+        # 发不出去、地址不对。
+        status, body, secret = self.request_code("bounce@example.com")
+        check(status >= 400, f"信发不出去应该报错：{status} {body}")
+        check("bounce" not in json.dumps(body), f"报错里带了邮箱：{body}")
+        self.expect(self.request_code("not-an-address")[:2], 400, "M_INVALID_PARAM", what="邮箱格式不对")
+        # 内置 OIDC 的网页注册不能绕过邮箱：tuwunel 要邮箱时自己拒绝（src/api/oidc/native.rs），访客注册也关着。
+        self.expect(self.s.request("POST", REGISTER + "?kind=guest", {}), 403, "M_GUEST_ACCESS_FORBIDDEN", what="访客注册")
+
+    def t_invite_switch(self):
+        """邀请码开关（ServerAdminSheet）：收回所有码就不用邀请码了，再建常驻码又要。马上生效，不用重启。"""
+        kept = "pw-early-123456"
+        early = self.expect(self.s.request("POST", REGISTER, {"username": "early", "password": kept}), 401, what="关之前开始注册")
+        check(set(early["flows"][0]["stages"]) == {EMAIL, INVITE}, f"{early}")
+        once = self.expect(self.call("POST", TOKENS + "/new", {"uses_allowed": 1}, "adm"), 200, what="发一个没用的码")["token"]
+        for t in self.expect(self.call("GET", TOKENS, user="adm"), 200, what="列邀请码")["registration_tokens"]:
+            if t["token"] != self.keeper:
+                self.expect(self.call("DELETE", f"{TOKENS}/{t['token']}", user="adm"), 200, what="收回")
+        check(self.stages() == {EMAIL, INVITE}, "还剩常驻码时应该还要邀请码")
+        self.expect(self.call("DELETE", f"{TOKENS}/{self.keeper}", user="adm"), 200, what="收回常驻码")
+        check(self.stages() == {EMAIL}, f"关了以后还要：{self.stages()}")
+        self.add_user("grace", None)
+        # 一次性的码用完，没有常驻码就等于关着：所以开着时一定要有常驻码。
+        late = self.expect(self.s.request("POST", REGISTER, {"username": "late", "password": kept}), 401, what="关着时开始注册")
+        self.new_keeper()
+        check(self.stages() == {EMAIL, INVITE}, f"再打开以后：{self.stages()}")
+        got, _ = self.register("dave", once)
+        self.expect(got, 401, "M_FORBIDDEN", what="关之前发的码")
+        # 已知、接受的：关着时开始的注册记的是旧流程，再打开以后仍然不用邀请码（邮箱还是要验证）。
+        creds = self.verified_email("late@example.com")
+        self.expect(self.register_step("late", kept, late["session"], {"type": EMAIL, "threepid_creds": creds}), 200,
+                    what="关着时开始的注册")
 
     def t_login(self):
         """密码登录（MatrixAccountClient.login）。"""
@@ -257,7 +395,7 @@ class Suite:
 
     def t_invite_tokens(self):
         """动态邀请码（ServerAdminSheet：发、列、收回）。"""
-        base = "/_synapse/admin/v1/registration_tokens"
+        base = TOKENS
         expiry = int((time.time() + 7 * 86400) * 1000)
         once = self.expect(self.call("POST", base + "/new", {"uses_allowed": 1, "expiry_time": expiry}, "adm"),
                            200, what="发一次性邀请码")
@@ -265,7 +403,7 @@ class Suite:
         check(once.get("uses_allowed") == 1 and once.get("expiry_time") == expiry, f"邀请码字段不对：{once}")
         listed = self.expect(self.call("GET", base, user="adm"), 200, what="列邀请码")["registration_tokens"]
         check(any(t["token"] == token for t in listed), "新发的邀请码不在列表里")
-        check(any(t["token"] == self.args.token for t in listed), "配置文件里的固定码也应在列表里（App 要把它认出来）")
+        check(any(t["token"] == self.keeper for t in listed), "常驻码也应在列表里（App 靠它认出开关开着）")
         self.add_user("carol", token)
         again, _ = self.register("dave", token)
         self.expect(again, 401, "M_FORBIDDEN", what="用过的一次性邀请码")
@@ -275,8 +413,6 @@ class Suite:
         self.expect(self.call("DELETE", f"{base}/{spare}", user="adm"), 404, "M_NOT_FOUND", what="再收回一次")
         revoked, _ = self.register("dave", spare)
         self.expect(revoked, 401, "M_FORBIDDEN", what="收回的邀请码")
-        self.expect(self.call("DELETE", f"{base}/{self.args.token}", user="adm"), 403, "M_FORBIDDEN",
-                    what="收回配置文件里的固定码")
         self.expect(self.call("GET", base, user="alice"), 403, "M_FORBIDDEN", what="普通账号列邀请码")
 
     def t_reports(self):
@@ -727,6 +863,9 @@ class Suite:
             check(again["status"] == "ok" and again["users"] == result["users"] and again["skipped"] == result["users"],
                   f"同一天第三轮应全部跳过：{again}（上一轮 {result}）")
 
+        # 邮箱跟着账号删掉，能再拿来注册（隐私政策这么写）。
+        self.expect(self.request_code(self.emails[user])[:2], 200, what="注销后用同一个邮箱再注册")
+
         # 5. 唯一的管理员不能注销（App 先自己判断，服务器也拒）。
         got = self.uia("POST", "/_matrix/client/v3/account/deactivate", {"erase": True}, "adm", self.passwords["adm"])
         body = self.expect(got, 403, "M_FORBIDDEN", what="唯一的管理员注销")
@@ -924,11 +1063,13 @@ class Suite:
         steps = [
             ("发现服务器", self.t_versions_and_discovery),
             ("注册和邀请码 UIAA", self.t_registration),
+            ("邮箱验证码", self.t_email_code),
             ("密码登录", self.t_login),
             ("管理员身份", self.t_admin_check),
             ("上传上限配置", self.t_media_config),
             ("上传上限", self.t_upload_limit),
             ("动态邀请码", self.t_invite_tokens),
+            ("邀请码开关", self.t_invite_switch),
             ("举报送达和格式", self.t_reports),
             ("私有已读回执", self.t_private_receipt),
             ("推送只带事件 ID", self.t_push),
@@ -992,7 +1133,8 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True)
-    parser.add_argument("--token", required=True, help="配置文件里的注册令牌")
+    parser.add_argument("--code-base", required=True, help="验证码服务（server/mailcode）的地址")
+    parser.add_argument("--mails", required=True, help="假邮件服务器存信的目录")
     parser.add_argument("--logs-cmd", help="打印服务器日志的命令，用来确认举报理由不进日志")
     parser.add_argument("--signal-cmd", help="给服务器发 SIGUSR2 的命令")
     parser.add_argument("--backup-dir", help="数据库备份目录（宿主机上的路径）")

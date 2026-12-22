@@ -842,7 +842,6 @@
 "谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容。用于审核和处理举报，存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志。管理员怎么处理的（时间、动作、对象，比如“锁定了某个账号”）也记在这个房间里。" = "who reported, the reported message / user / conversation, the reason and the message content the app attaches. Used to review and act on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs. How administrators handled it (time, action and target, such as “locked an account”) is recorded in the same room.";
 "访问日志：" = "Access logs: ";
 "IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID）。用于排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天。" = "IP address, time and requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs). Used for troubleshooting failures and slowness and preventing abuse (such as password guessing); rotated daily and kept for 7 days.";
-"我们不要求手机号或邮箱，不收集通讯录。" = "We do not ask for a phone number or email address, and we do not collect your contacts.";
 "App 在你设备上做的" = "What the app does on your device";
 "聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。" = "Your message history is stored on the device, encrypted with a key kept in the Keychain. Sign-in credentials are kept in the Keychain; your password is not stored.";
 "在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。发给别人的照片、视频带拍摄位置时会先问你要不要去掉（读不出来的按可能带位置处理）；发到只有你自己的“我的设备”不问。" = "Picking photos and videos in a chat uses photo library access (you can allow only selected photos, or decline and use the system photo picker instead). The library is read only on your phone to show what you can pick; only the items you choose to send are encrypted and sent. If a photo or video you send to someone else contains a location, the app asks whether to remove it first (items whose metadata cannot be read are treated as possibly containing one); items sent to your own “My Devices” are not asked about.";
@@ -865,7 +864,6 @@
 "本政策有变化时会更新说明并修改上面的日期。问题和请求可以在 [GitHub 项目主页](https://github.com/awe0io/Beam/issues) 联系我们。" = "If this policy changes, we will update this page and the date above. For questions or requests, contact us on the [GitHub project page](https://github.com/awe0io/Beam/issues).";
 "使用 Beam App 和默认服务器 beam.awe0.com（下称“服务”）即表示你同意本协议。不同意请不要注册或使用。" = "By using the Beam app and the default server beam.awe0.com (the “Service”), you agree to these terms. If you do not agree, do not register or use the Service.";
 "账号" = "Accounts";
-"注册需要邀请码。你要对自己账号下的活动负责，保管好密码和恢复密码；恢复密码丢了，我们无法帮你找回加密的聊天记录。" = "Registration requires an invite code. You are responsible for activity on your account and for keeping your password and recovery key safe; if you lose your recovery key we cannot recover your encrypted message history.";
 "你需要满足所在地区使用这类服务的最低年龄（不低于 13 岁，欧盟不低于 16 岁）。" = "You must meet the minimum age to use such services where you live (at least 13, or 16 in the EU).";
 "不允许的内容和行为（零容忍）" = "Prohibited content and conduct (zero tolerance)";
 "不得用 Beam 发送、存储或传播：" = "You may not use Beam to send, store or distribute:";
@@ -985,3 +983,7 @@
 "注册要先验证邮箱，再填邀请码。" = "New users verify their email, then enter an invite code.";
 "现在验证了邮箱就能注册，不用邀请码。" = "Anyone who verifies an email address can sign up.";
 "没关掉：服务器上又有了新的邀请码，再试一次" = "Still on: the server has new invite codes. Try again.";
+"邮箱：" = "Email address: ";
+"服务器打开了邮箱验证以后，注册时要填。用来发注册的验证码、防止批量注册；和账号存在一起，别的用户看不到，注销账号时删除。验证码邮件由我们自己的邮件服务器发给你的邮箱服务商，发信日志里会有你的邮箱和发送结果。" = "Required at sign-up once the server turns on email verification. Used to send the sign-up code and prevent bulk registration. Stored with your account, not visible to other users, and deleted when you delete your account. Codes are sent by our own mail server to your email provider; its delivery log includes your address and the result.";
+"我们不要求手机号，不收集通讯录，不往你的邮箱发广告。" = "We don't ask for a phone number, don't collect your contacts, and don't send marketing email.";
+"注册可能需要验证邮箱、填邀请码（注册时会告诉你要哪些）。你要对自己账号下的活动负责，保管好密码和恢复密码；恢复密码丢了，我们无法帮你找回加密的聊天记录。" = "Registration may require verifying your email address and entering an invite code (you're told which when signing up). You are responsible for activity on your account and for keeping your password and recovery key safe; if you lose your recovery key we cannot recover your encrypted message history.";

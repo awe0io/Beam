@@ -1,6 +1,6 @@
 # Beam 隐私政策 / Privacy Policy
 
-最后更新 / Last updated: 2026-12-17
+最后更新 / Last updated: 2026-12-22
 
 [中文](#中文) · [English](#english)
 
@@ -34,8 +34,9 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 举报：谁举报的、举报的消息 / 用户 / 聊天、原因和 App 附上的消息内容 | 审核和处理举报。存在服务器上只有管理员在的房间里（这个房间不是端到端加密的），不写进日志。管理员怎么处理的（时间、动作、对象，比如“锁定了某个账号”）也记在这个房间里 |
 | 推送注册（开了通知才有）：这台手机的推送令牌（Apple 给的设备 token）、App 标识、语言、手机名 | 有新消息时通知你。退出登录时删除 |
 | 访问日志：IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID） | 排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天 |
+| 邮箱（服务器打开了邮箱验证以后，注册时要填） | 发注册用的验证码、防止批量注册。和账号存在一起，别的用户看不到，注销账号时删除。验证码邮件由我们自己的邮件服务器发给你的邮箱服务商，发信日志里会有你的邮箱和发送结果 |
 
-我们不要求手机号或邮箱，不收集通讯录。
+我们不要求手机号，不收集通讯录，不往你的邮箱发广告。
 
 ### 推送通知
 
@@ -109,8 +110,9 @@ To make messaging work, the server has to store the following (as required by th
 | Reports: who reported, the reported message / user / conversation, the reason and the message content the app attaches | Reviewing and acting on reports. Kept on the server in a room only administrators are in (this room is not end-to-end encrypted); not written to logs. How administrators handled it (time, action and target, such as "locked an account") is recorded in the same room |
 | Push registration (only if you allow notifications): this phone's push token (the device token from Apple), app identifier, language and phone name | Notifying you of new messages. Removed when you sign out |
 | Access logs: IP address, time, requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs) | Troubleshooting failures and slowness, preventing abuse (such as password guessing); rotated daily and kept for 7 days |
+| Email address (required at sign-up once the server turns on email verification) | Sending the sign-up code and preventing bulk registration. Stored with your account, not visible to other users, and deleted when you delete your account. Codes are sent by our own mail server to your email provider; its delivery log includes your address and the result |
 
-We do not ask for a phone number or email address, and we do not collect your contacts.
+We do not ask for a phone number, do not collect your contacts, and do not send marketing email.
 
 ### Push notifications
 
