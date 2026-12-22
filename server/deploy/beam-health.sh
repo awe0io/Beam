@@ -23,10 +23,10 @@ cleanup_json=$(read_or_empty "$STATUS_DIR/media-cleanup.json")
 running=$(/usr/bin/docker inspect -f '{{.State.Running}}' beam-tuwunel 2>/dev/null || echo false)
 # 推送网关（Sygnal）：本机的 /health 通就算在跑。
 sygnal=$(curl -fsS -m 5 -o /dev/null http://127.0.0.1:5000/health 2>/dev/null && echo true || echo false)
-# 邮箱验证码服务（beam-mailcode）：没装是 null，装了没响应是 false（注册收不到验证码）。
+# 邮箱验证码服务（beam-mailcode）：没装是 null；没响应、或者查邮箱的管理员令牌失效了是 false（注册收不到验证码、邮箱登录不了）。
 mailcode=null
 if [ -d /opt/beam/mailcode ]; then
-    mailcode=$(curl -fsS -m 5 -o /dev/null http://127.0.0.1:6168/_beam/email 2>/dev/null && echo true || echo false)
+    mailcode=$(curl -fsS -m 5 -o /dev/null http://127.0.0.1:6168/_beam/email/health 2>/dev/null && echo true || echo false)
 fi
 disk_pct=$(df --output=pcent /opt/beam/data | tail -n 1 | tr -dc 0-9)
 media_bytes=$(du -sb /opt/beam/data/media | cut -f1)

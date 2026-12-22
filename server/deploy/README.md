@@ -152,7 +152,7 @@ tuwunel 没有这个开关：服务器上只要还有一个能用的邀请码，
 
 ```bash
 sudo mkdir -p /opt/beam/mailcode/{src,secrets,data} && sudo chown 10001:10001 /opt/beam/mailcode/{secrets,data} && sudo chmod 700 /opt/beam/mailcode/{secrets,data}
-sudo cp server/mailcode/{Dockerfile,requirements.txt,mailcode.py,apple.py} /opt/beam/mailcode/src/
+sudo cp server/mailcode/{Dockerfile,requirements.txt,mailcode.py,homeserver.py,login.py,apple.py} /opt/beam/mailcode/src/
 # 写好 mail.env、secrets/smtp-password；备份旧的 tuwunel.toml、docker-compose.yml、反代配置
 sudo cp server/deploy/docker-compose.yml /opt/beam/docker-compose.yml
 cd /opt/beam && sudo docker compose build mailcode && sudo docker compose up -d --no-deps mailcode
@@ -166,6 +166,23 @@ sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker
 
 回滚：放回旧的 `tuwunel.toml` 和 `docker-compose.yml`，`sudo docker compose up -d tuwunel`，再看一眼 flows 里有 `m.login.registration_token`。注册过的账号不受影响。升级 tuwunel 先跑 `server/tests/run.sh`：它的邮件格式、验证页文案变了，验证码就发不出来或验不过。
 
+## 邮箱登录
+
+邮箱用来登录和找回密码，用户名只用来找人。tuwunel 的 `/login` 只认用户名，所以由 `beam-mailcode` 的 `login.py` 查出邮箱是谁的，再拿用户给的密码去 tuwunel 登录；接口写在那个文件开头。`mail.env` 里没有 `BEAM_LOOKUP_TOKEN_FILE` 就没有邮箱登录，App 照旧填用户名。
+
+- **查邮箱的令牌** `/opt/beam/mailcode/secrets/lookup-token`（属主 10001、权限 400）：维护账号 `@beam-ops` 的一个单独设备，由 `beam-ops-account.sh` 写。tuwunel 的令牌分不了权限，它是完整的管理员令牌，和 `apple.env` 里的密钥一样要紧；不进备份。怀疑泄漏就重跑那个脚本，旧的马上失效，不用重启。令牌失效时 App 报“连不上服务器”，不会说成密码不对；外部巡检会报。
+- **忘了密码**：标准 Matrix 接口（`/account/password/email/requestToken`，再带着验证过的邮箱调 `/account/password`），验证码邮件和注册的一样由 `beam-mailcode` 发。默认不退出别的设备，App 里能选。
+- **换邮箱**只能走 `/_beam/email/change`：要登录密码和新邮箱的验证码，绑上新的再解绑旧的。反代把 tuwunel 自己的 `/account/3pid/add`、`delete` 挡掉：`delete` 只要访问令牌，偷到令牌的人能把别人登录用的邮箱解绑。
+- 自己注销会解绑邮箱，这个邮箱能重新注册；管理员停用的不会，重新注册、登录、重置密码都不行。
+- 给没有邮箱的账号补一个（测试账号、审核用的演示账号），先查有没有人用，再绑；`threepids` 是整份替换：
+
+  ```bash
+  # H 是放着 “Authorization: Bearer <管理员令牌>” 的 600 文件，别把令牌写在命令行里
+  curl -s -H @"$H" http://127.0.0.1:6167/_synapse/admin/v1/threepid/email/users/<邮箱>        # 要是 M_NOT_FOUND
+  curl -s -H @"$H" -XPUT http://127.0.0.1:6167/_synapse/admin/v2/users/@<用户名>:beam.awe0.com \
+    -d '{"threepids":[{"medium":"email","address":"<邮箱>"}]}'
+  ```
+
 ## 苹果登录
 
 可选，`beam-mailcode` 里的 `apple.py`，接口和 errcode 写在那个文件开头。没有 `/opt/beam/mailcode/apple.env` 就没有苹果登录：接口回 404，App 不显示按钮。自建的服务器一般用不上（App 要用你自己的付费开发者账号签名）。
@@ -178,7 +195,7 @@ sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker
 
 ## 帮人重置密码
 
-还没有自助找回，忘了密码只能找管理员。在 App 的“我 → 服务器管理 → 管理”里填他的用户名，选“已登录的设备不动”或“让他所有设备退出”（怀疑被盗时）。新密码在本机随机生成（16 位，去掉 0 o 1 l i），调 `POST /_synapse/admin/v1/reset_password/{userId}` 设上，只显示在这台设备上，拷贝或分享给他。别在管理房间里发 `!admin users reset-password`：新密码会明文留在房间历史里。
+先让他在登录页点“忘了密码”，用邮箱自己重置。邮箱收不到了才由管理员来：在 App 的“我 → 服务器管理 → 管理”里填他的用户名，选“已登录的设备不动”或“让他所有设备退出”（怀疑被盗时）。新密码在本机随机生成（16 位，去掉 0 o 1 l i），调 `POST /_synapse/admin/v1/reset_password/{userId}` 设上，只显示在这台设备上，拷贝或分享给他。别在管理房间里发 `!admin users reset-password`：新密码会明文留在房间历史里。
 
 ## 处理举报
 
@@ -202,37 +219,8 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
 
 - **密钥备份**：用户在 App 里注销时，App 先核对密码、确认不是唯一的管理员，再删光他的所有备份版本（`DELETE /_matrix/client/v3/room_keys/version/{v}`），最后才注销。管理员停用别人时删不了他的备份（没有管理接口），备份本来就用他的恢复密码加密，服务器解不开。有人发邮件要求删号，先请他自己在 App 里注销（这样备份会删）；他登不进了才由管理员停用，隐私政策写明了这种情况备份会留下。
 - **文件**：`beam-media-cleanup.timer` 每小时跑 `/opt/beam/beam-media-cleanup.sh`（本目录同名文件）：列出所有已停用账号（`GET /_synapse/admin/v3/users?deactivated=true`，去掉机器人 `@conduit` 和维护账号），逐个删他上传的文件（`DELETE /_synapse/admin/v1/users/{userId}/media`，一次 100 个，删到删不出来）。一个账号失败不影响别的，下一轮再试。结果在 `/opt/beam/status/media-cleanup.json`（只有数字），外部巡检看最近一次成功是否在 26 小时内（隐私政策写“一般一天之内”）。2026-12-17 以前是管理员的 App 打开时顺手清，管理员不开 App 就一直不删。
-- **维护账号 `@beam-ops`**：脚本用它的令牌调管理接口，令牌在 `/opt/beam/ops-token`（root 600），密码建完就扔了（要换令牌就在 App 的“服务器管理”里给它重置密码再登录）。tuwunel 认管理员看的是在不在管理员房间，所以它会一直在管理员房间里（能看到举报，和令牌一样只有 root 碰得到）。它不进别的聊天，别人搜不到；App 注销时不把它算作“还有别的管理员”。能读这个令牌的人本来就能读数据库和备份，放在这台机器上不多给权限；举报不交给常驻机器人处理的理由（转发举报文本可能被拿来注入 `!admin` 命令）在这里不适用，脚本不读任何用户写的内容。
-  建法（只做一次，不用重启）：
-
-  ```bash
-  # 1. 用固定注册令牌注册，拿到访问令牌（密码随机，不保存）。
-  #    密码和注册令牌只放在 600 的临时文件里、用 --data @文件 交给 curl，不出现在命令行（ps 看不到）；
-  #    每一步都核对结果，注册失败不会写出一个空的 ops-token。
-  ( set -eu; umask 077; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-    sudo cat /opt/beam/tuwunel/registration_token | tr -d '[:space:]' > "$W/token"
-    head -c 24 /dev/urandom | base64 | tr -d '\n' > "$W/pass"
-    jq -n --rawfile p "$W/pass" '{username: "beam-ops", password: $p}' > "$W/req1"
-    S=$(curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
-        --data @"$W/req1" | jq -er .session)
-    jq -n --rawfile p "$W/pass" --rawfile t "$W/token" --arg s "$S" \
-        '{username: "beam-ops", password: $p, initial_device_display_name: "beam-media-cleanup",
-          auth: {type: "m.login.registration_token", token: $t, session: $s}}' > "$W/req2"
-    curl -s -XPOST http://127.0.0.1:6167/_matrix/client/v3/register -H 'X-Real-IP: 127.0.0.1' \
-        --data @"$W/req2" > "$W/resp"
-    jq -e '.user_id == "@beam-ops:beam.awe0.com" and (.access_token | type) == "string"' "$W/resp" > /dev/null \
-        || { echo "注册失败：$(jq -c '{errcode, error}' "$W/resp")" >&2; exit 1; }
-    jq -j .access_token "$W/resp" > "$W/access"
-    sudo install -m 600 -o root -g root "$W/access" /opt/beam/ops-token
-    echo "ops-token 已写好" )
-  # 2. 设成管理员：临时往 admin_signal_execute 加一条，热重载（SIGUSR1）后发 SIGUSR2（顺带多做一次数据库备份），再改回去
-  sudo sed -i 's#^admin_signal_execute = .*#admin_signal_execute = ["server backup-database", "users make-user-admin @beam-ops:beam.awe0.com"]#' /opt/beam/tuwunel/tuwunel.toml
-  sudo docker kill -s USR1 beam-tuwunel && sleep 2 && sudo docker kill -s USR2 beam-tuwunel && sleep 5
-  sudo docker logs --since 1m beam-tuwunel 2>&1 | grep 'granted admin'
-  sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker kill -s USR1 beam-tuwunel
-  ```
-
-  也可以由管理员在 App 的管理员房间里发 `!admin users make-user-admin @beam-ops:beam.awe0.com` 代替第 2 步。
+- **维护账号 `@beam-ops`**：脚本用它的令牌调管理接口，令牌在 `/opt/beam/ops-token`（root 600），密码建完就扔了。tuwunel 认管理员看的是在不在管理员房间，所以它会一直在管理员房间里（能看到举报，和令牌一样只有 root 碰得到）。它不进别的聊天，别人搜不到；App 注销时不把它算作“还有别的管理员”。能读这个令牌的人本来就能读数据库和备份，放在这台机器上不多给权限；举报不交给常驻机器人处理的理由（转发举报文本可能被拿来注入 `!admin` 命令）在这里不适用，脚本不读任何用户写的内容。
+  建法：`sudo server/deploy/beam-ops-account.sh`（不用重启）。它建账号、设成管理员，写好 `/opt/beam/ops-token` 和邮箱登录用的 `lookup-token`，再把密码换成谁也不知道的；再跑一次就是换令牌。
 - 整台服务器从备份恢复后，已停用账号的文件会回来，下一轮清理会再删一遍；本机快照 7 天、R2 最多 5 周后自然过期。
 
 ## 谁在占空间
@@ -259,7 +247,7 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
    - 验证码服务的发信密码：在邮件服务器上给发信账号重设一个，写进 `/opt/beam/mailcode/secrets/smtp-password`（属主 10001、权限 400），再 `docker compose build mailcode`。
    - 注册令牌（还在用 `token_file` 时才要）：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。
    - 巡检令牌：新生成一个，写进 `/opt/beam/health-token`、`/opt/1panel/www/sites/beam/health-token.map`（格式见反代配置里 `$beam_health_ok` 那段），再 `gh secret set BEAM_HEALTH_TOKEN`。
-   - 维护账号令牌 `/opt/beam/ops-token`：数据库恢复后 `@beam-ops` 还在，在 App 的“服务器管理”里给它重置密码，按下面“注销和已停用账号的文件”那段重新登录写令牌。
+   - 维护账号令牌 `/opt/beam/ops-token`：数据库恢复后 `@beam-ops` 还在，验证码服务的 `secrets` 目录建好后跑 `sudo server/deploy/beam-ops-account.sh`，两个令牌一起重写。
    - 反代配置、systemd 定时任务（含 ubuntu 用户的 `beam-watch-github.timer`，要先 `gh auth login`，令牌要 workflow 权限）从仓库按上面“常用操作”装，证书重新签。
 3. **恢复数据库、清一次性密钥**（清掉是因为备份之后已经被领走的一次性密钥会被再发一遍，用它加密的消息对方解不开，见 tuwunel 文档 `docs/backups.md`）：
 
@@ -277,3 +265,31 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
 5. **起服、核对**：`sudo docker compose up -d`，`curl -s https://beam.awe0.com/_matrix/client/versions`，用 App 登录看聊天和图片，`gh workflow run server-health.yml`。确认没问题一周后再删 `data.broken-<日期>`。
 
 恢复以后：备份之后发的消息、传的文件、新注册的账号都没了；已停用账号的文件会回来，等下一次清理再删掉。
+
+## 全部清空重来
+
+2026-12-22 用户定：换成邮箱登录时，老账号（只有他自己和测试的）全部删掉，不迁移。新版 App 先发出去，再照下面做；全程公网关着，几分钟。旧数据成套挪开不删，用户试过没问题再删。
+
+**旧的苹果绑定（`mailcode/data/apple.db`）绝不能带进新库**：它记的是用户名，新库里同名的是另一个人，旧的那个 Apple 账号能直接登进去。
+
+```bash
+OLD=/opt/beam/old-$(date +%F); sudo mkdir -m 700 "$OLD"                                     # 不在备份范围里
+sudo touch /opt/1panel/www/sites/beam/health/maintenance                                   # 1. 公网一律 503
+sudo systemctl stop beam-backup.timer beam-media-cleanup.timer beam-restore-drill.timer     # 2. 停定时任务（下面 3 个服务也别在跑）
+cd /opt/beam && sudo docker compose stop tuwunel mailcode
+sudo mv data backup media-snapshots status ops-token "$OLD"/                                # 3. 成套挪开（data.bak-* 那些旧副本也是）
+sudo mv mailcode/data "$OLD"/mailcode-data                                                  #    从来没装过 mailcode 就没有这个
+sudo mkdir -p data backup media-snapshots status mailcode/data && sudo chown 10001:10001 mailcode/data && sudo chmod 700 mailcode/data
+# 4. 换 docker-compose.yml、tuwunel.toml、反代配置、mailcode/src；mail.env 加 BEAM_LOOKUP_TOKEN_FILE；apple.env 换一个新的 TUWUNEL_JWT__KEY
+sudo docker compose build mailcode && sudo docker compose up -d tuwunel mailcode            # 5. 空库；两个容器都重启过，内存里的会话也没了
+sudo server/deploy/beam-ops-account.sh                                                      # 6. 维护账号先占住“第一个注册的是管理员”
+# 7. 用 ops-token 建常驻邀请码（见“邀请码开关”）和给用户的邀请码；看 flows 里两步都在，/_beam/email 有 "login": true，health 是 200
+sudo rm /opt/1panel/www/sites/beam/health/maintenance                                       # 8. 开放
+sudo systemctl start beam-backup.service && sudo systemctl start beam-restore-drill.service # 9. 马上备份、演练一次，再恢复定时任务
+sudo systemctl start beam-backup.timer beam-media-cleanup.timer beam-restore-drill.timer beam-health.service
+gh workflow run server-health.yml
+```
+
+之后用户在 App 里用邮箱注册，再设成管理员：`PUT /_synapse/admin/v2/users/@<用户名>:beam.awe0.com {"admin": true}`（`ops-token`）。测试账号、审核用的演示账号同一个接口建，带上 `password` 和 `threepids`。
+
+回滚（开放以后没人注册过才行，注册了的会丢）：再放上 `maintenance`，停两个容器，把新的几个目录挪走、`$OLD` 里的挪回来，放回旧的配置和 `apple.env`，起服。异地备份里旧的那几份会按保留规则自然过期；要马上清，用 restic `forget` 指定快照。

@@ -65,6 +65,7 @@ Claude 出草案 → Gemini 挑漏、Codex 读 tuwunel / Sygnal / tusd / iroh �
 | 以后 | iroh 中转（附加功能） | 先用 iroh 官方公共中继；连通率或速度不行再自建（iroh-relay v1.7 支持 HTTP 鉴权，按 Endpoint ID 绑定 Matrix 账号放行） |
 | 已写，待上线 | 注册验证邮箱（`server/mailcode/`） | 用户 2026-12-22 定：邮箱 6 位验证码注册，后面再填邀请码，邀请码能关。tuwunel 只会发英文链接邮件，不改它：让它把信交给本机的 `beam-mailcode`，换成 6 位码发出去，用户填对了由它代点链接。邮箱必需时 tuwunel 自己就拦注册，验证码服务挂了只是注册不了，不会放开。邀请码开关不另写服务：tuwunel 只要还有一个能用的码就要填，开关 = 建 / 收常驻码。做法、上线顺序、回滚见 `server/deploy/README.md`“邀请码开关”“邮箱验证码” |
 | 已写，待上线 | 苹果登录（`server/mailcode/apple.py`） | 用户 2026-12-22 定。和验证码服务同一个容器：核对苹果的身份令牌，用 `[global.jwt]` 替用户登录 tuwunel，JWT 只在服务端签和用。注册照样走邀请码，邮箱由苹果担保、不用收验证码；注销时撤销苹果那边的授权。没有 `apple.env` 就没有苹果登录，App 不显示按钮。做法、上线、回滚见 `server/deploy/README.md`“苹果登录” |
+| 已写，待上线 | 邮箱登录、找回密码、换邮箱（`server/mailcode/login.py`） | 用户 2026-12-22 定：邮箱登录，用户名只用来找人。tuwunel 的 `/login` 只认用户名，由 `beam-mailcode` 拿维护账号的令牌查邮箱是谁的，再用用户的密码登录；密码只经手。找回密码是标准接口。换邮箱要密码加验证码，tuwunel 自己的解绑接口（只要令牌）在反代挡掉。内置 OIDC 网页（扫码登录电脑审批）仍认用户名，由 App 填，用户看不到。做法见 `server/deploy/README.md`“邮箱登录”，老账号清空见“全部清空重来” |
 | 以后 | `.well-known` 自定义键（附加功能） | 到真要下发 tusd、中转地址时再加，由 OpenResty 静态返回（tuwunel 的 `.well-known` 不能加自定义键）。上传上限不放这里，客户端已经用标准接口 `getMaxMediaUploadSize()` 拿。**不做功能开关**，现在没有灰度需求 |
 
 ## 什么时候从单机往外拆

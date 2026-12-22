@@ -3,13 +3,14 @@
 接口（反代转 /_beam/apple 和 /_beam/apple/…，都是 JSON；没配苹果登录时一律 404，App 就不显示按钮）：
    GET  /_beam/apple             {"client_id", "server"}
    POST /_beam/apple/challenge   {} → {"challenge"}，5 分钟内用一次
-   POST /_beam/apple/session     {challenge, identity_token, authorization_code?} → {"session", "user_id"（没账号是 null）, "email"}
+   POST /_beam/apple/session     {challenge, identity_token, authorization_code?} → {"session", "user_id"（没账号是 null）, "email",
+                                 "email_taken"（没账号，但这个邮箱注册过）, "hidden_email"（苹果的转发地址）}
                                  身份令牌里的 nonce 要是 hex(SHA256("beam-apple|<server>|<challenge>"))。
                                  服务器名放在里面：别的服务器骗到的身份令牌拿到这里不能用。
    POST /_beam/apple/login       {session, device_id?, device_name?} → 和 Matrix 的 /login 回的一样
    POST /_beam/apple/register    {session, username, invite?} → {"user_id"}。邀请码、验证邮箱照服务器的注册流程来，
                                  邮箱由苹果担保，不用收验证码
-   POST /_beam/apple/link        {session, username, password} → {"user_id"}：给已有的账号绑苹果，要当场输密码
+   POST /_beam/apple/link        {session, email 或 username, password} → {"user_id"}：给已有的账号绑苹果，要当场输密码
    POST /_beam/apple/password    {session, new_password} → {}：设登录密码（没密码、忘了密码都行），别的设备不退出
    POST /_beam/apple/deactivate  {session, erase?} → {"revoked"}：注销账号，再撤销苹果那边的授权
    GET  /_beam/apple/link        带 Matrix 令牌 → {"linked"}
@@ -31,9 +32,10 @@ import secrets
 import sqlite3
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
+
+from homeserver import CLIENT, Refused, answer, ask, pass_on, password_auth, text
 
 APPLE = "https://appleid.apple.com"
 CHALLENGE_LIFETIME = 300
@@ -41,15 +43,8 @@ SESSION_LIFETIME = 3600
 # 改密码、绑定、注销这类操作要刚刚确认过，不能用一小时前的。
 RECENT = 300
 MAX_ENTRIES = 10_000
-CLIENT = "/_matrix/client/v3"
 EMAIL, INVITE, DUMMY = "m.login.email.identity", "m.login.registration_token", "m.login.dummy"
 JWT = "org.matrix.login.jwt"
-
-
-class Refused(Exception):
-    def __init__(self, status, errcode, error, **extra):
-        super().__init__(error)
-        self.status, self.body = status, {"errcode": errcode, "error": error, **extra}
 
 
 def expired():
@@ -58,32 +53,6 @@ def expired():
 
 def nonce_for(server, challenge):
     return hashlib.sha256(f"beam-apple|{server}|{challenge}".encode()).hexdigest()
-
-
-class Homeserver:
-    """调 tuwunel 的客户端接口。连不上抛 OSError。"""
-
-    def __init__(self, base):
-        self.base = base
-
-    def __call__(self, method, path, body=None, token=None, ip=None):
-        headers = {"Content-Type": "application/json"}
-        if token:
-            headers["Authorization"] = "Bearer " + token
-        if ip:
-            headers["X-Real-IP"] = ip
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(self.base + path, data, headers, method=method)
-        try:
-            with urllib.request.urlopen(request, timeout=30) as reply:
-                status, raw = reply.status, reply.read()
-        except urllib.error.HTTPError as err:
-            status, raw = err.code, err.read()
-        try:
-            parsed = json.loads(raw) if raw else {}
-        except ValueError:
-            parsed = {}
-        return status, parsed if isinstance(parsed, dict) else {}
 
 
 class AppleID:
@@ -202,11 +171,12 @@ class Vouched:
 
 
 class Apple:
-    def __init__(self, server, apple_id, homeserver, jwt_secret, accounts, vouched, validate, clock=time.monotonic):
+    def __init__(self, server, apple_id, homeserver, jwt_secret, accounts, vouched, validate, clock=time.monotonic, people=None):
         if len(jwt_secret) < 32:
             raise ValueError("JWT 密钥太短")
         self.server, self.apple_id, self.hs, self.secret = server, apple_id, homeserver, jwt_secret.encode()
         self.accounts, self.vouched, self.validate, self.clock = accounts, vouched, validate, clock
+        self.people = people  # 开着邮箱登录才有（login.py）
         self.challenges, self.sessions, self.lock = {}, {}, threading.Lock()
         self.busy = {}  # sub → 锁：同一个苹果账号的操作一个一个来
 
@@ -216,7 +186,7 @@ class Apple:
         if path == "/_beam/apple":
             return 200, {"client_id": self.apple_id.client_id, "server": self.server}
         if path == "/_beam/apple/link":
-            return self._answer(lambda: {"linked": self.accounts.linked(self._whoami(token, ip))})
+            return answer(lambda: {"linked": self.accounts.linked(self._whoami(token, ip))})
         return 404, {"errcode": "M_UNRECOGNIZED", "error": "Not found"}
 
     def post(self, path, body, ip):
@@ -225,15 +195,7 @@ class Apple:
         action = actions.get(path.removeprefix("/_beam/apple/"))
         if action is None:
             return 404, {"errcode": "M_UNRECOGNIZED", "error": "Not found"}
-        return self._answer(lambda: action(body, ip))
-
-    def _answer(self, action):
-        try:
-            return 200, action()
-        except Refused as err:
-            return err.status, err.body
-        except OSError:
-            return 502, {"errcode": "M_UNKNOWN", "error": "Service unavailable"}
+        return answer(lambda: action(body, ip))
 
     # ---------- 确认是谁 ----------
 
@@ -246,22 +208,26 @@ class Apple:
 
     def _session(self, body, ip):
         with self.lock:
-            expires = self.challenges.pop(self._text(body, "challenge"), 0)
+            expires = self.challenges.pop(text(body, "challenge"), 0)
         if expires <= self.clock():
             raise expired()
-        claims = self.apple_id.verify(self._text(body, "identity_token"))
+        claims = self.apple_id.verify(text(body, "identity_token"))
         expected = nonce_for(self.server, body["challenge"])
         if not hmac.compare_digest(str(claims.get("nonce", "")).encode(), expected.encode()):
             raise Refused(403, "M_FORBIDDEN", "Apple identity token was not issued for this sign-in")
         email = claims.get("email") if str(claims.get("email_verified", "")).lower() == "true" else None
-        session = Session(claims["sub"], email, self._text(body, "authorization_code", None), self.clock())
+        session = Session(claims["sub"], email, text(body, "authorization_code", None), self.clock())
         value = secrets.token_urlsafe(32)
         with self._alone(session.sub):
             localpart = self._settle(session.sub, ip)
+        # 苹果给的真邮箱已经注册过：App 直接请人输密码关联，不会又建一个账号。
+        # 选了“隐藏邮件地址”的看不出来，hidden_email 让 App 先问一句“有没有账号”。
+        taken = bool(localpart is None and email and self.people and self.people.find(email, ip))
+        hidden = str(claims.get("is_private_email", "")).lower() == "true"
         with self.lock:
             self._drop_old(self.sessions, lambda s: s.created <= self.clock() - SESSION_LIFETIME)
             self.sessions[value] = session
-        return {"session": value, "user_id": self._user_id(localpart), "email": email}
+        return {"session": value, "user_id": self._user_id(localpart), "email": email, "email_taken": taken, "hidden_email": hidden}
 
     def _settle(self, sub, ip):
         """这个苹果账号绑着谁，没有是 None。上次注册、注销到一半断了的，在这里收尾。"""
@@ -271,14 +237,13 @@ class Apple:
         localpart, state, password = entry
         if state == "pending":
             # 号建成了没有：拿那次的随机密码登一下。登得上就是我们建的，不会认领别人的账号。
-            status, reply = self.hs("POST", CLIENT + "/login", {
-                "type": "m.login.password", "identifier": {"type": "m.id.user", "user": localpart}, "password": password}, ip=ip)
+            status, reply = self.hs("POST", CLIENT + "/login", password_auth(localpart, password), ip=ip)
             if status == 200:
                 self._logout(reply["access_token"], ip)
                 self.accounts.finish(sub, localpart)
                 return localpart
             if status != 403:
-                self._pass_on(status, reply)
+                pass_on(status, reply)
             return None  # 没建成；记录留着，下次注册会盖掉
         if state == "deleting":
             try:
@@ -295,13 +260,13 @@ class Apple:
 
     def _login(self, body, ip):
         session = self._find(body)
-        device_id, name = self._text(body, "device_id", None), self._text(body, "device_name", None)
+        device_id, name = text(body, "device_id", None), text(body, "device_name", None)
         with self._alone(session.sub):
             return self._jwt_login(self._localpart(session), ip, device_id, name)
 
     def _register(self, body, ip):
         session = self._find(body)
-        username, invite = self._text(body, "username").lower(), (self._text(body, "invite", None) or "").strip()
+        username, invite = text(body, "username").lower(), (text(body, "invite", None) or "").strip()
         with self._alone(session.sub):
             done = self._settle(session.sub, ip)
             if done:  # 上次其实注册好了，只是回应丢了
@@ -326,7 +291,7 @@ class Apple:
                 session.uiaa = session.proof = auth = None
                 continue
             if status != 401 or "flows" not in reply:
-                self._pass_on(status, reply)
+                pass_on(status, reply)
             session.uiaa = reply.get("session")
             completed = set(reply.get("completed", []))
             if reply.get("errcode"):
@@ -335,7 +300,7 @@ class Apple:
                     raise expired()
                 if sent == INVITE:
                     raise Refused(400, "IO.AWE0.BEAM_INVITE_WRONG", "Invite code was not accepted")
-                self._pass_on(403, reply)
+                pass_on(403, reply)
             stages = next((f["stages"] for f in reply["flows"] if set(f["stages"]) <= {EMAIL, INVITE, DUMMY}), None)
             if stages is None:
                 raise Refused(403, "M_FORBIDDEN", "Registration is not available")
@@ -362,18 +327,20 @@ class Apple:
         finally:
             taken = self.vouched.collect(secret)
         if status != 200:
-            self._pass_on(status, reply)
+            pass_on(status, reply)
         if taken is None or not self.validate(taken[0], secret, taken[1], ip):
             raise Refused(502, "M_UNKNOWN", "Could not confirm the email address")
         return taken[0], secret
 
     def _link(self, body, ip):
-        session = self._find(body, recent=True)
-        status, reply = self.hs("POST", CLIENT + "/login", {
-            "type": "m.login.password", "identifier": {"type": "m.id.user", "user": self._text(body, "username")},
-            "password": self._text(body, "password")}, ip=ip)
-        if status != 200:
-            self._pass_on(status, reply)
+        session, password = self._find(body, recent=True), text(body, "password")
+        if self.people and body.get("email"):
+            user = self.people.find(text(body, "email"), ip)
+            if user is None:
+                raise Refused(403, "M_FORBIDDEN", "Wrong email or password")
+        else:
+            user = text(body, "username")
+        reply = ask(self.hs, "POST", "/login", password_auth(user, password), ip=ip)
         self._logout(reply["access_token"], ip)
         localpart = self._local(reply.get("user_id"))
         with self._alone(session.sub):
@@ -388,7 +355,7 @@ class Apple:
     # ---------- 用苹果确认是本人 ----------
 
     def _password(self, body, ip):
-        session, new = self._find(body, recent=True), self._text(body, "new_password")
+        session, new = self._find(body, recent=True), text(body, "new_password")
         if len(new) < 8:
             raise Refused(400, "M_WEAK_PASSWORD", "Password is too short")
         with self._alone(session.sub):
@@ -398,7 +365,7 @@ class Apple:
                     "new_password": new, "logout_devices": False,
                     "auth": {"type": JWT, "token": self._jwt(localpart)}}, token, ip)
                 if status != 200:
-                    self._pass_on(status, reply)
+                    pass_on(status, reply)
         return {}
 
     def _deactivate(self, body, ip):
@@ -413,7 +380,7 @@ class Apple:
                     "erase": erase, "auth": {"type": JWT, "token": self._jwt(localpart)}}, token, ip)
                 if status != 200:
                     self.accounts.mark(session.sub, "linked")
-                    self._pass_on(status, reply)
+                    pass_on(status, reply)
             self.accounts.forget(session.sub)
         # 账号已经没了，撤销成不成都算注销成功；没撤销掉 App 会教人自己去苹果账号里移除。
         revoked = False
@@ -434,17 +401,9 @@ class Apple:
 
     # ---------- 小工具 ----------
 
-    def _text(self, body, key, *default):
-        value = body.get(key)
-        if value in (None, "") and default:
-            return None
-        if not isinstance(value, str) or not value:
-            raise Refused(400, "M_BAD_JSON", f"Expected {key}")
-        return value
-
     def _find(self, body, recent=False):
         with self.lock:
-            session = self.sessions.get(self._text(body, "session"))
+            session = self.sessions.get(text(body, "session"))
         if session is None or session.created <= self.clock() - (RECENT if recent else SESSION_LIFETIME):
             raise expired()
         return session
@@ -465,16 +424,7 @@ class Apple:
         return match[1]
 
     def _whoami(self, token, ip):
-        status, reply = self.hs("GET", CLIENT + "/account/whoami", token=token, ip=ip)
-        if status != 200:
-            self._pass_on(status, reply)
-        return self._local(reply.get("user_id"))
-
-    def _pass_on(self, status, reply):
-        if status < 400 or "errcode" not in reply:
-            raise Refused(502, "M_UNKNOWN", "Homeserver unavailable")
-        extra = {k: reply[k] for k in ("retry_after_ms", "soft_logout") if k in reply}
-        raise Refused(status, reply["errcode"], str(reply.get("error", "")), **extra)
+        return self._local(ask(self.hs, "GET", "/account/whoami", token=token, ip=ip).get("user_id"))
 
     def _jwt(self, localpart):
         """给 tuwunel 看的一分钟通行证（HS256），[global.jwt] 里要求核对 iss、aud、exp。"""
@@ -491,7 +441,7 @@ class Apple:
             body["initial_device_display_name"] = name
         status, reply = self.hs("POST", CLIENT + "/login", body, ip=ip)
         if status != 200:
-            self._pass_on(status, reply)
+            pass_on(status, reply)
         return reply
 
     @contextlib.contextmanager

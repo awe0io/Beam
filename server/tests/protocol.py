@@ -141,10 +141,11 @@ class Suite:
         self.addresses += 1
         return f"203.0.113.{self.addresses % 250 + 1}"
 
-    def request_code(self, address, secret=None, attempt=1, ip=None):
-        """App 发验证码（MatrixAccountClient.requestEmailCode）。返回 (状态码, 回应, client_secret)。"""
+    def request_code(self, address, secret=None, attempt=1, ip=None, kind="register"):
+        """App 发验证码（MatrixAccountClient.requestEmailCode）。返回 (状态码, 回应, client_secret)。
+        kind：register 注册、account/password 重置密码、account/3pid 换邮箱。"""
         secret = secret or secrets.token_hex(16)
-        got = self.s.request("POST", REGISTER + "/email/requestToken",
+        got = self.s.request("POST", f"/_matrix/client/v3/{kind}/email/requestToken",
                              {"client_secret": secret, "email": address, "send_attempt": attempt}, ip=ip or self.next_ip())
         return *got, secret
 
@@ -162,9 +163,9 @@ class Suite:
     def verify_code(self, creds, code, ip=None):
         return self.codes.request("POST", "/_beam/email/verify", {**creds, "code": code}, ip=ip or self.next_ip())
 
-    def verified_email(self, address):
-        """发码、读信、核对，返回注册要带的 threepid_creds。"""
-        status, body, secret = self.request_code(address)
+    def verified_email(self, address, kind="register"):
+        """发码、读信、核对，返回注册（重置密码、换邮箱）要带的 threepid_creds。"""
+        status, body, secret = self.request_code(address, kind=kind)
         self.expect((status, body), 200, what=f"发验证码给 {address}")
         creds = {"sid": body["sid"], "client_secret": secret}
         self.expect(self.verify_code(creds, self.mailed_code(address)), 200, what="核对验证码")
@@ -367,7 +368,8 @@ class Suite:
     def apple_token(self, challenge, sub, server=SERVER, **claims):
         """App 里系统弹窗给的身份令牌。"""
         nonce = hashlib.sha256(f"beam-apple|{server}|{challenge}".encode()).hexdigest()
-        body = {"sub": sub, "nonce": nonce, "email": f"{sub}@privaterelay.appleid.com", "email_verified": "true", **claims}
+        body = {"sub": sub, "nonce": nonce, "email": f"{sub}@privaterelay.appleid.com", "email_verified": "true",
+                "is_private_email": "true", **claims}
         return self.expect(self.fake_apple.request("POST", "/mint", body), 200, what="假苹果签令牌")["token"]
 
     def challenge(self):
@@ -396,6 +398,7 @@ class Suite:
         # 注册：开着邀请码，苹果注册一样要；邮箱不用收信。
         first = self.apple_session("apl1")
         check(first["user_id"] is None and first["email"] == "apl1@privaterelay.appleid.com", f"{first}")
+        check(first["hidden_email"] is True and first["email_taken"] is False, f"{first}")
         me = {"session": first["session"]}
         self.expect(self.apple("login", me), 404, "IO.AWE0.BEAM_APPLE_UNLINKED", what="还没账号就登录")
         self.expect(self.apple("register", {**me, "username": "alice", "invite": self.keeper}), 400, "M_USER_IN_USE", what="用户名被占")
@@ -413,19 +416,22 @@ class Suite:
         # 用单独的账号：tuwunel 按账号限密码尝试次数，别占了 alice、bob 的。
         self.add_user("kate", self.keeper)
         self.add_user("leo", self.keeper)
-        taken = self.apple_session("apl2", email=self.emails["kate"])
+        taken = self.apple_session("apl2", email=self.emails["kate"], is_private_email=False)
+        check(taken["email_taken"] is True and taken["hidden_email"] is False, f"{taken}")
         self.expect(self.apple("register", {"session": taken["session"], "username": "ivy3", "invite": self.keeper}),
                     400, "M_THREEPID_IN_USE", what="苹果给的邮箱注册过了")
         hidden = self.apple_session("apl3", email=None)
         self.expect(self.apple("register", {"session": hidden["session"], "username": "ivy4", "invite": self.keeper}),
                     400, "IO.AWE0.BEAM_APPLE_NO_EMAIL", what="苹果没给邮箱")
         # 绑定已有账号：要密码；一对一，不覆盖。
-        link = {"session": taken["session"], "username": "kate"}
+        link = {"session": taken["session"], "email": self.emails["kate"]}
         self.expect(self.apple("link", {**link, "password": "wrong-password"}), 403, "M_FORBIDDEN", what="密码不对不能绑")
         self.expect(self.apple("link", {**link, "password": self.passwords["kate"]}), 200, what="绑定")
         self.expect(self.apple("link", {**link, "password": self.passwords["kate"]}), 200, what="重复绑定")
         self.expect(self.apple("link", {"session": hidden["session"], "username": "kate", "password": self.passwords["kate"]}),
                     409, "IO.AWE0.BEAM_APPLE_LINKED", what="这个账号绑过别的苹果了")
+        self.expect(self.apple("link", {"session": taken["session"], "email": "nobody@example.com", "password": "x"}), 403, "M_FORBIDDEN",
+                    what="绑没注册的邮箱")
         self.expect(self.apple("link", {"session": first["session"], "username": "leo", "password": self.passwords["leo"]}),
                     409, "IO.AWE0.BEAM_APPLE_LINKED", what="这个苹果绑过别的账号了")
         for name, linked in (("kate", True), ("ivy", True), ("leo", False)):
@@ -472,6 +478,69 @@ class Suite:
         check(got.get("user_id") == self.uid("alice"), f"登录回的 user_id 不对：{got.get('user_id')}")
         self.expect(self.s.request("POST", "/_matrix/client/v3/logout", {}, token=got["access_token"]), 200,
                     what="退出")
+
+    def email_login(self, address, password, **extra):
+        return self.codes.request("POST", "/_beam/email/login", {"email": address, "password": password, **extra}, ip=self.next_ip())
+
+    def t_email_login(self):
+        """邮箱登录、忘了密码、换邮箱（server/mailcode/login.py + MatrixAccountClient）。"""
+        check(self.expect(self.codes.request("GET", "/_beam/email"), 200, what="认服务器")["login"] is True, "没说能用邮箱登录")
+        self.expect(self.email_login("adm@example.com", "x"), 502, what="令牌还没写：不能说成密码不对")
+        self.expect(self.codes.request("GET", "/_beam/email/health"), 503, what="令牌没写时的巡检")
+        # 维护账号和令牌由正式服同一个脚本建；再跑一次是换令牌，旧的要失效。
+        old = None
+        for _ in range(2):
+            done = subprocess.run(shlex.split(self.args.ops_account_cmd), capture_output=True, text=True, timeout=120)
+            check(done.returncode == 0, f"beam-ops-account.sh：{done.stderr[-300:]}")
+            os.chmod(self.args.lookup_token_file, 0o644)  # 正式服上是 root 跑、属主改成容器里的用户
+            self.expect(self.codes.request("GET", "/_beam/email/health"), 200, what="令牌写好后的巡检")
+            with open(self.args.lookup_token_file, encoding="utf-8") as file:
+                token = file.read()
+            if old:
+                check(token != old, "令牌没换")
+                self.expect(self.s.request("GET", "/_matrix/client/v3/account/whoami", token=old), 401, what="换掉的旧令牌")
+            old = token
+        self.add_user("nina", self.keeper)
+        mail, password = self.emails["nina"], self.passwords["nina"]
+        got = self.expect(self.email_login(f" {mail.upper()} ", password, device_id="NINAPHONE", initial_device_display_name="Beam iPhone"),
+                          200, what="邮箱登录（大小写、空格不管）")
+        check(got["user_id"] == self.uid("nina") and got["device_id"] == "NINAPHONE", f"{got}")
+        phone = got["access_token"]
+        self.expect(self.email_login(mail, "wrong-password"), 403, "M_FORBIDDEN", what="密码不对")
+        self.expect(self.email_login("nobody@example.com", password), 403, "M_FORBIDDEN", what="没注册的邮箱")
+        self.expect(self.email_login("nina", password), 403, "M_FORBIDDEN", what="拿用户名当邮箱")
+
+        # 忘了密码：不用令牌；默认不踢别的设备。
+        self.expect(self.request_code("nobody@example.com", kind="account/password")[:2], 400, "M_THREEPID_NOT_FOUND", what="重置没注册的邮箱")
+        reset = "/_matrix/client/v3/account/password"
+        creds = self.verified_email(mail, "account/password")
+        body = {"new_password": "nina-second-pw", "logout_devices": False, "auth": {"type": EMAIL, "threepid_creds": creds}}
+        self.expect(self.s.request("POST", reset, body), 200, what="重置密码")
+        self.expect(self.s.request("POST", reset, body), 403, "M_FORBIDDEN", what="同一份证明用两次")
+        self.expect(self.s.request("GET", "/_matrix/client/v3/account/whoami", token=phone), 200, what="重置后原来的设备")
+        self.expect(self.email_login(mail, password), 403, "M_FORBIDDEN", what="旧密码")
+        self.expect(self.email_login(mail, "nina-second-pw"), 200, what="新密码")
+        creds = self.verified_email(mail, "account/password")
+        body = {"new_password": "nina-third-pw", "logout_devices": True, "auth": {"type": EMAIL, "threepid_creds": creds}}
+        self.expect(self.s.request("POST", reset, body), 200, what="重置密码并退出其他设备")
+        self.expect(self.s.request("GET", "/_matrix/client/v3/account/whoami", token=phone), 401, what="退出其他设备以后")
+        self.passwords["nina"] = password = "nina-third-pw"
+        token = self.users["nina"] = self.expect(self.email_login(mail, password), 200, what="再登录")["access_token"]
+
+        # 换邮箱：要登录密码和新邮箱的验证码，换完旧的不能登录。
+        new = f"nina-new-{secrets.token_hex(3)}@example.com"
+        self.expect(self.request_code(self.emails["alice"], kind="account/3pid")[:2], 400, "M_THREEPID_IN_USE", what="换成别人的邮箱")
+        creds = self.verified_email(new, "account/3pid")
+        change = lambda secret, bearer: self.codes.request(  # noqa: E731
+            "POST", "/_beam/email/change", {**creds, "password": secret}, token=bearer, ip=self.next_ip())
+        self.expect(change(password, "stolen"), 401, "M_UNKNOWN_TOKEN", what="令牌不对")
+        self.expect(change("wrong-password", token), 403, "M_FORBIDDEN", what="换邮箱密码不对")
+        check(self.expect(change(password, token), 200, what="密码不对以后再换") == {"email": new}, "换成的邮箱不对")
+        bound = self.expect(self.call("GET", "/_matrix/client/v3/account/3pid", user="nina"), 200, what="看绑的邮箱")["threepids"]
+        check([entry["address"] for entry in bound] == [new], f"{bound}")
+        self.expect(self.email_login(mail, password), 403, "M_FORBIDDEN", what="旧邮箱")
+        self.expect(self.email_login(new, password), 200, what="新邮箱")
+        self.emails["nina"] = new
 
     def t_admin_check(self):
         """服务器管理入口：问自己是不是管理员（AppModel.checkServerConsole）。"""
@@ -970,6 +1039,9 @@ class Suite:
         self.expect(self.request_code(self.emails[user])[:2], 200, what="注销后用同一个邮箱再注册")
 
         # 5. 唯一的管理员不能注销（App 先自己判断，服务器也拒）。
+        #    维护账号也是管理员，先停用它，只剩 adm。
+        ops = f"/_synapse/admin/v1/deactivate/{q(self.uid('beam-ops'))}"
+        self.expect(self.call("POST", ops, {"erase": True}, "adm"), 200, what="停用维护账号")
         got = self.uia("POST", "/_matrix/client/v3/account/deactivate", {"erase": True}, "adm", self.passwords["adm"])
         body = self.expect(got, 403, "M_FORBIDDEN", what="唯一的管理员注销")
         check("admin" in body.get("error", "").lower(), f"错误信息里应提到 admin（App 靠它认出）：{body}")
@@ -1139,6 +1211,8 @@ class Suite:
         status = self.expect(self.call("GET", f"/_synapse/admin/v2/users/{q(self.uid('bob'))}", user="adm"), 200,
                              what="停用后状态")
         check(status.get("deactivated") is True, f"停用后 deactivated 应为 true：{status}")
+        # tuwunel 对停用的账号也说密码不对，和用户名登录一样。
+        self.expect(self.email_login(self.emails["bob"], self.passwords["bob"]), 403, "M_FORBIDDEN", what="停用后用邮箱登录")
 
     def t_signal_backup(self):
         """备份靠 SIGUSR2 触发 admin_signal_execute = ["server backup-database"]（beam-backup.sh）。"""
@@ -1168,6 +1242,7 @@ class Suite:
             ("注册和邀请码 UIAA", self.t_registration),
             ("邮箱验证码", self.t_email_code),
             ("密码登录", self.t_login),
+            ("邮箱登录、重置密码、换邮箱", self.t_email_login),
             ("管理员身份", self.t_admin_check),
             ("上传上限配置", self.t_media_config),
             ("上传上限", self.t_upload_limit),
@@ -1188,8 +1263,8 @@ class Suite:
             ("账号数据读写", self.t_account_data),
             ("举报处理按钮", self.t_moderation),
             ("帮人重置密码", self.t_reset_password),
-            ("注销真删干净", self.t_deactivation),
             ("管理员停用账号", self.t_admin_deactivate),
+            ("注销真删干净", self.t_deactivation),
             ("SIGUSR2 触发备份", self.t_signal_backup),
         ]
         failed = 0
@@ -1240,6 +1315,8 @@ def main():
     parser.add_argument("--code-base", required=True, help="验证码服务（server/mailcode）的地址")
     parser.add_argument("--mails", required=True, help="假邮件服务器存信的目录")
     parser.add_argument("--apple-base", required=True, help="假苹果（fake_apple.py）的地址")
+    parser.add_argument("--lookup-token-file", required=True, help="验证码服务读的查邮箱令牌")
+    parser.add_argument("--ops-account-cmd", required=True, help="建维护账号、写令牌的命令（server/deploy/beam-ops-account.sh）")
     parser.add_argument("--restart-code-cmd", required=True, help="重启验证码服务的命令")
     parser.add_argument("--logs-cmd", help="打印服务器日志的命令，用来确认举报理由不进日志")
     parser.add_argument("--signal-cmd", help="给服务器发 SIGUSR2 的命令")

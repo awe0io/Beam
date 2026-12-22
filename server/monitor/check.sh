@@ -116,7 +116,7 @@ else
         # 邮箱验证码服务：没装或旧版 beam-health.sh（null）就不查。
         case "$(jq -r '.mailcode_ok' <<<"$health")" in
             true) ok "邮箱验证码服务在跑" ;;
-            false) fail "邮箱验证码服务（beam-mailcode）没响应，注册收不到验证码" ;;
+            false) fail "邮箱验证码服务（beam-mailcode）没响应，或者查邮箱的令牌失效了：注册收不到验证码、邮箱登录不了" ;;
         esac
 
         # 两项各查各的：剩余空间读不出来，也不耽误按百分比报警。

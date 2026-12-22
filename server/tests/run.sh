@@ -34,7 +34,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$WORK/etc" "$WORK/data" "$WORK/backup" "$WORK/mails" "$WORK/apple"
+mkdir -p "$WORK/etc" "$WORK/data" "$WORK/backup" "$WORK/mails" "$WORK/apple" "$WORK/secrets"
 sed -e 's#^server_name = .*#server_name = "beam.test"#' \
     -e "s#^client = \"https://beam.awe0.com\"#client = \"http://127.0.0.1:$PORT\"#" \
     "$ROOT/server/deploy/tuwunel.toml" > "$WORK/etc/tuwunel.toml"
@@ -71,7 +71,8 @@ $DOCKER create --name "$NAME-code" --network "$NAME-out" -p "127.0.0.1:$CODE_POR
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -e BEAM_HOMESERVER=http://beam-tuwunel:8008 -e BEAM_TUWUNEL_SENDER=noreply@beam.awe0.com \
   -e BEAM_SMTP_LISTEN=beam-mailcode-smtp -e BEAM_MAIL_HOST=mail.test -e BEAM_MAIL_PORT=2526 -e BEAM_MAIL_SECURITY=none \
-  --env-file "$WORK/apple.env" -e BEAM_APPLE_URL=http://apple.test:8081 -v "$WORK/apple:/data" -v "$WORK/apple/key.p8:/run/secrets/apple-key.p8:ro" \
+  --env-file "$WORK/apple.env" -e BEAM_APPLE_URL=http://apple.test:8081 -v "$WORK/apple:/data" -v "$WORK/secrets:/run/secrets:ro" \
+  -e BEAM_APPLE_KEY_FILE=/run/apple-key.p8 -v "$WORK/apple/key.p8:/run/apple-key.p8:ro" -e BEAM_LOOKUP_TOKEN_FILE=/run/secrets/lookup-token \
   -e "BEAM_MAIL_FROM=Beam <noreply@beam.test>" "$CODE_IMAGE" >/dev/null
 $DOCKER network connect --alias beam-mailcode-smtp "$NAME-in" "$NAME-code"
 $DOCKER start "$NAME-code" >/dev/null
@@ -91,6 +92,9 @@ done
 # 进容器网络要 root（nsenter）；GitHub 的 runner 和正式服上 sudo 都不用密码。
 PUSH_CMD="sudo -n nsenter -t $($DOCKER inspect -f '{{.State.Pid}}' "$NAME") -n"
 
-python3 "$ROOT/server/tests/protocol.py" --base "http://127.0.0.1:$PORT" --code-base "http://127.0.0.1:$CODE_PORT" --mails "$WORK/mails" --apple-base "http://127.0.0.1:$APPLE_PORT" --restart-code-cmd "$DOCKER restart -t 1 $NAME-code" \
+OPS_CMD="env BEAM_API=http://127.0.0.1:$PORT BEAM_SERVER=beam.test BEAM_CONTAINER=$NAME BEAM_TUWUNEL_CONFIG=$WORK/etc/tuwunel.toml \
+  BEAM_OPS_TOKEN_FILE=$WORK/ops-token BEAM_LOOKUP_TOKEN_FILE=$WORK/secrets/lookup-token DOCKER='$DOCKER' sh $ROOT/server/deploy/beam-ops-account.sh"
+
+python3 "$ROOT/server/tests/protocol.py" --base "http://127.0.0.1:$PORT" --code-base "http://127.0.0.1:$CODE_PORT" --mails "$WORK/mails" --apple-base "http://127.0.0.1:$APPLE_PORT" --lookup-token-file "$WORK/secrets/lookup-token" --ops-account-cmd "$OPS_CMD" --restart-code-cmd "$DOCKER restart -t 1 $NAME-code" \
   --logs-cmd "$DOCKER logs $NAME" --signal-cmd "$DOCKER kill -s USR2 $NAME" --backup-dir "$WORK/backup" --push-cmd "$PUSH_CMD" \
   || { echo "--- 服务器日志（最后 40 行）"; $DOCKER logs --tail 40 "$NAME" 2>&1; echo "--- 验证码服务"; $DOCKER logs --tail 20 "$NAME-code" 2>&1; exit 1; }
