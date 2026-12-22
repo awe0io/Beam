@@ -13,7 +13,6 @@ struct ShareTargetSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selection: ChatRoute?
     @State private var query = ""
-    @State private var error: String?
     /// 已经发了或说了不发：关掉时不算“先放着”。
     @State private var isHandled = false
 
@@ -66,7 +65,6 @@ struct ShareTargetSheet: View {
                 }
             }
         }
-        .topNotice(String(localized: "没成功"), message: $error)
         .sensoryFeedback(.selection, trigger: selection)
         .onDisappear {
             if !isHandled { SharedItems.shared.postpone(share) }
@@ -111,10 +109,7 @@ struct ShareTargetSheet: View {
 
     private func send() {
         guard let selection else { return }
-        guard SharedItems.shared.send(share, to: selection.draftKey) else {
-            error = String(localized: "没取出来，可能是空间不够了。腾点空间再点一次“发送”。")
-            return
-        }
+        SharedItems.shared.send(share, to: selection.draftKey)
         isHandled = true
         dismiss()
         open(selection)

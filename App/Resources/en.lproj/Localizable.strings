@@ -1042,5 +1042,5 @@
 
 // 从系统分享菜单进来：发给谁
 "发给谁" = "Send To";
-"没取出来，可能是空间不够了。腾点空间再点一次“发送”。" = "Couldn't get the shared items. Your iPhone may be low on storage. Free up some space, then tap Send again.";
+"没取出来，可能是空间不够了。腾点空间后回到 Beam 再试。" = "Couldn't get the shared items. Your iPhone may be low on storage. Free up some space, then return to Beam to try again.";
 "分享菜单只给了实况照片里静态的那张。要连视频一起发，在聊天里点左边的相册按钮选。" = "The share sheet only provided the still image of the Live Photo. To send the video too, pick it with the photos button in the chat.";

@@ -17,12 +17,15 @@ final class SharedItems {
     private(set) var outgoing: Outgoing?
 
     struct Outgoing: Equatable {
-        let id: String
-        /// `ChatRoute.draftKey`。
+        let share: ShareInbox.Share
+        /// `ChatRoute.draftKey`.
         let target: String
-        let files: [URL]
-        let text: String?
-        let stillPhotos: Int
+        var id: String { share.id }
+    }
+
+    enum TakeResult {
+        case claimed(files: [URL], text: String?, stillPhotos: Int)
+        case failed
     }
 
     /// 这次回到前台已经往下拉、先放着的：不接着弹，下次回来再问。
@@ -51,23 +54,34 @@ final class SharedItems {
         }
     }
 
-    /// 选好发给谁。挪不出来（空间不够）返回 false，收件箱里的还在。
-    func send(_ share: ShareInbox.Share, to target: String) -> Bool {
+    /// 选好发给谁。此时不从收件箱挪走：会话页真正打开（`.ready`）时再挪，打不开或中途返回不会丢东西也不卡死下一份（Codex 审查）。
+    func send(_ share: ShareInbox.Share, to target: String) {
+        outgoing = Outgoing(share: share, target: target)
+    }
+
+    /// 会话页打开了，从收件箱取走给它的那份。
+    func take(for target: String, by model: ConversationModel) -> TakeResult? {
+        guard let outgoing, outgoing.target == target else { return nil }
+        self.outgoing = nil
         // 放进临时目录的 `*-Inbox`：会话页把它当选择器给的副本，发的时候直接挪走，没发的启动、退出登录时清掉（`OutgoingFiles.sweep`）。
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "Share-Inbox", directoryHint: .isDirectory)
-            .appending(path: share.id, directoryHint: .isDirectory)
-        guard let files = try? ShareInbox.shared?.claim(share, into: folder) else { return false }
-        outgoing = Outgoing(id: share.id, target: target, files: files, text: share.text, stillPhotos: share.stillPhotos)
-        return true
+            .appending(path: outgoing.share.id, directoryHint: .isDirectory)
+        guard let files = try? ShareInbox.shared?.claim(outgoing.share, into: folder) else {
+            postponed.insert(outgoing.share.id)
+            askNext()
+            return .failed
+        }
+        receiver = model
+        return .claimed(files: files, text: outgoing.share.text, stillPhotos: outgoing.share.stillPhotos)
     }
 
-    /// 会话页打开了，来取给它的那份。
-    func take(for target: String, by model: ConversationModel) -> Outgoing? {
-        guard let outgoing, outgoing.target == target else { return nil }
+    /// 会话打不开、或还没载入完就返回了：放弃这次交接，东西还稳稳留在收件箱里，下次回到 Beam 再问，也不拦着下一份。
+    func abandon(for target: String) {
+        guard let outgoing, outgoing.target == target else { return }
         self.outgoing = nil
-        receiver = model
-        return outgoing
+        postponed.insert(outgoing.share.id)
+        askNext()
     }
 
     func discard(_ share: ShareInbox.Share) {
@@ -117,23 +131,41 @@ struct SharedItemsReceiver: ViewModifier {
     @State private var items = SharedItems.shared
 
     private struct Key: Equatable {
-        let ready: Bool
+        let phase: ConversationModel.Phase
         let id: String?
     }
 
     func body(content: Content) -> some View {
         content
-        .onChange(of: Key(ready: model.phase == .ready, id: items.outgoing?.id), initial: true) { _, key in
-            guard key.ready, let share = items.take(for: target, by: model) else { return }
-            if let text = share.text {
-                model.draft = model.draft.isEmpty ? text : model.draft + "\n" + text
+        .onChange(of: Key(phase: model.phase, id: items.outgoing?.id), initial: true) { _, key in
+            switch key.phase {
+            case .loading:
+                return
+            case .failed:
+                items.abandon(for: target)
+                return
+            case .ready:
+                guard let result = items.take(for: target, by: model) else { return }
+                switch result {
+                case .failed:
+                    model.notice = String(localized: "没取出来，可能是空间不够了。腾点空间后回到 Beam 再试。")
+                case .claimed(let files, let text, let stillPhotos):
+                    if let text {
+                        // 正在编辑别的消息时先退出编辑，恢复普通草稿再拼上分享的字（Codex 审查）。
+                        model.cancelEditing()
+                        model.draft = model.draft.isEmpty ? text : model.draft + "\n" + text
+                    }
+                    if !files.isEmpty { model.send(files: files) }
+                    if stillPhotos > 0 {
+                        model.notice = String(localized: "分享菜单只给了实况照片里静态的那张。要连视频一起发，在聊天里点左边的相册按钮选。")
+                    }
+                    // 只有文字：当场就交接完了。
+                    if files.isEmpty { items.askNext() }
+                }
             }
-            if !share.files.isEmpty { model.send(files: share.files) }
-            if share.stillPhotos > 0 {
-                model.notice = String(localized: "分享菜单只给了实况照片里静态的那张。要连视频一起发，在聊天里点左边的相册按钮选。")
-            }
-            // 只有文字：当场就交接完了。
-            if share.files.isEmpty { items.askNext() }
+        }
+        .onDisappear {
+            items.abandon(for: target)
         }
         .onChange(of: model.isHandlingFiles) { _, handling in
             if !handling { items.askNext() }
