@@ -137,18 +137,28 @@ private func tinyImage() throws -> CGImage {
         let media = SensitiveMedia(backend: backend)
         #expect(!media.isEnabled)
 
+        let beforeGen = media.revealGeneration
         backend.enabled = true
         media.refreshPolicy()
         #expect(media.isEnabled)
+        // 从关闭切到开启时推进 revealGeneration，让已打开的未检查预览收起。
+        #expect(media.revealGeneration == beforeGen + 1)
+
+        backend.imageResult = .success(false)
+        _ = await media.checkThumbnail(try tinyImage(), for: "mxc://a/x")
+        // 缩略图安全但原文件尚未检查：isFileCovered 仍为 true，防止导出未检查的原图。
+        #expect(media.isFileCovered(source: "mxc://a/x", kind: .image, isOwn: false))
+        _ = await media.checkImageFile(URL(fileURLWithPath: "/tmp/x.heic"), for: "mxc://a/x")
+        #expect(!media.isFileCovered(source: "mxc://a/x", kind: .image, isOwn: false))
 
         backend.imageResult = .success(true)
-        _ = await media.checkThumbnail(try tinyImage(), for: "mxc://a/x")
-        media.reveal("mxc://a/x")
-        #expect(media.effectiveVerdict(for: "mxc://a/x") == .sensitive)
+        _ = await media.checkThumbnail(try tinyImage(), for: "mxc://a/y")
+        media.reveal("mxc://a/y")
+        #expect(media.effectiveVerdict(for: "mxc://a/y") == .sensitive)
 
         media.clear()
-        #expect(media.effectiveVerdict(for: "mxc://a/x") == nil)
-        #expect(!media.isRevealed("mxc://a/x"))
+        #expect(media.effectiveVerdict(for: "mxc://a/y") == nil)
+        #expect(!media.isRevealed("mxc://a/y"))
     }
 
     @Test func livePhotoSensitiveVideoUpgradesPhotoVerdict() async {

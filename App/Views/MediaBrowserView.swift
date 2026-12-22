@@ -195,7 +195,6 @@ private struct MediaCell: View {
                 sensitive.reveal(item.attachment.source)
                 return
             }
-            if item.attachment.hasImagePreview, needsCheck, verdict == nil, shouldLoad { return }
             model.open(item.attachment, messageID: item.messageID, isOwn: item.isOwn)
         } label: {
             Color.incomingBubble

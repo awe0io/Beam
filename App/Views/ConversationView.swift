@@ -844,8 +844,13 @@ final class ConversationModel {
         let kind: Kind
     }
     var pendingSensitiveOpen: PendingSensitiveOpen?
-    /// 当前快速查看或实况照片页打开的是不是已放行的敏感内容：退后台、上锁时要一起收起。
-    @ObservationIgnored private var sensitivePreviewSource: String?
+    /// 当前快速查看或实况照片页打开的是哪份附件：退后台、上锁或刚开启系统保护时核对要不要收起。
+    private struct ActivePreview {
+        let source: String
+        let kind: Attachment.Kind
+        let isOwn: Bool
+    }
+    @ObservationIgnored private var activePreview: ActivePreview?
 
     @ObservationIgnored private var room: (any ChatRoom)?
     @ObservationIgnored private var isLoadingOlder = false
@@ -1572,18 +1577,12 @@ final class ConversationModel {
                         let combined = await SensitiveMedia.shared.checkLivePhoto(
                             photo: files.photo, video: files.video, for: attachment.source)
                         guard !Task.isCancelled else { return }
-                        if combined != .safe {
-                            if !SensitiveMedia.shared.isRevealed(attachment.source) {
-                                pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: combined, kind: .livePhoto(files))
-                                return
-                            }
-                            sensitivePreviewSource = attachment.source
-                        } else {
-                            sensitivePreviewSource = nil
+                        if combined != .safe, !SensitiveMedia.shared.isRevealed(attachment.source) {
+                            pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: combined, kind: .livePhoto(files))
+                            return
                         }
-                    } else {
-                        sensitivePreviewSource = nil
                     }
+                    activePreview = ActivePreview(source: attachment.source, kind: .image, isOwn: isOwn)
                     livePhoto = files
                     return
                 }
@@ -1615,18 +1614,12 @@ final class ConversationModel {
                         ? await SensitiveMedia.shared.checkVideoFile(url, for: attachment.source)
                         : await SensitiveMedia.shared.checkImageFile(url, for: attachment.source)
                     guard !Task.isCancelled else { return }
-                    if verdict != .safe {
-                        if !SensitiveMedia.shared.isRevealed(attachment.source) {
-                            pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: verdict, kind: .quickLook(url))
-                            return
-                        }
-                        sensitivePreviewSource = attachment.source
-                    } else {
-                        sensitivePreviewSource = nil
+                    if verdict != .safe, !SensitiveMedia.shared.isRevealed(attachment.source) {
+                        pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: verdict, kind: .quickLook(url))
+                        return
                     }
-                } else {
-                    sensitivePreviewSource = nil
                 }
+                activePreview = ActivePreview(source: attachment.source, kind: attachment.kind, isOwn: isOwn)
                 previewURL = url
             } catch {
                 if !Task.isCancelled, !(error is CancellationError) { self.error = error.userMessage }
@@ -1637,17 +1630,23 @@ final class ConversationModel {
     func confirmSensitiveOpen(_ pending: PendingSensitiveOpen) {
         pendingSensitiveOpen = nil
         SensitiveMedia.shared.reveal(pending.source)
-        sensitivePreviewSource = pending.source
         switch pending.kind {
-        case .quickLook(let url): previewURL = url
-        case .livePhoto(let files): livePhoto = files
+        case .quickLook(let url):
+            activePreview = ActivePreview(source: pending.source, kind: .video, isOwn: false)
+            previewURL = url
+        case .livePhoto(let files):
+            activePreview = ActivePreview(source: pending.source, kind: .image, isOwn: false)
+            livePhoto = files
         }
     }
 
     func dismissSensitivePreviewIfNeeded() {
         pendingSensitiveOpen = nil
-        guard sensitivePreviewSource != nil else { return }
-        sensitivePreviewSource = nil
+        guard let preview = activePreview else { return }
+        guard SensitiveMedia.shared.isFileCovered(source: preview.source, kind: preview.kind, isOwn: preview.isOwn) else {
+            return
+        }
+        activePreview = nil
         previewURL = nil
         livePhoto = nil
     }
@@ -2192,7 +2191,8 @@ private struct MessageBubble: View {
     @State private var isShowingFailure = false
     @State private var isConfirmingCancel = false
 
-    /// 点附件：自己正在传的问要不要取消；盖着敏感遮罩的先揭开；正在检查的等结果；其他的下载打开（正在下的再点取消）。
+    /// 点附件：自己正在传的问要不要取消；盖着敏感遮罩的先揭开；其他的下载打开（原文件展示前也会做敏感检查，
+    /// 缩略图加载失败时不会卡死点不开，Codex 审查）。
     private func tapAttachment(_ attachment: Attachment) {
         if message.isOwn, uploadProgress != nil {
             isConfirmingCancel = true
@@ -2201,12 +2201,6 @@ private struct MessageBubble: View {
         let sensitive = SensitiveMedia.shared
         if sensitive.coverVerdict(source: attachment.source, kind: attachment.kind, isOwn: message.isOwn) != nil {
             sensitive.reveal(attachment.source)
-            return
-        }
-        if attachment.hasImagePreview,
-           sensitive.shouldCheck(kind: attachment.kind, isOwn: message.isOwn),
-           sensitive.effectiveVerdict(for: attachment.source) == nil,
-           model.shouldLoadImage(attachment, isSending: isSending) {
             return
         }
         model.open(attachment, messageID: message.id, isOwn: message.isOwn)

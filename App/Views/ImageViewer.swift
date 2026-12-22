@@ -44,7 +44,8 @@ struct ImageViewer: View {
 
     private var isCurrentCovered: Bool {
         guard let page = currentPage else { return false }
-        return sensitive.isCovered(source: page.attachment.source, kind: .image, isOwn: page.isOwn)
+        // 存相册、分享、快速查看都要求原文件完成检查（缩略图安全但原文件还在查时先禁用，Codex 审查）。
+        return sensitive.isFileCovered(source: page.attachment.source, kind: .image, isOwn: page.isOwn)
     }
 
     var body: some View {
@@ -119,7 +120,7 @@ struct ImageViewer: View {
     /// 等按钮按下后的回弹做完再弹分享面板：系统分享面板弹出时主线程会停约 140ms（2026-12-15 用户录屏逐帧量的），
     /// 用 ShareLink 时正好停在按钮回弹的半路，看着一卡。
     private func share() {
-        guard shareTask == nil, let url = currentFile else { return }
+        guard shareTask == nil, !isCurrentCovered, let url = currentFile else { return }
         shareTask = Task { @MainActor in
             defer { shareTask = nil }
             try? await Task.sleep(for: .milliseconds(250))
@@ -138,7 +139,7 @@ struct ImageViewer: View {
 
     /// 原文件原样存进相册（不转码）；实况照片把视频一起下好、存成实况照片。
     private func save() {
-        guard !isSaving, let page = currentPage, let photo = currentFile else { return }
+        guard !isSaving, !isCurrentCovered, let page = currentPage, let photo = currentFile else { return }
         isSaving = true
         Task {
             defer { isSaving = false }
@@ -315,11 +316,11 @@ private struct GalleryPageView: View {
                 let url: URL
                 if let knownFile { url = knownFile } else { url = try await gallery.file(page.attachment) }
                 guard !Task.isCancelled else { return }
-                onLoaded(url)
                 if needsCheck, sensitive.verdict(forFile: page.attachment.source) == nil {
                     await sensitive.checkImageFile(url, for: page.attachment.source)
                 }
                 guard !Task.isCancelled else { return }
+                onLoaded(url)
                 let (showable, loaded) = await Task.detached(priority: .userInitiated) { () -> (Bool, UIImage?) in
                     let showable = ImageViewer.canShow(url)
                     return (showable, showable ? ImageViewer.load(url) : nil)

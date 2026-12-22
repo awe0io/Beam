@@ -68,10 +68,13 @@ final class SensitiveMedia {
     }
 
     /// 回到前台时重新读一次系统开关（用户可能刚在系统设置里打开或关闭）。
+    /// 从关闭变成开启时推进 `revealGeneration`，让已经打开的未检查视频 / 实况照片收起（Codex 审查）。
     func refreshPolicy() {
         let enabled = backend.isEnabled
-        if enabled != isEnabled {
-            isEnabled = enabled
+        guard enabled != isEnabled else { return }
+        isEnabled = enabled
+        if enabled {
+            revealGeneration += 1
         }
     }
 
@@ -112,6 +115,13 @@ final class SensitiveMedia {
     func isCovered(source: String, kind: Attachment.Kind, isOwn: Bool) -> Bool {
         guard shouldCheck(kind: kind, isOwn: isOwn), !revealed.contains(source) else { return false }
         guard let verdict = effectiveVerdict(for: source) else { return true }
+        return verdict != .safe
+    }
+
+    /// 原文件是否还没通过检查（导出、分享或快速查看用）：缩略图安全但原文件还没检完时也算盖住（Codex 审查）。
+    func isFileCovered(source: String, kind: Attachment.Kind, isOwn: Bool) -> Bool {
+        guard shouldCheck(kind: kind, isOwn: isOwn), !revealed.contains(source) else { return false }
+        guard let verdict = verdict(forFile: source) else { return true }
         return verdict != .safe
     }
 
