@@ -264,7 +264,7 @@ final class MatrixQRGrant: QRGrant {
 }
 
 /// SDK 推来的手机端进度 → `QRGrantStep`；到审批那步记下继续用的 sender。
-private final class GrantProgress: GrantQrLoginProgressListener {
+final class GrantProgress: GrantQrLoginProgressListener {
     let continuation: AsyncStream<QRGrantStep>.Continuation
     let continuationSender = Mutex<ContinuationMessageSender?>(nil)
     private let issuer: String

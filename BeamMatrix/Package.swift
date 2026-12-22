@@ -31,6 +31,8 @@ let package = Package(
             ],
             resources: [.process("Resources")]
         ),
+        // 用 BeamMac 方案一起跑（project.yml），和 App 共用编好的 SDK。
+        .testTarget(name: "BeamMatrixTests", dependencies: ["BeamMatrix"]),
     ],
     swiftLanguageModes: [.v6]
 )

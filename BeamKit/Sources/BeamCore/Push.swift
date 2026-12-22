@@ -170,6 +170,11 @@ public struct PushPayload: Sendable, Equatable {
         guard let session, let current = PushSession.current(defaults) else { return false }
         return session == current
     }
+
+    /// 解好的字现在还能不能显示：这一刻已经退出登录、换了号或开了应用锁，就只剩“新消息”（#188）。
+    public func displayable(_ text: NotificationText, _ defaults: UserDefaults = SharedContainer.defaults) -> NotificationText {
+        isCurrent(defaults) && !AppLockSetting.isEnabled(defaults) ? text : .fallback
+    }
 }
 
 /// 通知上显示的字。

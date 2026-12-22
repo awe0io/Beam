@@ -61,6 +61,25 @@ import Testing
         #expect(PushSession.ensure(defaults) != session)
     }
 
+    /// 通知扩展交给系统前最后核一次：解的时候退出了、开了应用锁，解好的字就不能再显示（#188）。
+    @Test func decryptedTextIsHiddenAfterSigningOutOrLocking() {
+        let (defaults, name) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let secret = NotificationText(title: "小林", body: "晚上见")
+        let push = PushPayload(roomID: "!r", eventID: "$e", session: PushSession.ensure(defaults))
+        #expect(push.displayable(secret, defaults) == secret)
+
+        defaults.set(true, forKey: AppLockSetting.key)
+        #expect(push.displayable(secret, defaults).isFallback)
+        defaults.removeObject(forKey: AppLockSetting.key)
+
+        PushSession.clear(defaults)
+        #expect(push.displayable(secret, defaults).isFallback)
+        // 马上又登录了：新的记号对不上旧推送。
+        _ = PushSession.ensure(defaults)
+        #expect(push.displayable(secret, defaults).isFallback)
+    }
+
     @Test func remembersTheLastRegistration() {
         let (defaults, name) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
