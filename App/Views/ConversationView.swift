@@ -222,6 +222,7 @@ struct ConversationView: View {
             .sheet(item: $model.livePhoto) { files in
                 LivePhotoViewer(files: files)
             }
+            .modifier(SensitiveOpenConfirmation(model: model))
             .sheet(isPresented: $isListingIdentityChanges) {
                 IdentityChangesSheet(model: model)
             }
@@ -831,6 +832,20 @@ final class ConversationModel {
     #endif
     /// 下好的实况照片（照片 + 视频），用实况照片查看器打开。
     var livePhoto: LivePhotoFiles?
+    /// 点开快速查看 / 实况照片前检出敏感或没法检查：等用户确认后再打开。
+    struct PendingSensitiveOpen: Identifiable {
+        enum Kind {
+            case quickLook(URL)
+            case livePhoto(LivePhotoFiles)
+        }
+        let id = UUID()
+        let source: String
+        let verdict: SensitiveVerdict
+        let kind: Kind
+    }
+    var pendingSensitiveOpen: PendingSensitiveOpen?
+    /// 当前快速查看或实况照片页打开的是不是已放行的敏感内容：退后台、上锁时要一起收起。
+    @ObservationIgnored private var sensitivePreviewSource: String?
 
     @ObservationIgnored private var room: (any ChatRoom)?
     @ObservationIgnored private var isLoadingOlder = false
@@ -1524,7 +1539,7 @@ final class ConversationModel {
     }
 
     /// 下载原文件，下好打开：图片用自己的查看器（iPhone），别的用快速查看。正在下的再点一下就取消（不再弹出来）。
-    func open(_ attachment: Attachment, messageID: String) {
+    func open(_ attachment: Attachment, messageID: String, isOwn: Bool = false) {
         guard let room, !isClosed else { return }
         if downloading.contains(messageID) {
             downloadTasks.removeValue(forKey: messageID)?.cancel()
@@ -1553,6 +1568,22 @@ final class ConversationModel {
                     guard !Task.isCancelled else { return }
                     await showDownloadedImage(attachment, at: files.photo)
                     guard !Task.isCancelled else { return }
+                    if SensitiveMedia.shared.shouldCheck(kind: .image, isOwn: isOwn) {
+                        let combined = await SensitiveMedia.shared.checkLivePhoto(
+                            photo: files.photo, video: files.video, for: attachment.source)
+                        guard !Task.isCancelled else { return }
+                        if combined != .safe {
+                            if !SensitiveMedia.shared.isRevealed(attachment.source) {
+                                pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: combined, kind: .livePhoto(files))
+                                return
+                            }
+                            sensitivePreviewSource = attachment.source
+                        } else {
+                            sensitivePreviewSource = nil
+                        }
+                    } else {
+                        sensitivePreviewSource = nil
+                    }
                     livePhoto = files
                     return
                 }
@@ -1575,10 +1606,27 @@ final class ConversationModel {
                 guard !Task.isCancelled else { return }
                 #if os(iOS)
                 if attachment.kind == .image, ImageViewer.canShow(url) {
-                    viewedImage = gallery(startingAt: messageID, attachment: attachment, url: url)
+                    viewedImage = gallery(startingAt: messageID, attachment: attachment, url: url, isOwn: isOwn)
                     return
                 }
                 #endif
+                if SensitiveMedia.shared.shouldCheck(kind: attachment.kind, isOwn: isOwn) {
+                    let verdict = attachment.kind == .video
+                        ? await SensitiveMedia.shared.checkVideoFile(url, for: attachment.source)
+                        : await SensitiveMedia.shared.checkImageFile(url, for: attachment.source)
+                    guard !Task.isCancelled else { return }
+                    if verdict != .safe {
+                        if !SensitiveMedia.shared.isRevealed(attachment.source) {
+                            pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: verdict, kind: .quickLook(url))
+                            return
+                        }
+                        sensitivePreviewSource = attachment.source
+                    } else {
+                        sensitivePreviewSource = nil
+                    }
+                } else {
+                    sensitivePreviewSource = nil
+                }
                 previewURL = url
             } catch {
                 if !Task.isCancelled, !(error is CancellationError) { self.error = error.userMessage }
@@ -1586,19 +1634,37 @@ final class ConversationModel {
         }
     }
 
+    func confirmSensitiveOpen(_ pending: PendingSensitiveOpen) {
+        pendingSensitiveOpen = nil
+        SensitiveMedia.shared.reveal(pending.source)
+        sensitivePreviewSource = pending.source
+        switch pending.kind {
+        case .quickLook(let url): previewURL = url
+        case .livePhoto(let files): livePhoto = files
+        }
+    }
+
+    func dismissSensitivePreviewIfNeeded() {
+        pendingSensitiveOpen = nil
+        guard sensitivePreviewSource != nil else { return }
+        sensitivePreviewSource = nil
+        previewURL = nil
+        livePhoto = nil
+    }
+
     #if os(iOS)
     /// 看图页能左右滑到的：这个聊天里已经加载的全部图片（含实况照片的照片）。会话里按时间先后，
     /// “照片和文件”里按网格的顺序（从新到旧）。
-    private func gallery(startingAt messageID: String, attachment: Attachment, url: URL) -> ImageGallery {
+    private func gallery(startingAt messageID: String, attachment: Attachment, url: URL, isOwn: Bool) -> ImageGallery {
         var pages = messages.compactMap { message -> ImageGallery.Page? in
             guard case .attachment(let attachment) = message.kind, attachment.kind == .image else { return nil }
-            return ImageGallery.Page(id: message.id, attachment: attachment)
+            return ImageGallery.Page(id: message.id, attachment: attachment, isOwn: message.isOwn)
         }
         // “照片和文件”的网格从新到旧排：往左滑要到网格里的下一格（更早的），和网格同向（第二轮审查）。
         if mediaOnly { pages.reverse() }
         // 点的那条不在列表里（下载期间被撤回、时间线重排）：只看这一张。
         if !pages.contains(where: { $0.id == messageID }) {
-            pages = [ImageGallery.Page(id: messageID, attachment: attachment)]
+            pages = [ImageGallery.Page(id: messageID, attachment: attachment, isOwn: isOwn)]
         }
         return ImageGallery(
             pages: pages,
@@ -2126,13 +2192,24 @@ private struct MessageBubble: View {
     @State private var isShowingFailure = false
     @State private var isConfirmingCancel = false
 
-    /// 点附件：自己正在传的问要不要取消，其他的下载打开（正在下的再点取消）。
+    /// 点附件：自己正在传的问要不要取消；盖着敏感遮罩的先揭开；正在检查的等结果；其他的下载打开（正在下的再点取消）。
     private func tapAttachment(_ attachment: Attachment) {
         if message.isOwn, uploadProgress != nil {
             isConfirmingCancel = true
-        } else {
-            model.open(attachment, messageID: message.id)
+            return
         }
+        let sensitive = SensitiveMedia.shared
+        if sensitive.coverVerdict(source: attachment.source, kind: attachment.kind, isOwn: message.isOwn) != nil {
+            sensitive.reveal(attachment.source)
+            return
+        }
+        if attachment.hasImagePreview,
+           sensitive.shouldCheck(kind: attachment.kind, isOwn: message.isOwn),
+           sensitive.effectiveVerdict(for: attachment.source) == nil,
+           model.shouldLoadImage(attachment, isSending: isSending) {
+            return
+        }
+        model.open(attachment, messageID: message.id, isOwn: message.isOwn)
     }
 
     var body: some View {
@@ -2262,14 +2339,17 @@ private struct MessageBubble: View {
             Button {
                 tapAttachment(attachment)
             } label: {
-                ImageAttachmentView(attachment: attachment, model: model, progress: uploadProgress,
+                ImageAttachmentView(attachment: attachment, isOwn: message.isOwn, model: model, progress: uploadProgress,
                                     isDownloading: model.downloading.contains(message.id),
                                     downloadProgress: model.downloadProgress[message.id],
                                     shouldLoad: model.shouldLoadImage(attachment, isSending: isSending))
             }
             .buttonStyle(.plain)
             .overlay(alignment: .topLeading) {
-                if attachment.livePhotoVideo != nil { LivePhotoBadge() }
+                if attachment.livePhotoVideo != nil,
+                   !SensitiveMedia.shared.isCovered(source: attachment.source, kind: attachment.kind, isOwn: message.isOwn) {
+                    LivePhotoBadge()
+                }
             }
             .accessibilityLabel(mediaLabel(attachment))
             .accessibilityValue(transferValue(uploadProgress))
@@ -2520,6 +2600,7 @@ private struct MessageAccessibilityActions: ViewModifier {
 /// 气泡里的照片（和有预览小图的视频）：宽 240，按原图比例；没加载出来先显示占位色块。上传中压一圈进度。
 private struct ImageAttachmentView: View {
     let attachment: Attachment
+    let isOwn: Bool
     let model: ConversationModel
     let progress: Double?
     let isDownloading: Bool
@@ -2529,6 +2610,18 @@ private struct ImageAttachmentView: View {
     let shouldLoad: Bool
 
     @State private var image: CGImage?
+    @State private var sensitive = SensitiveMedia.shared
+
+    private struct CheckKey: Equatable {
+        let shouldLoad: Bool
+        let enabled: Bool
+    }
+
+    private var needsCheck: Bool { sensitive.shouldCheck(kind: attachment.kind, isOwn: isOwn) }
+    private var verdict: SensitiveVerdict? { sensitive.effectiveVerdict(for: attachment.source) }
+    private var coverVerdict: SensitiveVerdict? { sensitive.coverVerdict(source: attachment.source, kind: attachment.kind, isOwn: isOwn) }
+    /// 判断完之前只显示占位，不先闪原图（docs/APPLE_SERVICES.md 第 3 项）。
+    private var canShowPixels: Bool { image != nil && (!needsCheck || verdict != nil) }
 
     var body: some View {
         let shape = RoundedRectangle.beamMedium
@@ -2536,14 +2629,17 @@ private struct ImageAttachmentView: View {
         Color.incomingBubble
             .frame(width: 240, height: 240 * min(attachment.aspectRatio, 4.0 / 3))
             .overlay {
-                if let image {
+                if let image, canShowPixels {
                     Image(decorative: image, scale: 1)
                         .resizable()
                         .scaledToFill()
+                        .blur(radius: coverVerdict == nil ? 0 : 28)
                 }
             }
             .overlay {
-                if let progress {
+                if let coverVerdict {
+                    SensitiveMediaCover(verdict: coverVerdict, compact: false, showsRevealHint: true)
+                } else if let progress {
                     ZStack {
                         Color.black.opacity(0.3)
                         ProgressView(value: progress)
@@ -2561,6 +2657,8 @@ private struct ImageAttachmentView: View {
                             CancelMark()
                         }
                     }
+                } else if needsCheck, image != nil, verdict == nil {
+                    ProgressView()
                 } else if attachment.kind == .video {
                     // 视频：中间一个播放标记，右下角时长。
                     ZStack(alignment: .bottomTrailing) {
@@ -2595,9 +2693,9 @@ private struct ImageAttachmentView: View {
                 }
             }
             // 右上角原画质规格（“HEIC · 2.4 MB”“MOV · 4K · 1.2 GB”）：一眼看出发的是原文件（#39）。
-            // 传输中盖着进度时不放，免得挤；左上角留给实况照片标记。
+            // 传输中盖着进度或敏感遮罩时不放，免得挤；左上角留给实况照片标记。
             .overlay(alignment: .topTrailing) {
-                if progress == nil, !isDownloading, let spec = attachment.specLabel {
+                if coverVerdict == nil, progress == nil, !isDownloading, let spec = attachment.specLabel {
                     Text(spec)
                         .font(.caption2.weight(.medium).monospaced())
                         .foregroundStyle(.white)
@@ -2613,9 +2711,20 @@ private struct ImageAttachmentView: View {
             // 一圈细边，深色截图放在深色背景上也看得出是一张图、不是界面的一部分。
             .overlay { shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
             .contentShape(shape)
-            .task(id: shouldLoad) {
-                guard shouldLoad, image == nil else { return }
-                image = await model.thumbnail(for: attachment)
+            .task(id: CheckKey(shouldLoad: shouldLoad, enabled: sensitive.isEnabled)) {
+                guard shouldLoad else { return }
+                let loaded: CGImage?
+                if let image {
+                    loaded = image
+                } else {
+                    loaded = await model.thumbnail(for: attachment)
+                }
+                guard let loaded, !Task.isCancelled else { return }
+                if needsCheck, sensitive.verdict(forThumbnail: attachment.source) == nil {
+                    await sensitive.checkThumbnail(loaded, for: attachment.source)
+                }
+                guard !Task.isCancelled else { return }
+                image = loaded
             }
     }
 }

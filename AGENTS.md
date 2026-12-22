@@ -48,6 +48,7 @@
   - `Views/ScanToSignInView.swift`：“扫一扫”（聊天页“＋”菜单和“我”页都能进）：扫好友的“我的二维码”（`https://beam.awe0.com/u/<用户名>` 通用链接或 matrix.to 链接，`MatrixUserID.fromQRCode`）直接开私聊；扫电脑上 Beam 的登录码（以 `MATRIX` 开头）先验证机主再让电脑登录。
   - `Views/MeTopBar.swift`：“我”页顶栏 `MeToolbar`（参考 WhatsApp，放在系统导航栏里，不藏导航栏）：左上搜设置（`SettingsSearchSheet`），右上胶囊里“我的二维码”（`MyQRCodeSheet`，`beam.awe0.com` 账号用 `https://beam.awe0.com/u/<用户名>` 通用链接、自托管账号用 matrix.to 链接）和编辑姓名。
   - `Support/ContactLink.swift`：系统相机扫好友二维码（`https://beam.awe0.com/u/<用户名>` 通用链接）的接住和确认页（`IncomingContactLinks` / `ContactLinkPrompt`）：锁屏、未登录时先暂存，解锁进入主界面后弹加好友确认，不静默建房间；退出登录清空。
+  - `Support/SensitiveMedia.swift`：本机敏感图片 / 视频识别（`SensitiveMedia`、`SensitiveContentAnalysis`）：只在系统“敏感内容警告”开启且签名带能力时对别人发来的图片和视频运行，结果只放内存；判断完前只显示占位，敏感和检查失败分开遮盖，退后台、上锁重新盖上，退出登录清空。
   - `Support/AvatarCache.swift`：聊天列表头像（`RoomAvatar`）的内存缓存，退出登录清空；下载和本机存储交给 SDK（`ChatService.avatarThumbnail`）。
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/AppLock.swift`：应用锁（“我”页的“Face ID 锁”）。开着时退到后台就锁，回来自动弹一次 Face ID（不行用锁屏密码）；iPhone 上不在前台就盖住界面，多任务界面看不到聊天；锁屏放在单独的高层级窗口里，盖得住弹着的面板和全屏看图。

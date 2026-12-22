@@ -1050,3 +1050,13 @@
 "对方在 %@ 上，两边服务器都开了互通才能聊天。" = "They are on %@. Both servers need federation enabled to chat.";
 "打开聊天" = "Open Chat";
 "别人用手机相机或 Beam 里的“扫一扫”扫它，就能和你开始加密聊天。" = "Others can scan this with Camera or Scan in Beam to start an encrypted chat with you.";
+
+// 敏感图片 / 视频识别
+"敏感内容" = "Sensitive";
+"可能是敏感内容" = "Sensitive Content Warning";
+"没法检查" = "Unable to Check";
+"查看" = "Show";
+"没法检查是否包含敏感内容" = "Unable to Check for Sensitive Content";
+"仍然查看" = "View Anyway";
+"本机没能完成敏感内容检查，你可以决定是否查看。" = "Your device couldn't finish checking this item for sensitive content. You can still choose whether to view it.";
+"这份内容可能包含裸露等敏感画面。" = "This may contain nudity or other sensitive content.";

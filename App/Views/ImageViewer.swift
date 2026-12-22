@@ -25,6 +25,7 @@ struct ImageViewer: View {
     @State private var quickLookURL: URL?
     @State private var saved: String?
     @State private var saveError: String?
+    @State private var sensitive = SensitiveMedia.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(gallery: ImageGallery) {
@@ -39,6 +40,11 @@ struct ImageViewer: View {
 
     private var currentFile: URL? {
         current.flatMap { files[$0] }
+    }
+
+    private var isCurrentCovered: Bool {
+        guard let page = currentPage else { return false }
+        return sensitive.isCovered(source: page.attachment.source, kind: .image, isOwn: page.isOwn)
     }
 
     var body: some View {
@@ -61,10 +67,10 @@ struct ImageViewer: View {
                             .accessibilityLabel("正在存到相册")
                     } else {
                         chromeButton(String(localized: "存到相册"), systemImage: "square.and.arrow.down", action: save)
-                            .disabled(currentFile == nil)
+                            .disabled(currentFile == nil || isCurrentCovered)
                     }
                     chromeButton(String(localized: "分享"), systemImage: "square.and.arrow.up", action: share)
-                        .disabled(currentFile == nil)
+                        .disabled(currentFile == nil || isCurrentCovered)
                 }
                 .padding(.horizontal, 16)
                 .transition(.opacity)
@@ -74,6 +80,9 @@ struct ImageViewer: View {
         .topNotice(String(localized: "没存进相册"), message: $saveError)
         .statusBarHidden(!showsChrome)
         .quickLookPreview($quickLookURL)
+        .onChange(of: sensitive.revealGeneration) {
+            if isCurrentCovered { quickLookURL = nil }
+        }
         .onDisappear { shareTask?.cancel() }
     }
 
@@ -175,6 +184,7 @@ struct ImageGallery: Identifiable {
         /// 消息 ID。
         let id: String
         let attachment: Attachment
+        let isOwn: Bool
     }
 
     let pages: [Page]
@@ -207,24 +217,60 @@ private struct GalleryPageView: View {
     @State private var attempt = 0
     /// 下好了但这里画不了的原文件。
     @State private var unsupported: URL?
+    @State private var sensitive = SensitiveMedia.shared
+
+    private struct PageLoadKey: Equatable {
+        let attempt: Int
+        let enabled: Bool
+    }
+
+    private var needsCheck: Bool { sensitive.shouldCheck(kind: .image, isOwn: page.isOwn) }
+    private var fileVerdict: SensitiveVerdict? { sensitive.verdict(forFile: page.attachment.source) }
+    private var thumbVerdict: SensitiveVerdict? { sensitive.verdict(forThumbnail: page.attachment.source) }
+    private var coverVerdict: SensitiveVerdict? {
+        sensitive.coverVerdict(source: page.attachment.source, kind: .image, isOwn: page.isOwn)
+    }
+    private var canShowFullImage: Bool { image != nil && (!needsCheck || fileVerdict != nil) }
+    private var canShowPlaceholder: Bool { placeholder != nil && (!needsCheck || (fileVerdict ?? thumbVerdict) != nil) }
 
     var body: some View {
         ZStack {
-            if let image {
-                ZoomableImage(image: image, onTap: onTap, onDismiss: onDismiss)
-                    .accessibilityLabel("图片 \(page.attachment.filename)")
+            if let image, canShowFullImage {
+                if let coverVerdict {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .blur(radius: 32)
+                        .clipped()
+                        .overlay {
+                            SensitiveMediaCover(verdict: coverVerdict, compact: false) {
+                                sensitive.reveal(page.attachment.source)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onTap)
+                } else {
+                    ZoomableImage(image: image, onTap: onTap, onDismiss: onDismiss)
+                        .accessibilityLabel("图片 \(page.attachment.filename)")
+                }
             } else {
                 // 还没出大图时点一下照样藏起 / 露出按钮（大图的点按由 ZoomableImage 自己认）。
                 Group {
-                    if let unsupported {
-                        ContentUnavailableView {
-                            Label("动图和这种格式在这里看不了", systemImage: "photo")
-                        } actions: {
-                            Button("用快速查看打开") { onQuickLook(unsupported) }
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
+                    if let unsupported, (!needsCheck || fileVerdict != nil) {
+                        if let coverVerdict {
+                            SensitiveMediaCover(verdict: coverVerdict, compact: false) {
+                                sensitive.reveal(page.attachment.source)
+                            }
+                        } else {
+                            ContentUnavailableView {
+                                Label("动图和这种格式在这里看不了", systemImage: "photo")
+                            } actions: {
+                                Button("用快速查看打开") { onQuickLook(unsupported) }
+                                    .buttonStyle(.glass)
+                                    .buttonBorderShape(.capsule)
+                            }
+                            .foregroundStyle(.white)
                         }
-                        .foregroundStyle(.white)
                     } else if failed {
                         ContentUnavailableView {
                             Label("打不开这张图片", systemImage: "photo")
@@ -238,10 +284,12 @@ private struct GalleryPageView: View {
                         .foregroundStyle(.white)
                     } else {
                         ZStack {
-                            if let placeholder {
+                            if let placeholder, canShowPlaceholder {
                                 Image(decorative: placeholder, scale: 1)
                                     .resizable()
                                     .scaledToFit()
+                                    .blur(radius: coverVerdict == nil ? 0 : 28)
+                                    .clipped()
                             }
                             ProgressView().tint(.white)
                         }
@@ -254,14 +302,24 @@ private struct GalleryPageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 每次滑到这页都跑一次（滑走时大图已经放掉了，见下面），点“重试”也再跑；原文件下过的直接用本机的。
-        .task(id: attempt) {
+        .task(id: PageLoadKey(attempt: attempt, enabled: sensitive.isEnabled)) {
             failed = false
-            if knownFile == nil, placeholder == nil { placeholder = await gallery.thumbnail(page.attachment) }
+            if knownFile == nil, placeholder == nil, let thumb = await gallery.thumbnail(page.attachment) {
+                if needsCheck, sensitive.verdict(forThumbnail: page.attachment.source) == nil {
+                    await sensitive.checkThumbnail(thumb, for: page.attachment.source)
+                }
+                guard !Task.isCancelled else { return }
+                placeholder = thumb
+            }
             do {
                 let url: URL
                 if let knownFile { url = knownFile } else { url = try await gallery.file(page.attachment) }
                 guard !Task.isCancelled else { return }
                 onLoaded(url)
+                if needsCheck, sensitive.verdict(forFile: page.attachment.source) == nil {
+                    await sensitive.checkImageFile(url, for: page.attachment.source)
+                }
+                guard !Task.isCancelled else { return }
                 let (showable, loaded) = await Task.detached(priority: .userInitiated) { () -> (Bool, UIImage?) in
                     let showable = ImageViewer.canShow(url)
                     return (showable, showable ? ImageViewer.load(url) : nil)

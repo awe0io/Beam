@@ -55,6 +55,9 @@ targets:
         # 通过 Apple 登录（Support/AppleSignIn.swift）。
         com.apple.developer.applesignin:
           - Default
+        # 敏感图片识别（docs/APPLE_SERVICES.md 第 3 项）：只在系统“敏感内容警告”开启时本机运行。
+        com.apple.developer.sensitivecontentanalysis.client:
+          - analysis
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam

@@ -168,6 +168,7 @@ struct RootView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active:
+                SensitiveMedia.shared.refreshPolicy()
                 Task { await app.sceneBecameActive(sceneID) }
                 // 钥匙串暂时读不出来（开机后还没解锁过）时 session 也是空的：那不是退出登录，别把锁放掉，
                 // 不然等钥匙串能读、会话回来时就没锁了（第二轮审查）。
@@ -184,6 +185,7 @@ struct RootView: View {
                 }
                 #endif
             case .background:
+                SensitiveMedia.shared.hideAllRevealed()
                 #if os(iOS)
                 shouldPromptUnlock = true
                 if app.markSceneInactive(sceneID) {
@@ -211,6 +213,10 @@ struct RootView: View {
         // 退出登录后不锁；重新登录也不会马上被锁住。
         .onChange(of: app.session == nil) { _, signedOut in
             if signedOut, app.restoreProblem != .keychainUnreadable { lock.release() }
+        }
+        // 上锁时重新盖上之前点开的敏感图片、视频。
+        .onChange(of: lock.isLocked) { _, locked in
+            if locked { SensitiveMedia.shared.hideAllRevealed() }
         }
         #if os(iOS)
         .background { AppLockWindow(isShown: showsLock, lock: lock) }

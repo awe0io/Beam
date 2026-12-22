@@ -619,6 +619,7 @@ final class AppModel {
         SharedItems.shared.signOut()
         #endif
         IncomingContactLinks.shared.clear()
+        SensitiveMedia.shared.clear()
         lastBadge = nil
     }
 

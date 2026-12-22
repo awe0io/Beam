@@ -37,6 +37,7 @@ struct MediaBrowserView: View {
             .fullScreenCover(item: $model.viewedImage) { ImageViewer(gallery: $0) }
             #endif
             .sheet(item: $model.livePhoto) { LivePhotoViewer(files: $0) }
+            .modifier(SensitiveOpenConfirmation(model: model))
             .topNotice(String(localized: "没成功"), message: $model.error)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) { filterMenu }
@@ -173,20 +174,40 @@ private struct MediaCell: View {
     let model: ConversationModel
 
     @State private var image: CGImage?
+    @State private var sensitive = SensitiveMedia.shared
+
+    private struct CheckKey: Equatable {
+        let shouldLoad: Bool
+        let enabled: Bool
+    }
 
     private var shouldLoad: Bool { model.shouldLoadImage(item.attachment, isSending: false) }
+    private var needsCheck: Bool { sensitive.shouldCheck(kind: item.attachment.kind, isOwn: item.isOwn) }
+    private var verdict: SensitiveVerdict? { sensitive.effectiveVerdict(for: item.attachment.source) }
+    private var coverVerdict: SensitiveVerdict? {
+        sensitive.coverVerdict(source: item.attachment.source, kind: item.attachment.kind, isOwn: item.isOwn)
+    }
+    private var canShowPixels: Bool { image != nil && (!needsCheck || verdict != nil) }
 
     var body: some View {
         Button {
-            model.open(item.attachment, messageID: item.messageID)
+            if coverVerdict != nil {
+                sensitive.reveal(item.attachment.source)
+                return
+            }
+            if item.attachment.hasImagePreview, needsCheck, verdict == nil, shouldLoad { return }
+            model.open(item.attachment, messageID: item.messageID, isOwn: item.isOwn)
         } label: {
             Color.incomingBubble
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let image {
+                    if let image, canShowPixels {
                         Image(decorative: image, scale: 1)
                             .resizable()
                             .scaledToFill()
+                            .blur(radius: coverVerdict == nil ? 0 : 22)
+                    } else if needsCheck, image != nil, verdict == nil {
+                        ProgressView()
                     } else if !item.attachment.hasImagePreview {
                         // 没有预览小图的视频：不下原视频，点开再下。
                         Image(systemName: "video.fill")
@@ -198,8 +219,13 @@ private struct MediaCell: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .overlay {
+                    if let coverVerdict {
+                        SensitiveMediaCover(verdict: coverVerdict, compact: true)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
-                    if item.attachment.kind == .video {
+                    if coverVerdict == nil, item.attachment.kind == .video {
                         HStack(spacing: 3) {
                             Image(systemName: "play.fill").font(.system(size: 9, weight: .bold))
                             if let duration = item.attachment.duration, duration > 0 {
@@ -214,7 +240,7 @@ private struct MediaCell: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    if item.attachment.livePhotoVideo != nil { LivePhotoBadge() }
+                    if coverVerdict == nil, item.attachment.livePhotoVideo != nil { LivePhotoBadge() }
                 }
                 .overlay {
                     if model.downloading.contains(item.messageID) {
@@ -236,9 +262,20 @@ private struct MediaCell: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .task(id: shouldLoad) {
-            guard shouldLoad, image == nil, item.attachment.hasImagePreview else { return }
-            image = await model.thumbnail(for: item.attachment)
+        .task(id: CheckKey(shouldLoad: shouldLoad, enabled: sensitive.isEnabled)) {
+            guard shouldLoad, item.attachment.hasImagePreview else { return }
+            let loaded: CGImage?
+            if let image {
+                loaded = image
+            } else {
+                loaded = await model.thumbnail(for: item.attachment)
+            }
+            guard let loaded, !Task.isCancelled else { return }
+            if needsCheck, sensitive.verdict(forThumbnail: item.attachment.source) == nil {
+                await sensitive.checkThumbnail(loaded, for: item.attachment.source)
+            }
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 
@@ -260,7 +297,7 @@ private struct FileRow: View {
 
     var body: some View {
         Button {
-            model.open(item.attachment, messageID: item.messageID)
+            model.open(item.attachment, messageID: item.messageID, isOwn: item.isOwn)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: item.attachment.kind == .audio ? "waveform" : "doc.fill")
