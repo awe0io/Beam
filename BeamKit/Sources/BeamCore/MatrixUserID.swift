@@ -48,7 +48,7 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
             components.path = "/u/\(localpart)"
             if let url = components.url { return url }
         }
-        var components = URLComponents(string: "https://matrix.to")! // l10n: 不翻
+        var components = URLComponents(string: "https://matrix.to/")! // l10n: 不翻
         components.fragment = "/\(description)"
         return components.url!
     }
