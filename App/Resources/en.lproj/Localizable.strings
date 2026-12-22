@@ -194,7 +194,6 @@
 "手机电脑互通" = "Phone and Computer";
 "聊天列表顶上就是“我的设备”，自己的手机和电脑之间随手互传。" = "My Devices sits at the top of your chats, so you can send files between your own phone and computer.";
 "欢迎使用" = "Welcome to";
-"服务器只存加密后的内容，看不到你发了什么。" = "The server only stores encrypted content and can't see what you send.";
 
 // 聊天列表
 "没连上服务器" = "Can't Reach the Server";

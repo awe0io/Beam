@@ -122,14 +122,8 @@ struct WelcomeView: View {
 
     private var footer: some View {
         VStack(spacing: 16) {
-            VStack(spacing: 6) {
-                Text("服务器只存加密后的内容，看不到你发了什么。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                LegalLinksText()
-            }
+            // 加密那句第一行功能里已经说了，这里只留条款。
+            LegalLinksText()
             // 引导流程里唯一的提交按钮：居中的玻璃胶囊，不整宽（硬规则 19）。
             Button {
                 continued += 1

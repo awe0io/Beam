@@ -95,8 +95,8 @@ struct MainView: View {
                 .accessibilityHidden(true)
         }
         // 深浅模式切换也要重画（画出来的是图片，不会自己跟着变）。
-        .task(id: TabAvatarKey(name: avatarName, data: app.profile.avatar, colorScheme: colorScheme)) {
-            meIcons = Self.renderMeIcons(name: avatarName, data: app.profile.avatar, colorScheme: colorScheme)
+        .task(id: TabAvatarKey(name: avatarName, userID: app.session?.userID.description, data: app.profile.avatar, colorScheme: colorScheme)) {
+            meIcons = Self.renderMeIcons(name: avatarName, userID: app.session?.userID.description, data: app.profile.avatar, colorScheme: colorScheme)
         }
         #else
         NavigationSplitView {
@@ -186,7 +186,7 @@ extension MainView {
     /// 底栏图标的大小（和系统图标差不多高）。选中时外面加一圈强调色，像 Telegram 的。
     private static let meIconSize: CGFloat = 28
 
-    private static func renderMeIcons(name: String, data: Data?, colorScheme: ColorScheme) -> (normal: UIImage, selected: UIImage)? {
+    private static func renderMeIcons(name: String, userID: String?, data: Data?, colorScheme: ColorScheme) -> (normal: UIImage, selected: UIImage)? {
         guard !name.isEmpty || data != nil else { return nil }
         func render(_ view: some View) -> UIImage? {
             // ImageRenderer 不继承界面的深浅模式，要自己传进去。
@@ -195,11 +195,11 @@ extension MainView {
             renderer.scale = 3
             return renderer.uiImage?.withRenderingMode(.alwaysOriginal)
         }
-        let normal = render(Avatar(name: name, image: data, size: meIconSize - 2))
+        let normal = render(Avatar(name: name, image: data, size: meIconSize - 2, colorSeed: userID))
         let selected = render(
             ZStack {
                 Circle().strokeBorder(Color.accentColor, lineWidth: 2)
-                Avatar(name: name, image: data, size: meIconSize - 7)
+                Avatar(name: name, image: data, size: meIconSize - 7, colorSeed: userID)
             }
         )
         guard let normal, let selected else { return nil }
@@ -209,6 +209,7 @@ extension MainView {
 
 private struct TabAvatarKey: Hashable {
     let name: String
+    let userID: String?
     let data: Data?
     let colorScheme: ColorScheme
 }

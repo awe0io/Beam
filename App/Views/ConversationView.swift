@@ -111,7 +111,10 @@ struct ConversationView: View {
         content
             #if os(iOS)
             // 顶上正中：头像在导航栏里，名字胶囊挂在它下面（照 Luma），点了进聊天详情。
-            .safeAreaInset(edge: .top, spacing: 0) { headerPill }
+            // 用 `safeAreaBar` 不用 `safeAreaInset`：系统的滚动糊边会一直盖到胶囊下沿。原来只糊到导航栏那一条，
+            // 消息在头像和胶囊之间又清楚地露出来，和名字叠在一起，中间还横着一道细线（用户 2026-12-22 录屏）。
+            .safeAreaBar(edge: .top, spacing: 0) { headerPill }
+            .scrollEdgeEffectStyle(.soft, for: .top)
             #endif
             .background(Color.beamChatBackground)
             .navigationTitle(title)

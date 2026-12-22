@@ -43,6 +43,12 @@ struct ChatsView: View {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// “我的设备”下面有没有提醒行（验证设备、存恢复密码、没连上）。
+    private var hasReminder: Bool {
+        app.deviceVerification == .unverified || app.unsavedRecoveryKey != nil
+            || app.recovery == .disabled || app.recovery == .needsRecoveryKey || app.chatProblem != nil
+    }
+
     private var visibleRooms: [RoomSummary] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // 置顶的排在前面（“我的设备”固定在它们上面）。
@@ -61,6 +67,8 @@ struct ChatsView: View {
                 .chatListRow()
                 #if os(iOS)
                 .listRowSeparator(.hidden, edges: .top)
+                // 下面没有别的行（空状态）时不留一道孤零零的线。
+                .listRowSeparator(app.rooms.isEmpty && !hasReminder ? .hidden : .visible, edges: .bottom)
                 #endif
                 // 这台设备还没验证：提醒去验证（可以用另一台设备，也可以输恢复密码），和恢复密码的提醒合成一条。
                 if app.deviceVerification == .unverified {
@@ -423,6 +431,11 @@ private struct RoomRow: View {
     let room: RoomSummary
     @Environment(AppModel.self) private var app
 
+    private var hasSecondLine: Bool {
+        room.preview != nil || room.membership == .invited || app.drafts[room.id] != nil
+            || room.unreadCount > 0 || room.isMarkedUnread || room.isPinned
+    }
+
     private var senderPrefix: String? {
         guard !room.isDirect, room.membership == .joined, room.preview != nil else { return nil }
         if room.lastMessageIsOwn { return String(localized: "你") }
@@ -462,33 +475,36 @@ private struct RoomRow: View {
                         .accessibilityHidden(true)
                     #endif
                 }
-                HStack(alignment: .top, spacing: 8) {
-                    previewText
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    // 静音了的未读数是灰的（还在，但不催你）；手动标成未读的是一个没有数字的圆点。
-                    if room.unreadCount > 0 {
-                        Text(room.unreadCount > 99 ? "99+" : "\(room.unreadCount)")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .frame(minWidth: 20, minHeight: 20)
-                            .background(room.isMuted ? Color.gray : Color.accentColor, in: Capsule())
-                            .padding(.top, 1)
-                            .accessibilityLabel("\(room.unreadCount) 条未读")
-                    } else if room.isMarkedUnread {
-                        Circle()
-                            .fill(room.isMuted ? Color.gray : Color.accentColor)
-                            .frame(width: 20, height: 20)
-                            .padding(.top, 1)
-                            .accessibilityLabel("标为未读")
-                    } else if room.isPinned {
-                        // 和“我的设备”那行一样的斜图钉。
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(45))
-                            .padding(.top, 4)
-                            .accessibilityLabel("已置顶")
+                // 没有摘要（消息都解不开、刚建的聊天）时不留一行空白，名字和头像居中对齐。
+                if hasSecondLine {
+                    HStack(alignment: .top, spacing: 8) {
+                        previewText
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // 静音了的未读数是灰的（还在，但不催你）；手动标成未读的是一个没有数字的圆点。
+                        if room.unreadCount > 0 {
+                            Text(room.unreadCount > 99 ? "99+" : "\(room.unreadCount)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .frame(minWidth: 20, minHeight: 20)
+                                .background(room.isMuted ? Color.gray : Color.accentColor, in: Capsule())
+                                .padding(.top, 1)
+                                .accessibilityLabel("\(room.unreadCount) 条未读")
+                        } else if room.isMarkedUnread {
+                            Circle()
+                                .fill(room.isMuted ? Color.gray : Color.accentColor)
+                                .frame(width: 20, height: 20)
+                                .padding(.top, 1)
+                                .accessibilityLabel("标为未读")
+                        } else if room.isPinned {
+                            // 和“我的设备”那行一样的斜图钉。
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(45))
+                                .padding(.top, 4)
+                                .accessibilityLabel("已置顶")
+                        }
                     }
                 }
             }

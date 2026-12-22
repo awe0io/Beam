@@ -75,7 +75,7 @@ struct MyQRCodeSheet: View {
             ScrollView {
                 VStack(spacing: 16) {
                     VStack(spacing: 12) {
-                        Avatar(name: name, image: avatar, size: 64)
+                        Avatar(name: name, image: avatar, size: 64, colorSeed: userID.description)
                         Text(name)
                             .font(.title3.weight(.semibold))
                             .lineLimit(1)

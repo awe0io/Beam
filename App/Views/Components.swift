@@ -210,12 +210,14 @@ struct DisclosureButtonRow<Label: View>: View {
     }
 }
 
-/// 圆形头像：有图片用图片；没有就用名字首字（指定 `tint` 时用渐变实色底白字，否则用浅强调色底强调色字）。
+/// 圆形头像：有图片用图片；没有就用名字首字，渐变实色底白字。颜色按 `colorSeed` 固定：人用账号、聊天用聊天 ID，
+/// 到处都是这一种样子（原来自己、群成员是浅蓝底蓝字，和聊天列表里的不像同一套）。
 struct Avatar: View {
     let name: String
     var image: Data? = nil
     var size: CGFloat = 44
-    var tint: Color? = nil
+    /// 没给就按名字。
+    var colorSeed: String? = nil
 
     var body: some View {
         Group {
@@ -226,9 +228,9 @@ struct Avatar: View {
             } else {
                 Text(name.first.map { String($0).uppercased() } ?? "?")
                     .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-                    .foregroundStyle(tint == nil ? Color.accentColor : Color.white)
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(tint.map { AnyShapeStyle($0.gradient) } ?? AnyShapeStyle(Color.accentColor.opacity(0.15)))
+                    .background(Self.color(for: colorSeed ?? name).gradient)
             }
         }
         .frame(width: size, height: size)
@@ -269,7 +271,7 @@ struct RoomAvatar: View {
     @State private var loaded: (url: String, data: Data)?
 
     var body: some View {
-        Avatar(name: name, image: image, size: size, tint: Avatar.color(for: colorSeed ?? name))
+        Avatar(name: name, image: image, size: size, colorSeed: colorSeed)
             .task(id: url) { await load() }
     }
 
