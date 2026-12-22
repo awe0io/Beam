@@ -390,27 +390,9 @@ private struct AddPasskeySheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ScrollView(.vertical) {
                 VStack(spacing: 16) {
-                    VStack(spacing: 10) {
-                        Image(systemName: unlocked == nil ? "person.badge.key.fill" : "checkmark.circle.fill")
-                            .font(.system(size: 40))
-                            .foregroundStyle(unlocked == nil ? Color.accentColor : StatusTone.success.color)
-                            .accessibilityHidden(true)
-                        Text(unlocked == nil ? String(localized: "第一步：验证现有通行密钥") : String(localized: "第二步：创建新通行密钥"))
-                            .font(.title3.weight(.semibold))
-                        Text(unlocked == nil
-                             ? String(localized: "先用已保存的通行密钥验证身份，再添加新的一把。")
-                             : String(localized: "已验证通过。现在可以存到另一个密码管理器或硬件钥匙作为备用。"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.vertical, 24)
-                    .padding(.horizontal, 20)
-                    .frame(maxWidth: .infinity)
-                    .background(Color.beamSurface, in: .beamCard)
-
+                    stepCard
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle.fill")
                             .font(.footnote)
@@ -437,17 +419,7 @@ private struct AddPasskeySheet: View {
             }
             #endif
             .safeAreaInset(edge: .bottom) {
-                Button(action: unlocked == nil ? unlock : createNew) {
-                    OnboardingButtonLabel(
-                        title: unlocked == nil ? String(localized: "验证现有通行密钥") : String(localized: "创建新通行密钥"),
-                        isWorking: isWorking
-                    )
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
-                .disabled(isWorking || app.chat == nil)
-                .padding(.bottom, 8)
-                .frame(maxWidth: .infinity)
+                actionButton
             }
         }
         .interactiveDismissDisabled(isWorking)
@@ -457,6 +429,43 @@ private struct AddPasskeySheet: View {
         #else
         .frame(minWidth: 420, minHeight: 300)
         #endif
+    }
+
+    private var stepCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: unlocked == nil ? "person.badge.key.fill" : "checkmark.circle.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(unlocked == nil ? Color.accentColor : StatusTone.success.color)
+                .accessibilityHidden(true)
+            Text(unlocked == nil ? String(localized: "第一步：验证现有通行密钥") : String(localized: "第二步：创建新通行密钥"))
+                .font(.title3.weight(.semibold))
+            Text(unlocked == nil
+                 ? String(localized: "先用已保存的通行密钥验证身份，再添加新的一把。")
+                 : String(localized: "已验证通过。现在可以存到另一个密码管理器或硬件钥匙作为备用。"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 24)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity)
+        .background(Color.beamSurface, in: .beamCard)
+    }
+
+    private var actionButton: some View {
+        Button {
+            if unlocked == nil { unlock() } else { createNew() }
+        } label: {
+            OnboardingButtonLabel(
+                title: unlocked == nil ? String(localized: "验证现有通行密钥") : String(localized: "创建新通行密钥"),
+                isWorking: isWorking
+            )
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+        .disabled(isWorking || app.chat == nil)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
     }
 
     private func unlock() {
