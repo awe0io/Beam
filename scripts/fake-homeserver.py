@@ -113,11 +113,15 @@ class Handler(BaseHTTPRequestHandler):
         else:
             status, reply = error(400, "M_NOT_JSON", "Not JSON")
         data = json.dumps(reply).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except ConnectionError:
+            # App 没等回应就断开了（测试退出 App、SDK 超时）：不算错，别往日志里刷一屏。
+            self.close_connection = True
         print(f"{time.strftime('%H:%M:%S')} {self.command} {url.path} {status}", flush=True)
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
