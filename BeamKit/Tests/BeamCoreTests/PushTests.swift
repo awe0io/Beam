@@ -109,6 +109,9 @@ import Testing
         let empty = NotificationText.message(sender: "小林", room: "", isDirect: true, kind: .text("  \n "))
         #expect(empty.body == Push.fallbackBody)
         #expect(NotificationText.fallback == NotificationText(body: Push.fallbackBody))
+        // 锁上应用时只留这种，带名字的（正文也是“新消息”）要收掉。
+        #expect(NotificationText.fallback.isFallback)
+        #expect(!NotificationText(title: "小林", body: Push.fallbackBody).isFallback)
     }
 
     @Test func fileShowsItsName() {

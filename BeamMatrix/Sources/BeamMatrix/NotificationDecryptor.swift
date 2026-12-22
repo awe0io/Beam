@@ -22,10 +22,27 @@ public actor NotificationDecryptor {
         return await task.value
     }
 
+    /// 解的时候主程序可能退出登录、直接删了库目录（SDK 的跨进程锁只管数据库访问，管不了删目录）。
+    /// 约定：主程序先清推送记号和凭据再删库；这边解完重读凭据，已经不是这份了就丢掉结果，
+    /// 并把自己开库时可能重建出来的目录也删掉，不留没人管的库（#188）。钥匙串一时读不出来不算，不删。
     private static func decrypt(roomID: String, eventID: String) async -> NotificationText? {
-        guard StoreRoots.shared != nil,
-              let credentials = try? KeychainCredentialStore(accessGroup: SharedContainer.groupID).load()
-        else { return nil }
+        let store = KeychainCredentialStore(accessGroup: SharedContainer.groupID)
+        guard StoreRoots.shared != nil, let credentials = try? store.load() else { return nil }
+        let text = await decrypt(roomID: roomID, eventID: eventID, credentials: credentials)
+        do {
+            guard try store.load()?.localStoreFolder == credentials.localStoreFolder else {
+                MatrixStore.removeAbandoned(folder: credentials.localStoreFolder)
+                return nil
+            }
+        } catch {
+            return nil
+        }
+        return text
+    }
+
+    private static func decrypt(
+        roomID: String, eventID: String, credentials: MatrixCredentials
+    ) async -> NotificationText? {
         let paths = StorePaths(credentials: credentials)
         // 库还没建（没登录过、主程序还没把旧库挪过来）：不在这里建空库，等主程序。
         guard FileManager.default.fileExists(atPath: paths.data.path(percentEncoded: false)),

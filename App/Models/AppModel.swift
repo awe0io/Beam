@@ -496,13 +496,17 @@ final class AppModel {
         }
     }
 
-    /// 退出、令牌失效、注销：先换掉推送记号（之后到的推送通知扩展认不出，只显示“新消息”），清掉通知和角标，
-    /// 再限时删服务器上的推送注册（`unregister`，令牌还能用时）。离线删不掉不挡退出。
-    private func dropPush(unregister: Bool) async {
+    /// 退出、令牌失效、注销的第一步，要在停聊天、删库之前：换掉推送记号（通知扩展正在解的那条交付前会再核一次，
+    /// 认不出就只显示“新消息”），清掉通知和角标（#188）。
+    private func invalidateNotifications() {
         PushSession.clear()
         PushNotifications.shared.clearAll()
-        registeredPush = nil
         lastBadge = nil
+    }
+
+    /// 限时删服务器上的推送注册（`unregister`，令牌还能用时）。离线删不掉不挡退出。
+    private func dropPush(unregister: Bool) async {
+        registeredPush = nil
         var targets = PushRegistration.pendingDeletions()
         if let last = PushRegistration.last() {
             let current = PushRegistration.Target(pushkey: last.pushkey, appID: last.appID)
@@ -543,6 +547,8 @@ final class AppModel {
 
     /// 按同步到的聊天列表变化投递新消息 / 新邀请的本地通知，并清掉已读或已离开房间的旧通知。
     private func handleMacNotifications(for rooms: [RoomSummary]) {
+        // 正在退出：推送记号已经清了，再投递会把它重新建出来，旧账号的内容也会留在通知中心（#188）。
+        guard !isSigningOut else { return }
         let hideDetails = AppLock.shared.isEnabled || AppLock.shared.isLocked
         let plan = localNotifications.process(rooms: rooms, hideDetails: hideDetails)
         for roomID in plan.clearRoomIDs {
@@ -1136,6 +1142,7 @@ final class AppModel {
     private func expireSession(notice: String) async {
         guard session != nil, !isSigningOut else { return }
         isSigningOut = true
+        invalidateNotifications()
         await chat?.stop()
         // 令牌已经不能用了，删不了服务器上的推送注册；Sygnal 推来的旧推送认不出记号，只显示“新消息”。
         await dropPush(unregister: false)
@@ -1144,6 +1151,7 @@ final class AppModel {
         isSigningOut = false
         session = nil
         signInNotice = notice
+        PushNotifications.shared.sweepStale()
     }
 
     /// SDK 说令牌不认了。软退出直接让用户输密码；说彻底失效的，先问服务器确认（确认失效才清本机数据），
@@ -1179,7 +1187,8 @@ final class AppModel {
         guard session != nil, chat === service, !needsPassword, !isSigningOut, !accountLocked else { return }
         chat = nil
         sessionGeneration += 1
-        guard hasActiveScene else { return }
+        // Mac 上关窗、最小化、隐藏后也要接着同步收通知，只有系统休眠才等醒来再建（`macDidWake`，#184）。
+        guard shouldSync else { return }
         await startChat()
     }
 
@@ -1616,6 +1625,7 @@ final class AppModel {
         // 新恢复密码一起丢掉。等它换完（界面上退出按钮这时是禁用的）。#69
         guard session != nil, !isSigningOut, !isChangingRecovery else { return }
         isSigningOut = true
+        invalidateNotifications()
         await chat?.stop()
         await dropPush(unregister: true)
         let removed = await matrix.signOut()
@@ -1623,6 +1633,7 @@ final class AppModel {
         isSigningOut = false
         signInNotice = removed ? nil : String(localized: "已退出。没能通知服务器移除这台设备，可以在其他设备的“已登录的设备”里删掉它")
         session = nil
+        PushNotifications.shared.sweepStale()
     }
 
     /// 注销账号（上架要求 App 内能注销，#49）：服务器停用账号、作废所有设备，再删掉本机的聊天数据，回到登录页。
@@ -1638,13 +1649,15 @@ final class AppModel {
             isSigningOut = false
             throw error
         }
+        invalidateNotifications()
         await chat?.stop()
-        // 账号停用后服务器不再给它推送；本机这边忘掉记号、清掉通知。
+        // 账号停用后服务器不再给它推送，本机忘掉注册记录就行。
         await dropPush(unregister: false)
         await tearDownChat()
         isSigningOut = false
         signInNotice = String(localized: "账号已注销")
         session = nil
+        PushNotifications.shared.sweepStale()
     }
 
     func dismissSignInNotice() {

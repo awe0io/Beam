@@ -112,6 +112,8 @@ final class AppLock {
         lockGeneration += 1
         unlockContext?.invalidate()
         unlockContext = nil
+        // 开应用锁之前或那一瞬间送达的通知可能带发送者和正文：每次锁上都收掉，只写“新消息”的留着（#187）。
+        PushNotifications.shared.removeDetailedDelivered()
         #if os(iOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #else

@@ -12,6 +12,7 @@ struct MediaBrowserView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model: ConversationModel
+    @State private var lifetime = ConversationLifetime()
     @State private var filter: MediaLibrary.Filter = .all
     @State private var openAttempt = 0
 
@@ -29,6 +30,7 @@ struct MediaBrowserView: View {
     var body: some View {
         content
             .background(Color.beamChatBackground)
+            .onAppear { lifetime.model = model }
             .task(id: openAttempt) { await model.run(route, chat: app.chat) }
             .quickLookPreviewUnlessLocked($model.previewURL)
             #if os(iOS)

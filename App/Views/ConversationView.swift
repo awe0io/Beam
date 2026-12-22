@@ -18,6 +18,7 @@ struct ConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = ConversationModel()
+    @State private var lifetime = ConversationLifetime()
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
     /// 管理房间里点了“管理”：弹出发邀请码的面板。
@@ -188,6 +189,7 @@ struct ConversationView: View {
             .background { MacWindowVisibilityProbe(isVisible: $isWindowVisible) }
             #endif
             .onAppear {
+                lifetime.model = model
                 model.setOnScreen(true)
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
                 if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
@@ -664,6 +666,15 @@ struct ConversationView: View {
 
 // MARK: - 状态
 
+/// 页面真的关掉了（不是推入详情、切到别的栏）的信号：只有视图的 `@State` 拿着它，页面没了它就释放，
+/// 顺手关掉模型。不能靠模型自己的 `deinit`：准备、发送、下载的任务都强引用着模型，要等它们做完才轮得到（#185、#186）。
+@MainActor
+final class ConversationLifetime {
+    var model: ConversationModel?
+
+    isolated deinit { model?.close() }
+}
+
 @MainActor
 @Observable
 final class ConversationModel {
@@ -704,7 +715,7 @@ final class ConversationModel {
     @ObservationIgnored private var preparingTasks: [UUID: Task<Void, Never>] = [:]
 
     /// 不发正在准备的了：每一批在下一项开始前停下，已经拿到的原文件删掉，什么都不发。
-    /// 正在取的那一项（相册的 `writeData` 没有取消的办法）取完才停，取到的也删掉。
+    /// 正在从相册取的那一项马上停；别的来源取完才停，取到的也删掉。已经开始发的不受影响。
     func cancelPreparing() {
         preparingTasks.values.forEach { $0.cancel() }
     }
@@ -718,6 +729,9 @@ final class ConversationModel {
             self?.preparingTasks[id] = nil
         }
     }
+    /// 正在一项项交给 SDK 的几批：关了会话页就不再交后面的。
+    @ObservationIgnored private var sendTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var isClosed = false
     /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
     @ObservationIgnored private var sendGeneration = 0
     /// 每点一次取消加一。交给 SDK 期间变了：那一项“没发出去”是用户取消的，不报错。
@@ -756,14 +770,30 @@ final class ConversationModel {
     @ObservationIgnored private var openedRoomID: String?
     @ObservationIgnored private var shownRoomID: String?
 
-    /// 会话页关了（准备照片的任务结束后模型才释放）：还在等回答的几批照片没人能答了，暂存的原文件删掉。
-    isolated deinit {
+    /// 会话页关了（`ConversationLifetime`）：正在准备的、等回答位置的、还没交给 SDK 的都不发了，暂存的原文件删掉；
+    /// 下载也停。已经交给 SDK 的归它的发送队列管，照常发完。
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        isOnScreen = false
         if let shownRoomID { PushNotifications.shared.setVisible(shownRoomID, false) }
+        shownRoomID = nil
+        cancelPreparing()
+        sendGeneration += 1
+        sendTasks.values.forEach { $0.cancel() }
+        prefetchWaiting.removeAll()
         prefetches.values.forEach { $0.cancel() }
+        downloadTasks.values.forEach { $0.cancel() }
+        downloadTasks.removeAll()
+        // 还在等回答的几批照片没人能答了。
         for question in [locationQuestion].compactMap({ $0 }) + queuedQuestions {
             question.files.forEach { OutgoingFiles.discard($0.file) }
         }
+        locationQuestion = nil
+        queuedQuestions.removeAll()
     }
+
+    isolated deinit { close() }
 
     struct PreparedFile {
         var file: OutgoingFile
@@ -1250,12 +1280,13 @@ final class ConversationModel {
             var withLocation = 0
             var livePhotos = 0
             for index in prepared.indices {
+                if Task.isCancelled { break }
                 prepared[index].location = await LocationPrivacy.check(prepared[index].file)
                 guard prepared[index].location.mayHaveLocation else { continue }
                 withLocation += 1
                 if prepared[index].file.livePhotoVideo != nil { livePhotos += 1 }
             }
-            // 查位置时另一批还在准备、点了叉：这一批也不问不发。
+            // 查位置时另一批还在准备、点了叉，或者会话页关了：这一批也不问不发。
             if Self.discardIfCancelled(prepared) { return }
             if withLocation > 0 {
                 ask(LocationQuestion(files: prepared, count: withLocation, livePhotos: livePhotos))
@@ -1278,7 +1309,7 @@ final class ConversationModel {
             question.files.forEach { OutgoingFiles.discard($0.file) }
             return
         }
-        Task { await send(question.files, removingLocation: removing) }
+        trackPreparing(Task { await send(question.files, removingLocation: removing) })
     }
 
     private func ask(_ question: LocationQuestion) {
@@ -1292,7 +1323,7 @@ final class ConversationModel {
     private func send(_ prepared: [PreparedFile], removingLocation: Bool) async {
         // 准备期间退到后台、聊天服务放开了 SDK：会话回到前台重新打开前 room 是 nil，等它回来再发，
         // 不把选好的文件悄悄删掉（Codex 审查）。等不回来（页面关了、打不开了）就说一声。
-        guard let room = await reopenedRoom() else {
+        guard let room = await reopenedRoom(), !isClosed else {
             prepared.forEach { OutgoingFiles.discard($0.file) }
             // 用户自己取消的不提示。
             guard !Task.isCancelled else { return }
@@ -1301,8 +1332,20 @@ final class ConversationModel {
                 : String(localized: "\(prepared.count) 个文件没发出去：聊天没重新连上，请重新选择")
             return
         }
+        // 真正发送另开一个任务：点“正在准备”的叉只取消准备，不打断已经在发的这批。
+        let id = UUID()
         let generation = sendGeneration
         queuedCount += prepared.count
+        sendTasks[id] = Task {
+            await deliver(prepared, removingLocation: removingLocation, to: room, generation: generation)
+            sendTasks[id] = nil
+        }
+    }
+
+    /// 按顺序一项项交给 SDK。`generation` 变了（取消了后面的、关了会话页）就停。`queuedCount` 已经加上了这批。
+    private func deliver(
+        _ prepared: [PreparedFile], removingLocation: Bool, to room: any ChatRoom, generation: Int
+    ) async {
         // 一批里的失败和提示攒起来最后说一次，不一项盖一项（#50）。
         var failures: [(filename: String, message: String)] = []
         var stillPhotos: [String] = []
@@ -1469,7 +1512,7 @@ final class ConversationModel {
 
     /// 下载原文件，下好打开：图片用自己的查看器（iPhone），别的用快速查看。正在下的再点一下就取消（不再弹出来）。
     func open(_ attachment: Attachment, messageID: String) {
-        guard let room else { return }
+        guard let room, !isClosed else { return }
         if downloading.contains(messageID) {
             downloadTasks.removeValue(forKey: messageID)?.cancel()
             // 在等的是提前下载：一起取消，不然界面说取消了、后台还在下。
@@ -1592,7 +1635,7 @@ final class ConversationModel {
     /// 只下一次；下载失败就算了，点的时候再下。
     /// 不提前下超过 `prefetchSizeLimit` 的，同时最多下 `prefetchConcurrency` 个，滚出屏幕就取消（`cancelPrefetch`）。
     func prefetchIfAllowed(_ attachment: Attachment, messageID: String) {
-        guard room != nil, attachment.kind == .video, prefetches[messageID] == nil,
+        guard room != nil, !isClosed, attachment.kind == .video, prefetches[messageID] == nil,
               // 不知道多大的不提前下（第二轮审查：以前当成 0，多大的视频都会提前下）。
               let size = attachment.size, size <= Self.prefetchSizeLimit, Self.autoDownloadAllowedNow
         else { return }
@@ -1667,7 +1710,7 @@ final class ConversationModel {
         if attachment.kind == .image, attachment.thumbnailSource == nil {
             // 只有原图（最大 100 MiB）：下到磁盘（和点开看原图是同一份，受附件缓存上限管），再从文件缩。
             // 不整张读进内存，滚出去再滚回来也不用重下（#118）。
-            guard let url = try? await room.download(attachment) else { return nil }
+            guard let url = await downloadForThumbnail(attachment, from: room) else { return nil }
             image = await Self.downsample(url: url)
         } else {
             guard let data = try? await room.imageData(for: attachment) else { return nil }
@@ -1676,6 +1719,19 @@ final class ConversationModel {
         guard let image else { return nil }
         thumbnails.setObject(image.image, forKey: attachment.source as NSString)
         return image.image
+    }
+
+    /// 下到一半清了缓存、退到后台放开了 SDK 时这次的结果作废：气泡还在屏幕上，就等会话重新打开再下一次，
+    /// 不然那张图一直空着，要滚出去再滚回来才有。
+    private func downloadForThumbnail(_ attachment: Attachment, from room: any ChatRoom) async -> URL? {
+        do {
+            return try await room.download(attachment)
+        } catch is CancellationError {
+            guard !Task.isCancelled, let room = await reopenedRoom() else { return nil }
+            return try? await room.download(attachment)
+        } catch {
+            return nil
+        }
     }
 
     /// 解码好的小图，跨线程交回主线程（CGImage 本身不可变）。
