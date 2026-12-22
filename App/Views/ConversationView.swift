@@ -847,7 +847,7 @@ final class ConversationModel {
     /// 当前快速查看或实况照片页打开的是哪份附件：退后台、上锁或刚开启系统保护时核对要不要收起。
     private struct ActivePreview {
         let source: String
-        let kind: Attachment.Kind
+        let kind: ChatMessage.AttachmentKind
         let isOwn: Bool
     }
     @ObservationIgnored private var activePreview: ActivePreview?

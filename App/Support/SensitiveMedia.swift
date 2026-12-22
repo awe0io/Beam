@@ -79,7 +79,7 @@ final class SensitiveMedia {
     }
 
     /// 只有系统开启且是别人发来的图片或视频才需要检查。
-    func shouldCheck(kind: Attachment.Kind, isOwn: Bool) -> Bool {
+    func shouldCheck(kind: ChatMessage.AttachmentKind, isOwn: Bool) -> Bool {
         isEnabled && !isOwn && (kind == .image || kind == .video)
     }
 
@@ -105,21 +105,21 @@ final class SensitiveMedia {
     }
 
     /// 当前是否处于“应盖住且已有明确警告结果”（敏感或没法检查），nil 表示不需要盖或还在检查中。
-    func coverVerdict(source: String, kind: Attachment.Kind, isOwn: Bool) -> SensitiveVerdict? {
+    func coverVerdict(source: String, kind: ChatMessage.AttachmentKind, isOwn: Bool) -> SensitiveVerdict? {
         guard shouldCheck(kind: kind, isOwn: isOwn), !revealed.contains(source) else { return nil }
         guard let verdict = effectiveVerdict(for: source), verdict != .safe else { return nil }
         return verdict
     }
 
     /// 正在检查或有警告且未点开时，都不能露出原图（判断完之前只显示占位）。
-    func isCovered(source: String, kind: Attachment.Kind, isOwn: Bool) -> Bool {
+    func isCovered(source: String, kind: ChatMessage.AttachmentKind, isOwn: Bool) -> Bool {
         guard shouldCheck(kind: kind, isOwn: isOwn), !revealed.contains(source) else { return false }
         guard let verdict = effectiveVerdict(for: source) else { return true }
         return verdict != .safe
     }
 
     /// 原文件是否还没通过检查（导出、分享或快速查看用）：要求原文件已检完，且综合缩略图和原文件都安全（Codex 审查）。
-    func isFileCovered(source: String, kind: Attachment.Kind, isOwn: Bool) -> Bool {
+    func isFileCovered(source: String, kind: ChatMessage.AttachmentKind, isOwn: Bool) -> Bool {
         guard shouldCheck(kind: kind, isOwn: isOwn), !revealed.contains(source) else { return false }
         guard verdict(forFile: source) != nil, let effective = effectiveVerdict(for: source) else { return true }
         return effective != .safe
