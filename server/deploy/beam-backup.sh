@@ -19,16 +19,20 @@
 # （.github/workflows/server-health.yml），失败、太久没成功都会发邮件。
 # 巡检日志在公开仓库的 Actions 里：backup.json 只记失败在哪一步（固定的几个词），
 # restic 的原始报错只打到 journal（journalctl -u beam-backup）。
+#
+# server/tests/test-backup.sh 在临时目录里跑它（BEAM_ROOT、BEAM_DOCKER 就是给测试换的）。
 set -eu
 
-BACKUP=/opt/beam/backup
+ROOT=${BEAM_ROOT:-/opt/beam}
+DOCKER=${BEAM_DOCKER:-/usr/bin/docker}
+BACKUP=$ROOT/backup
 META=$BACKUP/meta
-MEDIA=/opt/beam/data/media
-SNAPSHOTS=/opt/beam/media-snapshots
+MEDIA=$ROOT/data/media
+SNAPSHOTS=$ROOT/media-snapshots
 # 当天快照的硬链接副本，路径固定（见开头第 3 步）。名字不是 8 位数字，不会被下面的轮转删掉。
 OFFSITE_MEDIA=$SNAPSHOTS/offsite
-STATUS_DIR=/opt/beam/status
-RESTIC_ENV=/opt/beam/restic.env
+STATUS_DIR=$ROOT/status
+RESTIC_ENV=$ROOT/restic.env
 # 库变大后热备份会变慢：等到 10 分钟（service 的 TimeoutStartSec 留了余量）。
 DB_WAIT=600
 
@@ -41,11 +45,13 @@ media_status=failed media_snapshot=""
 offsite_status=not_configured offsite_seconds=0 offsite_error=""
 
 write_status() {
+    # 目录没了 du 会失败，不能让它把整份状态带没：那样外面只看得到“超过 26 小时没成功”，不知道坏在哪（#190）。
+    db_bytes=$(du -sb "$BACKUP" 2>/dev/null | cut -f1) || true
     jq -n \
         --arg started "$started" \
         --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --arg db_status "$db_status" --argjson db_id "$db_id" --argjson db_seconds "$db_seconds" \
-        --argjson db_bytes "$(du -sb "$BACKUP" | cut -f1)" \
+        --argjson db_bytes "${db_bytes:-0}" \
         --arg media_status "$media_status" --arg media_snapshot "$media_snapshot" \
         --arg offsite_status "$offsite_status" --argjson offsite_seconds "$offsite_seconds" \
         --arg offsite_error "$offsite_error" \
@@ -77,9 +83,13 @@ latest() {
     # meta 目录里每份备份一个文件，文件名是递增的备份编号；没有就是 0。
     ls "$META" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true
 }
+if [ ! -d "$BACKUP" ]; then
+    echo "数据库备份目录 $BACKUP 不在（盘没挂上，或被删了）" >&2
+    exit 1
+fi
 before=$(latest)
 before=${before:-0}
-/usr/bin/docker kill --signal USR2 beam-tuwunel >/dev/null
+"$DOCKER" kill --signal USR2 beam-tuwunel >/dev/null
 waited=0
 while [ "$waited" -lt "$DB_WAIT" ]; do
     sleep 5
@@ -99,6 +109,11 @@ fi
 
 # ---- 2. 媒体硬链接快照 ----
 today=$(date -u +%Y%m%d)
+# 以前拍到一半断掉的快照（<日期>.tmp）没人用，下面的轮转也只认 8 位数字，会一直留着（#190）。
+# 今天的留给 rsync 接着拍。做好的快照名字没有 .tmp，删不到。
+for stale in "$SNAPSHOTS"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].tmp; do
+    [ -d "$stale" ] && [ "$stale" != "$SNAPSHOTS/$today.tmp" ] && rm -rf "$stale"
+done
 # --link-dest 指向正在用的媒体目录：没变的文件直接硬链接到原文件，不另占空间；
 # tuwunel 删掉的文件在快照里还留着，7 天后跟着快照一起删。
 rsync -a --delete --link-dest="$MEDIA" "$MEDIA/" "$SNAPSHOTS/$today.tmp/"
@@ -131,8 +146,8 @@ run_offsite() {
     # --ignore-ctime：每天拍快照都会给媒体文件多加一个硬链接，ctime 跟着变；只看 ctime 的话
     # restic 每天都要把所有媒体重读一遍。媒体写完就不再改，大小、修改时间、inode 没变就是没变。
     restic backup --quiet --tag daily --tag "media-$today" --ignore-ctime \
-        --exclude /opt/beam/tuwunel/registration_token \
-        "$BACKUP" "$OFFSITE_MEDIA" /opt/beam/tuwunel /opt/beam/sygnal /opt/beam/docker-compose.yml || return 3
+        --exclude "$ROOT/tuwunel/registration_token" \
+        "$BACKUP" "$OFFSITE_MEDIA" "$ROOT/tuwunel" "$ROOT/sygnal" "$ROOT/docker-compose.yml" || return 3
     # 每周日清一次旧的（prune 要读写不少对象，没必要天天跑）。
     # --group-by host：默认还按路径分组，2026-12 以前的快照推的是 data/media，单独成组就永远不过期。
     if [ "$(date -u +%u)" = 7 ]; then

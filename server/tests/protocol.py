@@ -15,7 +15,9 @@ import argparse
 import json
 import os
 import queue
+import re
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SERVER = "beam.test"
@@ -66,6 +69,30 @@ class Server:
         except ValueError:
             parsed = {"_raw": payload[:200].decode(errors="replace")}
         return status, parsed
+
+
+def http(url, data=None, method=None, headers=None):
+    """直接请求一个完整地址，返回 (状态码, 响应头, 原始内容)。扫码登录用：rendezvous 要看 ETag，审批页是网页。
+    data 给字典就按表单发。"""
+    headers = {"X-Real-IP": "127.0.0.1", **(headers or {})}
+    if isinstance(data, dict):
+        data = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.status, resp.headers, resp.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.headers, err.read()
+
+
+def png(size):
+    """一张 size × size 的灰度图，每行颜色不同，不用装 Pillow。"""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    rows = b"".join(b"\0" + bytes([y % 256]) * size for y in range(size))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def q(value):
@@ -657,6 +684,10 @@ class Suite:
         # 3. 注销（erase）。
         self.expect(self.uia("POST", "/_matrix/client/v3/account/deactivate", {"erase": True}, user,
                              self.passwords[user]), 200, what="注销")
+        # 第一次的回应丢了会重试：App 拿旧令牌问 whoami 确认是不是已经注销（RESTMatrixSession.deactivate，#183）。
+        code, got = self.call("GET", "/_matrix/client/v3/account/whoami", user=user)
+        check(code in (401, 403) and got.get("errcode") in ("M_UNKNOWN_TOKEN", "M_USER_DEACTIVATED"),
+              f"注销后的旧令牌：{code} {got}")
         body = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": user},
                 "password": self.passwords[user]}
         # 2.1.0 回 M_USER_DEACTIVATED（App 显示“账号已注销”）；2.1.1 起和密码不对一样回 M_FORBIDDEN
@@ -714,6 +745,151 @@ class Suite:
         updated = next((d for d in after if d["device_id"] == dev_id), None)
         check(updated and updated.get("display_name") == "主力 iPhone", f"改名后 display_name 不对：{updated}")
 
+    def t_media_download(self):
+        """收附件和头像（SDK 的 getMediaFile / getMediaThumbnail）：下载原样返回、要登录，缩略图是图片。"""
+        blob = os.urandom(70000)
+        mxc = self.expect(self.call("POST", "/_matrix/media/v3/upload?filename=enc.bin", user="alice", raw=blob), 200,
+                          what="传附件")["content_uri"]
+        path = "/_matrix/client/v1/media/download/" + mxc.removeprefix("mxc://")
+        code, _, got = http(self.s.base + path, headers={"Authorization": "Bearer " + self.users["bob"]})
+        check(code == 200 and got == blob, f"下载应原样返回：{code}，{len(got)} 字节")
+        self.expect(self.s.request("GET", path), 401, "M_MISSING_TOKEN", what="没登录下载")
+
+        mxc = self.expect(self.call("POST", "/_matrix/media/v3/upload?filename=a.png", user="alice", raw=png(400),
+                                    content_type="image/png"), 200, what="传图片")["content_uri"]
+        path = "/_matrix/client/v1/media/thumbnail/" + mxc.removeprefix("mxc://")
+        auth = {"Authorization": "Bearer " + self.users["bob"]}
+        code, headers, got = http(f"{self.s.base}{path}?width=96&height=96&method=crop", headers=auth)
+        check(code == 200 and headers.get_content_maintype() == "image" and got,
+              f"缩略图：{code} {headers.get('Content-Type')} {got[:200]!r}")
+        self.expect(self.s.request("GET", path + "?width=96&height=96&method=crop"), 401, "M_MISSING_TOKEN",
+                    what="没登录取缩略图")
+
+    def login_device(self, user):
+        body = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": user},
+                "password": self.passwords[user]}
+        return self.expect(self.s.request("POST", "/_matrix/client/v3/login", body), 200, what=f"{user} 再登一台设备")
+
+    def t_to_device(self):
+        """设备之间的加密消息（房间钥匙、设备验证都走它）：只送到指定的设备，确认过的不再送。"""
+        phone, laptop = self.login_device("bob"), self.login_device("bob")
+        kind = "io.awe0.beam.test"
+        content = {"n": time.time_ns()}
+
+        def pull(device, since=None):
+            query = "?timeout=0" + (f"&since={q(since)}" if since else "")
+            body = self.expect(self.s.request("GET", "/_matrix/client/v3/sync" + query, token=device["access_token"]),
+                               200, what="sync")
+            return [e for e in body.get("to_device", {}).get("events", []) if e["type"] == kind], body["next_batch"]
+
+        path = f"/_matrix/client/v3/sendToDevice/{kind}/t{time.time_ns()}"
+        messages = {"messages": {self.uid("bob"): {phone["device_id"]: content}}}
+        for _ in range(2):  # 同一个事务号重发（断线重试）不能送两遍
+            self.expect(self.call("PUT", path, messages, "alice"), 200, what="发 to-device")
+        got, since = pull(phone)
+        check(len(got) == 1 and got[0]["content"] == content and got[0]["sender"] == self.uid("alice"),
+              f"目标设备应正好收到一条：{got}")
+        check(pull(laptop)[0] == [], "别的设备不该收到")
+        check(pull(phone, since)[0] == [], "带上 since 确认过的不该再送")
+        for device in (phone, laptop):
+            self.expect(self.s.request("POST", "/_matrix/client/v3/logout", {}, token=device["access_token"]), 200,
+                        what="退出")
+
+    def t_device_delete(self):
+        """移除别的设备（DevicesView）：要密码，密码不对不删，删掉后那台的令牌马上失效、不在列表里。"""
+        extra = self.login_device("alice")
+        path = f"/_matrix/client/v3/devices/{q(extra['device_id'])}"
+        self.expect(self.uia("DELETE", path, {}, "alice", "wrong"), 401, "M_FORBIDDEN", what="密码不对")
+        who = "/_matrix/client/v3/account/whoami"
+        self.expect(self.s.request("GET", who, token=extra["access_token"]), 200, what="没删成的设备")
+        self.expect(self.uia("DELETE", path, {}, "alice", self.passwords["alice"]), 200, what="删设备")
+        self.expect(self.s.request("GET", who, token=extra["access_token"]), 401, "M_UNKNOWN_TOKEN", what="删掉的设备")
+        self.expect(self.call("GET", path, user="alice"), 404, "M_NOT_FOUND", what="查删掉的设备")
+
+    def t_qr_login(self):
+        """扫码登录电脑（docs/M2.md §1）用到的服务器接口走一遍：元数据、rendezvous、设备授权、审批、换令牌、
+        刷新、吊销。两台设备之间的加密握手和传密钥在 SDK 里，这里测不到，要真机。"""
+        meta = self.expect(self.s.request("GET", "/_matrix/client/v1/auth_metadata"), 200, what="OAuth 元数据")
+        origin = urllib.parse.urlsplit(meta["issuer"])[:2]
+        # App 只把令牌发给、只打开和 issuer 同源的地址（MatrixAccountClient.trustedOAuthURL）。
+        for key in ("revocation_endpoint", "device_authorization_endpoint", "token_endpoint", "registration_endpoint"):
+            check(urllib.parse.urlsplit(meta.get(key, ""))[:2] == origin, f"{key} 应和 issuer 同源：{meta.get(key)}")
+        device_grant = "urn:ietf:params:oauth:grant-type:device_code"
+        check(device_grant in meta["grant_types_supported"], f"没有设备授权：{meta['grant_types_supported']}")
+
+        # rendezvous：两台设备轮流往同一个地址写，靠 ETag 不互相覆盖。
+        text = {"Content-Type": "text/plain"}
+        code, _, got = http(self.s.base + "/_matrix/client/unstable/org.matrix.msc4108/rendezvous", b"one", "POST", text)
+        check(code == 201, f"建 rendezvous：{code} {got[:200]!r}")
+        url = json.loads(got)["url"]
+        code, headers, got = http(url)
+        etag = headers.get("ETag", "")
+        check(code == 200 and got == b"one" and etag.startswith('"'), f"读 rendezvous：{code} {got!r} ETag {etag}")
+        code, headers, _ = http(url, b"two", "PUT", {**text, "If-Match": etag})
+        check(code == 202 and headers.get("ETag") not in (None, etag), f"写 rendezvous：{code} {headers.get('ETag')}")
+        code, _, _ = http(url, b"three", "PUT", {**text, "If-Match": etag})
+        check(code == 412, f"拿旧 ETag 写应为 412：{code}")
+        check(http(url)[2] == b"two", "旧 ETag 的内容不该写进去")
+        code, _, _ = http(url, method="DELETE")
+        check(code in (200, 204) and http(url)[0] == 404, f"删 rendezvous：{code}")
+
+        client = self.expect(self.s.request("POST", urllib.parse.urlsplit(meta["registration_endpoint"]).path, {
+            "client_name": "Beam Mac", "client_uri": "https://beam.awe0.com",
+            "redirect_uris": ["http://127.0.0.1/callback"], "response_types": ["code"],
+            "grant_types": ["authorization_code", "refresh_token", device_grant],
+            "token_endpoint_auth_method": "none", "application_type": "native"}), 201, what="注册客户端")["client_id"]
+
+        def form(endpoint, **fields):
+            code, _, got = http(meta[endpoint], {"client_id": client, **fields})
+            return code, json.loads(got) if got else {}
+
+        def start(device):
+            prefix = "urn:matrix:org.matrix.msc2967.client:"
+            body = self.expect(form("device_authorization_endpoint", scope=f"{prefix}api:* {prefix}device:{device}"),
+                               200, what="申请设备授权")
+            page = body.get("verification_uri_complete") or body["verification_uri"]
+            check(urllib.parse.urlsplit(page)[:2] == origin, f"审批页应和 issuer 同源（App 只开同源的）：{page}")
+            self.expect(form("token_endpoint", grant_type=device_grant, device_code=body["device_code"]), 400,
+                        what="还没批准就换令牌")
+            return body
+
+        def decide(body, action):
+            """在审批页登录 alice 再点允许 / 拒绝，返回审批页的网页。"""
+            code, _, page = http(self.s.base + "/_tuwunel/oidc/native",
+                                 {"user_code": body["user_code"], "mode": "login", "username": "alice",
+                                  "password": self.passwords["alice"]})
+            page = page.decode()
+            fields = dict(re.findall(r'name="(user_code|loginToken)" value="([^"]*)"', page))
+            check(code == 200 and len(fields) == 2, f"审批页格式变了：{code} {page[-800:]}")
+            code, _, got = http(self.s.base + "/_tuwunel/oidc/device_callback", {**fields, "action": action})
+            check(code == 200, f"审批 {action}：{code} {got[:300]!r}")
+            return page
+
+        body = start("BEAMQRTEST")
+        page = decide(body, "approve")
+        for want in (self.uid("alice"), "Beam Mac", body["user_code"]):
+            check(want in page, f"审批页上应有“{want}”（App 提示用户核对账号和设备码）")
+        time.sleep(body.get("interval", 5))  # RFC 8628：两次轮询至少隔这么久
+        tokens = self.expect(form("token_endpoint", grant_type=device_grant, device_code=body["device_code"]), 200,
+                             what="批准后换令牌")
+        who = "/_matrix/client/v3/account/whoami"
+        got = self.expect(self.s.request("GET", who, token=tokens["access_token"]), 200, what="新设备 whoami")
+        check(got["user_id"] == self.uid("alice") and got["device_id"] == "BEAMQRTEST", f"登录成了别的：{got}")
+        fresh = self.expect(form("token_endpoint", grant_type="refresh_token", refresh_token=tokens["refresh_token"]),
+                            200, what="刷新令牌")
+        code, _ = form("revocation_endpoint", token=fresh["refresh_token"], token_type_hint="refresh_token")
+        check(code == 200, f"吊销：{code}")
+        self.expect(self.s.request("GET", who, token=fresh["access_token"]), 401, "M_UNKNOWN_TOKEN", what="吊销后")
+        self.expect(self.call("GET", "/_matrix/client/v3/devices/BEAMQRTEST", user="alice"), 404, "M_NOT_FOUND",
+                    what="吊销后设备应已删掉")
+
+        body = start("BEAMQRDENY")
+        decide(body, "deny")
+        time.sleep(body.get("interval", 5))
+        got = self.expect(form("token_endpoint", grant_type=device_grant, device_code=body["device_code"]), 400,
+                          what="拒绝后换令牌")
+        check(got.get("error") == "access_denied", f"拒绝后应为 access_denied：{got}")
+
     def t_admin_deactivate(self):
         """举报卡片的“停用账号”（erase: false）。"""
         path = f"/_synapse/admin/v1/deactivate/{q(self.uid('bob'))}"
@@ -760,6 +936,10 @@ class Suite:
             ("成员列表排除已退出的", self.t_members_not_left),
             ("问服务器对方的 master key", self.t_master_key_query),
             ("设备活跃 IP 和改名", self.t_devices),
+            ("下载附件和缩略图", self.t_media_download),
+            ("设备间消息", self.t_to_device),
+            ("移除设备", self.t_device_delete),
+            ("扫码登录电脑的接口", self.t_qr_login),
             ("账号数据读写", self.t_account_data),
             ("举报处理按钮", self.t_moderation),
             ("帮人重置密码", self.t_reset_password),

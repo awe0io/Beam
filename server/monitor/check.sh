@@ -9,6 +9,7 @@
 #   - 证书剩不到 14 天（续期定时任务每天两次，正常时总有 60 天以上）
 #   - 健康数据超过 20 分钟没更新（beam-health.timer 每 5 分钟写一次）
 #   - 磁盘用了 85% 以上
+#   - 健康数据里的数字读不出来（null、字符串、缺了、负数），逐项报“健康数据不可读”，别的项照查
 #   - 最近一次备份有一步失败（数据库、媒体、异地），当场报，不等 26 小时
 #   - 备份超过 26 小时没成功（每天日本时间 04:00 跑）
 #   - 异地备份没配（正式服已经配了 R2，没了就是 restic.env 丢了），或超过 26 小时没成功
@@ -46,6 +47,17 @@ age_seconds() { # ISO 时间离现在多少秒；空或解析不了给一个很�
     t=$(date -u -d "$1" +%s 2>/dev/null) || { echo 999999999; return; }
     echo $(( $(date -u +%s) - t ))
 }
+
+# 健康数据里的一个整数：不是数字、不是整数、小于 0（第 2 个参数给 signed 的可以小于 0）、大得离谱，都返回非 0、什么也不打印。
+# 直接拿 jq 的结果去比大小不行：null 会让 [ ] 报错后走进“正常”那一支，或者让 $(( )) 中断整个脚本（#189）。
+health_int() { # jq 路径 [signed]
+    jq -er --arg signed "${2:-}" "($1)"' as $v
+        | if ($v | type) == "number" and $v == ($v | floor) and $v <= 1e15
+             and ($v >= 0 or ($signed == "signed" and $v >= -1e15))
+          then ($v | floor | tostring) else empty end' 2>/dev/null <<<"$health"
+}
+# 只说哪一项坏了，不写原值（仓库公开）。
+unreadable() { fail "健康数据不可读：$1 不是正常的数字（看服务器上 beam-health.sh 写的 health.json）"; }
 
 HEALTH_FILE=${BEAM_HEALTH_FILE:-}
 
@@ -89,6 +101,8 @@ if [ -z "$HEALTH_FILE" ] && [ -z "$TOKEN" ]; then
 else
     if [ -z "$health" ]; then
         fail "读不到健康状态 https://$HOST/_beam/health（令牌不对，或反代配置丢了）"
+    elif ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$health"; then
+        fail "健康数据不可读：不是 JSON 对象"
     else
         gen_age=$(age_seconds "$(jq -r '.generated' <<<"$health")")
         if [ "$gen_age" -gt 1200 ]; then fail "健康状态 $((gen_age / 60)) 分钟没更新（beam-health.timer 停了？）"; else ok "健康状态 $((gen_age / 60)) 分钟前更新"; fi
@@ -100,27 +114,42 @@ else
             false) fail "推送网关（beam-sygnal）没响应，收不到推送" ;;
         esac
 
-        disk=$(jq -r '.disk.used_pct' <<<"$health")
-        avail_gb=$(( $(jq -r '.disk.avail_bytes' <<<"$health") / 1073741824 ))
-        if [ "$disk" -ge 85 ]; then fail "磁盘用了 ${disk}%（还剩 ${avail_gb} GB）"; else ok "磁盘用了 ${disk}%（还剩 ${avail_gb} GB）"; fi
+        # 两项各查各的：剩余空间读不出来，也不耽误按百分比报警。
+        if avail=$(health_int .disk.avail_bytes); then
+            avail_text="还剩 $((avail / 1073741824)) GB"
+        else
+            unreadable disk.avail_bytes
+            avail_text="剩余空间不明"
+        fi
+        if ! disk=$(health_int .disk.used_pct) || [ "$disk" -gt 100 ]; then
+            unreadable disk.used_pct
+        elif [ "$disk" -ge 85 ]; then
+            fail "磁盘用了 ${disk}%（${avail_text}）"
+        else
+            ok "磁盘用了 ${disk}%（${avail_text}）"
+        fi
 
-        media_mb=$(( $(jq -r '.media.bytes' <<<"$health") / 1048576 ))
-        growth=$(jq -r '.media.growth_24h // empty' <<<"$health")
-        if [ -z "$growth" ]; then
-            ok "媒体 ${media_mb} MB，$(jq -r '.media.files' <<<"$health") 个文件（24 小时增量还没攒够数据）"
+        if media_bytes=$(health_int .media.bytes); then media_text="媒体 $((media_bytes / 1048576)) MB"; else unreadable media.bytes; media_text="媒体大小不明"; fi
+        if media_files=$(health_int .media.files); then media_text="$media_text，$media_files 个文件"; else unreadable media.files; fi
+        # growth_24h 是 null 表示刚开始记、还没攒够 24 小时（beam-health.sh），正常；字段没了不正常。删了文件会是负数，也正常。
+        if jq -e '.media | has("growth_24h") and .growth_24h == null' >/dev/null 2>&1 <<<"$health"; then
+            ok "${media_text}（24 小时增量还没攒够数据）"
+        elif ! growth=$(health_int .media.growth_24h signed); then
+            unreadable media.growth_24h
         elif [ "$growth" -gt 5368709120 ]; then
             fail "媒体 24 小时涨了 $((growth / 1048576)) MB（超过 5 GB），可能有人在刷上传；用 tuwunel 管理命令查谁占的（server/deploy/README.md）"
         else
-            ok "媒体 ${media_mb} MB，$(jq -r '.media.files' <<<"$health") 个文件，24 小时涨了 $((growth / 1048576)) MB"
+            ok "${media_text}，24 小时涨了 $((growth / 1048576)) MB"
         fi
 
         if [ "$(jq -r '.uploads_paused' <<<"$health")" = true ]; then
             fail "磁盘到了 92%，服务器已经暂停上传（降到 90% 以下自动恢复）"
         fi
 
-        r_last=$(jq -r '.reports.last_epoch // 0' <<<"$health")
-        r_7d=$(jq -r '.reports.count_7d // 0' <<<"$health")
-        if [ -z "${REPORTS_SEEN_FILE:-}" ]; then
+        r_7d=$(health_int .reports.count_7d) || { unreadable reports.count_7d; r_7d="?"; }
+        if ! r_last=$(health_int .reports.last_epoch); then
+            unreadable reports.last_epoch
+        elif [ -z "${REPORTS_SEEN_FILE:-}" ]; then
             ok "最近 7 天 ${r_7d} 条举报"
         else
             r_seen=$(cat "$REPORTS_SEEN_FILE" 2>/dev/null || echo 0)

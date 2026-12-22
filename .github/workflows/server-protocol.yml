@@ -12,6 +12,9 @@ on:
       - server/deploy/docker-compose.yml
       # protocol.py 对着测试服跑它
       - server/deploy/beam-media-cleanup.sh
+      # test-backup.sh 跑它
+      - server/deploy/beam-backup.sh
+      - server/monitor/**
       - server/tests/**
       - .github/workflows/server-protocol.yml
   schedule:
@@ -30,6 +33,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scripts:
+    name: 运维脚本测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: server
+      - name: 备份
+        run: server/tests/test-backup.sh
+      - name: 巡检
+        run: server/monitor/test-check.sh
+      - name: 盯 GitHub
+        run: server/monitor/test-watch-github.sh
+
   test:
     name: 协议测试
     runs-on: ubuntu-latest
