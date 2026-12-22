@@ -145,6 +145,13 @@ struct SharedItemsReceiver: ViewModifier {
                 items.abandon(for: target)
                 return
             case .ready:
+                guard items.outgoing?.target == target else { return }
+                // 会话已有成员警告（例如对方离开、被移出）时 send(files:) 会拒收：不要先从收件箱取走，把东西留在收件箱里并提示（Codex 审查）。
+                if let warning = model.membershipWarning {
+                    model.error = warning
+                    items.abandon(for: target)
+                    return
+                }
                 guard let result = items.take(for: target, by: model) else { return }
                 switch result {
                 case .failed:
