@@ -145,7 +145,18 @@ struct ImageViewer: View {
             defer { isSaving = false }
             do {
                 var video: URL?
-                if let paired = page.attachment.livePhotoVideoAttachment { video = try await gallery.file(paired) }
+                if let paired = page.attachment.livePhotoVideoAttachment {
+                    let videoURL = try await gallery.file(paired)
+                    // 滑到实况照片时只检过静态图：存相册前把配套视频一起查完，查出敏感或没法检查就停住并盖上遮罩（Codex 审查）。
+                    if sensitive.shouldCheck(kind: .image, isOwn: page.isOwn) {
+                        let combined = await sensitive.checkLivePhoto(
+                            photo: photo, video: videoURL, for: page.attachment.source)
+                        if combined != .safe, !sensitive.isRevealed(page.attachment.source) {
+                            return
+                        }
+                    }
+                    video = videoURL
+                }
                 try await LivePhotos.save(photo: photo, video: video)
                 saved = video == nil ? String(localized: "原图原样存进去了") : String(localized: "存成了实况照片")
             } catch {

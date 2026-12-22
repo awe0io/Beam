@@ -118,11 +118,11 @@ final class SensitiveMedia {
         return verdict != .safe
     }
 
-    /// 原文件是否还没通过检查（导出、分享或快速查看用）：缩略图安全但原文件还没检完时也算盖住（Codex 审查）。
+    /// 原文件是否还没通过检查（导出、分享或快速查看用）：要求原文件已检完，且综合缩略图和原文件都安全（Codex 审查）。
     func isFileCovered(source: String, kind: Attachment.Kind, isOwn: Bool) -> Bool {
         guard shouldCheck(kind: kind, isOwn: isOwn), !revealed.contains(source) else { return false }
-        guard let verdict = verdict(forFile: source) else { return true }
-        return verdict != .safe
+        guard verdict(forFile: source) != nil, let effective = effectiveVerdict(for: source) else { return true }
+        return effective != .safe
     }
 
     func reveal(_ source: String) {

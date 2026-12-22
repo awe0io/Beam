@@ -152,8 +152,13 @@ private func tinyImage() throws -> CGImage {
         #expect(!media.isFileCovered(source: "mxc://a/x", kind: .image, isOwn: false))
 
         backend.imageResult = .success(true)
+        backend.imageFileResult = .success(false)
         _ = await media.checkThumbnail(try tinyImage(), for: "mxc://a/y")
+        _ = await media.checkImageFile(URL(fileURLWithPath: "/tmp/y.heic"), for: "mxc://a/y")
+        // 缩略图敏感但原图安全时，未点开前导出和分享仍保持拦截。
+        #expect(media.isFileCovered(source: "mxc://a/y", kind: .image, isOwn: false))
         media.reveal("mxc://a/y")
+        #expect(!media.isFileCovered(source: "mxc://a/y", kind: .image, isOwn: false))
         #expect(media.effectiveVerdict(for: "mxc://a/y") == .sensitive)
 
         media.clear()
