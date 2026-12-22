@@ -72,7 +72,7 @@ struct ContactLinkPrompt: ViewModifier {
 
     private var isReady: Bool {
         let base = scenePhase == .active && !lock.isLocked && !app.needsPassword
-            && !app.presentsRecoverySetup && !app.asksIfRecoverySaved
+            && !app.presentsRecoverySetup
         #if os(iOS)
         return base && sharedItems.asking == nil
         #else

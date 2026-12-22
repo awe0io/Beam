@@ -185,6 +185,7 @@ final class FakeChatService: ChatService {
         var roomSubscriptions = 0
         var rooms: [FakeRoom] = []
         var opened = 0
+        var lastIdentityResetEnableRecovery: Bool?
     }
 
     private let state = Mutex(State())
@@ -202,6 +203,7 @@ final class FakeChatService: ChatService {
     var events: [Event] { state.withLock { $0.events } }
     var roomSubscriptions: Int { state.withLock { $0.roomSubscriptions } }
     var opened: Int { state.withLock { $0.opened } }
+    var lastIdentityResetEnableRecovery: Bool? { state.withLock { $0.lastIdentityResetEnableRecovery } }
 
     func failAuth(soft: Bool = false) { auth.continuation.yield(soft) }
 
@@ -268,11 +270,9 @@ final class FakeChatService: ChatService {
     func enableRecovery() async throws -> String { throw ChatServiceError.unavailable }
     func resetRecoveryKey() async throws -> String { throw ChatServiceError.unavailable }
     func recover(with key: String) async throws {}
-    var lastIdentityResetEnableRecovery: Bool?
-
     func startIdentityReset() async throws -> IdentityResetAuth { .none }
     func finishIdentityReset(password: String?, enableRecovery: Bool) async throws -> String? {
-        lastIdentityResetEnableRecovery = enableRecovery
+        state.withLock { $0.lastIdentityResetEnableRecovery = enableRecovery }
         return enableRecovery ? "AAAA BBBB CCCC" : nil
     }
     func cancelIdentityReset() async {}
