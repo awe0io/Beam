@@ -22,10 +22,13 @@ public struct MatrixCredentials: Codable, Sendable, Equatable {
     /// 本机数据库目录名。扫码登录前还不知道用户 ID 和设备 ID，先起一个随机名字，登录后随凭据存下来；
     /// 密码登录的没有（nil），目录按用户 ID + 设备 ID 算。
     public var storeFolder: String?
+    /// 扫码登录（OAuth）的会话才有：登录那时服务器元数据里的签发方（issuer）。退出时只把令牌交给和它同源的吊销地址，
+    /// 服务器后来把元数据改到别处也骗不走（#180）。旧版本存的没有这一项（nil），按服务器地址本身核对。
+    public var oauthIssuer: String?
 
     public init(
         userID: String, deviceID: String, homeserver: URL, accessToken: String, storeKey: Data? = nil,
-        refreshToken: String? = nil, oauthData: String? = nil, storeFolder: String? = nil
+        refreshToken: String? = nil, oauthData: String? = nil, storeFolder: String? = nil, oauthIssuer: String? = nil
     ) {
         self.userID = userID
         self.deviceID = deviceID
@@ -35,6 +38,7 @@ public struct MatrixCredentials: Codable, Sendable, Equatable {
         self.refreshToken = refreshToken
         self.oauthData = oauthData
         self.storeFolder = storeFolder
+        self.oauthIssuer = oauthIssuer
     }
 
     /// 扫码登录（OAuth）的会话：令牌由 SDK 自己刷新，失效了只能重新扫码，不能用密码登录接着用。
@@ -182,6 +186,16 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         }
         if status == 429 { return .rateLimited }
         return .server(status: status, errcode: errcode)
+    }
+}
+
+/// 不跟着服务器跳转：带令牌的表单跳到别的主机就泄露了。跳转的那个 3xx 原样当结果（不是 200，算失败）。
+final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 
@@ -642,9 +656,10 @@ public struct MatrixAccountClient: Sendable {
 
     /// 吊销扫码登录（OAuth）的令牌：先 refresh token 再访问令牌，服务器随之删掉这台设备。
     /// 出错不抛（退出时本机照样清），返回服务器有没有都收下；没有的话，残留的设备用户可以在“已登录的设备”里再删。
+    /// 吊销地址是服务器元数据里给的，令牌只发给和签发方同源的 HTTPS 地址，也不跟着跳转走（#180）；不合格算没吊销成。
     @discardableResult
     public func revoke(_ credentials: MatrixCredentials) async -> Bool {
-        guard let endpoint = await revocationEndpoint(homeserver: credentials.homeserver),
+        guard let endpoint = await revocationEndpoint(credentials),
               let clientID = Self.oauthClientID(credentials.oauthData) else { return false }
         var tokens: [(String, String)] = []
         if let refresh = credentials.refreshToken { tokens.append((refresh, "refresh_token")) }
@@ -655,15 +670,38 @@ public struct MatrixAccountClient: Sendable {
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpBody = Self.formBody(["token": token, "token_type_hint": hint, "client_id": clientID])
             // 第一个就没成（多半是连不上）：后面的也不用等了。
-            guard let (_, response) = try? await session.data(for: request),
+            guard let (_, response) = try? await session.data(for: request, delegate: RedirectRefuser()),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
         }
         return true
     }
 
-    private func revocationEndpoint(homeserver: URL) async -> URL? {
-        guard let text = await authMetadata(homeserver: homeserver)?["revocation_endpoint"] as? String else { return nil }
-        return URL(string: text)
+    private func revocationEndpoint(_ credentials: MatrixCredentials) async -> URL? {
+        let text = await authMetadata(homeserver: credentials.homeserver)?["revocation_endpoint"] as? String
+        // 只信登录时记下的签发方，不信这次元数据里写的：能改吊销地址的服务器也能一起改 issuer。
+        return Self.trustedOAuthURL(text, issuer: credentials.oauthIssuer ?? credentials.homeserver.absoluteString)
+    }
+
+    /// 服务器 OAuth 元数据里的签发方，没开 OAuth、连不上或不是 HTTPS 是 nil。
+    public func oauthIssuer(homeserver: URL) async -> String? {
+        guard let issuer = await authMetadata(homeserver: homeserver)?["issuer"] as? String,
+              Self.trustedOAuthURL(issuer, issuer: issuer) != nil else { return nil }
+        return issuer
+    }
+
+    /// 服务器（或扫码时对面那台电脑）给的 OAuth 地址能不能用：必须是 HTTPS、和 `issuer` 同源（主机和端口都一样）、
+    /// 不带用户名密码。不合格返回 nil，调用方不能打开它、也不能往那里发令牌（#180 #181）。
+    public static func trustedOAuthURL(_ text: String?, issuer: String) -> URL? {
+        guard let text, let url = URL(string: text), let origin = secureOrigin(url),
+              let expected = URL(string: issuer).flatMap(secureOrigin), origin == expected else { return nil }
+        return url
+    }
+
+    /// `主机:端口`；不是 HTTPS、没有主机、带用户名密码的是 nil。
+    private static func secureOrigin(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), !host.isEmpty,
+              url.user() == nil, url.password() == nil else { return nil }
+        return "\(host):\(url.port ?? 443)"
     }
 
     /// 服务器支不支持扫码登录电脑（手机给电脑授权）：OAuth 元数据里有设备授权地址、并且支持 device_code。

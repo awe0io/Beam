@@ -238,3 +238,155 @@ struct PasskeyRecoveryTests {
         #expect(error.userMessage == rotated.errorDescription)
     }
 }
+
+/// 几台设备同时改服务器上的通行密钥记录（#182）。服务器只有整条读、整条写。
+@MainActor
+@Suite struct PasskeyRecoverySyncTests {
+    @MainActor private final class Server {
+        var store: PasskeyRecoveryStore?
+        var keyID: String? = "k1"
+        var saves = 0
+        var loads = 0
+        init(_ records: [PasskeyRecoveryRecord] = []) { store = PasskeyRecoveryStore(records: records) }
+
+        func load() -> PasskeyRecoveryStore? {
+            loads += 1
+            return store
+        }
+
+        func save(_ new: PasskeyRecoveryStore) {
+            saves += 1
+            store = new
+        }
+
+        var ids: Set<UInt8> { Set((store?.records ?? []).compactMap(\.credentialID.first)) }
+    }
+
+    private func record(_ id: UInt8, key: String = "k1", createdAt: Int64? = nil) -> PasskeyRecoveryRecord {
+        PasskeyRecoveryRecord(
+            credentialID: Data([id]), salt: Data(repeating: id, count: 32), secretStorageKeyID: key,
+            sealedBox: Data([id]), createdAt: createdAt ?? Int64(id))
+    }
+
+    private func add(
+        _ record: PasskeyRecoveryRecord, to server: Server, settle: () async throws -> Void = {}
+    ) async throws -> PasskeyRecoveryStore {
+        try await PasskeyRecoverySync.add(
+            record, currentKeyID: { server.keyID }, load: { server.load() }, save: { server.save($0) }, settle: settle)
+    }
+
+    @Test func savesOnceWhenNobodyElseWrites() async throws {
+        let server = Server([record(1)])
+        let stored = try await add(record(2), to: server)
+        #expect(stored.records.count == 2)
+        #expect(server.ids == [1, 2])
+        #expect(server.saves == 1)
+    }
+
+    /// A、B 读到同一份：A 写完，B 拿旧的那份加上自己的盖过去。A 核对时发现没了，补回来，两条都在。
+    @Test func keepsBothWhenAnotherDeviceOverwritesFromTheSameSnapshot() async throws {
+        let server = Server([record(9)])
+        let snapshot = try #require(server.store)
+        var overwritten = false
+        let stored = try await add(record(1), to: server) {
+            guard !overwritten else { return }
+            overwritten = true
+            server.save(snapshot.adding(record(2), currentKeyID: "k1"))
+        }
+        #expect(server.ids == [1, 2, 9])
+        #expect(stored == server.store)
+    }
+
+    /// 一直被盖掉：不说存好了。
+    @Test func reportsConflictWhenAlwaysOverwritten() async throws {
+        let server = Server()
+        await #expect(throws: PasskeyRecoveryError.saveConflict) {
+            _ = try await add(record(1), to: server) { server.store = PasskeyRecoveryStore(records: [record(2)]) }
+        }
+        #expect(server.saves == PasskeyRecoverySync.maxSaves)
+    }
+
+    /// 存的时候别的设备换了恢复密码：不去碰它用新密钥 ID 存的记录。
+    @Test func stopsWhenRecoveryKeyRotates() async throws {
+        let server = Server()
+        await #expect(throws: PasskeyRecoveryError.recoveryKeyRotated) {
+            _ = try await add(record(1), to: server) {
+                server.keyID = "k2"
+                server.store = PasskeyRecoveryStore(records: [record(2, key: "k2")])
+            }
+        }
+        #expect(server.ids == [2])
+        #expect(server.saves == 1)
+    }
+
+    /// 写成功了、核对时断网：算存上了。写之前就断网：照原错误报。
+    @Test func offlineWhileVerifyingStillCountsAsSaved() async throws {
+        let server = Server()
+        let stored = try await PasskeyRecoverySync.add(
+            record(1), currentKeyID: { server.keyID },
+            load: {
+                if server.saves > 0 { throw MatrixAccountError.cannotConnect }
+                return server.load()
+            },
+            save: { server.save($0) }, settle: {})
+        #expect(stored.records == [record(1)])
+        await #expect(throws: MatrixAccountError.cannotConnect) {
+            _ = try await PasskeyRecoverySync.add(
+                record(3), currentKeyID: { server.keyID }, load: { throw MatrixAccountError.cannotConnect },
+                save: { server.save($0) }, settle: {})
+        }
+    }
+
+    /// 这台设备的钟慢了，又已经有 5 条：挤掉别的里最老的，不是刚存的这条。
+    @Test func newRecordSurvivesTheCapEvenWithASlowClock() async throws {
+        let server = Server((1...5).map { record($0, createdAt: 1000 + Int64($0)) })
+        _ = try await add(record(6, createdAt: 1), to: server)
+        #expect(server.ids == [2, 3, 4, 5, 6])
+    }
+
+    /// 清旧记录时别的设备刚加了一条（在第一次读之后）：只删旧的。
+    @Test func cleanupKeepsRecordsAddedAfterItsSnapshot() async throws {
+        let server = Server([record(1, key: "old"), record(2)])
+        try await PasskeyRecoverySync.removeStale(
+            currentKeyID: {
+                server.store?.records.append(record(3))
+                return server.keyID
+            },
+            load: { server.load() }, save: { server.save($0) })
+        #expect(server.ids == [2, 3])
+    }
+
+    /// 清理读完密钥 ID 以后，别的设备又换了恢复密码、用新密钥 ID 存了一条：不能当成旧的删掉。
+    @Test func cleanupKeepsRecordsForAKeyNewerThanItKnows() async throws {
+        let server = Server([record(1, key: "old")])
+        try await PasskeyRecoverySync.removeStale(
+            currentKeyID: { "k1" },
+            load: {
+                if server.loads == 1 { server.store?.records.append(record(2, key: "k2")) }
+                return server.load()
+            },
+            save: { server.save($0) })
+        #expect(server.ids == [2])
+    }
+
+    /// 清理读完最新的、写回之前，别的设备存好了一条：被盖掉以后那台设备核对时补回来，旧的照样清掉。
+    @Test func recordOverwrittenByCleanupComesBack() async throws {
+        let server = Server([record(1, key: "old")])
+        try await PasskeyRecoverySync.removeStale(
+            currentKeyID: { server.keyID }, load: { server.load() },
+            save: { cleaned in
+                _ = try await add(record(2), to: server) { if server.saves == 1 { server.save(cleaned) } }
+            })
+        #expect(server.ids == [2])
+    }
+
+    @Test func cleanupDoesNotWriteWhenNothingIsStale() async throws {
+        let server = Server([record(1)])
+        try await PasskeyRecoverySync.removeStale(
+            currentKeyID: { server.keyID }, load: { server.load() }, save: { server.save($0) })
+        server.store = nil
+        try await PasskeyRecoverySync.removeStale(
+            currentKeyID: { server.keyID }, load: { server.load() }, save: { server.save($0) })
+        #expect(server.saves == 0)
+    }
+}

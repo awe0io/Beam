@@ -446,6 +446,10 @@ public actor RESTMatrixSession: MatrixSession {
                 } catch MatrixAccountError.invalidToken, MatrixAccountError.accountDeactivated {
                     // 上一次其实注销成了、只是回复丢了：令牌跟着作废了（刚才核对密码时还能用，中间只做了注销）。
                     // 当成注销成功（第二轮审查：以前一律说“账号还在”）。
+                } catch MatrixAccountError.wrongCredentials {
+                    // 账号注销后有的版本对密码确认回 M_FORBIDDEN，和“密码不对”分不开（#183）。密码刚才核对过是对的，
+                    // 所以单独问一次这个令牌还认不认：不认了就是上一次注销成了。
+                    try await self.confirmDeactivated(credentials)
                 } catch MatrixAccountError.cannotConnect {
                     // 两次都没收到回复：不知道服务器做没做，不能说“账号还在”。
                     throw MatrixAccountError.deactivationUncertain
@@ -459,6 +463,21 @@ public actor RESTMatrixSession: MatrixSession {
         }
         // 服务器那边账号已经停用、令牌全部作废：本机凭据清掉。
         forget()
+    }
+
+    /// 注销到底成了没有：令牌被服务器作废了就是成了（注销会作废所有令牌，刚才它还能用），正常返回。
+    /// 令牌还能用是没成；问不到（断网、服务器出错）不知道。
+    private func confirmDeactivated(_ credentials: MatrixCredentials) async throws {
+        do {
+            try await client.whoami(credentials)
+        } catch MatrixAccountError.invalidToken, MatrixAccountError.accountDeactivated {
+            return
+        } catch MatrixAccountError.accountLocked, MatrixAccountError.softLoggedOut {
+            throw MatrixAccountError.deactivationIncomplete
+        } catch {
+            throw MatrixAccountError.deactivationUncertain
+        }
+        throw MatrixAccountError.deactivationIncomplete
     }
 
     public func isServerAdmin() async throws -> Bool {

@@ -567,6 +567,39 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(try store.load() == nil)
     }
 
+    /// 注销的回复丢了，再试时服务器说密码不对（账号注销后有的版本这么回，#183）：问一次令牌还认不认再定。
+    @Test(arguments: [
+        (.json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":"Unknown access token."}"#), nil),
+        (.json(403, #"{"errcode":"M_USER_DEACTIVATED","error":"deactivated"}"#), nil),
+        (.json(200, #"{"user_id":"@lin:beam.example.com"}"#), .deactivationIncomplete),
+        (.json(502, "bad gateway"), .deactivationUncertain),
+        (.offline, .deactivationUncertain),
+    ] as [(StubReply, MatrixAccountError?)])
+    func deactivationRetryRefusedAsksWhetherItWorked(whoami: StubReply, expected: MatrixAccountError?) async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let uia = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
+        let refused = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1","errcode":"M_FORBIDDEN","error":"Invalid username or password."}"#
+        let attempts = Counter()
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_matrix/client/v3/delete_devices":
+                return request.json["auth"] == nil ? .json(401, uia) : .json(200, "{}")
+            case "/_matrix/client/v3/account/deactivate":
+                if request.json["auth"] == nil { return .json(401, uia) }
+                return attempts.next() == 0 ? .offline : .json(401, refused)
+            case "/_matrix/client/v3/account/whoami":
+                return whoami
+            default:
+                return notFound
+            }
+        }
+        var thrown: MatrixAccountError?
+        do { try await session.deactivate(password: "pw-1") } catch let error as MatrixAccountError { thrown = error }
+        #expect(thrown == expected)
+        // 确认注销了才清凭据。
+        #expect(try store.load() == (expected == nil ? nil : credentials))
+    }
+
     /// 两次都没收到回复：不知道成了没有，不说“账号还在”，凭据留着（第二轮审查）。
     @Test func deactivationWithoutAnyReplyIsUncertain() async throws {
         let store = InMemoryCredentialStore(credentials)
@@ -670,6 +703,86 @@ private func isolatedDefaults() -> UserDefaults {
         #expect(first == "client_id=client-abc&token=refresh-1&token_type_hint=refresh_token")
         // 不走 /logout：过期的访问令牌在那里只会得到 401。
         #expect(!StubServer.shared.log.contains { $0.path == "/_matrix/client/v3/logout" })
+    }
+
+    /// 吊销地址不是签发方的（别的主机、别的端口、HTTP、别的 scheme、空的、没有）：一个令牌都不发，算没吊销成（#180）。
+    @Test(arguments: [
+        #""https://evil.example.net/revoke""#, #""https://beam.example.com:8443/revoke""#,
+        #""https://beam.example.com.evil.net/revoke""#, #""https://beam.example.com@evil.net/revoke""#,
+        #""http://beam.example.com/revoke""#, #""file:///etc/hosts""#, #""beam://revoke""#, #""/revoke""#, #""""#, "null",
+    ])
+    func oauthTokensNeverGoToUntrustedEndpoint(_ endpoint: String) async throws {
+        let store = InMemoryCredentialStore(oauthCredentials)
+        // 被控的服务器连 issuer 也能一起改成外面的：不能信它。
+        let session = makeSession(store: store) { request in
+            request.path == "/_matrix/client/v1/auth_metadata"
+                ? .json(200, #"{"issuer":"https://evil.example.net/","revocation_endpoint":\#(endpoint)}"#)
+                : .json(200, "{}")
+        }
+        #expect(await session.signOut() == false)
+        #expect(StubServer.shared.log.map(\.path) == ["/_matrix/client/v1/auth_metadata"])
+        #expect(try store.load() == nil)
+    }
+
+    /// 签发方在另一个域名（MAS 单独部署）：登录时记下来的就认。
+    @Test func oauthSignOutUsesIssuerRememberedAtLogin() async throws {
+        var remembered = oauthCredentials
+        remembered.oauthIssuer = "https://account.example.com/"
+        let session = makeSession(store: InMemoryCredentialStore(remembered)) { request in
+            switch request.path {
+            case "/_matrix/client/v1/auth_metadata":
+                .json(200, #"{"issuer":"https://account.example.com/","revocation_endpoint":"https://account.example.com/oauth2/revoke"}"#)
+            case "/oauth2/revoke":
+                .json(200, "{}")
+            default:
+                notFound
+            }
+        }
+        #expect(await session.signOut() == true)
+        #expect(StubServer.shared.log.filter { $0.path == "/oauth2/revoke" }.count == 2)
+    }
+
+    /// 吊销时服务器让跳到别处：不跟，令牌不会被转发出去。
+    @Test func revocationRefusesRedirects() async throws {
+        let request = URLRequest(url: URL(string: "https://evil.example.net/")!)
+        let task = URLSession.shared.dataTask(with: request)
+        defer { task.cancel() }
+        let response = try #require(HTTPURLResponse(url: base, statusCode: 307, httpVersion: nil, headerFields: nil))
+        let next = await withCheckedContinuation { continuation in
+            RedirectRefuser().urlSession(.shared, task: task, willPerformHTTPRedirection: response, newRequest: request) {
+                continuation.resume(returning: $0)
+            }
+        }
+        #expect(next == nil)
+    }
+
+    /// 扫码登录的审批页、吊销地址都用它核对（#180 #181）。
+    @Test func trustedOAuthURLNeedsSameSecureOrigin() {
+        func trusted(_ text: String?, _ issuer: String = "https://beam.example.com/") -> Bool {
+            MatrixAccountClient.trustedOAuthURL(text, issuer: issuer) != nil
+        }
+        #expect(trusted("https://beam.example.com/_tuwunel/oidc/device?user_code=ABCDE-FGHIJ"))
+        #expect(trusted("HTTPS://Beam.Example.com:443/device"))
+        #expect(!trusted(nil))
+        #expect(!trusted(""))
+        #expect(!trusted("not a url"))
+        #expect(!trusted("http://beam.example.com/device"))
+        #expect(!trusted("javascript:alert(1)"))
+        #expect(!trusted("https://evil.example.net/device"))
+        #expect(!trusted("https://beam.example.com:444/device"))
+        #expect(!trusted("https://user:pw@beam.example.com/device"))
+        // 签发方自己不是 HTTPS：什么都不认。
+        #expect(!trusted("http://beam.example.com/device", "http://beam.example.com/"))
+        #expect(!trusted("https://beam.example.com/device", ""))
+    }
+
+    @Test func oauthIssuerComesFromMetadata() async throws {
+        let client = makeClient { _ in .json(200, #"{"issuer":"https://beam.example.com/"}"#) }
+        #expect(await client.oauthIssuer(homeserver: base) == "https://beam.example.com/")
+        let insecure = makeClient { _ in .json(200, #"{"issuer":"http://beam.example.com/"}"#) }
+        #expect(await insecure.oauthIssuer(homeserver: base) == nil)
+        let none = makeClient { _ in notFound }
+        #expect(await none.oauthIssuer(homeserver: base) == nil)
     }
 
     @Test func vaultKeepsStoreKeyAndFolderWhenTokensRefresh() throws {

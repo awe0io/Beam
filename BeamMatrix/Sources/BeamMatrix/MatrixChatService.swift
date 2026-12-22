@@ -1520,7 +1520,11 @@ public actor MatrixChatService: ChatService {
         guard let data = try? QrCodeData.fromBytes(bytes: qrCode), data.intent() == .login else {
             throw QRLoginError.notLoginCode
         }
-        return try MatrixQRGrant(client: client, qrCode: data)
+        // 审批页只认自己服务器的（#181）：先问好签发方是谁，问不到就不开始。
+        var issuer = credentials.oauthIssuer
+        if issuer == nil { issuer = await MatrixAccountClient().oauthIssuer(homeserver: credentials.homeserver) }
+        guard let issuer else { throw QRLoginError(localized("连不上服务器，检查网络后再扫一次")) }
+        return try MatrixQRGrant(client: client, qrCode: data, issuer: issuer)
     }
 
     // MARK: 设备验证

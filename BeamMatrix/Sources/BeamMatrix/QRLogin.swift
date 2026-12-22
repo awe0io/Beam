@@ -73,6 +73,8 @@ public final class MatrixQRLogin: Sendable {
                 .build()
             built = client
             try checkCancelled()
+            // 登录时就记下签发方，以后退出只把令牌交给它（#180）。和扫码并着问，不耽误出二维码；问不到就没有。
+            async let issuer = MatrixAccountClient().oauthIssuer(homeserver: homeserver)
 
             let task = try client.newLoginWithQrCodeHandler(oauthConfiguration: Self.oauth).generate(progressListener: progress)
             self.task.withLock { $0 = task }
@@ -93,7 +95,8 @@ public final class MatrixQRLogin: Sendable {
                 storeKey: storeKey,
                 refreshToken: session.refreshToken,
                 oauthData: session.oauthData,
-                storeFolder: folder
+                storeFolder: folder,
+                oauthIssuer: await issuer
             )
             let version = client.slidingSyncVersion()
             paths.saveSlidingSyncVersion(version)
@@ -193,9 +196,10 @@ final class MatrixQRGrant: QRGrant {
     private let progress: GrantProgress
     private let task: GrantLoginWithQrCodeTask
 
-    init(client: Client, qrCode: QrCodeData) throws {
+    /// - Parameter issuer: 自己服务器的 OAuth 签发方。审批页只认和它同源的 HTTPS 地址。
+    init(client: Client, qrCode: QrCodeData, issuer: String) throws {
         let (steps, continuation) = AsyncStream.makeStream(of: QRGrantStep.self)
-        let progress = GrantProgress(continuation)
+        let progress = GrantProgress(continuation, issuer: issuer)
         self.steps = steps
         self.progress = progress
         do {
@@ -204,6 +208,7 @@ final class MatrixQRGrant: QRGrant {
             continuation.finish()
             throw Self.grantError(error)
         }
+        progress.onUntrustedPage { [task] in task.cancel() }
     }
 
     func wait() async throws {
@@ -216,6 +221,10 @@ final class MatrixQRGrant: QRGrant {
                 task.cancel()
             }
         } catch {
+            // 审批页地址不对时是这边自己取消的：说清楚，不当成用户取消。
+            if progress.hasUntrustedPage {
+                throw QRLoginError(localized("审批页的地址不是你的服务器，为了安全这次登录已经停下。确认电脑上的 Beam 是你自己打开的，再重新扫码"))
+            }
             throw Self.grantError(error)
         }
     }
@@ -258,9 +267,27 @@ final class MatrixQRGrant: QRGrant {
 private final class GrantProgress: GrantQrLoginProgressListener {
     let continuation: AsyncStream<QRGrantStep>.Continuation
     let continuationSender = Mutex<ContinuationMessageSender?>(nil)
+    private let issuer: String
+    private struct Untrusted {
+        var seen = false
+        var cancel: (@Sendable () -> Void)?
+    }
+    private let untrusted = Mutex(Untrusted())
 
-    init(_ continuation: AsyncStream<QRGrantStep>.Continuation) {
+    init(_ continuation: AsyncStream<QRGrantStep>.Continuation, issuer: String) {
         self.continuation = continuation
+        self.issuer = issuer
+    }
+
+    var hasUntrustedPage: Bool { untrusted.withLock { $0.seen } }
+
+    /// 审批页地址不可信时怎么停下。进度可能比这里先到，已经发现了就马上停。
+    func onUntrustedPage(_ cancel: @escaping @Sendable () -> Void) {
+        let seen = untrusted.withLock { state in
+            state.cancel = cancel
+            return state.seen
+        }
+        if seen { cancel() }
     }
 
     func onUpdate(state: GrantQrLoginProgress) {
@@ -270,10 +297,18 @@ private final class GrantProgress: GrantQrLoginProgressListener {
         case .establishingSecureChannel(_, let checkCodeString):
             continuation.yield(.showCheckCode(checkCodeString))
         case .waitingForAuth(let verificationUri, let sender):
-            continuationSender.withLock { $0 = sender }
-            if let url = URL(string: verificationUri) {
-                continuation.yield(.approveInBrowser(url))
+            // 这个地址是对面那台电脑传过来的：不是自己服务器的（或不是 HTTPS）就停下，不打开、不留 sender，
+            // 也就没法继续到传密钥那一步（#181）。
+            guard let url = MatrixAccountClient.trustedOAuthURL(verificationUri, issuer: issuer) else {
+                let cancel = untrusted.withLock { state in
+                    state.seen = true
+                    return state.cancel
+                }
+                cancel?()
+                return
             }
+            continuationSender.withLock { $0 = sender }
+            continuation.yield(.approveInBrowser(url))
         case .syncingSecrets:
             continuation.yield(.syncing)
         case .done:

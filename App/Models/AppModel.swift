@@ -1447,11 +1447,17 @@ final class AppModel {
             credentialID: credentialID,
             secretStorageKeyID: keyID
         )
-        let existing = try await passkeyCall { try await self.matrix.passkeyRecoveryStore() } ?? PasskeyRecoveryStore()
-        try ensureSamePasskeySession(session, generation: generation, chat: chat)
-        let merged = existing.adding(record, currentKeyID: keyID)
-        try await passkeyCall { try await self.matrix.savePasskeyRecoveryStore(merged) }
-        return merged.records.count
+        // 别的设备可能同时在存：写完核对，被盖掉就重新合并再写（#182）。
+        let stored = try await PasskeyRecoverySync.add(
+            record,
+            currentKeyID: { try await self.passkeyCall { try await self.matrix.defaultSecretStorageKeyID() } },
+            load: { try await self.passkeyCall { try await self.matrix.passkeyRecoveryStore() } },
+            save: { store in
+                // 每次写之前都确认还是原来那个账号。
+                try self.ensureSamePasskeySession(session, generation: generation, chat: chat)
+                try await self.passkeyCall { try await self.matrix.savePasskeyRecoveryStore(store) }
+            })
+        return stored.records.count
     }
 
     /// 已经开启恢复密码的用户：先核对输入的恢复密码确实对得上当前备份，再用通行密钥加密保存（不静默重置）。
@@ -1497,13 +1503,13 @@ final class AppModel {
 
     private func clearStalePasskeyRecords(generation: Int) async {
         guard sessionGeneration == generation, session != nil, !isSigningOut else { return }
-        guard let store = try? await matrix.passkeyRecoveryStore(), !store.records.isEmpty else { return }
-        guard sessionGeneration == generation, session != nil, !isSigningOut, !Task.isCancelled else { return }
-        guard let currentKeyID = try? await matrix.defaultSecretStorageKeyID(), !currentKeyID.isEmpty else { return }
-        guard sessionGeneration == generation, session != nil, !isSigningOut, !Task.isCancelled else { return }
-        let kept = store.matching(keyID: currentKeyID)
-        guard kept.count != store.records.count else { return }
-        try? await matrix.savePasskeyRecoveryStore(PasskeyRecoveryStore(records: kept))
+        try? await PasskeyRecoverySync.removeStale(
+            currentKeyID: { try await self.matrix.defaultSecretStorageKeyID() },
+            load: { try await self.matrix.passkeyRecoveryStore() },
+            save: { store in
+                guard self.sessionGeneration == generation, self.session != nil, !self.isSigningOut, !Task.isCancelled else { return }
+                try await self.matrix.savePasskeyRecoveryStore(store)
+            })
     }
 
     private func passkeyCall<T>(_ call: () async throws -> T) async throws -> T {
