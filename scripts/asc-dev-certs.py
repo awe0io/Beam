@@ -7,14 +7,18 @@
 
 用法（钥匙从环境变量 ASC_KEY_PATH / ASC_KEY_ID / ASC_ISSUER_ID 读）：
   asc-dev-certs.py list                  列出 CI 建的开发证书 ID，一行一个
-  asc-dev-certs.py revoke-except FILE    吊销 CI 建的、不在 FILE（上面 list 的输出）里的开发证书
+  asc-dev-certs.py revoke-mine           吊销 CI 建的、装在这台 runner 钥匙串里的开发证书（只有这一轮建的在里面；
+                                         别的分支同时在传 TestFlight 时，它们的证书不在这台机器上，不会误伤）
   asc-dev-certs.py revoke-older HOURS    吊销 CI 建的、超过 HOURS 小时的开发证书（别的轮还在用的不碰）
 
 只碰名字是“Created via API”的开发证书；人在 Xcode 里建的（用户名字的那几张）和发布证书都不碰。
 """
+import base64
 import datetime
+import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.request
@@ -52,6 +56,16 @@ def created(cert: dict) -> datetime.datetime:
     return expires - datetime.timedelta(days=365)
 
 
+def keychain_fingerprints() -> set[str]:
+    """这台 Mac 钥匙串里所有证书的 SHA-256。"""
+    out = subprocess.run(["security", "find-certificate", "-a", "-Z"], check=True, capture_output=True, text=True).stdout
+    return {line.split(":", 1)[1].strip().lower() for line in out.splitlines() if line.startswith("SHA-256 hash:")}
+
+
+def fingerprint(cert: dict) -> str:
+    return hashlib.sha256(base64.b64decode(cert["attributes"]["certificateContent"])).hexdigest()
+
+
 def revoke(certs: list[dict]) -> None:
     for cert in certs:
         request("DELETE", f"{API}/{cert['id']}")
@@ -63,10 +77,9 @@ def main() -> None:
     if command == "list":
         for cert in ci_certs():
             print(cert["id"])
-    elif command == "revoke-except":
-        with open(sys.argv[2]) as f:
-            keep = {line.strip() for line in f if line.strip()}
-        revoke([c for c in ci_certs() if c["id"] not in keep])
+    elif command == "revoke-mine":
+        mine = keychain_fingerprints()
+        revoke([c for c in ci_certs() if fingerprint(c) in mine])
     elif command == "revoke-older":
         cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=float(sys.argv[2]))
         revoke([c for c in ci_certs() if created(c) < cutoff])
