@@ -8,10 +8,9 @@ struct PrivacyAndSecurityView: View {
     let onExplainStoreEncryption: () -> Void
 
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blockedCount: Int?
     @State private var appLockProblem: String?
-    @State private var isHighlightingAppLock = false
+    @State private var highlightedRow: String?
 
     private var showsApple: Bool { AppleSignIn.isSupported && app.appleLinked != nil }
 
@@ -38,9 +37,9 @@ struct PrivacyAndSecurityView: View {
         .onAppear { Task { await refresh() } }
         .task(id: highlightAppLock) {
             guard highlightAppLock else { return }
-            withAnimation(Motion.snappy(reduceMotion)) { isHighlightingAppLock = true }
+            highlightedRow = "appLock"
             try? await Task.sleep(for: .seconds(1.2))
-            withAnimation(Motion.gentle(reduceMotion)) { isHighlightingAppLock = false }
+            if highlightedRow == "appLock" { highlightedRow = nil }
         }
         .topNotice(String(localized: "没打开"), message: $appLockProblem)
     }
@@ -69,7 +68,7 @@ struct PrivacyAndSecurityView: View {
             } trailing: {
                 AppLockToggle(problem: $appLockProblem)
             }
-            .background(isHighlightingAppLock ? Color.beamAccentSoft : .clear)
+            .searchHighlight("appLock", highlightedRow)
             .accessibilityIdentifier("privacy-app-lock")
 
             #if os(macOS)
