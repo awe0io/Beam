@@ -359,7 +359,7 @@ extension View {
     }
 }
 
-/// 设置这类分组表单：底色、卡片色和别的页面用同一套（`beamBackground` / `beamSurface`，docs/DESIGN.md 硬规则 16），
+/// 弹出面板里的分组表单（“我”的二级页面用 `MePage`，见 CardList.swift）：底色、卡片色和别的页面用同一套（`beamBackground` / `beamSurface`，docs/DESIGN.md 硬规则 16），
 /// 以后再调颜色只改 Theme 一处，表单跟着变。
 /// 某一行自己写了 `.listRowBackground(...)`（比如透明的按钮行）照旧以它自己的为准。
 struct BeamForm<Content: View>: View {
@@ -373,10 +373,10 @@ struct BeamForm<Content: View>: View {
                 .listRowSeparatorTint(Color.beamSeparator)
         }
         .formStyle(.grouped)
-        // 照 Luma：很浅的灰底、白卡片，卡片之间空 20，一行 52 高（用户 2026-12-18 定）。
+        // 照 Luma：很浅的灰底、白卡片（用户 2026-12-18 定）；卡片之间空 24、一行 53 高，和“我”页一样（硬规则 28）。
         // 保留系统 Form（键盘避让、菜单、输入框焦点、左右滑都照系统的），只改样子。
-        .listSectionSpacing(20)
-        .environment(\.defaultMinListRowHeight, 52)
+        .listSectionSpacing(24)
+        .environment(\.defaultMinListRowHeight, 53)
         .scrollContentBackground(.hidden)
         .background(Color.beamBackground)
         #else

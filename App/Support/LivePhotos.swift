@@ -149,11 +149,7 @@ struct LivePhotoViewer: View {
                 }
                 #endif
             }
-            .alert("没成功", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("好") {}
-            } message: {
-                Text(error ?? "")
-            }
+            .topNotice(String(localized: "没成功"), message: $error)
         }
         .task {
             livePhoto = await LivePhotos.load(photo: files.photo, video: files.video)

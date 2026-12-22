@@ -695,8 +695,8 @@ struct ConversationView: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 4)
                 .frame(minHeight: 44)
-                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .glassEffect(.regular.interactive(), in: .beamInput)
+                .contentShape(.beamInput)
                 .onTapGesture { inputFocused = true }
             }
         }
@@ -2565,7 +2565,7 @@ struct BubbleBackground: View {
 
     var body: some View {
         let color = isOwn ? Color.ownBubble : Color.incomingBubble
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
+        RoundedRectangle.beamBubble
             .fill(color)
             .overlay(alignment: isOwn ? .bottomTrailing : .bottomLeading) {
                 if hasTail {

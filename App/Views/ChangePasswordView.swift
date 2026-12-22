@@ -24,22 +24,16 @@ struct ChangePasswordView: View {
     private enum Field { case current, new, repeated }
 
     var body: some View {
-        BeamForm {
+        MePage(String(localized: "登录密码")) {
             if isDone {
                 done
             } else {
                 fields
             }
         }
-        .formStyle(.grouped)
-        .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("登录密码")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #else
+        #if os(macOS)
         .onAppear { focused = .current }
         #endif
-        .hidesTabBarWithTransition()
         .task { await app.refreshEmail() }
         .sheet(isPresented: $isResetting) {
             ResetPasswordSheet { _ in
@@ -60,92 +54,79 @@ struct ChangePasswordView: View {
     @ViewBuilder
     private var fields: some View {
         if !usesApple {
-            Section {
-                SecureField("当前密码", text: $current)
-                    .textContentType(.password)
-                    .focused($focused, equals: .current)
-                    .submitLabel(.next)
-                    .onSubmit { focused = .new }
-                    .accessibilityIdentifier("password-current")
+            MeSection {
+                MeFieldRow { focused = .current } field: {
+                    SecureField("当前密码", text: $current)
+                        .textContentType(.password)
+                        .focused($focused, equals: .current)
+                        .submitLabel(.next)
+                        .onSubmit { focused = .new }
+                        .accessibilityIdentifier("password-current")
+                }
             } footer: {
                 if prefersPassword {
-                    Button("不记得了，用 Apple 确认") { switchMethod(toPassword: false) }
-                        .font(.footnote)
-                        .buttonStyle(.borderless)
+                    MeFootnoteLink(String(localized: "不记得了，用 Apple 确认")) { switchMethod(toPassword: false) }
                 } else if app.boundEmail?.address != nil {
-                    Button("忘了密码，用邮箱重置") { isResetting = true }
-                        .font(.footnote)
-                        .buttonStyle(.borderless)
+                    MeFootnoteLink(String(localized: "忘了密码，用邮箱重置")) { isResetting = true }
                 }
             }
         }
-        Section {
-            SecureField("新密码", text: $new)
-                .textContentType(.newPassword)
-                .focused($focused, equals: .new)
-                .submitLabel(.next)
-                .onSubmit { focused = .repeated }
-                .accessibilityIdentifier("password-new")
-            SecureField("再输一次", text: $repeated)
-                .textContentType(.newPassword)
-                .focused($focused, equals: .repeated)
-                .submitLabel(.done)
-                .onSubmit(submit)
-                .accessibilityIdentifier("password-repeat")
+        MeSection {
+            MeFieldRow { focused = .new } field: {
+                SecureField("新密码", text: $new)
+                    .textContentType(.newPassword)
+                    .focused($focused, equals: .new)
+                    .submitLabel(.next)
+                    .onSubmit { focused = .repeated }
+                    .accessibilityIdentifier("password-new")
+            }
+            MeDivider(inset: 20)
+            MeFieldRow { focused = .repeated } field: {
+                SecureField("再输一次", text: $repeated)
+                    .textContentType(.newPassword)
+                    .focused($focused, equals: .repeated)
+                    .submitLabel(.done)
+                    .onSubmit(submit)
+                    .accessibilityIdentifier("password-repeat")
+            }
         } footer: {
             if let error {
                 Text(error).foregroundStyle(Color.beamDanger)
             } else if usesApple {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("至少 8 位。提交时用 Apple 确认是你本人，不用原来的密码。设好后能在别的设备上用它登录，扫码登录电脑、移除设备也要用。")
-                    Button("记得当前密码，用它来改") { switchMethod(toPassword: true) }
-                        .font(.footnote)
-                        .buttonStyle(.borderless)
+                    MeFootnoteLink(String(localized: "记得当前密码，用它来改")) { switchMethod(toPassword: true) }
                 }
             } else {
                 Text("至少 8 位。通行密钥和加密聊天不受影响。")
             }
         }
         if !usesApple {
-            Section {
-                Toggle("让其他设备都重新登录", isOn: $signOutOthers)
+            MeSection {
+                MeRow { Text("让其他设备都重新登录") } trailing: {
+                    Toggle("让其他设备都重新登录", isOn: $signOutOthers).labelsHidden()
+                }
             } footer: {
                 Text("丢了设备或者担心密码泄露时打开。这台设备不受影响，其他设备要用新密码重新登录。")
             }
         }
         // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17）。
-        Section {
-            Button(action: submit) {
-                OnboardingButtonLabel(title: usesApple ? String(localized: "设置密码") : String(localized: "修改密码"), isWorking: isWorking)
-            }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+        MeSubmitButton(title: usesApple ? String(localized: "设置密码") : String(localized: "修改密码"), isWorking: isWorking, action: submit)
             .disabled(isWorking || (current.isEmpty && !usesApple) || new.isEmpty || repeated.isEmpty)
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-        }
     }
 
     @ViewBuilder
     private var done: some View {
-        Section {
-            StatusCard(
-                tone: .success,
-                title: String(localized: "密码改好了"),
-                detail: signOutOthers ? String(localized: "其他设备要用新密码重新登录。") : String(localized: "下次在新设备上登录用新密码。")
-            )
+        MeSection {
+            MeRow {
+                StatusCard(
+                    tone: .success,
+                    title: String(localized: "密码改好了"),
+                    detail: signOutOthers ? String(localized: "其他设备要用新密码重新登录。") : String(localized: "下次在新设备上登录用新密码。")
+                )
+            } trailing: { EmptyView() }
         }
-        Section {
-            Button { dismiss() } label: {
-                OnboardingButtonLabel(title: String(localized: "完成"))
-            }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-        }
+        MeSubmitButton(title: String(localized: "完成")) { dismiss() }
     }
 
     private func switchMethod(toPassword: Bool) {

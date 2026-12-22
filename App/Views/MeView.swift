@@ -910,6 +910,7 @@ private struct Acknowledgement: Identifiable {
 
 private struct AdvancedView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
     @AppStorage(ReadReceipts.key) private var sendsReadReceipts = true
 
     private var appVersion: String {
@@ -920,62 +921,77 @@ private struct AdvancedView: View {
     }
 
     var body: some View {
-        BeamForm {
-            Section {
-                if let session = app.session {
-                    LabeledContent("服务器", value: session.homeserver.absoluteString)
-                        .textSelection(.enabled)
+        MePage(String(localized: "高级")) {
+            MeSection {
+                MeRow { SettingsRowLabel(String(localized: "发送已读回执"), systemImage: "checkmark.message") } trailing: {
+                    Toggle("发送已读回执", isOn: $sendsReadReceipts).labelsHidden()
                 }
-                LabeledContent("版本", value: appVersion)
-                    .monospacedDigit()
-                LabeledContent("Matrix SDK", value: String(MatrixSDKInfo.gitSHA.prefix(7)))
-                    .monospaced()
-            }
-
-            Section {
-                Toggle("发送已读回执", isOn: $sendsReadReceipts)
             } footer: {
                 Text("关掉后，别人不知道你读没读过他的消息；你自己的几台设备照样同步哪些读过了。")
             }
 
-            Section {
+            MeSection {
                 NavigationLink {
                     LegalDocumentView(document: .privacy)
                         .hidesTabBarWithTransition()
                 } label: {
-                    Text("隐私政策")
+                    MeRow { SettingsRowLabel(String(localized: "隐私政策"), systemImage: "hand.raised.square") } trailing: { MeChevron() }
                 }
+                .buttonStyle(MeRowButtonStyle())
+                MeDivider()
                 NavigationLink {
                     LegalDocumentView(document: .terms)
                         .hidesTabBarWithTransition()
                 } label: {
-                    Text("用户协议")
+                    MeRow { SettingsRowLabel(String(localized: "用户协议"), systemImage: "doc.text") } trailing: { MeChevron() }
                 }
+                .buttonStyle(MeRowButtonStyle())
             }
 
-            Section {
+            MeSection {
+                if let session = app.session {
+                    valueRow(String(localized: "服务器"), session.homeserver.absoluteString, systemImage: "server.rack")
+                    MeDivider()
+                }
+                valueRow(String(localized: "版本"), appVersion, systemImage: "info.circle")
+                MeDivider()
+                valueRow("Matrix SDK", String(MatrixSDKInfo.gitSHA.prefix(7)), systemImage: "shippingbox")
+            }
+
+            MeSection(String(localized: "开源致谢")) {
                 ForEach(Acknowledgement.all) { item in
-                    Link(destination: item.url) {
-                        LabeledContent(item.what) {
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(item.who)
-                                Text(item.license).font(.caption).foregroundStyle(.tertiary)
+                    if item.id != Acknowledgement.all.first?.id { MeDivider(inset: 20) }
+                    Button { openURL(item.url) } label: {
+                        MeRow {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.what)
+                                Text(verbatim: "\(item.who) · \(item.license)")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
                             }
+                        } trailing: {
+                            MeChevron()
                         }
                     }
+                    .buttonStyle(MeRowButtonStyle())
+                    .accessibilityAddTraits(.isLink)
                 }
-            } header: {
-                Text("开源致谢")
             } footer: {
                 Text("Beam 以 GPL-3.0 开源。完整声明见仓库里的 THIRD_PARTY_NOTICES.md。")
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("高级")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
+    }
+
+    /// 行尾只是一个值、点不了的行，值能长按选中拷贝。
+    private func valueRow(_ title: String, _ value: String, systemImage: String) -> some View {
+        MeRow { SettingsRowLabel(title, systemImage: systemImage) } trailing: {
+            Text(value)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
     }
 }
 
@@ -983,45 +999,65 @@ private struct AdvancedView: View {
 struct BlockedUsersView: View {
     @Environment(AppModel.self) private var app
     @State private var users: [String]?
+    /// 正在取消屏蔽的人：等服务器确认了才从列表里去掉。
+    @State private var unblocking: Set<String> = []
     @State private var error: String?
 
     var body: some View {
-        BeamForm {
-            if let users {
-                if users.isEmpty {
-                    Text("没有屏蔽任何用户").foregroundStyle(.secondary)
-                } else {
-                    Section {
-                        ForEach(users, id: \.self) { user in
-                            LabeledContent(user) {
-                                Button("取消屏蔽") { unblock(user) }
-                                    .buttonStyle(.bordered)
-                                    .buttonBorderShape(.capsule)
-                                    .controlSize(.small)
-                            }
-                        }
-                    } footer: {
-                        Text("取消屏蔽后，对方可以再给你发消息和邀请。以前的消息不会回来。")
-                    }
-                }
+        MePage(String(localized: "已屏蔽的用户")) {
+            if let users, users.isEmpty {
+                ContentUnavailableView(
+                    String(localized: "没有屏蔽任何用户"), systemImage: "nosign",
+                    description: Text("在聊天详情里能拉黑对方，之后收不到这个人的消息和邀请。"))
+                    .padding(.top, 48)
             } else {
-                SkeletonRows(count: 2)
-                    .padding(.vertical, 6)
+                list
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("已屏蔽的用户")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
         .task { users = await app.chat?.blockedUsers() ?? [] }
         .topNotice(String(localized: "没成功"), message: $error)
     }
 
+    @ViewBuilder private var list: some View {
+        if let users {
+            MeSection {
+                ForEach(users, id: \.self) { user in
+                    if user != users.first { MeDivider(inset: 20) }
+                    MeRow {
+                        Text(user)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } trailing: {
+                        Button { unblock(user) } label: {
+                            ZStack {
+                                Text("取消屏蔽").opacity(unblocking.contains(user) ? 0 : 1)
+                                if unblocking.contains(user) { WaitingDots(size: 4.5) }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .disabled(unblocking.contains(user))
+                        .accessibilityLabel("取消屏蔽 \(user)")
+                    }
+                }
+            } footer: {
+                Text("取消屏蔽后，对方可以再给你发消息和邀请。以前的消息不会回来。")
+            }
+        } else {
+            MeSection {
+                SkeletonRows(count: 2)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+            }
+        }
+    }
+
     private func unblock(_ user: String) {
-        guard let chat = app.chat else { return }
+        guard let chat = app.chat, !unblocking.contains(user) else { return }
+        unblocking.insert(user)
         Task {
+            defer { unblocking.remove(user) }
             do {
                 try await chat.unblock(userID: user)
                 users = await chat.blockedUsers()

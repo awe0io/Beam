@@ -366,7 +366,7 @@ struct NewGroupSheet: View {
                     Text("不填就按成员的名字显示。群里的消息和文件都端到端加密，被拉的人接受邀请后才能看到。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 20)
                 }
 
                 VStack(alignment: .leading, spacing: 7) {

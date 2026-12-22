@@ -22,8 +22,8 @@ struct DeactivateAccountView: View {
     private var usesApple: Bool { AppleSignIn.isSupported && app.appleLinked == true && !prefersPassword }
 
     var body: some View {
-        BeamForm {
-            Section {
+        MePage(String(localized: "注销账号")) {
+            MeSection {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("注销后：", systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline.weight(.semibold))
@@ -34,7 +34,9 @@ struct DeactivateAccountView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
                 .accessibilityElement(children: .combine)
             }
             if usesBrowser {
@@ -45,12 +47,6 @@ struct DeactivateAccountView: View {
                 passwordSections
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("注销账号")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
         .onChange(of: password) { error = nil }
         .confirmationDialog("确定注销账号？", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("注销", role: .destructive, action: submit)
@@ -59,59 +55,51 @@ struct DeactivateAccountView: View {
         }
     }
 
-    @ViewBuilder private var appleSection: some View {
-        Section {
+    private var appleSection: some View {
+        VStack(spacing: 12) {
             submitButton(isDisabled: false)
-        } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 if let error {
                     Text(error).foregroundStyle(StatusTone.danger.color)
                 } else {
-                    Text("点了以后用 Apple 确认是你本人。")
+                    Text("点了以后用 Apple 确认是你本人。").foregroundStyle(.secondary)
                 }
-                Button("用不了 Apple 确认？改用登录密码") {
+                MeFootnoteLink(String(localized: "用不了 Apple 确认？改用登录密码")) {
                     error = nil
                     prefersPassword = true
                 }
-                .font(.footnote)
-                .buttonStyle(.borderless)
                 .disabled(isWorking)
             }
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
         }
     }
 
     private func submitButton(isDisabled: Bool) -> some View {
-        Button(role: .destructive, action: askToConfirm) {
-            OnboardingButtonLabel(title: String(localized: "注销账号"), isWorking: isWorking)
-        }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
-        .tint(StatusTone.danger.color)
-        .disabled(isWorking || isDisabled || app.isChangingRecovery)
-        .frame(maxWidth: .infinity)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets())
+        MeSubmitButton(title: String(localized: "注销账号"), isWorking: isWorking, tint: StatusTone.danger.color, action: askToConfirm)
+            .disabled(isWorking || isDisabled || app.isChangingRecovery)
     }
 
     /// 服务器不收密码确认：到服务器的账号管理网页上注销（网页上会再确认一次）。
     @ViewBuilder private var browserSection: some View {
-        Section {
-            Button(action: openAccountPage) {
-                OnboardingButtonLabel(title: String(localized: "到账号管理网页注销"), isWorking: isOpeningBrowser)
+        VStack(spacing: 12) {
+            MeSubmitButton(title: String(localized: "到账号管理网页注销"), isWorking: isOpeningBrowser,
+                           tint: StatusTone.danger.color, action: openAccountPage)
+                .disabled(isOpeningBrowser || app.isChangingRecovery)
+            Group {
+                if let error {
+                    Text(error).foregroundStyle(StatusTone.danger.color)
+                } else {
+                    Text("这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的聊天备份密钥加密，服务器解不开）。")
+                        .foregroundStyle(.secondary)
+                }
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
-            .tint(StatusTone.danger.color)
-            .disabled(isOpeningBrowser || app.isChangingRecovery)
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-        } footer: {
-            if let error {
-                Text(error).foregroundStyle(StatusTone.danger.color)
-            } else {
-                Text("这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的聊天备份密钥加密，服务器解不开）。")
-            }
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
         }
     }
 
@@ -130,34 +118,36 @@ struct DeactivateAccountView: View {
     }
 
     @ViewBuilder private var passwordSections: some View {
-            Section {
+        MeSection {
+            MeFieldRow { focused = true } field: {
                 SecureField("登录密码", text: $password)
                     .textContentType(.password)
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(askToConfirm)
                     .accessibilityIdentifier("deactivate-password")
-            } footer: {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let error {
-                        Text(error).foregroundStyle(StatusTone.danger.color)
-                    } else {
-                        Text("输入登录密码确认是你本人。")
-                    }
-                    if app.appleLinked == true {
-                        Text("这个账号关联了 Apple。用密码注销的话，那个 Apple 账号以后不能再注册 Beam；授权要自己到“设置 → 你的名字 → 通过 Apple 登录”里移除。")
-                    }
-                    // 扫码登录的这台设备：账号可能根本没设过密码（比如在别的服务器上用网页登录注册的）。
-                    if app.session?.usesOAuth == true {
-                        Button("没有登录密码？到账号管理网页注销") { needsBrowser = true }
-                            .font(.footnote)
-                            .buttonStyle(.borderless)
-                    }
+            }
+            // 扫码登录的这台设备：账号可能根本没设过密码（比如在别的服务器上用网页登录注册的）。
+            if app.session?.usesOAuth == true {
+                MeDivider(inset: 20)
+                Button { needsBrowser = true } label: {
+                    MeRow { Text("没有登录密码？到账号管理网页注销") } trailing: { MeChevron() }
+                }
+                .buttonStyle(MeRowButtonStyle())
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error {
+                    Text(error).foregroundStyle(StatusTone.danger.color)
+                } else {
+                    Text("输入登录密码确认是你本人。")
+                }
+                if app.appleLinked == true {
+                    Text("这个账号关联了 Apple。用密码注销的话，那个 Apple 账号以后不能再注册 Beam；授权要自己到“设置 → 你的名字 → 通过 Apple 登录”里移除。")
                 }
             }
-            Section {
-                submitButton(isDisabled: password.isEmpty)
-            }
+        }
+        submitButton(isDisabled: password.isEmpty)
     }
 
     private static let consequences = [

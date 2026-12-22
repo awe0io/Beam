@@ -878,7 +878,8 @@
 "00" = "00";
 "99+" = "99+";
 "Beam" = "Beam";
-"IP %@" = "IP %@";
+"在聊天详情里能拉黑对方，之后收不到这个人的消息和邀请。" = "You can block someone from the chat details. You won't get their messages or invites after that.";
+"取消拉黑 %@" = "Unblock %@";
 "Matrix SDK" = "Matrix SDK";
 "matrix.example.com" = "matrix.example.com";
 "·" = "·";
