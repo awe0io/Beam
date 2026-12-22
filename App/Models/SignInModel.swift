@@ -419,6 +419,8 @@ final class SignInModel {
     func useOwnServer() {
         guard step == .mode, !isWorking else { return }
         usesOwnServer = true
+        // 别的服务器不认苹果登录：回首屏重新选登录还是注册，不能拿苹果的身份注册到 Beam 的服务器上去。
+        if mode == .apple { mode = nil }
         if serverText == Self.defaultServer { serverText = "" }
         error = nil
         step = .server
