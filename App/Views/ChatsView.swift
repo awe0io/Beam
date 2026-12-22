@@ -54,7 +54,12 @@ struct ChatsView: View {
         // 置顶的排在前面（“我的设备”固定在它们上面）。
         let rooms = RoomSummary.pinnedFirst(app.rooms)
         guard !text.isEmpty else { return rooms }
-        return rooms.filter { $0.name.localizedStandardContains(text) }
+        // 姓名、用户名都能搜（用户名不带服务器，不然搜“beam”谁都对得上）。
+        let handle = text.hasPrefix("@") ? String(text.dropFirst()) : text
+        return rooms.filter { room in
+            room.name.localizedStandardContains(text)
+                || room.directUserID.flatMap { MatrixUserID($0) }?.localpart.localizedStandardContains(handle) == true
+        }
     }
 
     var body: some View {
@@ -240,9 +245,9 @@ struct ChatsView: View {
                 Button("拒绝并拉黑", role: .destructive) { respond(to: room, accept: false, blocking: inviter) }
             }
         } message: { room in
-            // 昵称谁都能改：给人看真正的账号，防冒充熟人。
+            // 姓名谁都能改：给人看真正的账号，防冒充熟人。
             if let inviter = room.inviterID {
-                Text("对方的账号是 \(inviter)。不认识就拒绝，昵称可以随便改，看账号。")
+                Text("对方的用户名是 \(inviter)。不认识就拒绝，姓名可以随便改，看用户名。")
             }
         }
         .confirmationDialog(
@@ -653,7 +658,9 @@ private struct AddFriendSheet: View {
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity)
             }
-            .onChange(of: input) { error = nil }
+            .onChange(of: input) {
+                error = MatrixUserID.looksLikeEmail(input) ? String(localized: "加好友填对方的用户名，不是邮箱") : nil
+            }
         }
         // 一打开就弹键盘（2026-12-18 录屏：没弹键盘时半屏里只有一个输入框，“开始聊天”孤零零沉在底下）。
         // 键盘升起后面板跟着上移，按钮紧挨键盘上方。

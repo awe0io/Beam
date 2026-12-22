@@ -755,7 +755,7 @@ extension SignInView {
         } else if model.step == .code {
             // 只在这一步走秒；到时间才点得动。
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                let wait = model.resendWait(at: context.date)
+                let wait = model.emailCode.wait(at: context.date)
                 tertiaryCapsule(
                     title: wait > 0 ? String(localized: "\(wait) 秒后可以重新发送") : String(localized: "重新发送"),
                     systemImage: nil,

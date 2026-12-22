@@ -32,8 +32,8 @@ enum AutoDownload: String, CaseIterable, Identifiable {
     }
 }
 
-/// “我”：顶部大头像、昵称和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
-/// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改昵称。
+/// “我”：顶部大头像、姓名和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
+/// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改姓名。
 ///
 /// 头像往上滚时被吸进灵动岛的动效移植自 Innei/Yohaku（它照 Telegram 的遮罩动画做的，见 `IslandAvatarView`）：
 /// 不画假的灵动岛，头像本身被裁成吸进岛下沿的形状、变黑变糊，最后藏到真岛下面（用户 2026-12-13 定的）。
@@ -73,7 +73,7 @@ struct MeView: View {
     /// 列表能看到的高度（去掉状态栏、底栏）。
     @State private var visibleHeight: CGFloat = 0
     #if os(iOS)
-    /// 交给 UIKit 画的头像图（照片或首字母），头像或昵称变了才重画。
+    /// 交给 UIKit 画的头像图（照片或首字母），头像或姓名变了才重画。
     @State private var avatarImage: UIImage?
     #endif
 
@@ -167,10 +167,10 @@ struct MeView: View {
         } message: {
             Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用聊天恢复密码找回。")
         }
-        .alert("修改昵称", isPresented: $isEditingName) {
-            TextField("昵称", text: $editingName)
-                // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
-                // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
+        .alert("修改姓名", isPresented: $isEditingName) {
+            TextField("姓名", text: $editingName)
+                // Matrix 对姓名长度有限制，太长服务器会拒，这里先截住。
+                // 只截用户新输入的；原来就超长的姓名不动，打开再关掉不会被改掉。
                 .onChange(of: editingName) { _, new in
                     if new != displayName, new.count > Self.maxNameLength {
                         editingName = String(new.prefix(Self.maxNameLength))
@@ -193,6 +193,7 @@ struct MeView: View {
         // 进“我”页顺手再问一次管理房间（断网时没问成、刚被设成管理员）。
         .task(id: app.chat == nil) { await app.checkServerConsole() }
         .task(id: app.session?.userID) { await app.refreshAppleLink() }
+        .task(id: app.session?.userID) { await app.refreshEmail() }
         #if os(iOS)
         .photosPicker(isPresented: $isPickingAvatar, selection: $pickedAvatar, matching: .images)
         .onChange(of: pickedAvatar) { _, item in
@@ -211,6 +212,8 @@ struct MeView: View {
                 DevicesView()
             case .password:
                 ChangePasswordView()
+            case .email:
+                EmailAccountView()
             case .apple:
                 #if os(iOS)
                 AppleAccountView()
@@ -376,7 +379,7 @@ struct MeView: View {
                     Clipboard.copy(session.userID.description)
                     copiedAccount += 1
                 } label: {
-                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝账号") : session.userID.description)
+                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝用户名") : app.handle(session.userID.description))
                         .font(.system(size: subtitleFontSize))
                         .foregroundStyle(copiedAccount > 0 && showsCopied ? StatusTone.success.color : .secondary)
                         .lineLimit(1)
@@ -385,12 +388,12 @@ struct MeView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    Button("拷贝账号", systemImage: "doc.on.doc") { Clipboard.copy(session.userID.description) }
-                    ShareLink(item: session.userID.description) { Label("分享账号", systemImage: "square.and.arrow.up") }
+                    Button("拷贝用户名", systemImage: "doc.on.doc") { Clipboard.copy(session.userID.description) }
+                    ShareLink(item: session.userID.description) { Label("分享用户名", systemImage: "square.and.arrow.up") }
                 }
                 .opacity(headerOpacity)
-                .accessibilityLabel("账号 \(session.userID.description)")
-                .accessibilityHint("拷贝账号")
+                .accessibilityLabel("用户名 \(app.handle(session.userID.description))")
+                .accessibilityHint("拷贝用户名")
                 .sensoryFeedback(.success, trigger: copiedAccount)
                 .task(id: copiedAccount) {
                     guard copiedAccount > 0 else { return }
@@ -399,12 +402,12 @@ struct MeView: View {
                     showsCopied = false
                 }
             }
-            // 新昵称没传到服务器：蓝字提醒（进行中的事用蓝色），点了马上重试。
+            // 新姓名没传到服务器：蓝字提醒（进行中的事用蓝色），点了马上重试。
             if app.nameSyncFailed {
                 Button {
                     Task { await app.pushPendingName() }
                 } label: {
-                    Label("新昵称还没同步，点这里重试", systemImage: "arrow.clockwise")
+                    Label("新姓名还没同步，点这里重试", systemImage: "arrow.clockwise")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                 }
@@ -446,6 +449,10 @@ struct MeView: View {
             SettingsSearchItem(id: "password", title: String(localized: "登录密码"), systemImage: "lock.rotation",
                                keywords: [String(localized: "密码")], target: .route(.password)),
         ]
+        if app.boundEmail != nil {
+            items.append(SettingsSearchItem(id: "email", title: String(localized: "邮箱"), systemImage: "envelope",
+                                            keywords: [String(localized: "换邮箱"), "Email"], target: .route(.email)))
+        }
         if showsApple {
             items.append(SettingsSearchItem(id: "apple", title: String(localized: "Apple 登录"), systemImage: "apple.logo",
                                             keywords: [String(localized: "苹果"), "Apple ID"], target: .route(.apple)))
@@ -592,6 +599,21 @@ struct MeView: View {
                 }
                 .buttonStyle(MeRowButtonStyle())
                 MeDivider()
+                if let email = app.boundEmail {
+                    NavigationLink(value: MeRoute.email) {
+                        MeRow { SettingsRowLabel(String(localized: "邮箱"), systemImage: "envelope") } trailing: {
+                            if let address = email.address {
+                                Text(address).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            } else {
+                                Text("未绑定").foregroundStyle(StatusTone.progress.color)
+                            }
+                            MeChevron()
+                        }
+                    }
+                    .buttonStyle(MeRowButtonStyle())
+                    .accessibilityIdentifier("me-email")
+                    MeDivider()
+                }
                 NavigationLink(value: MeRoute.password) {
                     MeRow { SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation") } trailing: { MeChevron() }
                 }
@@ -927,7 +949,7 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case devices, password, apple, recoveryKey, advanced, deactivate
+    case devices, email, password, apple, recoveryKey, advanced, deactivate
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。

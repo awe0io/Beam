@@ -113,7 +113,7 @@ struct ReportCard: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// “bob（@bob:beam.awe0.com）”：昵称是对方自己起的，完整 ID 一定写上，免得封错人。
+    /// “bob（@bob:beam.awe0.com）”：姓名是对方自己起的，完整 ID 一定写上，免得封错人。
     private func name(of userID: String) -> String {
         if case .loaded(let status?) = target, let display = status.displayName, !display.isEmpty {
             return String(localized: "\(display)（\(userID)）")

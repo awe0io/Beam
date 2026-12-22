@@ -107,7 +107,6 @@
 "手机上已经登录了 Beam 就扫码；注册要是需要邀请码，找邀请你的人要" = "If Beam is signed in on your phone, scan a code. If registration needs an invite code, ask whoever invited you.";
 "登录还是注册" = "Sign in or register?";
 "注册要是需要邀请码，找邀请你的人要" = "If registration needs an invite code, ask whoever invited you.";
-"已填好" = "Entered";
 "这个邀请码是 %@ 上的，要换到那台服务器注册。" = "This invite code is for %@. Switch to that server to register.";
 "换到 %@" = "Switch to %@";
 "先填服务器地址" = "Enter the server address first.";
@@ -124,15 +123,12 @@
 "上一步" = "Back";
 "端到端加密聊天，原画质互传" = "End-to-end encrypted chat, original-quality sharing";
 "改用 Beam 的服务器" = "Use Beam's server instead";
-"忘了密码：现在还不能自己找回，请服务器管理员帮你重置。" = "Forgot your password? You can't reset it yourself yet. Ask your server admin to reset it.";
 "%lld 秒后可以重新发送" = "Resend in %llds";
 "重新发送" = "Resend";
 "邮箱" = "Email";
 "验证码" = "Code";
 "你的邮箱" = "Your email";
 "输入验证码" = "Enter the code";
-"用来收验证码，别的用户看不到；后面还要填邀请码" = "We'll send a code here. Other users can't see it. You'll also need an invite code next.";
-"用来收验证码，别的用户看不到" = "We'll send a code here. Other users can't see it.";
 "已发到 %@，10 分钟内有效；没收到就看看垃圾邮件" = "Sent to %@. Valid for 10 minutes. Not there? Check your spam folder.";
 "先填邮箱" = "Enter your email first";
 "验证码是 6 位数字" = "The code is 6 digits";
@@ -144,14 +140,11 @@
 "格式正确" = "Looks good";
 "正在查用户名" = "Checking the username";
 "这个用户名可以用" = "This username is available";
-"iPhone 上已经登录了 Beam，用这个最省事" = "Easiest if Beam is already signed in on your iPhone";
 "用账号密码登录" = "Sign in with username and password";
 "已经有账号" = "I already have an account";
 "注册新账号" = "Create an account";
-"有的服务器要邀请码" = "Some servers require an invite code";
 "需要邀请码" = "Requires an invite code";
 "用自己的服务器" = "Use your own server";
-"自己搭了 Matrix 服务器" = "For your own Matrix server";
 "邀请码" = "Invite code";
 
 // 应用锁
@@ -222,7 +215,6 @@
 "接受" = "Accept";
 "拒绝" = "Decline";
 "拒绝并拉黑" = "Decline and Block";
-"对方的账号是 %@。不认识就拒绝，昵称可以随便改，看账号。" = "Their account is %@. Decline if you don't know them. Anyone can pick any display name, so check the account.";
 "我的设备" = "My Devices";
 "手机和电脑之间互传原文件" = "Send original files between your phone and computer";
 "邀请你聊天，点一下接受" = "Invited you to chat. Tap to accept.";
@@ -430,9 +422,6 @@
 "密码不对，再试一次" = "Incorrect password. Try again.";
 
 // 文件、看图
-"“我的设备”里收发的照片和文件。" = "Photos and files sent in My Devices.";
-"“我的设备”里收发的。别的聊天的照片和文件，在右上角挑一个聊天看。" = "Sent in My Devices. To see another chat's photos and files, pick a chat at the top right.";
-"其他聊天的照片和文件" = "Photos and Files in Other Chats";
 "分享" = "Share";
 "没存进相册" = "Couldn't Save to Photos";
 "原图原样存进去了" = "The original was saved as is.";
@@ -440,7 +429,6 @@
 "动图和这种格式在这里看不了" = "Animated images and this format can't be shown here";
 "用快速查看打开" = "Open in Quick Look";
 "打不开这张图片" = "Can't Open This Image";
-"下载没成功，稍后再试。" = "Download failed. Try again later.";
 
 // “我”页
 "仅无线局域网" = "Wi-Fi Only";
@@ -453,18 +441,12 @@
 "重新登录来加密本机数据？" = "Sign In Again to Encrypt Local Data?";
 "退出并重新登录" = "Sign Out and Sign In Again";
 "这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用聊天恢复密码找回。" = "Chat data on this device was created by an older version and isn't encrypted on the device. Sign out and sign in again to encrypt it. Use your recovery key to get old messages back.";
-"修改昵称" = "Edit Display Name";
-"昵称" = "Display Name";
 "别人在聊天里看到的名字。" = "The name others see in chats.";
 "没打开" = "Couldn't Open";
 "设置头像" = "Set Photo";
 "更换头像" = "Change Photo";
 "头像" = "Photo";
-"已拷贝账号" = "Account Copied";
 "拷贝账号" = "Copy Account";
-"分享账号" = "Share Account";
-"账号 %@" = "Account %@";
-"新昵称还没同步，点这里重试" = "Your new display name hasn't synced. Tap to retry.";
 "聊天恢复密码" = "Recovery Key";
 "本机数据加密" = "Local Data Encryption";
 "未加密" = "Not Encrypted";
@@ -582,7 +564,6 @@
 "服务器要求重新输入密码。这台设备上的聊天记录都还在，输入后接着用。" = "The server needs your password again. Your chats on this device are still here.";
 "继续" = "Continue";
 "退出这个账号" = "Sign Out of This Account";
-"忘了密码（现在还不能自己找回，可以请服务器管理员重置），或者服务器已经移除了这台设备时用。" = "Use this if you forgot your password (you can't reset it yourself yet, so ask your server admin) or the server removed this device.";
 "退出这个账号？" = "Sign Out of This Account?";
 "这台设备上的聊天记录会删掉。开启过聊天恢复密码的话，重新登录后输入它还能找回以前的消息。" = "Chats on this device will be deleted. If you turned on Recovery Key, you can get old messages back by entering it after you sign in again.";
 
@@ -670,7 +651,6 @@
 "群名" = "Group Name";
 "修改群名" = "Rename Group";
 "群里的人都会看到新名字。" = "Everyone in the group will see the new name.";
-"拷贝账号或拉黑" = "Copy account or block";
 "照片和文件" = "Photos and Files";
 "端到端加密" = "End-to-End Encrypted";
 "没有加密" = "Not Encrypted";
@@ -705,7 +685,6 @@
 "先给手机设置锁屏密码" = "Set a Passcode First";
 "电脑登录后能看到你全部的聊天记录，要先用面容或锁屏密码确认是你本人。在“设置 → 面容 ID 与密码”里设置后再来。" = "Once signed in, your computer can see all your chats, so you need to confirm it's you with Face ID or your passcode. Set one up in Settings → Face ID & Passcode, then come back.";
 "没有相机权限" = "No Camera Access";
-"在设置里允许 Beam 使用相机，才能扫电脑上的二维码。" = "Allow Beam to use the camera in Settings to scan the QR code on your computer.";
 "相机打不开" = "Can't Open the Camera";
 "可能正被别的 App 用着。关掉用相机的 App 后再试一次。" = "Another app may be using it. Close that app and try again.";
 "电脑已获准登录" = "Computer Approved";
@@ -715,7 +694,6 @@
 "关闭手电筒" = "Turn Off Flashlight";
 "打开手电筒" = "Turn On Flashlight";
 "正在连接电脑…" = "Connecting to your computer…";
-"将电脑上的二维码放入框内" = "Fit the QR code on your computer in the frame";
 "在电脑上打开 Beam，选“用手机扫码登录”" = "Open Beam on your computer and choose “Sign In with Your Phone”";
 "在电脑上输入这两位数" = "Enter These Two Digits on Your Computer";
 "核对码 %@" = "Check code %@";
@@ -831,7 +809,6 @@
 "我们的服务器存了什么" = "What our server stores";
 "为了让聊天能用，服务器需要存这些（Matrix 协议本身决定的）：" = "To make messaging work, the server has to store the following (as required by the Matrix protocol):";
 "账号：" = "Account: ";
-"用户名、昵称、头像、密码的哈希值。用于登录，让好友找到你。" = "username, display name, avatar and password hash. Used for signing in and letting friends find you.";
 "设备：" = "Devices: ";
 "设备名、设备 ID、最近一次使用的时间和 IP 地址。用于在“已登录的设备”里给你看，发现陌生设备。" = "device name, device ID, last-seen time and IP address. Used to show you your signed-in devices so you can spot unknown ones.";
 "加密后的消息、文件和加密钥匙备份：" = "Encrypted messages, files and encrypted key backups: ";
@@ -941,9 +918,6 @@
 "已置顶" = "Pinned";
 "搜索设置" = "Search Settings";
 "我的二维码" = "My QR Code";
-"编辑昵称" = "Edit Name";
-"我的账号二维码" = "QR code for my account";
-"别人用相机扫一扫就能看到你的账号；在 Beam 里点“添加好友”填这个账号，就能和你开始加密聊天。" = "Others can scan this with their camera to see your account. In Beam, they can tap “Add Friend” and enter it to start an encrypted chat with you.";
 "搜索" = "Search";
 "推送" = "Push";
 "锁" = "Lock";
@@ -959,7 +933,6 @@
 "打开聊天详情" = "Opens chat details";
 "消息…" = "Message…";
 "%lld 位成员" = "%lld members";
-"打开“我”" = "Opens Me";
 "已发送" = "Sent";
 "%lld 人已读" = "Read by %lld";
 "扫一扫" = "Scan";
@@ -983,7 +956,6 @@
 "现在验证了邮箱就能注册，不用邀请码。" = "Anyone who verifies an email address can sign up.";
 "没关掉：服务器上又有了新的邀请码，再试一次" = "Still on: the server has new invite codes. Try again.";
 "邮箱：" = "Email address: ";
-"服务器打开了邮箱验证以后，注册时要填。用来发注册的验证码、防止批量注册；和账号存在一起，别的用户看不到，注销账号时删除。验证码邮件由我们自己的邮件服务器发给你的邮箱服务商，发信日志里会有你的邮箱和发送结果。" = "Required at sign-up once the server turns on email verification. Used to send the sign-up code and prevent bulk registration. Stored with your account, not visible to other users, and deleted when you delete your account. Codes are sent by our own mail server to your email provider; its delivery log includes your address and the result.";
 "我们不要求手机号，不收集通讯录，不往你的邮箱发广告。" = "We don't ask for a phone number, don't collect your contacts, and don't send marketing email.";
 "注册可能需要验证邮箱、填邀请码（注册时会告诉你要哪些）。你要对自己账号下的活动负责，保管好密码和恢复密码；恢复密码丢了，我们无法帮你找回加密的聊天记录。" = "Registration may require verifying your email address and entering an invite code (you're told which when signing up). You are responsible for activity on your account and for keeping your password and recovery key safe; if you lose your recovery key we cannot recover your encrypted message history.";
 
@@ -1004,9 +976,66 @@
 "苹果" = "Apple";
 "已关联" = "Linked";
 "未关联" = "Not linked";
-"忘了密码、或者是用 Apple 注册的：返回点“通过 Apple 继续”。没关联过 Apple 的，请服务器管理员帮你重置。" = "Forgot your password, or signed up with Apple? Go back and tap “Continue with Apple”. If you never linked Apple, ask the server admin to reset it.";
 "账号已注销。还要在“设置 → 你的名字 → 通过 Apple 登录”里移除 Beam" = "Account deleted. Also remove Beam in Settings → your name → Sign in with Apple";
-"用 Apple 注册只填用户名，不用带服务器" = "Enter just a username when signing up with Apple, without a server";
 "Apple 登录：" = "Sign in with Apple: ";
-"用“通过 Apple 继续”登录、注册或者关联过才有：Apple 给这个 App 的用户标识，只用来认出是你。注册时还会用 Apple 给的邮箱（可以选“隐藏邮件地址”），和上面的邮箱一样处理。不存 Apple 的登录令牌，也不要你的姓名。用 Apple 确认来注销时，马上删除并撤销授权；用密码注销的，这个标识会留着，授权要你自己到 Apple 账号里移除。" = "Only if you signed in, signed up or linked with “Continue with Apple”: the user identifier Apple gives this app, used only to recognize you. Sign-up also uses the email address Apple provides (you can choose “Hide My Email”), handled like the email address above. We don't store Apple sign-in tokens or ask for your name. If you confirm account deletion with Apple, it is deleted immediately and the authorization is revoked; if you delete with your password, the identifier is kept and you need to remove the authorization in your Apple Account yourself.";
 "数据保存到你注销账号为止。在 App 的“我 → 注销账号”里输入登录密码（或者用 Apple 确认）就能注销，也可以通过下面的方式联系我们删除。注销时：" = "Data is kept until you delete your account. You can delete it in the app under “Me → Delete Account” by entering your password (or confirming with Apple), or contact us to have it deleted. When you delete your account:";
+
+// 邮箱登录、姓名和用户名
+"忘了密码，用邮箱重置" = "Forgot it? Reset by email";
+"对方的用户名是 %@。不认识就拒绝，姓名可以随便改，看用户名。" = "Their username is %@. Decline if you don't know them. Anyone can pick any name, so check the username.";
+"加好友填对方的用户名，不是邮箱" = "Enter their username, not their email";
+"6 位验证码" = "6-digit code";
+"发送验证码" = "Send Code";
+"验证码 10 分钟内有效；没收到就看看垃圾邮件。" = "The code is valid for 10 minutes. If it doesn't arrive, check your spam folder.";
+"邮箱换好了，下次用新邮箱登录。" = "Email changed. Use the new one next time you sign in.";
+"新邮箱" = "New email";
+"绑定后用它登录，忘了密码也靠它找回。别的用户看不到。" = "Use it to sign in and to reset a forgotten password. Other users can't see it.";
+"换好后用新邮箱登录，原来的就不能登录了。" = "You'll sign in with the new email. The old one will stop working.";
+"确认是你本人。" = "Confirms it's you.";
+"绑定邮箱" = "Add Email";
+"换邮箱" = "Change Email";
+"用它登录、找回密码。这是 Apple 的隐藏邮件地址，发到这里的信会转到你的真邮箱。" = "Used to sign in and reset your password. This is an Apple Hide My Email address; mail sent here is forwarded to your real inbox.";
+"用它登录、找回密码。别的用户看不到。" = "Used to sign in and reset your password. Other users can't see it.";
+"先给这个邮箱发验证码" = "Send a code to this email first";
+"填这个账号的邮箱。" = "Enter this account's email.";
+"重置登录密码" = "Reset Password";
+"用户名、姓名、头像、密码的哈希值。用于登录，让好友找到你。" = "username, display name, avatar and password hash. Used for signing in and letting friends find you.";
+"编辑姓名" = "Edit Name";
+"别人在 Beam 里点“扫一扫”扫它，或者“添加好友”填你的用户名，就能和你开始加密聊天。" = "Others can scan this with “Scan” in Beam, or enter your username in “Add Contact”, to start an encrypted chat with you.";
+"拷贝用户名" = "Copy Username";
+"修改姓名" = "Edit Name";
+"姓名" = "Name";
+"已拷贝用户名" = "Username copied";
+"分享用户名" = "Share Username";
+"用户名 %@" = "Username %@";
+"新姓名还没同步，点这里重试" = "Your new name hasn't synced. Tap to retry.";
+"未绑定" = "Not added";
+"填对方的用户名，不是邮箱" = "Enter their username, not their email";
+"忘了密码" = "Forgot password";
+"服务器已经移除了这台设备时用。" = "Use this if the server has removed this device.";
+"忘了密码（这台服务器不能自己找回，可以请管理员重置），或者服务器已经移除了这台设备时用。" = "Use this if the server has removed this device, or if you forgot your password (this server has no self-service reset; ask its admin).";
+"拷贝用户名或拉黑" = "Copy username or block";
+"你有 Beam 账号了吗？" = "Do you already have a Beam account?";
+"创建新账号" = "Create New Account";
+"关联已有账号" = "Link Existing Account";
+"你隐藏了邮箱，Beam 认不出你以前注册过没有。已经有账号就关联上，不然会多出一个新账号。" = "Your email is hidden, so Beam can't tell whether you've signed up before. If you have an account, link it; otherwise you'll end up with a second one.";
+"忘了密码：这台服务器不能自己找回，请它的管理员帮你重置。" = "Forgot your password? This server has no self-service reset. Ask its admin to reset it.";
+"同时退出其他设备" = "Sign out other devices";
+"设个新密码" = "Set a new password";
+"你的姓名" = "Your name";
+"别人靠它找到你。小写字母、数字和 . _ = - / +，注册后不能改" = "People find you by this. Lowercase letters, numbers and . _ = - / +. It can't be changed later";
+"%@ 注册过 Beam。输登录密码关联上，以后点“通过 Apple 继续”就能登录" = "%@ already has a Beam account. Enter its password to link it, then you can sign in with “Continue with Apple”";
+"输登录密码关联上，以后点“通过 Apple 继续”就能登录" = "Enter your password to link it, then you can sign in with “Continue with Apple”";
+"至少 8 位。聊天恢复密码是另一个，不受影响" = "At least 8 characters. Your recovery key is separate and won't change";
+"别人在聊天里看到的名字，以后随时能改；空着就先显示用户名" = "The name people see in chats. You can change it anytime; leave it empty to show your username";
+"注册 Beam 时用的邮箱" = "The email you signed up to Beam with";
+"登录和找回密码都用它，别的用户看不到；后面还要填邀请码" = "For signing in and resetting your password. Other users can't see it. You'll also need an invite code";
+"登录和找回密码都用它，别的用户看不到" = "For signing in and resetting your password. Other users can't see it";
+"注册时用的邮箱" = "The email you signed up with";
+"关联并登录" = "Link and Sign In";
+"重置并登录" = "Reset and Sign In";
+"跳过" = "Skip";
+"只填用户名，不用带服务器" = "Just the username, without the server";
+"邮箱验证过期了，再点一次“忘了密码”" = "The email verification expired. Tap “Forgot password” again";
+"服务器打开了邮箱验证以后，注册时要填。用来登录、找回密码、发验证码、防止批量注册；和账号存在一起，别的用户看不到，注销账号时删除。验证码邮件由我们自己的邮件服务器发给你的邮箱服务商，发信日志里会有你的邮箱和发送结果。" = "Required at sign-up once the server turns on email verification. Used to sign in, reset your password, send verification codes and prevent bulk registration. Stored with your account, not visible to other users, and deleted when you delete your account. Codes are sent by our own mail server to your email provider; its delivery log includes your address and the result.";
+"用“通过 Apple 继续”登录、注册或者关联过才有：Apple 给这个 App 的用户标识，只用来认出是你。注册时还会用 Apple 给的邮箱（可以选“隐藏邮件地址”），和上面的邮箱一样处理。不存 Apple 的登录令牌；Apple 给的姓名只用来填好你的 Beam 姓名。用 Apple 确认来注销时，马上删除并撤销授权；用密码注销的，这个标识会留着，授权要你自己到 Apple 账号里移除。" = "Only if you signed in, signed up or linked with “Continue with Apple”: the user identifier Apple gives this app, used only to recognize you. Sign-up also uses the email address Apple provides (you can choose “Hide My Email”), handled like the email address above. We don't store Apple sign-in tokens; the name Apple provides is only used to fill in your Beam name. If you confirm account deletion with Apple, it is deleted immediately and the authorization is revoked; if you delete with your password, the identifier is kept and you need to remove the authorization in your Apple Account yourself.";

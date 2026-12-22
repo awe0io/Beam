@@ -114,12 +114,12 @@ final class AppModel {
     @ObservationIgnored private var consoleRetry: Task<Void, Never>?
     /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
     private(set) var chatProblem: String?
-    /// 自己的昵称和头像（“我”页顶部）。
+    /// 自己的姓名和头像（“我”页顶部）。
     private(set) var profile = OwnProfile()
-    /// 改了但还没传到服务器的昵称（没网、服务器没回）：界面先显示它，连上后自动重试。
+    /// 改了但还没传到服务器的姓名（没网、服务器没回）：界面先显示它，连上后自动重试。
     /// 按账号存在 UserDefaults 里，App 被杀掉重开也还会接着传。
     private(set) var pendingName: String?
-    /// 上一次传昵称失败了（“我”页显示一行蓝字，点了重试）。
+    /// 上一次传姓名失败了（“我”页显示一行蓝字，点了重试）。
     private(set) var nameSyncFailed = false
     /// 登录后的聊天服务；没登录是 nil。
     private(set) var chat: (any ChatService)?
@@ -163,7 +163,7 @@ final class AppModel {
     private(set) var lockCheckFailed = 0
     /// 换了一个聊天服务（重新输入密码后）就加一：主界面按它重建，旧会话页不再拿着旧的连接。
     private(set) var sessionGeneration = 0
-    /// 正在替哪个聊天服务传昵称（退出后换了账号，旧的那次传完不能动新账号的状态）。
+    /// 正在替哪个聊天服务传姓名（退出后换了账号，旧的那次传完不能动新账号的状态）。
     @ObservationIgnored private var pushingNameFor: (any ChatService)?
     /// 扫码登录（电脑）时已经建好、登录好的聊天服务：startChat 直接用它，不再建一个。
     @ObservationIgnored private var prebuiltChat: (deviceID: String, service: any ChatService)?
@@ -214,11 +214,11 @@ final class AppModel {
         PushNotifications.shared.onChange = { [weak self] in
             Task { await self?.reconcilePush() }
         }
-        // 断网又连上时，把没传成的昵称再传一次（同步自己会重连，但不经过这里）。
+        // 断网又连上时，把没传成的姓名再传一次（同步自己会重连，但不经过这里）。
         _ = NetworkStatus.shared
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: NetworkStatus.didReconnect) {
-                // 网络回来了：按当前平台同步条件马上重连（iPhone 有前台窗口才连；Mac 未休眠时即使最小化/关窗也连），再补传昵称。
+                // 网络回来了：按当前平台同步条件马上重连（iPhone 有前台窗口才连；Mac 未休眠时即使最小化/关窗也连），再补传姓名。
                 guard let self, self.shouldSync else { continue }
                 await self.startChat()
                 await self.pushPendingName()
@@ -298,6 +298,36 @@ final class AppModel {
         appleLinked = linked
     }
 
+    // MARK: 邮箱
+
+    /// 登录用的邮箱。`address` 是 nil 就是还没绑。
+    struct BoundEmail: Equatable { var address: String? }
+
+    /// 没问到、或者服务器不用邮箱登录，都是 nil。
+    private(set) var boundEmail: BoundEmail?
+
+    func refreshEmail() async {
+        guard let asking = session, let support = try? await matrix.emailSupport(on: asking.homeserver), support.signsIn else { return }
+        do {
+            let address = try await matrix.boundEmail()
+            guard session == asking else { return }
+            boundEmail = BoundEmail(address: address)
+        } catch {
+            // 没问到就留着上次的，下次进“我”页再问。
+        }
+    }
+
+    func changeEmail(password: String, proof: EmailProof) async throws {
+        let address = try await matrix.changeEmail(password: password, proof: proof)
+        boundEmail = BoundEmail(address: address)
+    }
+
+    /// 用户名显示给人看的写法：和我同一台服务器的只写 `@lin`，别的服务器上的写全。
+    func handle(_ userID: String) -> String {
+        guard let id = MatrixUserID(userID), id.server == session?.userID.server else { return userID }
+        return "@\(id.localpart)"
+    }
+
     /// 弹苹果登录，让服务器核对。用户取消抛 `CancellationError`。
     func confirmWithApple() async throws -> AppleIdentity {
         guard let url = SignInModel.defaultServerURL else { throw MatrixAccountError.appleRejected }
@@ -344,6 +374,7 @@ final class AppModel {
         signInNotice = nil
         UserDefaults.standard.removeObject(forKey: Self.appleNameKey)
         appleLinked = nil
+        boundEmail = nil
         session = info
         pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(info))
         Task { await startChat() }
@@ -403,7 +434,7 @@ final class AppModel {
             profileTask = Task { [weak self] in
                 for await profile in service.ownProfile() {
                     self?.profile = profile
-                    // 服务器那边已经是新昵称了（比如上次其实传成功了），就不用再传。
+                    // 服务器那边已经是新姓名了（比如上次其实传成功了），就不用再传。
                     if let self, let pending = self.pendingName, profile.displayName == pending, self.pushingNameFor == nil {
                         self.setPendingName(nil)
                     }
@@ -1013,13 +1044,13 @@ final class AppModel {
         return String(localized: "没成功，稍后再试")
     }
 
-    /// 改昵称：先记下来、界面马上显示新的，再传服务器；没传成就等下次连上（回到前台、重新同步）再传。
+    /// 改姓名：先记下来、界面马上显示新的，再传服务器；没传成就等下次连上（回到前台、重新同步）再传。
     func rename(_ name: String) async {
         setPendingName(name)
         await pushPendingName()
     }
 
-    /// 把记下的昵称传上去。失败了留着，界面显示一行蓝字，点了或下次连上时再试。
+    /// 把记下的姓名传上去。失败了留着，界面显示一行蓝字，点了或下次连上时再试。
     func pushPendingName() async {
         guard let chat, pushingNameFor !== chat else { return }
         pushingNameFor = chat
@@ -1372,7 +1403,7 @@ final class AppModel {
         await chat?.stop()
     }
 
-    /// Mac 从休眠醒来：恢复同步、核对令牌、补传挂起昵称。休眠期间别人发且未读的消息会照常弹本地通知。
+    /// Mac 从休眠醒来：恢复同步、核对令牌、补传挂起姓名。休眠期间别人发且未读的消息会照常弹本地通知。
     func macDidWake() async {
         isSystemSleeping = false
         matrix.vault?.retryPendingSave()

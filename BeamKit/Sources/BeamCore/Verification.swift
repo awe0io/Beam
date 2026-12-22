@@ -25,7 +25,7 @@ public enum PeerVerification: Sendable, Equatable {
 public struct VerificationRequest: Sendable, Equatable, Identifiable {
     public let flowID: String
     public let senderID: String
-    /// 发请求的人的昵称（好友验证时显示）。
+    /// 发请求的人的姓名（好友验证时显示）。
     public let senderName: String?
     public let deviceID: String
     /// 对方设备的名字（“Beam Mac”），没有就是 nil。

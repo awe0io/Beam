@@ -14,6 +14,7 @@ struct ChangePasswordView: View {
     @State private var isWorking = false
     @State private var error: String?
     @State private var isDone = false
+    @State private var isResetting = false
     /// 关联了苹果，但想用当前密码改（能顺便让别的设备退出）。
     @State private var prefersPassword = false
     @FocusState private var focused: Field?
@@ -39,6 +40,14 @@ struct ChangePasswordView: View {
         .onAppear { focused = .current }
         #endif
         .hidesTabBarWithTransition()
+        .task { await app.refreshEmail() }
+        .sheet(isPresented: $isResetting) {
+            ResetPasswordSheet { _ in
+                signOutOthers = false
+                switchMethod(toPassword: false)
+                isDone = true
+            }
+        }
         .onChange(of: current) { error = nil }
         .onChange(of: new) { error = nil }
         .onChange(of: repeated) { error = nil }
@@ -61,6 +70,10 @@ struct ChangePasswordView: View {
             } footer: {
                 if prefersPassword {
                     Button("不记得了，用 Apple 确认") { switchMethod(toPassword: false) }
+                        .font(.footnote)
+                        .buttonStyle(.borderless)
+                } else if app.boundEmail?.address != nil {
+                    Button("忘了密码，用邮箱重置") { isResetting = true }
                         .font(.footnote)
                         .buttonStyle(.borderless)
                 }

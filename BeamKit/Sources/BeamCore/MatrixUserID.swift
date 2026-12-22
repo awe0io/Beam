@@ -63,6 +63,12 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         return MatrixUserID(localpart: text, server: defaultServer)
     }
 
+    /// 该填用户名的地方填了邮箱（`lin@example.com`）：用户名里没有 `@`，开头那个除外。
+    public static func looksLikeEmail(_ input: String) -> Bool {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.dropFirst().contains("@") && !text.contains(":")
+    }
+
     /// 登录页“用户名”一步的输入：用户名，和填了完整 ID 时的服务器部分（`@Alice:example.com` →
     /// `alice`、`example.com`）。服务器部分不能丢：原来只取用户名，密码就发给了当前选的服务器（#118）。
     /// 用户名或服务器不合规返回 nil。

@@ -9,6 +9,9 @@ struct ReauthenticateSheet: View {
     @State private var isWorking = false
     @State private var error: String?
     @State private var isConfirmingSignOut = false
+    /// 这台服务器能用邮箱自己重置密码。
+    @State private var canReset = false
+    @State private var isResetting = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -23,7 +26,7 @@ struct ReauthenticateSheet: View {
                 }
                 Section {
                     if let session = app.session {
-                        LabeledContent("账号", value: session.userID.description)
+                        LabeledContent("用户名", value: app.handle(session.userID.description))
                     }
                     SecureField("密码", text: $password)
                         .textContentType(.password)
@@ -33,8 +36,14 @@ struct ReauthenticateSheet: View {
                         .onChange(of: password) { error = nil }
                         .accessibilityIdentifier("reauth-password")
                 } footer: {
-                    if let error {
-                        Text(error).foregroundStyle(Color.beamDanger)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let error { Text(error).foregroundStyle(Color.beamDanger) }
+                        if canReset {
+                            Button("忘了密码") { isResetting = true }
+                                .font(.footnote)
+                                .buttonStyle(.borderless)
+                                .disabled(isWorking)
+                        }
                     }
                 }
                 // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17），不是一行灰字。
@@ -64,7 +73,11 @@ struct ReauthenticateSheet: View {
                     Button("退出这个账号", role: .destructive) { isConfirmingSignOut = true }
                         .disabled(isWorking || app.isSigningOut)
                 } footer: {
-                    Text("忘了密码（现在还不能自己找回，可以请服务器管理员重置），或者服务器已经移除了这台设备时用。")
+                    if canReset {
+                        Text("服务器已经移除了这台设备时用。")
+                    } else {
+                        Text("忘了密码（这台服务器不能自己找回，可以请管理员重置），或者服务器已经移除了这台设备时用。")
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -80,6 +93,16 @@ struct ReauthenticateSheet: View {
         }
         .onAppear { focused = true }
         .task { await app.refreshAppleOffer() }
+        .task {
+            guard let server = app.session?.homeserver else { return }
+            canReset = (try? await app.matrix.emailSupport(on: server))?.sendsCodes == true
+        }
+        .sheet(isPresented: $isResetting) {
+            ResetPasswordSheet { new in
+                password = new
+                submit()
+            }
+        }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 380)
         #endif

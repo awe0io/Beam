@@ -227,7 +227,7 @@ public struct NotificationText: Sendable, Equatable {
         return NotificationText(title: room, body: localized("\(sender) 邀请你加入群聊"))
     }
 
-    /// 发送者的名字：没设昵称用完整 ID；和别人重名时后面带上 ID。
+    /// 发送者的名字：没设姓名用完整 ID；和别人重名时后面带上 ID。
     public static func senderName(displayName: String?, userID: String, isAmbiguous: Bool) -> String {
         guard let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
             return userID

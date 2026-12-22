@@ -143,20 +143,20 @@ struct RoomDetailsView: View {
             }
             if let details {
                 if let other = details.otherUser {
-                    // 账号（@ 开头的完整 ID）别人改不了，昵称谁都能改：给人看账号，点一下拷贝。
+                    // 账号（@ 开头的完整 ID）别人改不了，姓名谁都能改：给人看账号，点一下拷贝。
                     Button {
                         Clipboard.copy(other.id)
                         copied = true
                     } label: {
-                        Text(copied ? String(localized: "已拷贝") : other.id)
+                        Text(copied ? String(localized: "已拷贝") : app.handle(other.id))
                             .font(.subheadline)
                             .foregroundStyle(copied ? StatusTone.success.color : .secondary)
                             .multilineTextAlignment(.center)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(other.id)
-                    .accessibilityHint("拷贝账号")
+                    .accessibilityLabel(app.handle(other.id))
+                    .accessibilityHint("拷贝用户名")
                 } else {
                     Text("\(details.members.count) 位成员")
                         .font(.subheadline)
@@ -275,7 +275,7 @@ struct RoomDetailsView: View {
                     memberRow(member, isMe: true)
                 } else {
                     Menu {
-                        Button("拷贝账号", systemImage: "doc.on.doc") { Clipboard.copy(member.id) }
+                        Button("拷贝用户名", systemImage: "doc.on.doc") { Clipboard.copy(member.id) }
                         Button("拉黑 \(member.name)", systemImage: "hand.raised", role: .destructive) {
                             blockingMember = member
                         }
@@ -283,7 +283,7 @@ struct RoomDetailsView: View {
                         memberRow(member, isMe: false)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("拷贝账号或拉黑")
+                    .accessibilityHint("拷贝用户名或拉黑")
                 }
             }
         }

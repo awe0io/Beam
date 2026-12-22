@@ -25,7 +25,7 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     /// 服务器的管理房间（tuwunel 的 `#admins:服务器`）：只有管理员在里面，服务器的通知（新用户注册等，英文）
     /// 发到这里，也在这里输管理命令。不是聊天，不放聊天列表，放“我 → 高级 → 服务器管理”。
     public var isServerConsole: Bool
-    /// 邀请我的人的完整 ID（`@amy:example.com`）。昵称谁都能改，接受前给人看真正的 ID，防冒充熟人。
+    /// 邀请我的人的完整 ID（`@amy:example.com`）。姓名谁都能改，接受前给人看真正的 ID，防冒充熟人。
     public var inviterID: String?
     /// 已加入的私聊里对方的完整 ID（`@amy:example.com`），建群、拉人时直接列出已有好友供勾选。
     public var directUserID: String?
@@ -575,7 +575,7 @@ public enum SignOutRisk: Sendable, Equatable {
     case backupNotUploaded
 }
 
-/// 自己的资料：昵称和头像（头像是已经下载好的图片数据）。
+/// 自己的资料：姓名和头像（头像是已经下载好的图片数据）。
 public struct OwnProfile: Sendable, Equatable {
     public var displayName: String?
     public var avatar: Data?
@@ -705,7 +705,7 @@ public protocol ChatService: AnyObject, Sendable {
     func invite(_ users: [MatrixUserID], to roomID: String) async throws
     func acceptInvite(roomID: String) async throws
     func declineInvite(roomID: String) async throws
-    /// 自己的昵称和头像，变了就推一份新的。
+    /// 自己的姓名和头像，变了就推一份新的。
     func ownProfile() -> AsyncStream<OwnProfile>
     func setDisplayName(_ name: String) async throws
     /// 上传新头像（已经缩好的 JPEG / PNG）。

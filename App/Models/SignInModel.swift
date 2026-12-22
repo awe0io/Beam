@@ -134,22 +134,8 @@ final class SignInModel {
     /// 每过一步加一，界面给成功触感。
     private(set) var confirmations = 0
 
-    /// 最近一次发成的验证码。改用户名、密码不影响；换邮箱、换服务器才作废。
-    struct SentCode {
-        let email: String
-        let purpose: EmailCodePurpose
-        var clientSecret = UUID().uuidString
-        var attempt = 0
-        var sid: String?
-        var isVerified = false
-
-        var proof: EmailProof? { sid.map { EmailProof(sid: $0, clientSecret: clientSecret) } }
-    }
-    private(set) var sent: SentCode?
-    var sentTo: String? { sent?.email }
-    private var emailProof: EmailProof? { sent?.isVerified == true ? sent?.proof : nil }
-    /// 什么时候能重发（存时刻不存秒数：切去邮件 App 再回来也准）。
-    private(set) var resendAt: Date?
+    /// 发到邮箱的验证码。改用户名、密码不影响；换邮箱、换服务器才作废。
+    let emailCode = EmailCode()
     /// 服务器说后面还要邀请码：第一步先说一声。
     private(set) var inviteFollows = false
     /// 服务器记着“邮箱做完了”的注册会话，邀请码要接着它填。
@@ -210,7 +196,7 @@ final class SignInModel {
                 : String(localized: "登录和找回密码都用它，别的用户看不到")
             default: String(localized: "注册时用的邮箱")
             }
-        case .code: String(localized: "已发到 \(sentTo ?? "")，10 分钟内有效；没收到就看看垃圾邮件")
+        case .code: String(localized: "已发到 \(emailCode.sent?.email ?? "")，10 分钟内有效；没收到就看看垃圾邮件")
         case .invite: String(localized: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行")
         }
     }
@@ -254,8 +240,8 @@ final class SignInModel {
         case .password: mode == .register ? password.count >= Self.minPasswordLength : !password.isEmpty
         case .newPassword: newPassword.count >= Self.minPasswordLength
         case .name: true
-        case .email: Self.email(from: emailText) != nil
-        case .code: codeText.count == Self.codeLength
+        case .email: EmailCode.email(from: emailText) != nil
+        case .code: codeText.count == EmailCode.length
         case .invite: !inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
@@ -318,7 +304,7 @@ final class SignInModel {
         case .email:
             return emailText.isEmpty ? 0 : 0.3
         case .code:
-            return min(1, Double(codeText.count) / Double(Self.codeLength))
+            return min(1, Double(codeText.count) / Double(EmailCode.length))
         case .invite:
             return 0
         }
@@ -335,7 +321,7 @@ final class SignInModel {
     var completed: [CompletedStep] {
         var items: [CompletedStep] = []
         if isDone(.server), let server { items.append(CompletedStep(step: .server, value: Self.display(server))) }
-        if isDone(.email), let email = Self.email(from: emailText) { items.append(CompletedStep(step: .email, value: email)) }
+        if isDone(.email), let email = EmailCode.email(from: emailText) { items.append(CompletedStep(step: .email, value: email)) }
         if isDone(.username), let localpart { items.append(CompletedStep(step: .username, value: localpart)) }
         return items
     }
@@ -370,34 +356,12 @@ final class SignInModel {
         inviteServer = wanted
     }
 
-    nonisolated static let codeLength = 6
-
-    /// 只挡明显写错的（没有 @、域名没有点、带空格），别的交给服务器：太严会误伤 a+b@ 这类真邮箱。
-    nonisolated static func email(from input: String) -> String? {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = text.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, !text.contains(where: \.isWhitespace),
-              parts[1].contains("."), !parts[1].hasPrefix("."), !parts[1].hasSuffix(".") else { return nil }
-        return text
-    }
-
     /// 验证码框：只留数字；粘了整段邮件就挑出里面的 6 位码。返回 true：刚凑满 6 位、这个码还没试过，可以直接交。
     func codeTextChanged() -> Bool {
-        let digits = Self.code(from: codeText)
+        let digits = EmailCode.code(from: codeText)
         if digits != codeText { codeText = digits }
-        guard step == .code, !isWorking, digits.count == Self.codeLength, digits != triedCode else { return false }
+        guard step == .code, !isWorking, digits.count == EmailCode.length, digits != triedCode else { return false }
         return true
-    }
-
-    nonisolated static func code(from input: String) -> String {
-        let isDigit = { (c: Character) in c.isASCII && c.isNumber }
-        if let whole = input.split(whereSeparator: { !isDigit($0) }).first(where: { $0.count == codeLength }) { return String(whole) }
-        return String(input.filter(isDigit).prefix(codeLength))
-    }
-
-    /// 还要等几秒才能重发。
-    func resendWait(at now: Date) -> Int {
-        resendAt.map { max(0, Int($0.timeIntervalSince(now).rounded(.up))) } ?? 0
     }
 
     /// 服务器地址变了：停下来 0.5 秒就在后台找一次。
@@ -746,11 +710,11 @@ final class SignInModel {
     }
 
     private var account: SignInRequest.Account? {
-        signsInByEmail ? Self.email(from: emailText).map { .email($0) } : localpart.map { .username($0) }
+        signsInByEmail ? EmailCode.email(from: emailText).map { .email($0) } : localpart.map { .username($0) }
     }
 
     private func linkApple(_ app: AppModel) async {
-        guard let email = Self.email(from: emailText), let identity = appleIdentity else { return edit(.mode) }
+        guard let email = EmailCode.email(from: emailText), let identity = appleIdentity else { return edit(.mode) }
         await working {
             do {
                 try await app.signInByLinkingApple(identity, email: email, password: password)
@@ -774,10 +738,10 @@ final class SignInModel {
     }
 
     func forgotPassword(with app: AppModel) async {
-        guard canResetPassword, !isWorking, let email = Self.email(from: emailText) else { return }
-        if sent?.email == email, sent?.purpose == .resetPassword {
+        guard canResetPassword, !isWorking, let email = EmailCode.email(from: emailText) else { return }
+        if emailCode.isSent(to: email, for: .resetPassword) {
             // 验证过的直接设新密码；刚发过的不再发一封。
-            let next: Step? = emailProof != nil ? .newPassword : resendWait(at: .now) > 0 ? .code : nil
+            let next: Step? = emailCode.proof != nil ? .newPassword : emailCode.wait(at: .now) > 0 ? .code : nil
             if let next {
                 startReset()
                 return advance(to: next)
@@ -793,7 +757,7 @@ final class SignInModel {
 
     private func submitNewPassword(_ app: AppModel) async {
         guard newPassword.count >= Self.minPasswordLength else { return reject(String(localized: "新密码至少 8 位")) }
-        guard let server, let proof = emailProof else { return edit(.password) }
+        guard let server, let proof = emailCode.proof else { return edit(.password) }
         var isReset = false
         await working {
             try await app.matrix.resetPassword(newPassword, proof: proof, signOutOtherDevices: signsOutOtherDevices, on: server)
@@ -820,65 +784,54 @@ final class SignInModel {
     // MARK: 邮箱和验证码
 
     private func submitEmail(_ app: AppModel) async {
-        guard let email = Self.email(from: emailText) else {
+        guard let email = EmailCode.email(from: emailText) else {
             return reject(emailText.isEmpty ? String(localized: "先填邮箱") : MatrixAccountError.invalidEmail.message)
         }
         guard mode == .register else { return advance(to: .password) }
-        if email == sentTo, sent?.purpose == .register {
+        if emailCode.isSent(to: email, for: .register) {
             // 没换邮箱：验证过的直接往下走；刚发过的不再发一封。
-            if emailProof != nil { return await emailVerified(app) }
-            if resendWait(at: .now) > 0 { return advance(to: .code) }
+            if emailCode.proof != nil { return await emailVerified(app) }
+            if emailCode.wait(at: .now) > 0 { return advance(to: .code) }
         }
         await sendCode(to: email, for: .register, app)
     }
 
     /// 验证码那一步的“重新发送”。
     func resendCode(with app: AppModel) async {
-        guard step == .code, !isWorking, let sent, resendWait(at: .now) == 0 else { return }
+        guard step == .code, !isWorking, let sent = emailCode.sent, emailCode.wait(at: .now) == 0 else { return }
         await sendCode(to: sent.email, for: sent.purpose, app)
     }
 
     private func sendCode(to email: String, for purpose: EmailCodePurpose, _ app: AppModel) async {
         guard let server else { return edit(.server) }
-        // 换了邮箱、换了用处、或者上一次已经核对过，就从头来，发成了才换掉原来的：没发成还能退回原来的邮箱接着填码。
-        // 同一个邮箱重发，次数加一服务器才会再发；没发成也算一次，服务器那边已经记下了。
-        let resending = sent.flatMap { $0.email == email && $0.purpose == purpose && !$0.isVerified ? $0 : nil }
-        var next = resending ?? SentCode(email: email, purpose: purpose)
-        next.attempt += 1
-        if resending != nil { sent = next }
-        let started = next
         await working {
-            var done = started
-            done.sid = try await app.matrix.sendEmailCode(
-                to: email, for: purpose, clientSecret: started.clientSecret, attempt: started.attempt, on: server)
-            forgetCode()
-            sent = done
-            resendAt = Date.now.addingTimeInterval(60)
+            try await emailCode.send(to: email, for: purpose, on: server, with: app)
+            codeText = ""
+            triedCode = nil
+            registrationSession = nil
             if purpose == .resetPassword { startReset() }
             advance(to: .code)
         } onError: { self.fail($0) }
     }
 
     private func submitCode(_ app: AppModel) async {
-        guard codeText.count == Self.codeLength else { return reject(String(localized: "验证码是 6 位数字")) }
-        guard let server, let proof = sent?.proof else { return goBack() }
+        guard codeText.count == EmailCode.length else { return reject(String(localized: "验证码是 6 位数字")) }
+        guard let server, emailCode.sent != nil else { return goBack() }
         // 核对过了、注册那一下没成（断网）：直接接着往下走。
-        if emailProof == nil {
+        if emailCode.proof == nil {
             triedCode = codeText
             await working {
-                try await app.matrix.verifyEmailCode(codeText, proof: proof, on: server)
-                sent?.isVerified = true
+                try await emailCode.verify(codeText, on: server, with: app)
             } onError: { error in
                 // 码没说错（断网、限流）就还能原样再交一次。
                 switch error as? MatrixAccountError {
-                case .wrongEmailCode: break
-                case .emailCodeExpired: self.resendAt = nil
+                case .wrongEmailCode, .emailCodeExpired: break
                 default: self.triedCode = nil
                 }
                 self.fail(error)
             }
         }
-        guard emailProof != nil else { return }
+        guard emailCode.proof != nil else { return }
         await emailVerified(app)
     }
 
@@ -889,8 +842,7 @@ final class SignInModel {
     }
 
     private func forgetCode() {
-        sent = nil
-        resendAt = nil
+        emailCode.forget()
         codeText = ""
         triedCode = nil
         registrationSession = nil
@@ -910,7 +862,7 @@ final class SignInModel {
         await working {
             try await app.register(RegisterRequest(
                 homeserver: server, localpart: localpart, password: password, registrationToken: token,
-                email: emailProof, session: registrationSession), name: trimmedName)
+                email: emailCode.proof, session: registrationSession), name: trimmedName)
             confirmations += 1
         } onError: { self.registrationFailed($0) }
     }
