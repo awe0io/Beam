@@ -2,11 +2,11 @@ import BeamCore
 import Foundation
 import Observation
 
-/// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
+/// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项变成自己的气泡，点了能回去改（硬规则 18）。
 ///
 /// （登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，默认用 Beam 的服务器 beam.awe0.com，不提服务器。
 /// 选“用自己的服务器”才多一步填域名：输入停下来就在后台找服务器（`.well-known` + versions），
-/// 找到了框里出绿勾，回车即过；做完收成顶部的“服务器”小条。
+/// 找到了框里出绿勾，回车即过；做完也是一条气泡。
 @MainActor
 @Observable
 final class SignInModel {
@@ -32,7 +32,7 @@ final class SignInModel {
 
         static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
 
-        /// 收成小条时的名字。
+        /// 读屏念气泡、输入框占位用的名字。
         var label: String {
             switch self {
             case .server: String(localized: "服务器")
@@ -61,7 +61,7 @@ final class SignInModel {
     var step: Step = .mode {
         didSet { if step != oldValue { movedBack = step < oldValue } }
     }
-    /// 最近一次换步骤是往回（点做完的小条改、服务器说用户名被占又退回去）：新的一步从左边进来（#39）。
+    /// 最近一次换步骤是往回（点做完的气泡改、服务器说用户名被占又退回去）：问题直接显示，不打点。
     private(set) var movedBack = false
     var serverText = SignInModel.defaultServer
     var usernameText = ""
@@ -70,7 +70,7 @@ final class SignInModel {
 
     private(set) var mode: Mode?
     private(set) var server: URL? = SignInModel.defaultServerURL
-    /// 选了“用自己的服务器”：多一步填域名，顶部显示“服务器”小条。默认（Beam 的服务器）都不提。
+    /// 选了“用自己的服务器”：多一步填域名，对话里多一条“服务器”。默认（Beam 的服务器）都不提。
     private(set) var usesOwnServer = false
     private(set) var localpart: String?
     private(set) var serverCheck: ServerCheck = .idle
