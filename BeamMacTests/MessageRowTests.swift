@@ -1,0 +1,82 @@
+import BeamCore
+import Foundation
+import Testing
+@testable import Beam
+
+/// 会话里怎么分行：连着解不开的合成一行，前后的日期和尾巴不乱。
+@Suite struct MessageRowTests {
+    /// 2026-12-18 08:00 UTC。
+    private let start = Date(timeIntervalSince1970: 1_797_580_800)
+
+    private func message(_ id: String, _ kind: ChatMessage.Kind, from sender: String = "@a:x", minutes: Double) -> ChatMessage {
+        ChatMessage(id: id, senderID: sender, senderName: sender, isOwn: sender == "@me:x", kind: kind,
+                    date: start.addingTimeInterval(minutes * 60))
+    }
+
+    private func rows(_ messages: [ChatMessage]) throws -> [MessageRow] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        return MessageRow.rows(for: messages, showsSenderNames: false, now: start, calendar: calendar)
+    }
+
+    /// 每行写成一个词：日期、消息 ID（一段的最后一条带 *）、解不开的条数。
+    private func summary(_ rows: [MessageRow]) -> [String] {
+        rows.map { row in
+            switch row.content {
+            case .day: "day"
+            case .message(let message, _, _): message.id + (row.endsGroup ? "*" : "")
+            case .undecryptable(let count): "x\(count)"
+            }
+        }
+    }
+
+    @Test func singleStaysABubble() throws {
+        let rows = try rows([message("1", .undecryptable, minutes: 0), message("2", .text("好"), minutes: 1)])
+        #expect(summary(rows) == ["day", "1", "2*"])
+    }
+
+    /// 不分谁发的、隔多久、跨没跨天，连着的只占一行，中间不插日期。
+    @Test func runBecomesOneRow() throws {
+        let rows = try rows([
+            message("1", .undecryptable, minutes: 0),
+            message("2", .undecryptable, from: "@me:x", minutes: 1),
+            message("3", .undecryptable, minutes: 60),
+            message("4", .undecryptable, minutes: 60 * 24),
+        ])
+        #expect(summary(rows) == ["day", "x4"])
+        // 行的 ID 不跟着条数变，再多一条时不重建。
+        #expect(rows.last?.id == "1")
+    }
+
+    /// 前面同一个人的那段到此为止，带尾巴；后面隔得近也另起一段。
+    @Test func neighboursKeepTheirTails() throws {
+        let rows = try rows([
+            message("1", .text("早"), minutes: 0),
+            message("2", .undecryptable, minutes: 1),
+            message("3", .undecryptable, minutes: 2),
+            message("4", .text("好"), minutes: 3),
+        ])
+        #expect(summary(rows) == ["day", "1*", "x2", "4*"])
+    }
+
+    /// 上面的日期是那串第一条的：后面的消息离第一条隔久了，要另写一行时间。
+    @Test func dateIsShownAgainAfterALongRun() throws {
+        let rows = try rows([
+            message("1", .undecryptable, minutes: 0),
+            message("2", .undecryptable, minutes: 60 * 24),
+            message("3", .text("好"), minutes: 60 * 24 + 1),
+        ])
+        #expect(summary(rows) == ["day", "x2", "day", "3*"])
+    }
+
+    @Test func separateRunsStaySeparate() throws {
+        let rows = try rows([
+            message("1", .undecryptable, minutes: 0),
+            message("2", .undecryptable, minutes: 1),
+            message("3", .text("好"), minutes: 2),
+            message("4", .undecryptable, minutes: 3),
+            message("5", .undecryptable, minutes: 4),
+        ])
+        #expect(summary(rows) == ["day", "x2", "3*", "x2"])
+    }
+}

@@ -280,9 +280,9 @@
 "%@ 等 %lld 项" = "%1$@ and others (%2$lld items)";
 "有 %lld 项已经发出去了，没能取消" = "%lld already sent and couldn't be cancelled.";
 "“%@”有 %@，超过了服务器 %@ 的上限，发不了。" = "“%1$@” is %2$@, over the server's %3$@ limit, so it can't be sent.";
-"发消息的设备还没把钥匙给这台设备，对方上线后一般会自动补上；一直解不开就请对方再发一次。" = "The sender's device hasn't shared the key with this device yet. It usually arrives once they're online. If it never does, ask them to send it again.";
+"新消息可能是钥匙还没传过来，对方上线后一般会自动补上。登录这台设备之前的旧消息，重置过聊天恢复密码就找不回来了。" = "For new messages, the key may still be on its way and usually arrives once the sender is online. Messages from before you signed in on this device can't be recovered if you've reset your recovery key.";
 "开启聊天恢复密码后，换设备也能找回以前的消息。" = "With Recovery Key on, you can get your old messages back on a new device.";
-"解不开这条消息" = "Can't Decrypt This Message";
+"为什么解不开" = "Why It Can't Be Decrypted";
 "发送失败，点按处理" = "Failed to send. Tap for options.";
 "没发出去" = "Not Sent";
 "重发" = "Resend";
@@ -910,6 +910,7 @@
 "位置 %@" = "Location %@";
 "在“地图”里打开" = "Opens in Maps";
 "%lld 条消息已撤回" = "%lld messages deleted";
+"%lld 条消息无法解密" = "%lld messages can't be decrypted";
 "马上重新连接" = "Reconnects now";
 "筛选" = "Filter";
 "看哪个聊天" = "Chat";
