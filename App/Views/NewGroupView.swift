@@ -254,7 +254,7 @@ private struct MemberPickerBody: View {
             model.toggle(contact)
         } label: {
             HStack(spacing: 12) {
-                Avatar(name: contact.name, size: 36)
+                Avatar(name: contact.name, size: 36, colorSeed: contact.id)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(contact.name)
                         .font(.body)
@@ -379,7 +379,7 @@ struct NewGroupSheet: View {
                                 HairlineDivider(leading: 68)
                             }
                             HStack(spacing: 12) {
-                                Avatar(name: member.name, size: 36)
+                                Avatar(name: member.name, size: 36, colorSeed: member.id)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(member.name)
                                         .font(.body)

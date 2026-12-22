@@ -44,7 +44,8 @@ struct SignInView: View {
                 }
                 .animation(Motion.standard(reduceMotion), value: model.step == .mode)
                 #if os(iOS)
-                .safeAreaInset(edge: .top, spacing: 0) { headerPill }
+                .safeAreaBar(edge: .top, spacing: 0) { headerPill }
+                .scrollEdgeEffectStyle(.soft, for: .top)
                 #endif
                 .background(Color.beamChatBackground)
                 .navigationTitle(model.mode == .register ? String(localized: "注册") : String(localized: "登录"))

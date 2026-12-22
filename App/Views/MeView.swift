@@ -131,9 +131,9 @@ struct MeView: View {
         #endif
         #if os(iOS)
         // 深浅模式切换也要重画；ImageRenderer 不继承界面的深浅模式，要自己传进去。
-        .task(id: AvatarKey(name: displayName, data: app.profile.avatar, colorScheme: colorScheme)) {
+        .task(id: AvatarKey(name: displayName, userID: app.session?.userID.description, data: app.profile.avatar, colorScheme: colorScheme)) {
             let renderer = ImageRenderer(
-                content: Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize)
+                content: Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize, colorSeed: app.session?.userID.description)
                     .environment(\.colorScheme, colorScheme))
             renderer.scale = 3
             avatarImage = renderer.uiImage
@@ -333,7 +333,7 @@ struct MeView: View {
             #if os(iOS)
             IslandAvatar(image: avatarImage)
             #else
-            Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize)
+            Avatar(name: displayName, image: app.profile.avatar, size: Metrics.avatarSize, colorSeed: app.session?.userID.description)
             #endif
         }
         .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
@@ -555,9 +555,29 @@ struct MeView: View {
             }
             #endif
 
+            // 按用途分组，要找什么看一眼就知道在哪张卡片：设备和扫码、安全、日常设置、其他。
             MeGroup {
                 NavigationLink(value: MeRoute.devices) {
                     MeRow { SettingsRowLabel(String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone") } trailing: { MeChevron() }
+                }
+                .buttonStyle(MeRowButtonStyle())
+                #if os(iOS)
+                MeDivider()
+                // 扫一扫：好友的二维码加好友；电脑登录码要服务器支持（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
+                Button { isScanningToSignIn = true } label: {
+                    MeRow { SettingsRowLabel(String(localized: "扫一扫"), systemImage: "qrcode.viewfinder") } trailing: { MeChevron() }
+                }
+                .buttonStyle(MeRowButtonStyle())
+                .accessibilityIdentifier("me-scan-to-sign-in")
+                #endif
+            }
+
+            MeGroup {
+                NavigationLink(value: MeRoute.recoveryKey) {
+                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key") } trailing: {
+                        recoveryStatus
+                        MeChevron()
+                    }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 MeDivider()
@@ -567,12 +587,6 @@ struct MeView: View {
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
                 MeDivider()
-                // iPhone 上只有签名包有（免签包没有 App Group，收不到）；Mac 上走本地通知。
-                if PushNotifications.isSupported {
-                    NotificationsRow()
-                        .searchHighlight("notifications", highlightedRow)
-                    MeDivider()
-                }
                 MeRow {
                     SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage)
                 } trailing: {
@@ -600,23 +614,6 @@ struct MeView: View {
                     }
                 }
                 #endif
-                MeDivider()
-                #if os(iOS)
-                // 扫一扫：好友的二维码加好友；电脑登录码要服务器支持（自己 GET auth_metadata 探测，见 docs/M2.md §1.2）。
-                Button { isScanningToSignIn = true } label: {
-                    MeRow { SettingsRowLabel(String(localized: "扫一扫"), systemImage: "qrcode.viewfinder") } trailing: { MeChevron() }
-                }
-                .buttonStyle(MeRowButtonStyle())
-                .accessibilityIdentifier("me-scan-to-sign-in")
-                MeDivider()
-                #endif
-                NavigationLink(value: MeRoute.recoveryKey) {
-                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key") } trailing: {
-                        recoveryStatus
-                        MeChevron()
-                    }
-                }
-                .buttonStyle(MeRowButtonStyle())
                 // 只有旧版本登录的账号有这一行（#17）：提醒是普通的一行，行尾蓝字，细节点了再说（硬规则 17、21）。
                 if app.storeUnencrypted {
                     MeDivider()
@@ -633,6 +630,12 @@ struct MeView: View {
             }
 
             MeGroup {
+                // iPhone 上只有签名包有（免签包没有 App Group，收不到）；Mac 上走本地通知。
+                if PushNotifications.isSupported {
+                    NotificationsRow()
+                        .searchHighlight("notifications", highlightedRow)
+                    MeDivider()
+                }
                 // 常用设置放在“我”首页，单选用系统菜单、改了立即生效（硬规则 1、5、10）。
                 MeRow {
                     SettingsRowLabel(String(localized: "外观"), systemImage: "circle.lefthalf.filled")
@@ -685,8 +688,10 @@ struct MeView: View {
                     }
                 }
                 .searchHighlight("attachmentCache", highlightedRow)
+            }
+
+            MeGroup {
                 if let console = app.serverConsole {
-                    MeDivider()
                     NavigationLink(value: ChatRoute.serverConsole(id: console.id)) {
                         MeRow {
                             SettingsRowLabel(String(localized: "服务器管理"), systemImage: "server.rack")
@@ -701,8 +706,8 @@ struct MeView: View {
                     }
                     .buttonStyle(MeRowButtonStyle())
                     .accessibilityIdentifier("me-server-console")
+                    MeDivider()
                 }
-                MeDivider()
                 NavigationLink(value: MeRoute.advanced) {
                     MeRow { SettingsRowLabel(String(localized: "高级"), systemImage: "gearshape") } trailing: { MeChevron() }
                 }
@@ -862,6 +867,7 @@ private struct NotificationsRow: View {
 /// 头像图重画的依据。
 private struct AvatarKey: Hashable {
     let name: String
+    let userID: String?
     let data: Data?
     let colorScheme: ColorScheme
 }

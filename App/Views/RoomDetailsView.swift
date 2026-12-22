@@ -302,7 +302,7 @@ struct RoomDetailsView: View {
     private func memberRow(_ member: RoomDetails.Member, isMe: Bool) -> some View {
         MeRow {
             HStack(spacing: 12) {
-                Avatar(name: member.name, size: 32)
+                Avatar(name: member.name, size: 32, colorSeed: member.id)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(member.name).lineLimit(1)
                     Text(member.id)
