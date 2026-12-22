@@ -4,9 +4,11 @@ import Observation
 
 /// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
 ///
-/// （登录 / 注册）→ 用户名 → 密码 →（注册时，服务器要才有）邮箱 → 验证码 → 邀请码，默认用 Beam 的服务器 beam.awe0.com，不提服务器。
-/// 选“用自己的服务器”才多一步填域名：输入停下来就在后台找服务器（`.well-known` + versions），
-/// 找到了出绿勾并填满光束导轨，回车即过；做完也收进顶部小条。
+/// 邮箱用来登录，用户名只用来找人，姓名是别人看到的（用户 2026-12-22 定）。走哪几步看 `flow`：
+/// 登录是邮箱 → 密码（忘了密码：验证码 → 新密码）；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要才有）邀请码。
+/// 不会用邮箱登录的服务器（自己搭的标准 Matrix）照旧用户名 → 密码，注册也不问邮箱。
+/// 默认用 Beam 的服务器 beam.awe0.com，不提服务器；选“用自己的服务器”才多一步填域名：输入停下来就在后台找
+/// （`.well-known` + versions），找到了出绿勾并填满光束导轨，回车即过。
 @MainActor
 @Observable
 final class SignInModel {
@@ -16,16 +18,18 @@ final class SignInModel {
 
     enum Mode: Equatable {
         case signIn, register
-        /// 用苹果注册：不设密码、不收验证码，起个用户名就行（服务器要邀请码的话再填一项）。
+        /// 忘了登录密码：从登录的密码一步进来，设好新的直接登录。
+        case reset
+        /// 用苹果注册：不设密码、不收验证码。
         case apple
+        /// 已经有 Beam 账号、还没关联苹果：输登录密码关联上，不再建一个。
+        case appleLink
     }
 
-    enum Step: Int, CaseIterable, Comparable, Identifiable {
-        case server, mode, username, password, email, code, invite
+    enum Step: String, Identifiable {
+        case server, mode, email, code, password, newPassword, name, username, invite
 
-        var id: Int { rawValue }
-
-        static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
+        var id: Self { self }
 
         /// 读屏念气泡、输入框占位用的名字。
         var label: String {
@@ -34,11 +38,35 @@ final class SignInModel {
             case .mode: String(localized: "方式")
             case .username: String(localized: "用户名")
             case .password: String(localized: "密码")
+            case .newPassword: String(localized: "新密码")
+            case .name: String(localized: "姓名")
             case .email: String(localized: "邮箱")
             case .code: String(localized: "验证码")
             case .invite: String(localized: "邀请码")
             }
         }
+    }
+
+    /// 这次要走的步骤，按先后。进退、顶部小条、换步骤的方向都按它算。
+    var flow: [Step] {
+        (usesOwnServer ? [.server] : []) + [.mode] + (mode.map(steps) ?? [])
+    }
+
+    private func steps(for mode: Mode) -> [Step] {
+        switch mode {
+        case .signIn: signsInByEmail ? [.email, .password] : [.username, .password]
+        case .reset: steps(for: modeBeforeReset) + [.code, .newPassword]
+        case .register: (verifiesEmail ? [.email, .code] : []) + [.password, .name, .username, .invite]
+        case .apple: (asksName ? [.name] : []) + [.username, .invite]
+        case .appleLink: appleIdentity?.emailTaken == true ? [.password] : [.email, .password]
+        }
+    }
+
+    private func position(_ step: Step) -> Int { flow.firstIndex(of: step) ?? 0 }
+
+    /// `step` 在现在这一步前面，已经做完了。
+    private func isDone(_ step: Step) -> Bool {
+        flow.firstIndex(of: step).map { $0 < position(self.step) } ?? false
     }
 
     /// 后台找服务器的状态，只对当时的输入算数。
@@ -56,22 +84,37 @@ final class SignInModel {
 
     /// 首屏就是“登录还是注册”，默认用 Beam 的服务器（#39）；自己搭的从“用自己的服务器”进服务器一步。
     var step: Step = .mode {
-        didSet { if step != oldValue { movedBack = step < oldValue } }
+        didSet { if step != oldValue { movedBack = position(step) < position(oldValue) } }
     }
     /// 最近一次换步骤是往回（点做完的气泡改、服务器说用户名被占又退回去）：问题直接显示，不打点。
     private(set) var movedBack = false
     var serverText = SignInModel.defaultServer
     var usernameText = ""
     var password = ""
+    var newPassword = ""
+    /// 重置密码时顺便让别的设备都退出。
+    var signsOutOtherDevices = false
+    var nameText = ""
     var emailText = ""
     var codeText = ""
     var inviteCode = ""
 
     private(set) var mode: Mode?
+    /// 忘了密码是从登录还是从关联苹果岔出来的：设好新密码、或者退回来，接着原来的做。
+    private var modeBeforeReset: Mode = .signIn
     /// 正在起新的用户名（用密码或用苹果注册），不是登录。
     var isNamingAccount: Bool { mode == .register || mode == .apple }
-    /// 服务器核对过、还没账号的苹果身份：退回首页再点一次不用重新确认。
-    @ObservationIgnored private var appleIdentity: AppleIdentity?
+    /// 服务器核对过、还没关联账号的苹果身份：退回首页再点一次不用重新确认。
+    private var appleIdentity: AppleIdentity?
+    /// 苹果给的是转发地址，看不出这个人以前注册过没有：问一句有没有账号，免得一个人两个账号。
+    var asksAppleAccount = false
+    /// 苹果给了姓名就不再问。
+    private var asksName = true
+    /// 现在这台服务器用邮箱登录、注册时要验证邮箱。选登录还是注册时问好的。
+    private(set) var signsInByEmail = false
+    private(set) var verifiesEmail = false
+    /// 问过的服务器，不重复问。
+    @ObservationIgnored private var supports: [URL: EmailSupport] = [:]
     private(set) var server: URL? = SignInModel.defaultServerURL
     /// 选了“用自己的服务器”：多一步填域名，对话里多一条“服务器”。默认（Beam 的服务器）都不提。
     private(set) var usesOwnServer = false
@@ -91,21 +134,30 @@ final class SignInModel {
     /// 每过一步加一，界面给成功触感。
     private(set) var confirmations = 0
 
-    /// 验证码发到了哪个邮箱、什么时候能重发（存时刻不存秒数：切去邮件 App 再回来也准）。
-    private(set) var sentTo: String?
-    private(set) var resendAt: Date?
-    /// 服务器说邮箱后面还要邀请码：邮箱那一步先说一声。
-    private(set) var inviteFollows = false
-    private struct Verification {
+    /// 最近一次发成的验证码。改用户名、密码不影响；换邮箱、换服务器才作废。
+    struct SentCode {
+        let email: String
+        let purpose: EmailCodePurpose
         var clientSecret = UUID().uuidString
         var attempt = 0
         var sid: String?
+        var isVerified = false
+
+        var proof: EmailProof? { sid.map { EmailProof(sid: $0, clientSecret: clientSecret) } }
     }
-    @ObservationIgnored private var verification: Verification?
-    /// 核对过的邮箱。改用户名、密码不影响；换邮箱、换服务器才作废。
-    @ObservationIgnored private var emailProof: EmailProof?
+    private(set) var sent: SentCode?
+    var sentTo: String? { sent?.email }
+    private var emailProof: EmailProof? { sent?.isVerified == true ? sent?.proof : nil }
+    /// 什么时候能重发（存时刻不存秒数：切去邮件 App 再回来也准）。
+    private(set) var resendAt: Date?
+    /// 服务器说后面还要邀请码：第一步先说一声。
+    private(set) var inviteFollows = false
     /// 服务器记着“邮箱做完了”的注册会话，邀请码要接着它填。
     @ObservationIgnored private var registrationSession: String?
+    /// 都填完了、注册时服务器说某一项要重来（验证过期、密码太简单）：改好那一项就直接接着注册，不从头再走。
+    @ObservationIgnored private var isFixing = false
+    /// 进服务器一步之前在哪：没换就退回去。
+    @ObservationIgnored private var stepBeforeServer: Step = .mode
     /// 自动交过的验证码：不对的话改了再自动交，不反复交同一个。
     @ObservationIgnored private var triedCode: String?
 
@@ -125,6 +177,8 @@ final class SignInModel {
         case .mode: Self.modeQuestion
         case .username: isNamingAccount ? String(localized: "起个用户名") : String(localized: "你的用户名")
         case .password: mode == .register ? String(localized: "设个密码") : String(localized: "输入密码")
+        case .newPassword: String(localized: "设个新密码")
+        case .name: String(localized: "你的姓名")
         case .email: String(localized: "你的邮箱")
         case .code: String(localized: "输入验证码")
         case .invite: String(localized: "填邀请码")
@@ -135,9 +189,27 @@ final class SignInModel {
         switch step {
         case .server: String(localized: "填你自己搭的 Matrix 服务器的域名")
         case .mode: Self.modeHint
-        case .username: isNamingAccount ? String(localized: "小写字母、数字和 . _ = - / +，注册后不能改") : String(localized: "不用带 @ 和服务器，例如 lin")
-        case .password: mode == .register ? String(localized: "至少 8 位，只发给你的服务器") : String(localized: "密码只发给你的服务器")
-        case .email: inviteFollows ? String(localized: "用来收验证码，别的用户看不到；后面还要填邀请码") : String(localized: "用来收验证码，别的用户看不到")
+        case .username: isNamingAccount
+            ? String(localized: "别人靠它找到你。小写字母、数字和 . _ = - / +，注册后不能改")
+            : String(localized: "不用带 @ 和服务器，例如 lin")
+        case .password:
+            switch mode {
+            case .register: String(localized: "至少 8 位，只发给你的服务器")
+            case .appleLink: appleIdentity?.emailTaken == true
+                ? String(localized: "\(appleIdentity?.email ?? "") 注册过 Beam。输登录密码关联上，以后点“通过 Apple 继续”就能登录")
+                : String(localized: "输登录密码关联上，以后点“通过 Apple 继续”就能登录")
+            default: String(localized: "密码只发给你的服务器")
+            }
+        case .newPassword: String(localized: "至少 8 位。聊天恢复密码是另一个，不受影响")
+        case .name: String(localized: "别人在聊天里看到的名字，以后随时能改；空着就先显示用户名")
+        case .email:
+            switch mode {
+            case .appleLink: String(localized: "注册 Beam 时用的邮箱")
+            case .register: inviteFollows
+                ? String(localized: "登录和找回密码都用它，别的用户看不到；后面还要填邀请码")
+                : String(localized: "登录和找回密码都用它，别的用户看不到")
+            default: String(localized: "注册时用的邮箱")
+            }
         case .code: String(localized: "已发到 \(sentTo ?? "")，10 分钟内有效；没收到就看看垃圾邮件")
         case .invite: String(localized: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行")
         }
@@ -153,10 +225,12 @@ final class SignInModel {
 
     var submitTitle: String {
         switch step {
-        case .password: mode == .signIn ? String(localized: "登录") : String(localized: "注册")
-        case .username where mode == .apple: String(localized: "注册")
+        case .password where mode == .appleLink: String(localized: "关联并登录")
+        case .password where mode == .signIn: String(localized: "登录")
+        case .newPassword: String(localized: "重置并登录")
+        case .name where trimmedName.isEmpty: String(localized: "跳过")
+        case .username where isNamingAccount && !inviteFollows: String(localized: "注册")
         case .invite: String(localized: "注册")
-        case .code where !inviteFollows: String(localized: "注册")
         default: String(localized: "继续")
         }
     }
@@ -164,8 +238,9 @@ final class SignInModel {
     /// 这一步交出去就是登录 / 注册（键盘的回车键写“前往”，不是“下一步”）。
     var submitsForm: Bool {
         switch step {
-        case .password, .invite, .code: true
-        case .username: mode == .apple
+        case .password: mode != .register
+        case .username: isNamingAccount
+        case .newPassword, .invite, .code: true
         default: false
         }
     }
@@ -176,7 +251,9 @@ final class SignInModel {
         case .server: serverCheck.isFound
         case .mode: false
         case .username: MatrixUserID.signInName(fromInput: usernameText) != nil
-        case .password: mode == .register ? password.count >= 8 : !password.isEmpty
+        case .password: mode == .register ? password.count >= Self.minPasswordLength : !password.isEmpty
+        case .newPassword: newPassword.count >= Self.minPasswordLength
+        case .name: true
         case .email: Self.email(from: emailText) != nil
         case .code: codeText.count == Self.codeLength
         case .invite: !inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -184,14 +261,21 @@ final class SignInModel {
     }
 
     /// 输入框旁的绿勾：真的核对过才打（找到了服务器、查过用户名没被占、新密码够长）。
-    /// 登录时的用户名和密码、邮箱、验证码、邀请码要交给服务器才知道对不对，不提前打勾。
+    /// 登录时的邮箱、用户名和密码、验证码、邀请码要交给服务器才知道对不对，不提前打勾。
     var isInputVerified: Bool {
         switch step {
         case .server: serverCheck.isFound
         case .username: isNamingAccount && isNameAvailable
-        case .password: mode == .register && password.count >= 8
-        case .mode, .email, .code, .invite: false
+        case .password: mode == .register && currentInputIsValid
+        case .newPassword: currentInputIsValid
+        case .mode, .name, .email, .code, .invite: false
         }
+    }
+
+    private static let minPasswordLength = 8
+    static let maxNameLength = 64
+    private var trimmedName: String {
+        String(nameText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxNameLength))
     }
 
     private var isNameAvailable: Bool {
@@ -212,6 +296,7 @@ final class SignInModel {
     var inputProgress: Double {
         // 注册的用户名格式对了还不算完，查过没被占才填满。
         if step == .username, isNamingAccount, currentInputIsValid { return isNameAvailable ? 1 : 0.6 }
+        if step == .name { return trimmedName.isEmpty ? 0 : 1 }
         if currentInputIsValid { return 1 }
         switch step {
         case .server:
@@ -220,14 +305,16 @@ final class SignInModel {
             if serverCheck == .checking { return 0.72 }
             if serverCheck == .failed { return 0.35 }
             return min(0.55, Double(trimmed.count) * 0.04)
-        case .mode:
+        case .mode, .name:
             return 0
         case .username:
             let trimmed = usernameText.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? 0 : 0.3
         case .password:
             if password.isEmpty { return 0 }
-            return mode == .register ? min(1, Double(password.count) / 8) : 1
+            return mode == .register ? min(1, Double(password.count) / Double(Self.minPasswordLength)) : 1
+        case .newPassword:
+            return min(1, Double(newPassword.count) / Double(Self.minPasswordLength))
         case .email:
             return emailText.isEmpty ? 0 : 0.3
         case .code:
@@ -243,21 +330,13 @@ final class SignInModel {
         return Self.display(server)
     }
 
-    /// 已经做完、收在顶部的步骤和它们的值。登录还是注册不占一条：标题和按钮已经写着，返回键能退回去换。
+    /// 已经做完、收在顶部的步骤和它们的值。只留认得出是谁的（服务器、邮箱、用户名），多了会挤成省略号；
+    /// 别的用返回键一步步退回去改。
     var completed: [CompletedStep] {
         var items: [CompletedStep] = []
-        if usesOwnServer, step > .server, let server {
-            items.append(CompletedStep(step: .server, value: Self.display(server)))
-        }
-        if step > .username, let localpart {
-            items.append(CompletedStep(step: .username, value: localpart))
-        }
-        // 小条多了会挤成省略号：过了邮箱就不留密码那条（返回键能一步步退回去改）。
-        if step > .email, let sentTo {
-            items.append(CompletedStep(step: .email, value: sentTo))
-        } else if step > .password, mode != .apple {
-            items.append(CompletedStep(step: .password, value: String(localized: "已填好")))
-        }
+        if isDone(.server), let server { items.append(CompletedStep(step: .server, value: Self.display(server))) }
+        if isDone(.email), let email = Self.email(from: emailText) { items.append(CompletedStep(step: .email, value: email)) }
+        if isDone(.username), let localpart { items.append(CompletedStep(step: .username, value: localpart)) }
         return items
     }
 
@@ -339,7 +418,10 @@ final class SignInModel {
             self.serverCheck = result.map(ServerCheck.found) ?? .failed
             // 默认服务器一开始就当作过了：后台找到的地址悄悄换上（一般一样），不打扰已经往下走的用户。
             // 没找到（没网）也不退回，登录时连不上会照常报错。
-            if self.step > .server, let result { self.adopt(result) }
+            guard let result else { return }
+            if self.step != .server { self.adopt(result) }
+            // 顺手问好用不用邮箱登录，点“登录”时不用等。
+            _ = try? await self.support(of: result, app)
         }
     }
 
@@ -380,38 +462,37 @@ final class SignInModel {
 
     /// 回去改做完的某一步。
     func edit(_ target: Step) {
-        guard target < step, !isWorking else { return }
+        guard !isWorking, target != step, target == .server || isDone(target) else { return }
         error = nil
+        if target == .server {
+            stepBeforeServer = step
+        } else if mode == .reset {
+            mode = modeBeforeReset
+        }
         step = target
+        movedBack = true
     }
 
     /// 顶栏返回上一级：有上一步就退一步；在自建服务器页还没选好就退回默认服务器，已选好则保留原服务器退回。
     func goBack() {
         guard !isWorking else { return }
         switch step {
-        case .invite:
-            edit(mode == .apple ? .username : emailProof == nil ? .password : .email)
-        case .code:
-            edit(.email)
-        case .email:
-            edit(.password)
-        case .password:
-            edit(.username)
-        case .username:
-            edit(.mode)
-        case .server:
-            if let server, server != Self.defaultServerURL {
-                serverTask?.cancel()
-                serverText = server.scheme == "http" ? server.absoluteString : Self.display(server)
-                serverCheck = .found(server)
-                error = nil
-                step = mode == nil ? .mode : .username
-                movedBack = true
-            } else {
-                useBeamServer()
-            }
         case .mode:
             break
+        case .server:
+            guard let server, server != Self.defaultServerURL else { return useBeamServer() }
+            serverTask?.cancel()
+            serverText = server.scheme == "http" ? server.absoluteString : Self.display(server)
+            serverCheck = .found(server)
+            error = nil
+            step = stepBeforeServer
+            movedBack = true
+        case .newPassword:
+            edit(.password)
+        default:
+            // 核对过的验证码不用再填，退到邮箱。
+            let before = flow.prefix(position(step)).filter { $0 != .code }
+            edit(before.last ?? .mode)
         }
     }
 
@@ -419,15 +500,17 @@ final class SignInModel {
     func useOwnServer() {
         guard step == .mode, !isWorking else { return }
         usesOwnServer = true
+        mode = nil
         if serverText == Self.defaultServer { serverText = "" }
         error = nil
+        stepBeforeServer = .mode
         step = .server
         movedBack = false
     }
 
-    /// 改回 Beam 的服务器：收起服务器一步，回到刚才那一步（在首屏也能直接重置回默认服务器）。
+    /// 改回 Beam 的服务器：收起服务器一步，回到首屏（在首屏也能直接重置回默认服务器）。
     func useBeamServer() {
-        guard (step == .server || step == .mode), !isWorking else { return }
+        guard step == .server || step == .mode, !isWorking else { return }
         serverTask?.cancel()
         usesOwnServer = false
         serverText = Self.defaultServer
@@ -437,7 +520,7 @@ final class SignInModel {
         }
         error = nil
         if step == .server {
-            step = mode == nil ? .mode : .username
+            step = .mode
             movedBack = true
         }
     }
@@ -451,31 +534,84 @@ final class SignInModel {
         serverText = inviteServer
         self.inviteServer = nil
         error = nil
+        stepBeforeServer = step
         step = .server
     }
 
-    /// 选登录还是注册。
-    func choose(_ mode: Mode) {
+    /// 选登录还是注册。先问服务器用不用邮箱、要不要邀请码，才知道走哪几步。
+    func choose(_ mode: Mode, with app: AppModel) async {
         guard step == .mode, !isWorking else { return }
-        self.mode = mode
-        advance(to: .username)
+        await begin(mode, app)
     }
 
-    /// 首屏的“通过 Apple 继续”：关联过账号就直接登录，没有就去起用户名。
-    func continueWithApple(with app: AppModel) async {
-        guard step == .mode, !usesOwnServer, !isWorking else { return }
-        if appleIdentity != nil { return choose(.apple) }
+    private func begin(_ mode: Mode, _ app: AppModel) async {
+        guard let server else { return edit(.server) }
         error = nil
         await working {
-            let identity = try await app.confirmWithApple()
-            guard identity.userID != nil else {
-                appleIdentity = identity
-                mode = .apple
-                return advance(to: .username)
-            }
-            try await app.signInWithApple(identity)
-            confirmations += 1
+            let support = try await self.support(of: server, app)
+            // 没有验证码服务的服务器不能这样问（可能一问就建了号）：要不要邀请码到注册时才知道。
+            let policy = mode == .register && support.sendsCodes ? try await app.matrix.registrationPolicy(on: server) : nil
+            signsInByEmail = support.signsIn
+            verifiesEmail = policy?.requiresEmail ?? false
+            inviteFollows = policy?.requiresInvite ?? false
+            isFixing = false
+            start(mode)
         } onError: { self.fail($0) }
+    }
+
+    private func start(_ mode: Mode) {
+        self.mode = mode
+        advance(to: flow[position(.mode) + 1])
+    }
+
+    private func support(of server: URL, _ app: AppModel) async throws -> EmailSupport {
+        if let known = supports[server] { return known }
+        let found = try await app.matrix.emailSupport(on: server)
+        supports[server] = found
+        return found
+    }
+
+    /// 首屏的“通过 Apple 继续”：关联过账号就直接登录；没有就看看是不是已经注册过，免得一个人两个账号。
+    func continueWithApple(with app: AppModel) async {
+        guard step == .mode, !usesOwnServer, !isWorking else { return }
+        error = nil
+        if appleIdentity == nil {
+            await working {
+                let identity = try await app.confirmWithApple()
+                if identity.userID != nil {
+                    try await app.signInWithApple(identity)
+                    confirmations += 1
+                } else {
+                    appleIdentity = identity
+                }
+            } onError: { self.fail($0) }
+        }
+        guard let identity = appleIdentity else { return }
+        if identity.emailTaken, let email = identity.email {
+            emailText = email
+            password = ""
+            start(.appleLink)
+        } else if identity.hidesEmail {
+            asksAppleAccount = true
+        } else {
+            createWithApple(app)
+        }
+    }
+
+    /// 没有 Beam 账号：用苹果建一个。
+    func createWithApple(_ app: AppModel) {
+        guard appleIdentity != nil, step == .mode, !isWorking else { return }
+        if let name = app.appleName { nameText = name }
+        asksName = app.appleName == nil
+        inviteFollows = false
+        start(.apple)
+    }
+
+    /// 已经有 Beam 账号：填邮箱和登录密码关联上。
+    func linkWithApple() {
+        guard appleIdentity != nil, step == .mode, !isWorking else { return }
+        password = ""
+        start(.appleLink)
     }
 
     // MARK: 提交
@@ -486,8 +622,10 @@ final class SignInModel {
         switch step {
         case .server: await submitServer(app)
         case .mode: break
+        case .name: advance(to: .username)
         case .username: await submitUsername(app)
         case .password: await submitPassword(app)
+        case .newPassword: await submitNewPassword(app)
         case .email: await submitEmail(app)
         case .code: await submitCode(app)
         case .invite: await submitInvite(app)
@@ -500,30 +638,36 @@ final class SignInModel {
         }
         if case .found(let url) = serverCheck {
             adopt(url)
-            return advance(to: mode == nil ? .mode : .username)
+            return await leaveServer(app)
         }
         serverTask?.cancel()
         let text = serverText
+        var found = false
         await working {
             let url = try await app.matrix.discoverHomeserver(text)
             guard serverText == text else { return }
             serverCheck = .found(url)
             adopt(url)
-            advance(to: mode == nil ? .mode : .username)
+            found = true
         } onError: { error in
             if self.serverText == text { self.serverCheck = .failed }
             self.fail(error)
         }
+        if found { await leaveServer(app) }
+    }
+
+    /// 填到一半回来换服务器的，按新服务器的要求重新开始；从首屏来的回首屏。
+    private func leaveServer(_ app: AppModel) async {
+        guard let mode, stepBeforeServer != .mode else { return advance(to: .mode) }
+        await begin(mode == .register ? .register : .signIn, app)
     }
 
     /// 换了一台服务器：上一台的密码和邀请码不带过去（用户名留着，多半是同一个）。
     private func adopt(_ url: URL) {
         if let server, server != url {
             password = ""
-            forgetEmailProof()
-            sentTo = nil
-            resendAt = nil
-            verification = nil
+            newPassword = ""
+            forgetCode()
             inviteFollows = false
             // 邀请码本来就是这台新服务器的（`useInviteServer`）才留着。和填的域名比，不和 `url` 比：
             // `.well-known` 可能指到另一个域名（example.org → matrix.example.org）。
@@ -542,7 +686,7 @@ final class SignInModel {
         // 看得到登到了哪儿。原来只取用户名，密码就发给了默认的 Beam 服务器（#118）。
         if let idServer = parsed.server,
            HomeserverAddress.normalize(idServer) != HomeserverAddress.normalize(serverText) {
-            guard mode != .apple else { return reject(String(localized: "用 Apple 注册只填用户名，不用带服务器")) }
+            guard mode == .signIn else { return reject(String(localized: "只填用户名，不用带服务器")) }
             var switched = false
             await working {
                 let url = try await app.matrix.discoverHomeserver(idServer)
@@ -564,88 +708,166 @@ final class SignInModel {
         // 后台那次查重不用等了：已经查过没被占就直接过，没查完就在这里查。
         nameTask?.cancel()
         if nameCheck == .checking { nameCheck = .idle }
-        if mode == .apple {
-            localpart = name
-            return await registerWithApple(app, invite: nil)
-        }
         if mode == .register, nameCheck != .available(name: name, server: server) {
-            // 注册前先查一下有没有被占，被占了当场说，不等到最后一步。
+            // 注册前先查一下有没有被占，被占了当场说。
+            var isFree = false
             await working {
                 try await app.matrix.checkUsernameAvailable(name, on: server)
-                localpart = name
-                advance(to: .password)
+                isFree = true
             } onError: { self.fail($0) }
-        } else {
-            localpart = name
-            advance(to: .password)
+            guard isFree else { return }
+        }
+        localpart = name
+        switch mode {
+        case .apple: await registerWithApple(app, invite: nil)
+        // 先不带邀请码注册：不要邀请码的服务器直接注册好；要的才进下一步。
+        case .register: await register(app, token: nil)
+        default: advance(to: .password)
         }
     }
 
     private func submitPassword(_ app: AppModel) async {
         guard !password.isEmpty else { return reject(String(localized: "先填密码")) }
-        if mode == .register {
-            guard password.count >= 8 else { return reject(String(localized: "密码至少 8 位")) }
-            // 先不带邀请码注册：开放注册的服务器（自建的常这样）直接注册好；要邀请码的才进下一步。
-            return await register(app, token: nil)
+        guard let server else { return edit(.server) }
+        switch mode {
+        case .register:
+            guard password.count >= Self.minPasswordLength else { return reject(String(localized: "密码至少 8 位")) }
+            if isFixing { return await register(app, token: nil) }
+            advance(to: .name)
+        case .appleLink:
+            await linkApple(app)
+        default:
+            guard let account else { return edit(signsInByEmail ? .email : .username) }
+            await working {
+                try await app.signIn(SignInRequest(homeserver: server, account: account, password: password))
+                confirmations += 1
+            } onError: { self.fail($0) }
         }
-        guard let server, let localpart else { return edit(.server) }
+    }
+
+    private var account: SignInRequest.Account? {
+        signsInByEmail ? Self.email(from: emailText).map { .email($0) } : localpart.map { .username($0) }
+    }
+
+    private func linkApple(_ app: AppModel) async {
+        guard let email = Self.email(from: emailText), let identity = appleIdentity else { return edit(.mode) }
         await working {
-            try await app.signIn(SignInRequest(homeserver: server, localpart: localpart, password: password))
+            do {
+                try await app.signInByLinkingApple(identity, email: email, password: password)
+            } catch MatrixAccountError.appleExpired {
+                // 填得太久，服务器那边过期了：再用苹果确认一次，接着关联。
+                let renewed = try await app.confirmWithApple()
+                appleIdentity = renewed
+                try await app.signInByLinkingApple(renewed, email: email, password: password)
+            }
+            appleIdentity = nil
             confirmations += 1
         } onError: { self.fail($0) }
     }
+
+    // MARK: 忘了密码
+
+    /// 登录的密码一步能不能自己重置：服务器会发验证码、账号用邮箱登录。
+    var canResetPassword: Bool {
+        guard step == .password, mode == .appleLink || (mode == .signIn && signsInByEmail), let server else { return false }
+        return supports[server].map { $0.sendsCodes && $0.signsIn } ?? false
+    }
+
+    func forgotPassword(with app: AppModel) async {
+        guard canResetPassword, !isWorking, let email = Self.email(from: emailText) else { return }
+        if sent?.email == email, sent?.purpose == .resetPassword {
+            // 验证过的直接设新密码；刚发过的不再发一封。
+            let next: Step? = emailProof != nil ? .newPassword : resendWait(at: .now) > 0 ? .code : nil
+            if let next {
+                startReset()
+                return advance(to: next)
+            }
+        }
+        await sendCode(to: email, for: .resetPassword, app)
+    }
+
+    private func startReset() {
+        if let mode, mode != .reset { modeBeforeReset = mode }
+        mode = .reset
+    }
+
+    private func submitNewPassword(_ app: AppModel) async {
+        guard newPassword.count >= Self.minPasswordLength else { return reject(String(localized: "新密码至少 8 位")) }
+        guard let server, let proof = emailProof else { return edit(.password) }
+        var isReset = false
+        await working {
+            try await app.matrix.resetPassword(newPassword, proof: proof, signOutOtherDevices: signsOutOtherDevices, on: server)
+            isReset = true
+        } onError: { error in
+            if error as? MatrixAccountError == .registrationExpired {
+                self.forgetCode()
+                self.mode = self.modeBeforeReset
+                self.step = .password
+                return self.reject(String(localized: "邮箱验证过期了，再点一次“忘了密码”"))
+            }
+            self.fail(error)
+        }
+        guard isReset else { return }
+        // 已经改好了：后面登录没成（断网）就停在密码一步，新密码替他填着，再点一次登录就行。
+        password = newPassword
+        newPassword = ""
+        forgetCode()
+        mode = modeBeforeReset
+        step = .password
+        await submitPassword(app)
+    }
+
+    // MARK: 邮箱和验证码
 
     private func submitEmail(_ app: AppModel) async {
         guard let email = Self.email(from: emailText) else {
             return reject(emailText.isEmpty ? String(localized: "先填邮箱") : MatrixAccountError.invalidEmail.message)
         }
-        if email == sentTo {
+        guard mode == .register else { return advance(to: .password) }
+        if email == sentTo, sent?.purpose == .register {
             // 没换邮箱：验证过的直接往下走；刚发过的不再发一封。
-            if emailProof != nil { return await register(app, token: nil) }
+            if emailProof != nil { return await emailVerified(app) }
             if resendWait(at: .now) > 0 { return advance(to: .code) }
         }
-        await sendCode(to: email, app)
+        await sendCode(to: email, for: .register, app)
     }
 
     /// 验证码那一步的“重新发送”。
     func resendCode(with app: AppModel) async {
-        guard step == .code, !isWorking, let sentTo, resendWait(at: .now) == 0 else { return }
-        await sendCode(to: sentTo, app)
+        guard step == .code, !isWorking, let sent, resendWait(at: .now) == 0 else { return }
+        await sendCode(to: sent.email, for: sent.purpose, app)
     }
 
-    private func sendCode(to email: String, _ app: AppModel) async {
+    private func sendCode(to email: String, for purpose: EmailCodePurpose, _ app: AppModel) async {
         guard let server else { return edit(.server) }
-        // 换了邮箱、或者上一次已经核对过，就从头来，发成了才换掉原来的：没发成还能退回原来的邮箱接着填码。
+        // 换了邮箱、换了用处、或者上一次已经核对过，就从头来，发成了才换掉原来的：没发成还能退回原来的邮箱接着填码。
         // 同一个邮箱重发，次数加一服务器才会再发；没发成也算一次，服务器那边已经记下了。
-        let resending = email == sentTo && emailProof == nil && verification != nil
-        var next = (resending ? verification : nil) ?? Verification()
+        let resending = sent.flatMap { $0.email == email && $0.purpose == purpose && !$0.isVerified ? $0 : nil }
+        var next = resending ?? SentCode(email: email, purpose: purpose)
         next.attempt += 1
-        if resending { verification = next }
+        if resending != nil { sent = next }
         let started = next
         await working {
-            var sent = started
-            sent.sid = try await app.matrix.sendEmailCode(
-                to: email, clientSecret: started.clientSecret, attempt: started.attempt, on: server)
-            forgetEmailProof()
-            verification = sent
-            sentTo = email
+            var done = started
+            done.sid = try await app.matrix.sendEmailCode(
+                to: email, for: purpose, clientSecret: started.clientSecret, attempt: started.attempt, on: server)
+            forgetCode()
+            sent = done
             resendAt = Date.now.addingTimeInterval(60)
-            codeText = ""
-            triedCode = nil
+            if purpose == .resetPassword { startReset() }
             advance(to: .code)
         } onError: { self.fail($0) }
     }
 
     private func submitCode(_ app: AppModel) async {
         guard codeText.count == Self.codeLength else { return reject(String(localized: "验证码是 6 位数字")) }
-        guard let server, let verification, let sid = verification.sid else { return edit(.email) }
-        // 核对过了、注册那一下没成（断网）：直接接着注册。
+        guard let server, let proof = sent?.proof else { return goBack() }
+        // 核对过了、注册那一下没成（断网）：直接接着往下走。
         if emailProof == nil {
-            let proof = EmailProof(sid: sid, clientSecret: verification.clientSecret)
             triedCode = codeText
             await working {
                 try await app.matrix.verifyEmailCode(codeText, proof: proof, on: server)
-                emailProof = proof
+                sent?.isVerified = true
             } onError: { error in
                 // 码没说错（断网、限流）就还能原样再交一次。
                 switch error as? MatrixAccountError {
@@ -657,13 +879,24 @@ final class SignInModel {
             }
         }
         guard emailProof != nil else { return }
-        await register(app, token: nil)
+        await emailVerified(app)
     }
 
-    private func forgetEmailProof() {
-        emailProof = nil
+    private func emailVerified(_ app: AppModel) async {
+        if mode == .reset { return advance(to: .newPassword) }
+        if isFixing { return await register(app, token: nil) }
+        advance(to: .password)
+    }
+
+    private func forgetCode() {
+        sent = nil
+        resendAt = nil
+        codeText = ""
+        triedCode = nil
         registrationSession = nil
     }
+
+    // MARK: 注册
 
     private func submitInvite(_ app: AppModel) async {
         let code = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -677,7 +910,7 @@ final class SignInModel {
         await working {
             try await app.register(RegisterRequest(
                 homeserver: server, localpart: localpart, password: password, registrationToken: token,
-                email: emailProof, session: registrationSession))
+                email: emailProof, session: registrationSession), name: trimmedName)
             confirmations += 1
         } onError: { self.registrationFailed($0) }
     }
@@ -686,12 +919,12 @@ final class SignInModel {
         guard let localpart, let identity = appleIdentity else { return edit(.mode) }
         await working {
             do {
-                try await app.registerWithApple(identity, username: localpart, invite: invite)
+                try await app.registerWithApple(identity, username: localpart, invite: invite, name: trimmedName)
             } catch MatrixAccountError.appleExpired {
                 // 填得太久，服务器那边过期了：再用苹果确认一次，接着注册。
                 let renewed = try await app.confirmWithApple()
                 appleIdentity = renewed
-                try await app.registerWithApple(renewed, username: localpart, invite: invite)
+                try await app.registerWithApple(renewed, username: localpart, invite: invite, name: trimmedName)
             }
             appleIdentity = nil
             confirmations += 1
@@ -703,7 +936,10 @@ final class SignInModel {
         if let paused = error as? RegistrationPaused {
             switch paused.need {
             case .email(let inviteFollows):
+                // 开头问的时候还不要邮箱（管理员刚打开）。
+                self.verifiesEmail = true
                 self.inviteFollows = inviteFollows
+                self.isFixing = true
                 return self.advance(to: .email)
             case .invite:
                 if self.mode == .register { self.registrationSession = paused.session }
@@ -714,12 +950,12 @@ final class SignInModel {
         self.nameCheck = .idle
         switch error as? MatrixAccountError {
         case .usernameTaken, .invalidUsername, .usernameReserved, .appleEmailTaken, .appleNoEmail: self.step = .username
-        case .weakPassword: self.step = .password
+        case .weakPassword:
+            self.isFixing = true
+            self.step = .password
         case .registrationExpired:
-            self.forgetEmailProof()
-            self.verification = nil
-            self.resendAt = nil
-            self.sentTo = nil
+            self.forgetCode()
+            self.isFixing = true
             self.step = .email
         default: break
         }

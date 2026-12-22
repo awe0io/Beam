@@ -93,6 +93,7 @@ final class AppModel {
     /// 现在的账号关联了苹果没有；还没问到、服务器没开是 nil。
     private(set) var appleLinked: Bool?
     private static let offersAppleKey = "apple.offered"
+    private static let appleNameKey = "apple.name"
     /// 旧版本登录的账号：本机的聊天数据库没加密（那时还没有数据库密钥，SDK 没法给已有的库补加密）。
     /// “我”页提示重新登录一次，新登录会生成密钥、建加密的库（#17）。
     private(set) var storeUnencrypted = false
@@ -252,10 +253,12 @@ final class AppModel {
         adopt(try await matrix.signIn(request))
     }
 
-    func register(_ request: RegisterRequest) async throws {
+    /// `name` 是别人看到的姓名，可以是空的；和改姓名一样先记下来，连上了再传。
+    func register(_ request: RegisterRequest, name: String) async throws {
         let info = try await matrix.register(request)
         // 新账号：等加密准备好就自动开恢复密码（见 continueRecoverySetup）。记在磁盘上，断网、被杀掉下次接着设。
         UserDefaults.standard.set(true, forKey: Self.recoverySetupKey(info))
+        if !name.isEmpty { UserDefaults.standard.set(name, forKey: Self.pendingNameKey(info)) }
         adopt(info)
     }
 
@@ -300,17 +303,30 @@ final class AppModel {
         guard let url = SignInModel.defaultServerURL else { throw MatrixAccountError.appleRejected }
         let challenge = try await matrix.appleChallenge(server: SignInModel.defaultServer, on: url)
         let grant = try await AppleSignIn.shared.authorize(nonce: challenge.nonce)
+        // 姓名只给这一次：先存着，中途退出 App 再来注册还用得上，登录后就删。
+        if session == nil, let name = grant.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            UserDefaults.standard.set(String(name.prefix(SignInModel.maxNameLength)), forKey: Self.appleNameKey)
+        }
         return try await matrix.confirmApple(
             challenge, identityToken: grant.identityToken, authorizationCode: grant.authorizationCode)
+    }
+
+    /// 苹果第一次授权时给的姓名，注册时直接用。
+    var appleName: String? { UserDefaults.standard.string(forKey: Self.appleNameKey) }
+
+    /// 已有的账号关联上苹果，顺便登录。
+    func signInByLinkingApple(_ identity: AppleIdentity, email: String, password: String) async throws {
+        adopt(try await matrix.signInByLinkingApple(identity, email: email, password: password))
     }
 
     func signInWithApple(_ identity: AppleIdentity) async throws {
         adopt(try await matrix.signInWithApple(identity))
     }
 
-    func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws {
+    func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?, name: String) async throws {
         let info = try await matrix.registerWithApple(identity, username: username, invite: invite)
         UserDefaults.standard.set(true, forKey: Self.recoverySetupKey(info))
+        if !name.isEmpty { UserDefaults.standard.set(name, forKey: Self.pendingNameKey(info)) }
         adopt(info)
     }
 
@@ -326,6 +342,7 @@ final class AppModel {
 
     private func adopt(_ info: SessionInfo) {
         signInNotice = nil
+        UserDefaults.standard.removeObject(forKey: Self.appleNameKey)
         appleLinked = nil
         session = info
         pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(info))

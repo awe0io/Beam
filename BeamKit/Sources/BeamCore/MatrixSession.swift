@@ -1,15 +1,23 @@
 import Foundation
 
-/// 登录时填的：服务器（发现后的客户端地址）、用户名、密码。
+/// 登录时填的：服务器（发现后的客户端地址）、邮箱（服务器支持时）或用户名、密码。
 public struct SignInRequest: Sendable, Equatable {
+    public enum Account: Sendable, Equatable {
+        case email(String), username(String)
+    }
+
     public var homeserver: URL
-    public var localpart: String
+    public var account: Account
     public var password: String
 
-    public init(homeserver: URL, localpart: String, password: String) {
+    public init(homeserver: URL, account: Account, password: String) {
         self.homeserver = homeserver
-        self.localpart = localpart
+        self.account = account
         self.password = password
+    }
+
+    public init(homeserver: URL, localpart: String, password: String) {
+        self.init(homeserver: homeserver, account: .username(localpart), password: password)
     }
 }
 
@@ -80,17 +88,6 @@ public enum SessionValidation: Sendable, Equatable {
     case locked
 }
 
-extension MatrixSession {
-    /// 演示账号、测试里的桩用不到邮箱。
-    public func sendEmailCode(to email: String, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String {
-        throw MatrixAccountError.unsupportedRegistration
-    }
-
-    public func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws {
-        throw MatrixAccountError.unsupportedRegistration
-    }
-}
-
 public enum MatrixSessionError: Error, Sendable, Equatable {
     case invalidRequest
 }
@@ -120,10 +117,24 @@ public protocol MatrixSession: Sendable {
     func signIn(_ request: SignInRequest) async throws -> SessionInfo
     /// 还差邮箱或邀请码时抛 `RegistrationPaused`。
     func register(_ request: RegisterRequest) async throws -> SessionInfo
-    /// 注册时往邮箱发验证码，返回 sid。
-    func sendEmailCode(to email: String, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String
+
+    // 邮箱（EmailAccount.swift）。
+    /// 服务器会不会发验证码、能不能用邮箱登录。问不到抛错，不当成不会。
+    func emailSupport(on homeserver: URL) async throws -> EmailSupport
+    /// 注册要不要邮箱、邀请码。只能问会发验证码的服务器。
+    func registrationPolicy(on homeserver: URL) async throws -> RegistrationPolicy
+    /// 往邮箱发验证码，返回 sid。
+    func sendEmailCode(
+        to email: String, for purpose: EmailCodePurpose, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String
     /// 核对邮箱验证码。
     func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws
+    /// 没登录时用邮箱重置登录密码。
+    func resetPassword(_ new: String, proof: EmailProof, signOutOtherDevices: Bool, on homeserver: URL) async throws
+    /// 现在登录的账号绑的邮箱，没绑是 nil。
+    func boundEmail() async throws -> String?
+    /// 换邮箱（要登录密码），返回换好的。
+    func changeEmail(password: String, proof: EmailProof) async throws -> String
+
     /// 拿存着的令牌问服务器还认不认（whoami）。失效就清掉本机凭据。
     func validate() async -> SessionValidation
     /// 软退出后重新输入密码：用同一个设备 ID 登录，换新令牌，数据库密钥沿用。
@@ -167,6 +178,8 @@ public protocol MatrixSession: Sendable {
     func signInWithApple(_ identity: AppleIdentity) async throws -> SessionInfo
     /// 起用户名建号，再登录。还差邀请码时抛 `RegistrationPaused`。
     func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws -> SessionInfo
+    /// 已有的账号还没关联苹果：用邮箱和登录密码关联上，再登录。
+    func signInByLinkingApple(_ identity: AppleIdentity, email: String, password: String) async throws -> SessionInfo
     /// 现在登录的账号关联了苹果没有。
     func hasLinkedApple() async throws -> Bool
     /// 给现在登录的账号关联苹果（要登录密码）。
@@ -305,8 +318,12 @@ public actor RESTMatrixSession: MatrixSession {
     }
 
     public func signIn(_ request: SignInRequest) async throws -> SessionInfo {
-        let credentials = try await client.login(
-            homeserver: request.homeserver, localpart: request.localpart, password: request.password, deviceName: deviceName)
+        let credentials = switch request.account {
+        case .email(let email):
+            try await client.login(homeserver: request.homeserver, email: email, password: request.password, deviceName: deviceName)
+        case .username(let name):
+            try await client.login(homeserver: request.homeserver, localpart: name, password: request.password, deviceName: deviceName)
+        }
         return try await adopt(credentials)
     }
 
@@ -317,8 +334,30 @@ public actor RESTMatrixSession: MatrixSession {
         return try await adopt(credentials)
     }
 
-    public func sendEmailCode(to email: String, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String {
-        try await client.sendEmailCode(homeserver: homeserver, email: email, clientSecret: clientSecret, attempt: attempt)
+    public func emailSupport(on homeserver: URL) async throws -> EmailSupport {
+        try await client.emailSupport(homeserver: homeserver)
+    }
+
+    public func registrationPolicy(on homeserver: URL) async throws -> RegistrationPolicy {
+        try await client.registrationPolicy(homeserver: homeserver)
+    }
+
+    public func sendEmailCode(
+        to email: String, for purpose: EmailCodePurpose, clientSecret: String, attempt: Int, on homeserver: URL
+    ) async throws -> String {
+        try await client.sendEmailCode(homeserver: homeserver, email: email, for: purpose, clientSecret: clientSecret, attempt: attempt)
+    }
+
+    public func resetPassword(_ new: String, proof: EmailProof, signOutOtherDevices: Bool, on homeserver: URL) async throws {
+        try await client.resetPassword(homeserver: homeserver, proof: proof, new: new, signOutOtherDevices: signOutOtherDevices)
+    }
+
+    public func boundEmail() async throws -> String? {
+        try await authorized { try await self.client.boundEmail($0) }
+    }
+
+    public func changeEmail(password: String, proof: EmailProof) async throws -> String {
+        try await authorized { try await self.client.changeEmail(password: password, proof: proof, credentials: $0) }
     }
 
     public func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws {
@@ -560,6 +599,11 @@ public actor RESTMatrixSession: MatrixSession {
         return try await signInWithApple(identity)
     }
 
+    public func signInByLinkingApple(_ identity: AppleIdentity, email: String, password: String) async throws -> SessionInfo {
+        try await client.linkApple(identity, email: email, password: password)
+        return try await signInWithApple(identity)
+    }
+
     public func hasLinkedApple() async throws -> Bool {
         try await authorized { try await self.client.hasLinkedApple($0) }
     }
@@ -730,7 +774,11 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func checkUsernameAvailable(_ localpart: String, on homeserver: URL) async throws {}
 
     public func signIn(_ request: SignInRequest) async throws -> SessionInfo {
-        try accept(homeserver: request.homeserver, localpart: request.localpart, password: request.password)
+        let name = switch request.account {
+        case .email(let email): email.split(separator: "@").first.map(String.init) ?? ""
+        case .username(let name): name
+        }
+        return try accept(homeserver: request.homeserver, localpart: name, password: request.password)
     }
 
     public func register(_ request: RegisterRequest) async throws -> SessionInfo {

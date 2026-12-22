@@ -8,7 +8,7 @@ import UIKit
 ///
 /// - 首屏（`.mode`）：`120pt` 双层动态标志 + `34pt Bold` 名字 + `15pt` 二级定位语 + 定宽 `220×44` 的主/次胶囊按钮，
 ///   底部 `13pt` 细边小胶囊放明显弱一级的“用自己的服务器”；整组按视觉稳态比例排布，中间不扯空。
-/// - 分步填写（`.server` / `.username` / `.password` / `.email` / `.code` / `.invite`）：照 Muse 的登录页排（用户 2026-12-22 定）：
+/// - 分步填写（有哪些步、先后见 `SignInModel.flow`）：照 Muse 的登录页排（用户 2026-12-22 定）：
 ///   标志在标题正上方，标题居中，下面紧跟输入框、说明/报错和居中的 `220×44` 提交胶囊，一组落在上半屏；
 ///   各步同一个高度，换步骤不跳，提交按钮始终在键盘上面。
 /// - iOS 上换步骤、等服务器、报错时键盘全程不掉（`SteadyTextField`）；退回首屏或登录成功时当场收起键盘。
@@ -108,6 +108,8 @@ struct SignInView: View {
             model.usernameTextChanged(using: app)
         }
         .onChange(of: model.password) { inputEdited() }
+        .onChange(of: model.newPassword) { inputEdited() }
+        .onChange(of: model.nameText) { inputEdited() }
         .onChange(of: model.emailText) { inputEdited() }
         .onChange(of: model.codeText) {
             // 发了新码会把框清空，那不是用户在改。
@@ -131,6 +133,14 @@ struct SignInView: View {
             }
         }
         #endif
+        // 苹果给的是转发地址，看不出以前注册过没有。
+        .alert(String(localized: "你有 Beam 账号了吗？"), isPresented: $model.asksAppleAccount) {
+            Button("创建新账号") { model.createWithApple(app) }
+            Button("关联已有账号") { model.linkWithApple() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("你隐藏了邮箱，Beam 认不出你以前注册过没有。已经有账号就关联上，不然会多出一个新账号。")
+        }
         .sheet(isPresented: $isShowingQRSignIn) {
             if let server = model.server {
                 QRSignInView(homeserver: server)
@@ -282,14 +292,14 @@ extension SignInView {
                 title: String(localized: "用账号密码登录"),
                 identifier: "signin-mode-signin"
             ) {
-                model.choose(.signIn)
+                perform { await model.choose(.signIn, with: app) }
             }
             #else
             primaryLandingButton(
                 title: String(localized: "登录"),
                 identifier: "signin-mode-signin"
             ) {
-                model.choose(.signIn)
+                perform { await model.choose(.signIn, with: app) }
             }
             #endif
 
@@ -297,7 +307,7 @@ extension SignInView {
                 title: String(localized: "注册新账号"),
                 identifier: "signin-mode-register"
             ) {
-                model.choose(.register)
+                perform { await model.choose(.register, with: app) }
             }
 
             #if os(iOS)
@@ -317,6 +327,7 @@ extension SignInView {
         }
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.capsule)
+        .disabled(model.isWorking)
         .accessibilityIdentifier(identifier)
     }
 
@@ -337,6 +348,7 @@ extension SignInView {
                 .contentShape(Capsule())
         }
         .buttonStyle(CapsulePressStyle())
+        .disabled(model.isWorking)
         .accessibilityIdentifier(identifier)
     }
 
@@ -409,7 +421,7 @@ extension SignInView {
     }
 }
 
-// MARK: - 分步填写页（服务器 / 用户名 / 密码 / 邀请码）
+// MARK: - 分步填写页
 
 extension SignInView {
     /// 顶栏下面依次是标志、标题、输入框、说明、提交按钮，中间不留大空；条款这类补充文字放在按钮下面，
@@ -510,7 +522,6 @@ extension SignInView {
             HStack(spacing: 6) {
                 ForEach(model.completed) { item in
                     completedChip(item)
-                        .fixedSize(horizontal: item.step == .password, vertical: false)
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
                 }
             }
@@ -521,13 +532,12 @@ extension SignInView {
         .frame(minHeight: 44)
     }
 
-    /// 做完的步骤小条：13pt Medium 中性胶囊，密码固定 8 个点，点击直接退回那一步修改。
+    /// 做完的步骤小条：13pt Medium 中性胶囊，点击直接退回那一步修改。
     private func completedChip(_ item: SignInModel.CompletedStep) -> some View {
-        let shownValue = item.step == .password ? String(repeating: "•", count: 8) : item.value
-        return Button {
+        Button {
             model.edit(item.step)
         } label: {
-            Text(shownValue)
+            Text(item.value)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -544,7 +554,7 @@ extension SignInView {
         }
         .buttonStyle(CapsulePressStyle())
         .disabled(model.isWorking)
-        .accessibilityLabel("\(item.step.label)：\(item.step == .password ? String(localized: "已填好") : item.value)")
+        .accessibilityLabel("\(item.step.label)：\(item.value)")
         .accessibilityHint(String(localized: "回去修改"))
     }
 
@@ -595,7 +605,7 @@ extension SignInView {
             }
             .animation(Motion.snappy(reduceMotion), value: model.step)
 
-            if model.step == .password {
+            if Self.isPassword(model.step) {
                 Button {
                     showsPassword.toggle()
                 } label: {
@@ -670,7 +680,7 @@ extension SignInView {
     /// 错开淡出/淡入时间（60ms 先退完、70ms 再进），彻底杜绝红字和灰字叠在一起。
     private var statusSlot: some View {
         let activeError = model.isWorking ? nil : model.error
-        let statusKey = activeError.map { "err:\($0)" } ?? "hint:\(model.step.rawValue):\(model.isNamingAccount)"
+        let statusKey = activeError.map { "err:\($0)" } ?? "hint:\(model.hint(for: model.step))"
 
         return ZStack(alignment: .topLeading) {
             Group {
@@ -703,28 +713,20 @@ extension SignInView {
     @ViewBuilder
     private var stepFootnote: some View {
         switch model.step {
-        case .username where model.mode == .apple:
+        case .username where model.isNamingAccount, .invite:
             LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
-        case .mode, .server, .username, .email, .code:
+        case .password where model.mode == .signIn && !model.canResetPassword:
+            Text("忘了密码：这台服务器不能自己找回，请它的管理员帮你重置。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        default:
             EmptyView()
-        case .password:
-            if model.mode == .register {
-                LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
-            } else {
-                Text(app.offersApple
-                    ? "忘了密码、或者是用 Apple 注册的：返回点“通过 Apple 继续”。没关联过 Apple 的，请服务器管理员帮你重置。"
-                    : "忘了密码：现在还不能自己找回，请服务器管理员帮你重置。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case .invite:
-            LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
         }
     }
 
-    /// 提交按钮下面的次要小胶囊：改用 Beam 的服务器；邀请码是别的服务器上的，换过去。
+    /// 提交按钮下面的次要小胶囊：忘了密码；改用 Beam 的服务器；邀请码是别的服务器上的，换过去。
     @ViewBuilder
     private var secondaryAction: some View {
         if model.step == .server {
@@ -735,6 +737,21 @@ extension SignInView {
             ) {
                 model.useBeamServer()
             }
+        } else if model.canResetPassword {
+            tertiaryCapsule(
+                title: String(localized: "忘了密码"),
+                systemImage: nil,
+                identifier: "signin-forgot"
+            ) {
+                perform { await model.forgotPassword(with: app) }
+            }
+        } else if model.step == .newPassword {
+            Toggle("同时退出其他设备", isOn: $model.signsOutOtherDevices)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 220, minHeight: 44)
+                .disabled(model.isWorking)
+                .accessibilityIdentifier("signin-signout-others")
         } else if model.step == .code {
             // 只在这一步走秒；到时间才点得动。
             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -820,6 +837,8 @@ extension SignInView {
         case .server: $model.serverText
         case .username: $model.usernameText
         case .password: $model.password
+        case .newPassword: $model.newPassword
+        case .name: $model.nameText
         case .email: $model.emailText
         case .code: $model.codeText
         case .invite: $model.inviteCode
@@ -830,14 +849,16 @@ extension SignInView {
     private func placeholder(for step: SignInModel.Step) -> String {
         switch step {
         case .server: "matrix.example.com"
-        case .username, .password, .invite, .code: step.label
+        case .username, .password, .newPassword, .name, .invite, .code: step.label
         case .email: "name@example.com"
         case .mode: ""
         }
     }
 
+    private static func isPassword(_ step: SignInModel.Step) -> Bool { step == .password || step == .newPassword }
+
     private func isSecure(_ step: SignInModel.Step) -> Bool {
-        step == .password && !showsPassword
+        Self.isPassword(step) && !showsPassword
     }
 
     private func identifier(for step: SignInModel.Step) -> String {
@@ -845,6 +866,8 @@ extension SignInView {
         case .server: "signin-server"
         case .username: "signin-username"
         case .password: "signin-password"
+        case .newPassword: "signin-new-password"
+        case .name: "signin-name"
         case .email: "signin-email"
         case .code: "signin-code"
         case .invite: "signin-invite"
@@ -891,20 +914,26 @@ extension SignInView {
 
     #if os(iOS)
     private func traits(for step: SignInModel.Step) -> SteadyTextField.Traits {
-        switch step {
+        let returnKey: UIReturnKeyType = model.submitsForm ? .go : .next
+        return switch step {
         case .server:
             .init(keyboard: .URL, contentType: .URL)
         case .username:
-            .init(keyboard: .asciiCapable, contentType: .username, returnKey: model.mode == .apple ? .go : .next)
+            // 起名时不标成“用户名”：钥匙串会拿它当登录名存，登录用的是邮箱。
+            .init(keyboard: .asciiCapable, contentType: model.isNamingAccount ? nil : .username, returnKey: returnKey)
         case .password:
-            .init(contentType: model.mode == .register ? .newPassword : .password, isSecure: isSecure(step), returnKey: .go)
+            .init(contentType: model.mode == .register ? .newPassword : .password, isSecure: isSecure(step), returnKey: returnKey)
+        case .newPassword:
+            .init(contentType: .newPassword, isSecure: isSecure(step), returnKey: returnKey)
+        case .name:
+            .init(contentType: .name, capitalizesWords: true, returnKey: returnKey)
         case .email:
-            .init(keyboard: .emailAddress, contentType: .emailAddress)
+            .init(keyboard: .emailAddress, contentType: model.mode == .register ? .emailAddress : .username, returnKey: returnKey)
         case .code:
             // 邮件、短信里的验证码，键盘上方会自动提示。
-            .init(keyboard: .numberPad, contentType: .oneTimeCode, returnKey: .go)
+            .init(keyboard: .numberPad, contentType: .oneTimeCode, returnKey: returnKey)
         case .invite, .mode:
-            .init(returnKey: .go)
+            .init(returnKey: returnKey)
         }
     }
     #endif

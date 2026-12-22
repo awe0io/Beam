@@ -13,6 +13,8 @@ struct SteadyTextField: UIViewRepresentable {
         var keyboard: UIKeyboardType = .default
         var contentType: UITextContentType?
         var isSecure = false
+        /// 姓名每个词首字母大写。
+        var capitalizesWords = false
         var returnKey: UIReturnKeyType = .next
     }
 
@@ -37,7 +39,6 @@ struct SteadyTextField: UIViewRepresentable {
         field.adjustsFontForContentSizeCategory = true
         field.autocorrectionType = .no
         field.spellCheckingType = .no
-        field.autocapitalizationType = .none
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.text = text
@@ -57,7 +58,7 @@ struct SteadyTextField: UIViewRepresentable {
             return
         }
         // 只在真的不一样时写回去：每次都写会打断输入法组字和自动填充。
-        if field.text != text { field.text = text }
+        if field.text != text, field.markedTextRange == nil { field.text = text }
         apply(to: field)
         if context.coordinator.focusRequest != focusRequest {
             context.coordinator.focusRequest = focusRequest
@@ -77,6 +78,8 @@ struct SteadyTextField: UIViewRepresentable {
         field.accessibilityIdentifier = identifier
         field.textColor = isLocked ? .secondaryLabel : .label
         field.tintColor = isLocked ? .clear : nil
+        let capitalization: UITextAutocapitalizationType = traits.capitalizesWords ? .words : .none
+        if field.autocapitalizationType != capitalization { field.autocapitalizationType = capitalization }
         if field.textContentType != traits.contentType { field.textContentType = traits.contentType }
         if field.keyboardType != traits.keyboard { field.keyboardType = traits.keyboard }
         if field.returnKeyType != traits.returnKey { field.returnKeyType = traits.returnKey }

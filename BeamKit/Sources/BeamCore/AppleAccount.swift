@@ -30,11 +30,20 @@ public struct AppleIdentity: Sendable, Equatable {
     public var session: String
     /// 关联着的账号；还没账号是 nil，要先起用户名。
     public var userID: String?
+    /// 苹果给的邮箱（选了“隐藏邮件地址”就是苹果的转发地址）。
+    public var email: String?
+    /// 还没关联，但这个邮箱已经注册过 Beam：输登录密码关联上，不再建一个。
+    public var emailTaken: Bool
+    /// 是苹果的转发地址：看不出以前注册过没有，要问一声。
+    public var hidesEmail: Bool
 
-    public init(homeserver: URL, session: String, userID: String?) {
+    public init(homeserver: URL, session: String, userID: String?, email: String? = nil, emailTaken: Bool = false, hidesEmail: Bool = false) {
         self.homeserver = homeserver
         self.session = session
         self.userID = userID
+        self.email = email
+        self.emailTaken = emailTaken
+        self.hidesEmail = hidesEmail
     }
 }
 
@@ -60,7 +69,9 @@ extension MatrixAccountClient {
             "session",
             AppleRequest(challenge: challenge.challenge, identityToken: identityToken, authorizationCode: authorizationCode),
             challenge.homeserver)
-        return AppleIdentity(homeserver: challenge.homeserver, session: reply.session, userID: reply.userID)
+        return AppleIdentity(
+            homeserver: challenge.homeserver, session: reply.session, userID: reply.userID,
+            email: reply.email, emailTaken: reply.emailTaken ?? false, hidesEmail: reply.hiddenEmail ?? false)
     }
 
     public func loginWithApple(_ identity: AppleIdentity, deviceName: String, deviceID: String? = nil) async throws -> MatrixCredentials {
@@ -79,6 +90,16 @@ extension MatrixAccountClient {
     public func linkApple(_ identity: AppleIdentity, localpart: String, password: String) async throws {
         let _: UserReply = try await apple(
             "link", AppleRequest(session: identity.session, username: localpart, password: password), identity.homeserver, during: .login)
+    }
+
+    /// 还没登录时关联：用邮箱和登录密码证明账号是自己的。
+    public func linkApple(_ identity: AppleIdentity, email: String, password: String) async throws {
+        do {
+            let _: UserReply = try await apple(
+                "link", AppleRequest(session: identity.session, email: email, password: password), identity.homeserver, during: .login)
+        } catch MatrixAccountError.wrongCredentials {
+            throw MatrixAccountError.wrongEmailOrPassword
+        }
     }
 
     public func setPassword(_ new: String, apple identity: AppleIdentity) async throws {
@@ -141,7 +162,12 @@ extension MatrixAccountClient {
     private struct SessionReply: Decodable {
         var session: String
         var userID: String?
-        enum CodingKeys: String, CodingKey { case session, userID = "user_id" }
+        var email: String?
+        var emailTaken: Bool?
+        var hiddenEmail: Bool?
+        enum CodingKeys: String, CodingKey {
+            case session, email, userID = "user_id", emailTaken = "email_taken", hiddenEmail = "hidden_email"
+        }
     }
 
     private struct UserReply: Decodable {
@@ -158,13 +184,14 @@ extension MatrixAccountClient {
         var deviceID: String?
         var deviceName: String?
         var username: String?
+        var email: String?
         var password: String?
         var invite: String?
         var newPassword: String?
         var erase: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case challenge, session, username, password, invite, erase
+            case challenge, session, username, email, password, invite, erase
             case identityToken = "identity_token"
             case authorizationCode = "authorization_code"
             case deviceID = "device_id"
@@ -183,6 +210,9 @@ extension MatrixSession {
     }
     public func signInWithApple(_ identity: AppleIdentity) async throws -> SessionInfo { throw MatrixAccountError.appleRejected }
     public func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws -> SessionInfo {
+        throw MatrixAccountError.appleRejected
+    }
+    public func signInByLinkingApple(_ identity: AppleIdentity, email: String, password: String) async throws -> SessionInfo {
         throw MatrixAccountError.appleRejected
     }
     public func hasLinkedApple() async throws -> Bool { false }

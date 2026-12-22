@@ -75,6 +75,10 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case notMatrixServer
     /// 登录时用户名或密码不对（M_FORBIDDEN）。
     case wrongCredentials
+    /// 用邮箱登录时的密码不对或者没这个账号（服务器不分）。
+    case wrongEmailOrPassword
+    /// 重置密码：这个邮箱没绑过账号。
+    case emailNotRegistered
     case accountDeactivated
     case usernameTaken
     case invalidUsername
@@ -158,6 +162,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .cannotConnect: localized("连不上服务器，检查一下网络和地址", locale: locale)
         case .notMatrixServer: localized("这个地址上没有 Matrix 服务器，检查一下", locale: locale)
         case .wrongCredentials: localized("用户名或密码不对", locale: locale)
+        case .wrongEmailOrPassword: localized("邮箱或密码不对", locale: locale)
+        case .emailNotRegistered: localized("这个邮箱还没注册过，检查一下有没有写错", locale: locale)
         case .accountDeactivated: localized("这个账号已经停用了", locale: locale)
         case .usernameTaken: localized("这个用户名已经有人用了，换一个", locale: locale)
         case .invalidUsername: localized("用户名只能有小写字母、数字和 . _ = - / +", locale: locale)
@@ -189,13 +195,13 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .notServerAdmin: localized("这个账号不是服务器管理员", locale: locale)
         case .inviteSwitchNeedsEmail: localized("这台服务器注册不验证邮箱，邀请码不能关", locale: locale)
         case .fixedInviteCode: localized("服务器配置里写着固定的邀请码，要先去掉它才能关", locale: locale)
-        case .userNotFound: localized("服务器上没有这个账号，核对一下用户名", locale: locale)
+        case .userNotFound: localized("服务器上没有这个用户名，核对一下", locale: locale)
         case .appleRejected: localized("Apple 登录没通过，再试一次", locale: locale)
         case .appleExpired: localized("确认过期了，再用 Apple 确认一次", locale: locale)
         case .appleUnlinked: localized("这个 Apple 账号还没关联 Beam 账号", locale: locale)
         case .appleLinkedElsewhere: localized("这个 Apple 账号或这个 Beam 账号已经关联了别的", locale: locale)
         case .appleNoEmail: localized("Apple 没给邮箱，不能这样注册；返回用邮箱注册", locale: locale)
-        case .appleEmailTaken: localized("这个 Apple 账号的邮箱已经注册过了。用密码登录，再到“我 → Apple 登录”里关联", locale: locale)
+        case .appleEmailTaken: localized("这个 Apple 账号的邮箱已经注册过了，输登录密码就能关联", locale: locale)
         case .appleOtherAccount: localized("这个 Apple 账号关联的是别的 Beam 账号", locale: locale)
         }
     }
@@ -441,18 +447,18 @@ public struct MatrixAccountClient: Sendable {
         return nil
     }
 
-    /// `GET /_beam/email`：这台服务器会不会发 6 位验证码（server/mailcode/）。
+    /// 这台服务器会不会发 6 位验证码（server/mailcode/）。
     func sendsEmailCodes(_ homeserver: URL) async -> Bool {
-        guard let (data, response) = try? await send("GET", homeserver.appending(path: "_beam/email")), response.statusCode == 200,
-              let body = try? JSONDecoder().decode(EmailCodeInfo.self, from: data) else { return false }
-        return body.codeLength == 6
+        (try? await emailSupport(homeserver: homeserver))?.sendsCodes == true
     }
 
-    /// `POST /_matrix/client/v3/register/email/requestToken`：往邮箱发一个验证码，返回 sid。
+    /// `POST /_matrix/client/v3/register/email/requestToken`（重置密码、换邮箱是另外两个）：往邮箱发一个验证码，返回 sid。
     /// - Parameter attempt: 同一个 `clientSecret` 每要一封新的就加一；不加，服务器当成重复请求，不会再发。
-    public func sendEmailCode(homeserver: URL, email: String, clientSecret: String, attempt: Int) async throws -> String {
+    public func sendEmailCode(
+        homeserver: URL, email: String, for purpose: EmailCodePurpose = .register, clientSecret: String, attempt: Int
+    ) async throws -> String {
         let (data, response) = try await send(
-            "POST", homeserver.appending(path: "_matrix/client/v3/register/email/requestToken"),
+            "POST", homeserver.appending(path: "_matrix/client/v3/\(purpose.path)/email/requestToken"),
             body: EmailTokenBody(clientSecret: clientSecret, email: email, sendAttempt: attempt))
         if response.statusCode == 200 {
             guard let body = try? JSONDecoder().decode(EmailTokenResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
@@ -460,6 +466,7 @@ public struct MatrixAccountClient: Sendable {
         }
         switch Self.errcode(in: data) {
         case "M_THREEPID_IN_USE": throw MatrixAccountError.emailTaken
+        case "M_THREEPID_NOT_FOUND": throw MatrixAccountError.emailNotRegistered
         case "M_INVALID_PARAM", "M_THREEPID_DENIED": throw MatrixAccountError.invalidEmail
         default: throw response.statusCode == 429 ? MatrixAccountError.rateLimited : .emailNotSent
         }
@@ -1280,11 +1287,6 @@ extension MatrixAccountClient {
             case type, session, token
             case email = "threepid_creds"
         }
-    }
-
-    private struct EmailCodeInfo: Decodable {
-        var codeLength: Int
-        enum CodingKeys: String, CodingKey { case codeLength = "code_length" }
     }
 
     private struct EmailTokenBody: Encodable {

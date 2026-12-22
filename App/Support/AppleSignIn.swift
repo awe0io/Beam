@@ -10,6 +10,8 @@ final class AppleSignIn: NSObject {
     struct Grant: Sendable {
         var identityToken: String
         var authorizationCode: String?
+        /// 苹果只在第一次授权时给姓名。
+        var name: String?
     }
 
     /// 只有签上了“通过 Apple 登录”的包能用：和 App Group 一起签，拿它判断。免签 IPA 和 Mac 版都没有。
@@ -36,7 +38,7 @@ final class AppleSignIn: NSObject {
     func authorize(nonce: String) async throws -> Grant {
         guard continuation == nil else { throw CancellationError() }
         let request = ASAuthorizationAppleIDProvider().createRequest()
-        request.requestedScopes = [.email]
+        request.requestedScopes = [.fullName, .email]
         request.nonce = nonce
         return try await withCheckedThrowingContinuation { continuation in
             let controller = ASAuthorizationController(authorizationRequests: [request])
@@ -60,7 +62,8 @@ final class AppleSignIn: NSObject {
               let token = credential.identityToken else { return .failure(MatrixAccountError.appleRejected) }
         return .success(Grant(
             identityToken: String(decoding: token, as: UTF8.self),
-            authorizationCode: credential.authorizationCode.map { String(decoding: $0, as: UTF8.self) }))
+            authorizationCode: credential.authorizationCode.map { String(decoding: $0, as: UTF8.self) },
+            name: credential.fullName.map { PersonNameComponentsFormatter.localizedString(from: $0, style: .default) }))
     }
 
     private nonisolated static func map(_ error: any Error) -> any Error {
