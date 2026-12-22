@@ -274,13 +274,13 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
 
 ```bash
 OLD=/opt/beam/old-$(date +%F); sudo mkdir -m 700 "$OLD"                                     # 不在备份范围里
-sudo touch /opt/1panel/www/sites/beam/health/maintenance                                   # 1. 公网一律 503
+sudo touch /opt/1panel/www/sites/beam/health/maintenance                                   # 1. 公网一律 503：认这个文件的是新的反代配置，先换它、测试、重载（见“常用操作”），看到 503 再往下
 sudo systemctl stop beam-backup.timer beam-media-cleanup.timer beam-restore-drill.timer     # 2. 停定时任务（下面 3 个服务也别在跑）
 cd /opt/beam && sudo docker compose stop tuwunel mailcode
 sudo mv data backup media-snapshots status ops-token "$OLD"/                                # 3. 成套挪开（data.bak-* 那些旧副本也是）
 sudo mv mailcode/data "$OLD"/mailcode-data                                                  #    从来没装过 mailcode 就没有这个
 sudo mkdir -p data backup media-snapshots status mailcode/data && sudo chown 10001:10001 mailcode/data && sudo chmod 700 mailcode/data
-# 4. 换 docker-compose.yml、tuwunel.toml、反代配置、mailcode/src；mail.env 加 BEAM_LOOKUP_TOKEN_FILE；apple.env 换一个新的 TUWUNEL_JWT__KEY
+# 4. 换 docker-compose.yml、tuwunel.toml、beam-*.sh、mailcode/src（旧的先留一份在 "$OLD"/config）；mail.env 加 BEAM_LOOKUP_TOKEN_FILE；apple.env 换一个新的 TUWUNEL_JWT__KEY
 sudo docker compose build mailcode && sudo docker compose up -d tuwunel mailcode            # 5. 空库；两个容器都重启过，内存里的会话也没了
 sudo server/deploy/beam-ops-account.sh                                                      # 6. 维护账号先占住“第一个注册的是管理员”
 # 7. 用 ops-token 建常驻邀请码（见“邀请码开关”）和给用户的邀请码；看 flows 里两步都在，/_beam/email 有 "login": true，health 是 200
