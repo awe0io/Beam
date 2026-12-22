@@ -4,83 +4,19 @@ import Synchronization
 import Testing
 @testable import Beam
 
-/// 分步登录 / 注册状态机：顶部已完成小条、光束导轨充能进度、自建服务器进退与邀请码跨服切换。
-@Suite struct SignInModelTests {
-    @MainActor @Test func completedStepsTrackProgressAndHidePassword() {
-        let model = SignInModel()
-        #expect(model.step == .mode)
-        #expect(model.completed.isEmpty)
-
-        model.choose(.register)
-        #expect(model.step == .username)
-        #expect(model.completed.isEmpty)
-
-        model.usernameText = "lin"
-        // 格式对了能继续，但没查过有没有被占：不打勾，光也不填满。
-        #expect(model.currentInputIsValid)
-        #expect(!model.isInputVerified)
-        #expect(model.inputProgress < 1)
-
-        model.step = .invite
-        #expect(model.completed.map(\.step) == [.password])
-
-        model.edit(.mode)
-        #expect(model.step == .mode)
-        #expect(model.movedBack)
-        #expect(model.completed.isEmpty)
-    }
-
-    @MainActor @Test func registerPasswordChargesConduitUpToEightCharacters() {
-        let model = SignInModel()
-        model.choose(.register)
-        model.step = .password
-
-        #expect(model.inputProgress == 0)
-        model.password = "1234"
-        #expect(!model.currentInputIsValid)
-        #expect(model.inputProgress == 0.5)
-
-        model.password = "12345678"
-        #expect(model.currentInputIsValid)
-        #expect(model.inputProgress == 1)
-    }
-
-    @MainActor @Test func goBackFromUnfinishedOwnServerResetsToBeamServer() {
-        let model = SignInModel()
-        model.useOwnServer()
-        #expect(model.step == .server)
-        #expect(model.usesOwnServer)
-        #expect(model.serverText.isEmpty)
-
-        model.goBack()
-        #expect(model.step == .mode)
-        #expect(!model.usesOwnServer)
-        #expect(model.server == SignInModel.defaultServerURL)
-    }
-
-    /// 邀请文字写着别的服务器：点一下换过去，域名填好、邀请码留着。
-    @MainActor @Test func inviteFromAnotherServerSwitchesOver() {
-        let model = SignInModel()
-        model.step = .invite
-        model.inviteCode = "来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：\n\nabc123\n\n注册时先把服务器改成 chat.example.org。"
-        model.inviteCodeChanged()
-        #expect(model.inviteCode == "abc123")
-        #expect(model.inviteServer == "chat.example.org")
-        model.useInviteServer()
-        #expect(model.step == .server)
-        #expect(model.serverText == "chat.example.org")
-        #expect(model.usesOwnServer)
-        #expect(model.inviteCode == "abc123")
-        #expect(model.inviteServer == nil)
-    }
-}
-
 extension AppTests {
-    /// 注册时的邮箱、验证码两步，对着假服务器走。
-    @Suite @MainActor struct EmailSignUp {
-        /// 要邮箱和邀请码；验证码是 246810；`used@example.com` 注册过了。记下每次请求。
+    /// 分步登录 / 注册，对着假服务器走。
+    @Suite @MainActor struct SignIn {
+        /// 用邮箱登录、注册要邮箱和邀请码的服务器；验证码是 246810，邀请码是 abc123。记下每次请求。
+        /// `used@example.com` 注册过了，密码是 password123；用户名 taken 被占了。
         private final class Server: Sendable {
             let requests = Mutex<[(route: String, body: String)]>([])
+            /// 装没装 Beam 的邮箱服务。
+            let hasEmail: Bool
+            /// 登录都连不上。
+            let isLoginDown = Mutex(false)
+
+            init(hasEmail: Bool) { self.hasEmail = hasEmail }
 
             func bodies(_ route: String) -> [String] {
                 requests.withLock { $0.filter { $0.route == route }.map(\.body) }
@@ -89,59 +25,155 @@ extension AppTests {
             func answer(_ route: String, _ body: String) -> (Int, String) {
                 requests.withLock { $0.append((route, body)) }
                 let flows = #""flows":[{"stages":["m.login.registration_token","m.login.email.identity"]}],"session":"S1""#
+                let notFound = (404, #"{"errcode":"M_NOT_FOUND"}"#)
                 switch route {
-                case SignUp.available: return (200, #"{"available":true}"#)
-                case SignUp.info: return (200, #"{"code_length":6,"code_lifetime":600}"#)
-                case SignUp.send:
+                case "GET /_matrix/client/v3/register/available":
+                    return (200, #"{"available":true}"#)
+                case Route.info:
+                    return hasEmail ? (200, #"{"code_length":6,"code_lifetime":600,"login":true}"#) : notFound
+                case Route.send:
                     if body.contains("down@example.com") { return (500, #"{"errcode":"M_UNKNOWN"}"#) }
                     return body.contains("used@example.com") ? (400, #"{"errcode":"M_THREEPID_IN_USE"}"#) : (200, #"{"sid":"sid1"}"#)
-                case SignUp.verify:
+                case Route.sendReset:
+                    return body.contains("used@example.com") ? (200, #"{"sid":"sid2"}"#) : (400, #"{"errcode":"M_THREEPID_NOT_FOUND"}"#)
+                case Route.verify:
                     return body.contains("246810") ? (200, "{}") : (400, #"{"errcode":"IO.AWE0.BEAM_CODE_WRONG","tries_left":4}"#)
-                case SignUp.register:
+                case Route.reset:
+                    return body.contains("sid2") ? (200, "{}") : (401, "{\(flows),\"errcode\":\"M_FORBIDDEN\"}")
+                case Route.login:
+                    if isLoginDown.withLock({ $0 }) { return (502, "{}") }
+                    return body.contains("password123") || body.contains("new-password")
+                        ? (200, Self.account) : (403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
+                case Route.register:
+                    if body.contains("abc123") { return (200, Self.account) }
                     if body.contains("m.login.registration_token") {
                         return (401, "{\(flows),\"completed\":[\"m.login.email.identity\"],\"errcode\":\"M_FORBIDDEN\"}")
                     }
-                    let done = body.contains("m.login.email.identity") || body.contains(#""auth""#)
-                    return (401, done ? "{\(flows),\"completed\":[\"m.login.email.identity\"]}" : "{\(flows)}")
-                default: return (404, #"{"errcode":"M_NOT_FOUND"}"#)
+                    return (401, body.contains(#""auth""#) ? "{\(flows),\"completed\":[\"m.login.email.identity\"]}" : "{\(flows)}")
+                default: return notFound
                 }
             }
+
+            private static let account = #"{"user_id":"@lin:beam.awe0.com","access_token":"token-1","device_id":"DEV1"}"#
         }
 
-        private enum SignUp {
-            static let available = "GET /_matrix/client/v3/register/available"
+        private enum Route {
             static let register = "POST /_matrix/client/v3/register"
             static let send = "POST /_matrix/client/v3/register/email/requestToken"
+            static let sendReset = "POST /_matrix/client/v3/account/password/email/requestToken"
+            static let reset = "POST /_matrix/client/v3/account/password"
             static let info = "GET /_beam/email"
             static let verify = "POST /_beam/email/verify"
+            static let login = "POST /_beam/email/login"
         }
 
-        private func start() async throws -> (Server, AppModel, SignInModel) {
-            let server = Server()
+        private func start(hasEmail: Bool = true) throws -> (Server, AppModel, SignInModel) {
+            let server = Server(hasEmail: hasEmail)
             // UserDefaults 本身线程安全，只是没标 Sendable。
             nonisolated(unsafe) let defaults = try #require(UserDefaults(suiteName: "BeamMacTests-\(UUID().uuidString)"))
             let session = RESTMatrixSession(
                 store: InMemoryCredentialStore(), deviceName: "Beam Mac",
                 client: StubServer.client { server.answer($0, $1) }, defaults: defaults)
-            let app = AppModel(matrix: session) { _, _ in FakeChatService { _ in } }
-            let model = SignInModel()
-            model.choose(.register)
-            model.usernameText = "lin"
-            await model.submit(with: app)
-            model.password = "password123"
-            await model.submit(with: app)
-            return (server, app, model)
+            return (server, AppModel(matrix: session) { _, _ in FakeChatService { _ in } }, SignInModel())
         }
 
-        @Test func emailThenCodeThenInvite() async throws {
-            let (server, app, model) = try await start()
+        /// 填好邮箱、收到验证码、核对过，停在设密码。
+        private func verifyEmail(_ model: SignInModel, _ app: AppModel) async {
+            await model.choose(.register, with: app)
+            model.emailText = "lin@example.com"
+            await model.submit(with: app)
+            model.codeText = "246810"
+            await model.submit(with: app)
+        }
+
+        // MARK: 登录
+
+        @Test func signsInWithEmail() async throws {
+            let (server, app, model) = try start()
+            await model.choose(.signIn, with: app)
+            #expect(model.step == .email)
+            model.emailText = " used@example.com "
+            await model.submit(with: app)
+            #expect(model.step == .password)
+            #expect(model.completed.map(\.value) == ["used@example.com"])
+            model.password = "wrong"
+            await model.submit(with: app)
+            #expect(model.error == MatrixAccountError.wrongEmailOrPassword.message)
+            model.password = "password123"
+            await model.submit(with: app)
+            #expect(app.session?.userID.localpart == "lin")
+            #expect(server.bodies(Route.login).last?.contains("used@example.com") == true)
+        }
+
+        /// 不会用邮箱登录的服务器照旧用用户名，也不提忘了密码。
+        @Test func plainMatrixServersUseTheUsername() async throws {
+            let (_, app, model) = try start(hasEmail: false)
+            await model.choose(.signIn, with: app)
+            #expect(model.step == .username)
+            model.usernameText = "lin"
+            await model.submit(with: app)
+            #expect(model.step == .password)
+            #expect(!model.canResetPassword)
+            model.goBack()
+            #expect(model.step == .username)
+            model.goBack()
+            #expect(model.step == .mode)
+
+            await model.choose(.register, with: app)
+            #expect(model.step == .password)
+        }
+
+        @Test func forgottenPasswordIsResetByEmail() async throws {
+            let (server, app, model) = try start()
+            await model.choose(.signIn, with: app)
+            model.emailText = "used@example.com"
+            await model.submit(with: app)
+            #expect(model.canResetPassword)
+            await model.forgotPassword(with: app)
+            #expect(model.step == .code)
+            #expect(!model.movedBack)
+
+            // 想起来了：退回去还是登录；再点一次不重复发。
+            model.goBack()
+            #expect(model.step == .password)
+            #expect(model.mode == .signIn)
+            await model.forgotPassword(with: app)
+            #expect(server.bodies(Route.sendReset).count == 1)
+
+            model.codeText = "246810"
+            #expect(model.codeTextChanged())
+            await model.submit(with: app)
+            #expect(model.step == .newPassword)
+            model.newPassword = "short"
+            await model.submit(with: app)
+            #expect(server.bodies(Route.reset).isEmpty)
+
+            // 密码改好了、登录没连上：停在密码一步，新密码填着。
+            model.newPassword = "new-password"
+            server.isLoginDown.withLock { $0 = true }
+            await model.submit(with: app)
+            #expect(server.bodies(Route.reset).count == 1)
+            #expect(model.step == .password)
+            #expect(model.password == "new-password")
+            #expect(model.error != nil)
+            server.isLoginDown.withLock { $0 = false }
+            await model.submit(with: app)
+            #expect(app.session != nil)
+            #expect(server.bodies(Route.reset).count == 1)
+        }
+
+        // MARK: 注册
+
+        @Test func registersStepByStep() async throws {
+            let (server, app, model) = try start()
+            await model.choose(.register, with: app)
             #expect(model.step == .email)
             #expect(model.inviteFollows)
 
             model.emailText = "lin@"
             await model.submit(with: app)
             #expect(model.error != nil)
-            #expect(server.bodies(SignUp.send).isEmpty)
+            #expect(server.bodies(Route.send).isEmpty)
 
             model.emailText = "used@example.com"
             await model.submit(with: app)
@@ -151,9 +183,8 @@ extension AppTests {
             model.emailText = " lin+beam@example.com "
             await model.submit(with: app)
             #expect(model.step == .code)
-            #expect(model.sentTo == "lin+beam@example.com")
-            #expect(model.resendWait(at: .now) > 50)
-            #expect(model.completed.map(\.step) == [.username, .email])
+            #expect(model.emailCode.sent?.email == "lin+beam@example.com")
+            #expect(model.emailCode.wait(at: .now) > 50)
 
             model.codeText = "111111"
             #expect(model.codeTextChanged())
@@ -167,41 +198,86 @@ extension AppTests {
             #expect(model.codeTextChanged())
             #expect(model.codeText == "246810")
             await model.submit(with: app)
+
+            #expect(model.step == .password)
+            model.password = "1234"
+            #expect(model.inputProgress == 0.5)
+            await model.submit(with: app)
+            #expect(model.step == .password)
+            model.password = "password123"
+            #expect(model.isInputVerified)
+            await model.submit(with: app)
+
+            #expect(model.step == .name)
+            model.nameText = " 林 "
+            await model.submit(with: app)
+
+            #expect(model.step == .username)
+            #expect(model.completed.map(\.step) == [.email])
+            model.usernameText = "lin:example.org"
+            await model.submit(with: app)
+            #expect(model.step == .username)
+            model.usernameText = "lin"
+            // 格式对了能继续，但还没查过有没有被占：不打勾，光也不填满。
+            #expect(model.currentInputIsValid)
+            #expect(!model.isInputVerified)
+            #expect(model.inputProgress < 1)
+            await model.submit(with: app)
             #expect(model.step == .invite)
+            #expect(model.completed.map(\.step) == [.email, .username])
 
             // 邀请码错了留在这一步，接着同一个会话，不用重新收验证码。
             model.inviteCode = "nope"
             await model.submit(with: app)
             #expect(model.step == .invite)
             #expect(model.error == MatrixAccountError.invalidRegistrationToken.message)
-            #expect(server.bodies(SignUp.register).last?.contains(#""session":"S1""#) == true)
-            #expect(server.bodies(SignUp.verify).count == 2)
+            #expect(server.bodies(Route.register).last?.contains(#""session":"S1""#) == true)
+            model.inviteCode = "abc123"
+            await model.submit(with: app)
+            let session = try #require(app.session)
+            #expect(server.bodies(Route.verify).count == 2)
+            // 姓名去掉空格记着，连上了就传。
+            #expect(app.pendingName == "林" || app.chat != nil)
+            UserDefaults.standard.removeObject(forKey: "pendingDisplayName.\(session.userID)")
         }
 
-        /// 退回邮箱没改就不再发一封；换了邮箱才发，而且是新的一次验证。
+        /// 退回邮箱没改就不再发一封，核对过的连码都不用再填；换了邮箱才发，而且是新的一次验证。
         @Test func goingBackDoesNotResendUnlessTheAddressChanges() async throws {
-            let (server, app, model) = try await start()
+            let (server, app, model) = try start()
+            await model.choose(.register, with: app)
             model.emailText = "a@example.com"
             await model.submit(with: app)
             model.goBack()
             #expect(model.step == .email)
+            #expect(model.movedBack)
             await model.submit(with: app)
             #expect(model.step == .code)
-            #expect(server.bodies(SignUp.send).count == 1)
+            #expect(server.bodies(Route.send).count == 1)
             await model.resendCode(with: app)
-            #expect(server.bodies(SignUp.send).count == 1)
+            #expect(server.bodies(Route.send).count == 1)
 
+            model.codeText = "246810"
+            await model.submit(with: app)
+            #expect(model.step == .password)
             model.goBack()
+            #expect(model.step == .email)
+            await model.submit(with: app)
+            #expect(model.step == .password)
+            #expect(server.bodies(Route.send).count == 1)
+
+            model.edit(.email)
             model.emailText = "b@example.com"
             await model.submit(with: app)
             #expect(model.step == .code)
-            #expect(model.sentTo == "b@example.com")
-            #expect(server.bodies(SignUp.send).count == 2)
+            #expect(model.emailCode.sent?.email == "b@example.com")
+            #expect(model.emailCode.proof == nil)
+            #expect(server.bodies(Route.send).count == 2)
         }
 
         /// 换邮箱没发成：退回原来的邮箱，原来那个码照样能用。
         @Test func failedAddressChangeKeepsTheOldCode() async throws {
-            let (server, app, model) = try await start()
+            let (server, app, model) = try start()
+            await model.choose(.register, with: app)
             model.emailText = "a@example.com"
             await model.submit(with: app)
             model.goBack()
@@ -213,25 +289,62 @@ extension AppTests {
             model.emailText = "a@example.com"
             await model.submit(with: app)
             #expect(model.step == .code)
-            #expect(server.bodies(SignUp.send).count == 2)
+            #expect(server.bodies(Route.send).count == 2)
             model.codeText = "246810"
             #expect(model.codeTextChanged())
             await model.submit(with: app)
+            #expect(model.step == .password)
+        }
+
+        // MARK: 换服务器
+
+        @Test func goBackFromUnfinishedOwnServerResetsToBeamServer() throws {
+            let (_, _, model) = try start()
+            model.useOwnServer()
+            #expect(model.step == .server)
+            #expect(model.usesOwnServer)
+            #expect(model.serverText.isEmpty)
+
+            model.goBack()
+            #expect(model.step == .mode)
+            #expect(!model.usesOwnServer)
+            #expect(model.server == SignInModel.defaultServerURL)
+        }
+
+        /// 邀请文字写着别的服务器：点一下换过去，域名填好、邀请码留着；没换就退回邀请码。
+        @Test func inviteFromAnotherServerSwitchesOver() async throws {
+            let (_, app, model) = try start()
+            await verifyEmail(model, app)
+            model.password = "password123"
+            await model.submit(with: app)
+            await model.submit(with: app)
+            model.usernameText = "lin"
+            await model.submit(with: app)
             #expect(model.step == .invite)
+            model.inviteCode = "来 Beam 和我聊天吧。下载 Beam，注册时填这个邀请码：\n\nabc123\n\n注册时先把服务器改成 chat.example.org。"
+            model.inviteCodeChanged()
+            #expect(model.inviteCode == "abc123")
+            #expect(model.inviteServer == "chat.example.org")
+            model.useInviteServer()
+            #expect(model.step == .server)
+            #expect(model.serverText == "chat.example.org")
+            #expect(model.usesOwnServer)
+            #expect(model.inviteCode == "abc123")
+            #expect(model.inviteServer == nil)
         }
     }
 
     @Suite struct EmailInput {
         @Test func acceptsRealAddressesOnly() {
-            for good in ["a@b.co", "lin+beam@mail.example.com", " 名字@example.com "] { #expect(SignInModel.email(from: good) != nil, "\(good)") }
-            for bad in ["", "a", "a@b", "@b.co", "a@", "a@.co", "a@b.", "a b@c.co", "a@b@c.co"] { #expect(SignInModel.email(from: bad) == nil, "\(bad)") }
+            for good in ["a@b.co", "lin+beam@mail.example.com", " 名字@example.com "] { #expect(EmailCode.email(from: good) != nil, "\(good)") }
+            for bad in ["", "a", "a@b", "@b.co", "a@", "a@.co", "a@b.", "a b@c.co", "a@b@c.co"] { #expect(EmailCode.email(from: bad) == nil, "\(bad)") }
         }
 
         @Test func picksTheCodeOutOfPastedText() {
-            #expect(SignInModel.code(from: "123 456") == "123456")
-            #expect(SignInModel.code(from: "1234567") == "123456")
-            #expect(SignInModel.code(from: "2026 年 246810 是你的验证码，10 分钟") == "246810")
-            #expect(SignInModel.code(from: "abc") == "")
+            #expect(EmailCode.code(from: "123 456") == "123456")
+            #expect(EmailCode.code(from: "1234567") == "123456")
+            #expect(EmailCode.code(from: "2026 年 246810 是你的验证码，10 分钟") == "246810")
+            #expect(EmailCode.code(from: "abc") == "")
         }
     }
 }

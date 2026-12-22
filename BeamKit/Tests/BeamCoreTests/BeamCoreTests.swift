@@ -183,3 +183,10 @@ import Testing
         #expect(MatrixUserID.signInName(fromInput: "@alice:not a server") == nil)
     }
 }
+
+@Suite struct LooksLikeEmailTests {
+    @Test func tellsEmailsFromUserIDs() {
+        for email in ["lin@example.com", " a@b "] { #expect(MatrixUserID.looksLikeEmail(email), "\(email)") }
+        for id in ["", "lin", "@lin", "@lin:example.com", "lin:example.com"] { #expect(!MatrixUserID.looksLikeEmail(id), "\(id)") }
+    }
+}

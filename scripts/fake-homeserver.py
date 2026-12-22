@@ -7,7 +7,7 @@ mac runner 上跑不了 tuwunel（只有 Linux 二进制，也没有 Docker）�
 
     scripts/fake-homeserver.py [端口]
 
-- 已有账号 alice / password123；用户名 taken 已被占用；邀请码 beam-dev-token。
+- 已有账号 alice（邮箱 alice@example.com）/ password123；用户名 taken 已被占用；邀请码 beam-dev-token。
 - 不真发邮件：邮箱验证码固定是 246810，used@example.com 已经注册过（回应格式照 server/mailcode/）。
 - 每个请求慢 0.6 秒，才看得到“正在输入”（BEAM_FAKE_DELAY 可改，单位秒）。
 - 只监听 127.0.0.1；日志只写方法、路径、状态码，不写请求内容。
@@ -28,9 +28,10 @@ DELAY = float(os.environ.get("BEAM_FAKE_DELAY", "0.6"))
 
 lock = threading.Lock()
 users = {"alice": "password123", "taken": secrets.token_hex(16)}
+emails = {"alice@example.com": "alice", "used@example.com": "taken"}
 tokens = {}
 sessions = {}  # 会话 -> 做完的步骤
-mails = {}  # sid -> {"secret", "tries", "ok"}
+mails = {}  # sid -> {"email", "secret", "tries", "ok"}
 CODE = "246810"
 INVITE_STAGE, EMAIL_STAGE = "m.login.registration_token", "m.login.email.identity"
 
@@ -69,9 +70,9 @@ def register(body):
     failure = None
     if auth.get("type") == EMAIL_STAGE:
         creds = auth.get("threepid_creds") or {}
-        mail = mails.get(creds.get("sid"))
-        if mail and mail["ok"] and mail["secret"] == creds.get("client_secret"):
+        if proven(creds):
             done.append(EMAIL_STAGE)
+            sessions[auth["session"] + "/email"] = proven(creds)
         else:
             failure = "Email address has not been validated."
     elif auth.get("type") == INVITE_STAGE:
@@ -81,6 +82,7 @@ def register(body):
             failure = "Invalid registration token."
     if not failure and {INVITE_STAGE, EMAIL_STAGE} <= set(done):
         users[name] = password
+        emails[sessions[auth["session"] + "/email"]] = name
         return 200, grant(name)
     reply = {"flows": flows, "session": auth["session"], "completed": done}
     if failure:
@@ -88,11 +90,20 @@ def register(body):
     return 401, reply
 
 
-def send_code(body):
-    if body.get("email", "").lower() == "used@example.com":
+def proven(creds):
+    """核对过验证码的邮箱，没有是 None。"""
+    mail = mails.get(creds.get("sid"))
+    return mail["email"] if mail and mail["ok"] and mail["secret"] == creds.get("client_secret") else None
+
+
+def send_code(body, registered):
+    email = body.get("email", "").lower()
+    if email in emails and not registered:
         return error(400, "M_THREEPID_IN_USE", "That email address is already in use")
+    if email not in emails and registered:
+        return error(400, "M_THREEPID_NOT_FOUND", "No account uses that email address")
     sid = secrets.token_urlsafe(24)
-    mails[sid] = {"secret": body.get("client_secret"), "tries": 0, "ok": False}
+    mails[sid] = {"email": email, "secret": body.get("client_secret"), "tries": 0, "ok": False}
     return 200, {"sid": sid}
 
 
@@ -104,6 +115,23 @@ def verify_code(body):
         mail["tries"] += 1
         return 400, {"errcode": "IO.AWE0.BEAM_CODE_WRONG", "error": "Wrong code", "tries_left": 5 - mail["tries"]}
     mail["ok"] = True
+    return 200, {}
+
+
+def email_login(body):
+    name = emails.get(body.get("email", "").lower())
+    if not name or users[name] != body.get("password"):
+        return error(403, "M_FORBIDDEN", "Invalid email or password.")
+    return 200, grant(name)
+
+
+def reset_password(body):
+    auth = body.get("auth") or {}
+    email = proven(auth.get("threepid_creds") or {})
+    if not email:
+        return 401, {"flows": [{"stages": [EMAIL_STAGE]}], "session": secrets.token_urlsafe(24),
+                     "errcode": "M_FORBIDDEN", "error": "Email address has not been validated."}
+    users[emails[email]] = body.get("new_password")
     return 200, {}
 
 
@@ -124,9 +152,15 @@ def answer(method, path, query, token, body):
     if method == "POST" and path == "/_matrix/client/v3/register":
         return register(body)
     if method == "POST" and path == "/_matrix/client/v3/register/email/requestToken":
-        return send_code(body)
+        return send_code(body, registered=False)
+    if method == "POST" and path == "/_matrix/client/v3/account/password/email/requestToken":
+        return send_code(body, registered=True)
+    if method == "POST" and path == "/_matrix/client/v3/account/password":
+        return reset_password(body)
+    if method == "POST" and path == "/_beam/email/login":
+        return email_login(body)
     if method == "GET" and path == "/_beam/email":
-        return 200, {"code_length": 6, "code_lifetime": 600}
+        return 200, {"code_length": 6, "code_lifetime": 600, "login": True}
     if method == "POST" and path == "/_beam/email/verify":
         return verify_code(body)
     if method == "POST" and path == "/_matrix/client/v3/login":
