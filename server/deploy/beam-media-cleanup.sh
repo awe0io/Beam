@@ -71,8 +71,10 @@ flock -w 900 9 || fail "等备份放锁等了 15 分钟"
 # 调一次接口：响应体写进 $tmp/body，打印状态码。连不上时打印 000。
 api() {
     # X-Real-IP：tuwunel 配了 ip_source = "x_real_ip"，平时由反代加；这里直连本机端口，自己带上。
-    printf 'header = "Authorization: Bearer %s"\nheader = "X-Real-IP: 127.0.0.1"\n' "$token" |
-        curl -sS -K - -o "$tmp/body" -w '%{http_code}' -X "$1" --max-time 120 "$API$2" 2>/dev/null || echo 000
+    # curl 失败时 -w 自己也会打印 000（或者断在半路时的 200），所以先接住，失败一律只报一个 000（#190）。
+    http_code=$(printf 'header = "Authorization: Bearer %s"\nheader = "X-Real-IP: 127.0.0.1"\n' "$token" |
+        curl -sS -K - -o "$tmp/body" -w '%{http_code}' -X "$1" --max-time 120 "$API$2" 2>/dev/null) || http_code=000
+    printf '%s' "$http_code"
 }
 uri() { jq -rn --arg v "$1" '$v | @uri'; }
 

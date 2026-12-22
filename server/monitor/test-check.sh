@@ -62,4 +62,44 @@ expect "盯 GitHub 的定时器正常"           0 "$(health true 3 3 ok ok ok '
 expect "盯 GitHub 的定时器 2 小时没成功"  1 "$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 2)" '.watch_github = {last_ok: $t}')"
 expect "盯 GitHub 的定时器从没成功"       1 "$(health true 3 3 ok ok ok '' | jq '.watch_github = {last_ok: ""}')"
 
+# 数字坏了（#189）：报“健康数据不可读”并点名是哪一项，后面的备份、清理、举报照样查到。
+base=$(health true 3 3 ok ok ok '' | jq --arg t "$(hours_ago 1)" '.media_cleanup = {last_ok: $t, last_run: {status: "ok", failed_step: null}}')
+expect_bad() { # 名字 字段 JSON
+    local out code want
+    printf '%s' "$3" > "$tmp/health.json"
+    out=$(BEAM_HEALTH_FILE="$tmp/health.json" GITHUB_STEP_SUMMARY= ./check.sh 2>&1)
+    code=$?
+    if [ "$code" != 1 ]; then
+        echo "FAIL $1：退出码 $code，应为 1"; echo "$out" | sed 's/^/    /'; failures=$((failures + 1)); return
+    fi
+    for want in "::error::健康数据不可读：$2 " "OK  备份 " "OK  异地备份 " "OK  已停用账号的文件 " "条举报"; do
+        if ! grep -qF -- "$want" <<<"$out"; then
+            echo "FAIL $1：输出里没有“$want”"; echo "$out" | sed 's/^/    /'; failures=$((failures + 1)); return
+        fi
+    done
+    if [ "$(grep -c '^::error::' <<<"$out")" != 1 ] || grep -qE 'null|SECRET_MARKER|unbound|integer' <<<"$out"; then
+        echo "FAIL $1：应该只有这一项报错"; echo "$out" | sed 's/^/    /'; failures=$((failures + 1)); return
+    fi
+    echo "ok   $1"
+}
+for field in disk.used_pct disk.avail_bytes media.bytes media.files media.growth_24h; do
+    # growth_24h 的 null（还没攒够数据）和负数（删了文件）是正常值，单独测。
+    if [ "$field" != media.growth_24h ]; then
+        expect_bad "$field 是 null" "$field" "$(jq ".$field = null" <<<"$base")"
+        expect_bad "$field 是负数" "$field" "$(jq ".$field = -1" <<<"$base")"
+    fi
+    expect_bad "$field 是字符串" "$field" "$(jq ".$field = \"SECRET_MARKER\"" <<<"$base")"
+    expect_bad "$field 是小数" "$field" "$(jq ".$field = 1.5" <<<"$base")"
+    expect_bad "$field 缺了" "$field" "$(jq "del(.$field)" <<<"$base")"
+done
+expect_bad "磁盘百分比超过 100"           disk.used_pct "$(jq '.disk.used_pct = 101' <<<"$base")"
+expect "增量还没攒够数据"                 0 "$(jq '.media.growth_24h = null' <<<"$base")"
+expect "媒体变少了"                       0 "$(jq '.media.growth_24h = -5000000' <<<"$base")"
+expect "媒体涨太猛"                       1 "$(jq '.media.growth_24h = 6000000000' <<<"$base")"
+expect "磁盘 84%"                         0 "$(jq '.disk.used_pct = 84' <<<"$base")"
+expect "磁盘 85%"                         1 "$(jq '.disk.used_pct = 85' <<<"$base")"
+expect "举报时间是字符串"                 1 "$(jq '.reports.last_epoch = "x"' <<<"$base")"
+expect "整份不是 JSON"                    1 "SECRET_MARKER"
+expect "整份是数组"                       1 "[]"
+
 [ "$failures" -eq 0 ] && echo "全部通过" || { echo "$failures 项不对"; exit 1; }
