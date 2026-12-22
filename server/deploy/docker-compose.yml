@@ -6,6 +6,10 @@ services:
     restart: unless-stopped
     environment:
       TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
+    # 苹果登录（可选）：里面的 TUWUNEL_JWT__… 打开 JWT 登录，只有 mailcode 签得出来。没有这个文件就没有苹果登录。
+    env_file:
+      - path: /opt/beam/mailcode/apple.env
+        required: false
     volumes:
       - /opt/beam/tuwunel:/etc/tuwunel:ro
       - /opt/beam/data:/var/lib/tuwunel
@@ -52,10 +56,15 @@ services:
       BEAM_TUWUNEL_SENDER: noreply@beam.awe0.com
       BEAM_SMTP_LISTEN: beam-mailcode-smtp
     # BEAM_MAIL_HOST / PORT / SECURITY / USER / FROM，照 server/mailcode/mail.env.example 写。
-    env_file: /opt/beam/mailcode/mail.env
-    # smtp-password：10001 拥有、400，不进仓库。
+    # apple.env：苹果登录，照 apple.env.example 写，没有就不开。
+    env_file:
+      - /opt/beam/mailcode/mail.env
+      - path: /opt/beam/mailcode/apple.env
+        required: false
+    # secrets 里是发信密码和苹果的密钥，data 里是哪个苹果账号绑着哪个用户名；都是 10001 拥有，不进仓库。
     volumes:
-      - /opt/beam/mailcode/smtp-password:/run/smtp-password:ro
+      - /opt/beam/mailcode/secrets:/run/secrets:ro
+      - /opt/beam/mailcode/data:/data
     networks:
       mailout:
       mailcode:

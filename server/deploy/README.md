@@ -146,13 +146,14 @@ tuwunel 没有这个开关：服务器上只要还有一个能用的邀请码，
 
 注册先验证邮箱。tuwunel 自己只会发英文的链接邮件，所以让它把信交给 `beam-mailcode`，换成中英文的 6 位验证码再经真正的邮件服务器发出去；App 把验证码交给 `beam-mailcode`，它替用户向 tuwunel 完成验证。码 10 分钟有效、错 5 次作废，只放内存（重启要重新发）；同一个邮箱每小时 5 封、全站每天 200 封（`BEAM_MAIL_DAILY_LIMIT`），反代按来源 IP 每分钟 6 次。日志不记邮箱和验证码。
 
-服务器上的文件（都不进仓库，发信地址和邮件服务器只写在这里）：`/opt/beam/mailcode/mail.env`（照 `server/mailcode/mail.env.example`，root 600）、`/opt/beam/mailcode/smtp-password`（只有密码，属主 10001、权限 400）、`/opt/beam/mailcode/src`（`server/mailcode/` 的副本，构建用）。
+服务器上的文件（都不进仓库，发信地址和邮件服务器只写在这里）：`/opt/beam/mailcode/mail.env`（照 `server/mailcode/mail.env.example`，root 600）、`/opt/beam/mailcode/secrets/smtp-password`（只有密码，属主 10001、权限 400）、`/opt/beam/mailcode/src`（`server/mailcode/` 的副本，构建用）。
 
 **旧版 App 不会邮箱这一步，开了以后用旧版不能注册（登录不受影响）：先发新版 App 再开。** 顺序不能乱，前一步核对过再做下一步：
 
 ```bash
-sudo mkdir -p /opt/beam/mailcode/src && sudo cp server/mailcode/{Dockerfile,requirements.txt,mailcode.py} /opt/beam/mailcode/src/
-# 写好 mail.env、smtp-password；备份旧的 tuwunel.toml、docker-compose.yml、反代配置
+sudo mkdir -p /opt/beam/mailcode/{src,secrets,data} && sudo chown 10001:10001 /opt/beam/mailcode/{secrets,data} && sudo chmod 700 /opt/beam/mailcode/{secrets,data}
+sudo cp server/mailcode/{Dockerfile,requirements.txt,mailcode.py,apple.py} /opt/beam/mailcode/src/
+# 写好 mail.env、secrets/smtp-password；备份旧的 tuwunel.toml、docker-compose.yml、反代配置
 sudo cp server/deploy/docker-compose.yml /opt/beam/docker-compose.yml
 cd /opt/beam && sudo docker compose build mailcode && sudo docker compose up -d --no-deps mailcode
 curl -s http://127.0.0.1:6168/_beam/email                      # {"code_length": 6, ...}
@@ -164,6 +165,16 @@ sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker
 ```
 
 回滚：放回旧的 `tuwunel.toml` 和 `docker-compose.yml`，`sudo docker compose up -d tuwunel`，再看一眼 flows 里有 `m.login.registration_token`。注册过的账号不受影响。升级 tuwunel 先跑 `server/tests/run.sh`：它的邮件格式、验证页文案变了，验证码就发不出来或验不过。
+
+## 苹果登录
+
+可选，`beam-mailcode` 里的 `apple.py`，接口和 errcode 写在那个文件开头。没有 `/opt/beam/mailcode/apple.env` 就没有苹果登录：接口回 404，App 不显示按钮。自建的服务器一般用不上（App 要用你自己的付费开发者账号签名）。
+
+- **怎么登录**：App 弹系统的苹果登录 → 身份令牌交给 `beam-mailcode` 核对 → 绑过的，它签一张一分钟的通行证（JWT）自己去 tuwunel 登录，把登录结果给 App；没绑过的，它照 tuwunel 的注册流程代办（邀请码照要，邮箱由苹果担保、不发信），密码是谁也不知道的随机数。通行证不出服务器。
+- **绑定存在** `/opt/beam/mailcode/data/apple.db`（苹果给的用户标识 ↔ 用户名），进异地备份。丢了的话，没设过密码的苹果用户登不回来，只能帮他重置密码。
+- **密钥**：`apple.env` 里的 `TUWUNEL_JWT__KEY` 能登录任何人的账号，和管理员令牌一样要紧；`secrets/apple-key.p8` 是开发者后台建的 Sign in with Apple 密钥，注销账号时撤销苹果那边的授权用。两样都不进备份、不进仓库，丢了重新生成就行。
+- **打开**（tuwunel 断十几秒）：照 `server/mailcode/apple.env.example` 写好 `apple.env`（root 600）和 `secrets/apple-key.p8`（10001、400），`sudo docker compose up -d tuwunel mailcode`，看 `https://beam.awe0.com/_beam/apple` 回 200。
+- **关掉 / 怀疑通行证密钥泄漏**：删掉 `apple.env`（或换一个 KEY）再 `sudo docker compose up -d tuwunel mailcode`，旧的马上失效。已经登录的设备不受影响，要看有没有不认识的设备。
 
 ## 帮人重置密码
 
@@ -245,7 +256,7 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
    - 机器还在、只是库坏了或误删：直接用本机的 `/opt/beam/backup`（数据库，留 7 份）和 `/opt/beam/media-snapshots/<日期>`（媒体，选和最新一份数据库备份同一天的）。
    - 整台没了：新机器上装 Docker、restic，照 `restic.env.example` 写 `/opt/beam/restic.env`，仓库密码用用户另存的那份写进 `/opt/beam/restic-password`，然后 `sudo sh -c 'set -a; . /opt/beam/restic.env; restic restore latest --target /'`，会取回 `/opt/beam/backup`、`/opt/beam/media-snapshots/offsite`（媒体）、`/opt/beam/tuwunel`、`/opt/beam/sygnal`（推送网关配置和 APNs 钥匙，2026-12-17 起备份）、`/opt/beam/docker-compose.yml`。2026-12-17 以前的备份里没有 `sygnal`：照上面“常用操作”的推送网关那几行，用管理机 `~/.config/apns/` 的钥匙重建。
    不在备份里、要重新弄的：
-   - 验证码服务的发信密码：在邮件服务器上给发信账号重设一个，写进 `/opt/beam/mailcode/smtp-password`（属主 10001、权限 400），再 `docker compose build mailcode`。
+   - 验证码服务的发信密码：在邮件服务器上给发信账号重设一个，写进 `/opt/beam/mailcode/secrets/smtp-password`（属主 10001、权限 400），再 `docker compose build mailcode`。
    - 注册令牌（还在用 `token_file` 时才要）：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。
    - 巡检令牌：新生成一个，写进 `/opt/beam/health-token`、`/opt/1panel/www/sites/beam/health-token.map`（格式见反代配置里 `$beam_health_ok` 那段），再 `gh secret set BEAM_HEALTH_TOKEN`。
    - 维护账号令牌 `/opt/beam/ops-token`：数据库恢复后 `@beam-ops` 还在，在 App 的“服务器管理”里给它重置密码，按下面“注销和已停用账号的文件”那段重新登录写令牌。

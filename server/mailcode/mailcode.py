@@ -17,6 +17,8 @@ tuwunel 注册时能要求验证邮箱，但只会发一封英文的链接邮件
    M_LIMIT_EXCEEDED           429  tuwunel 那边按 IP 限流，等一下再试（不算一次）
    M_UNKNOWN                  502  连不上 tuwunel（不算一次）
 
+苹果登录（配了 BEAM_APPLE_CLIENT_ID 才开）在 apple.py，接口是 /_beam/apple 开头的那几个。
+
 验证码只放内存，重启就要重新发。日志不写邮箱、验证码、token。
 """
 import email
@@ -233,8 +235,8 @@ class Mailer:
 class Relay:
     """收一封 tuwunel 的信，换成验证码发出去。"""
 
-    def __init__(self, envelope_from, sender, codes, mailer, limits):
-        self.envelope_from, self.sender = envelope_from, sender
+    def __init__(self, envelope_from, sender, codes, mailer, limits, vouched=None):
+        self.envelope_from, self.sender, self.vouched = envelope_from, sender, vouched
         self.codes, self.mailer, self.limits = codes, mailer, limits
 
     def handle(self, mail_from, recipients, raw):
@@ -242,6 +244,8 @@ class Relay:
             raise Rejected("550 5.7.1", "unexpected envelope")
         order = self.codes.order()
         sid, secret, token = parse_link(raw)
+        if self.vouched and self.vouched.take(recipients[0], sid, secret, token):
+            return  # 苹果担保过的邮箱，不用发信
         self.limits.take(recipients[0])
         code = f"{secrets.randbelow(10 ** 6):06}"
         try:
@@ -265,7 +269,7 @@ class Relay:
         return "250 OK"
 
 
-def http_handler(codes):
+def http_handler(codes, apple=None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
 
@@ -278,33 +282,70 @@ def http_handler(codes):
             self.end_headers()
             self.wfile.write(data)
 
+        def bearer(self):
+            kind, _, token = self.headers.get("Authorization", "").partition(" ")
+            return token.strip() if kind.lower() == "bearer" else ""
+
+        def ip(self):
+            return self.headers.get("X-Real-IP") or self.client_address[0]
+
+        def body(self, limit):
+            """请求正文（JSON 对象），不对返回 None。"""
+            length = self.headers.get("Content-Length", "")
+            if not (length.isascii() and length.isdigit()) or int(length) > limit:
+                self.close_connection = True
+                return None
+            try:
+                body = json.loads(self.rfile.read(int(length)))
+            except ValueError:
+                return None
+            return body if isinstance(body, dict) else None
+
         def do_GET(self):
+            if apple and self.path.startswith("/_beam/apple"):
+                return self.reply(*apple.get(self.path, self.bearer(), self.ip()))
             if self.path == "/_beam/email":
                 self.reply(200, {"code_length": 6, "code_lifetime": LIFETIME})
             else:
                 self.reply(404, {"errcode": "M_UNRECOGNIZED", "error": "Not found"})
 
         def do_POST(self):
+            if apple and self.path.startswith("/_beam/apple/"):
+                body = self.body(16384)
+                if body is None:
+                    return self.reply(400, {"errcode": "M_NOT_JSON", "error": "Expected a JSON object"})
+                return self.reply(*apple.post(self.path, body, self.ip()))
             if self.path != "/_beam/email/verify":
                 return self.reply(404, {"errcode": "M_UNRECOGNIZED", "error": "Not found"})
-            bad = {"errcode": "M_BAD_JSON", "error": "Expected sid, client_secret and code"}
-            length = self.headers.get("Content-Length", "")
-            if not (length.isascii() and length.isdigit()) or int(length) > 4096:
-                self.close_connection = True
-                return self.reply(400, bad)
-            try:
-                body = json.loads(self.rfile.read(int(length)))
-                values = [body[key] for key in ("sid", "client_secret", "code")]
-            except (ValueError, KeyError, TypeError):
-                return self.reply(400, bad)
+            body = self.body(4096)
+            values = [(body or {}).get(key) for key in ("sid", "client_secret", "code")]
             if not all(isinstance(v, str) for v in values):
-                return self.reply(400, bad)
-            self.reply(*codes.verify(*values, self.headers.get("X-Real-IP") or self.client_address[0]))
+                return self.reply(400, {"errcode": "M_BAD_JSON", "error": "Expected sid, client_secret and code"})
+            self.reply(*codes.verify(*values, self.ip()))
 
         def log_message(self, *args):
             pass
 
     return Handler
+
+
+def apple_service(env, base, vouched):
+    """配了苹果登录才返回，没配是 None。"""
+    if not env.get("BEAM_APPLE_CLIENT_ID"):
+        return None
+    import apple
+
+    key = None
+    if env.get("BEAM_APPLE_KEY_FILE"):
+        with open(env["BEAM_APPLE_KEY_FILE"], encoding="utf-8") as file:
+            key = env["BEAM_APPLE_TEAM_ID"], env["BEAM_APPLE_KEY_ID"], file.read()
+    else:
+        log("没有苹果的密钥，注销账号时不能替用户撤销苹果授权")
+    log("开着苹果登录")
+    return apple.Apple(
+        env["BEAM_SERVER_NAME"], apple.AppleID(env["BEAM_APPLE_CLIENT_ID"], key, env.get("BEAM_APPLE_URL", apple.APPLE)),
+        apple.Homeserver(base), env["TUWUNEL_JWT__KEY"], apple.Accounts(env["BEAM_APPLE_DATABASE"]),
+        vouched, tuwunel_validator(base))
 
 
 def main():
@@ -321,11 +362,15 @@ def main():
             sys.exit("不加密的连接不发密码")
         with open(env["BEAM_MAIL_PASSWORD_FILE"], encoding="utf-8") as file:
             password = file.read().strip()
-    codes = Codes(tuwunel_validator(env["BEAM_HOMESERVER"].rstrip("/")))
+    base = env["BEAM_HOMESERVER"].rstrip("/")
+    codes = Codes(tuwunel_validator(base))
     mailer = Mailer(env["BEAM_MAIL_HOST"], int(env.get("BEAM_MAIL_PORT", "465")), security,
                     env.get("BEAM_MAIL_USER"), password)
     limits = Limits(per_day=int(env.get("BEAM_MAIL_DAILY_LIMIT", "200")))
-    relay = Relay(env["BEAM_TUWUNEL_SENDER"], env["BEAM_MAIL_FROM"], codes, mailer, limits)
+    from apple import Vouched
+    vouched = Vouched()
+    apple = apple_service(env, base, vouched)
+    relay = Relay(env["BEAM_TUWUNEL_SENDER"], env["BEAM_MAIL_FROM"], codes, mailer, limits, vouched)
 
     class Receiver(Controller):
         def factory(self):
@@ -334,7 +379,7 @@ def main():
     # 只监听和 tuwunel 共用的那个内网的地址（BEAM_SMTP_LISTEN），别的网络连不到收信口。
     Receiver(relay, hostname=env.get("BEAM_SMTP_LISTEN", "127.0.0.1"), port=2525).start()
     log("开始收信")
-    server = ThreadingHTTPServer(("0.0.0.0", 8080), http_handler(codes))
+    server = ThreadingHTTPServer(("0.0.0.0", 8080), http_handler(codes, apple))
     server.daemon_threads = True
     server.serve_forever()
 

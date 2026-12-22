@@ -15,6 +15,7 @@
 import argparse
 import email
 import email.policy
+import hashlib
 import json
 import os
 import queue
@@ -111,6 +112,7 @@ class Suite:
     def __init__(self, args):
         self.s = Server(args.base)
         self.codes = Server(args.code_base)
+        self.fake_apple = Server(args.apple_base)
         self.args = args
         self.keeper = None  # 常驻码（邀请码开关），见 t_registration
         self.addresses = 0
@@ -358,6 +360,107 @@ class Suite:
         creds = self.verified_email("late@example.com")
         self.expect(self.register_step("late", kept, late["session"], {"type": EMAIL, "threepid_creds": creds}), 200,
                     what="关着时开始的注册")
+
+    def apple(self, action, body, ip=None):
+        return self.codes.request("POST", "/_beam/apple/" + action, body, ip=ip or self.next_ip())
+
+    def apple_token(self, challenge, sub, server=SERVER, **claims):
+        """App 里系统弹窗给的身份令牌。"""
+        nonce = hashlib.sha256(f"beam-apple|{server}|{challenge}".encode()).hexdigest()
+        body = {"sub": sub, "nonce": nonce, "email": f"{sub}@privaterelay.appleid.com", "email_verified": "true", **claims}
+        return self.expect(self.fake_apple.request("POST", "/mint", body), 200, what="假苹果签令牌")["token"]
+
+    def challenge(self):
+        return self.expect(self.apple("challenge", {}), 200, what="拿 challenge")["challenge"]
+
+    def apple_session(self, sub, **claims):
+        challenge = self.challenge()
+        return self.expect(self.apple("session", {
+            "challenge": challenge, "identity_token": self.apple_token(challenge, sub, **claims),
+            "authorization_code": f"code:{sub}:{secrets.token_hex(4)}"}), 200, what=f"{sub} 用苹果确认")
+
+    def t_apple(self):
+        """苹果登录（server/mailcode/apple.py + App 的“通过 Apple 继续”）。"""
+        info = self.expect(self.codes.request("GET", "/_beam/apple"), 200, what="App 认服务器有没有苹果登录")
+        check(info == {"client_id": "io.awe0.beam", "server": SERVER}, f"{info}")
+        # 不该认的身份令牌：别的服务器骗来的、别的 App 的、过期的、签名不对的、用过的 challenge。
+        for what, claims in {"别的服务器的": {"server": "evil.example"}, "别的 App 的": {"aud": "com.example.other"},
+                             "过期的": {"exp": int(time.time()) - 120}, "假签名的": {"forged": True}, "没有 nonce 的": {"nonce": None}}.items():
+            challenge = self.challenge()
+            self.expect(self.apple("session", {"challenge": challenge, "identity_token": self.apple_token(challenge, "mallory", **claims)}),
+                        403, "M_FORBIDDEN", what=what + "身份令牌")
+        challenge = self.challenge()
+        body = {"challenge": challenge, "identity_token": self.apple_token(challenge, "apl1")}
+        self.expect(self.apple("session", body), 200, what="第一次用 challenge")
+        self.expect(self.apple("session", body), 400, "IO.AWE0.BEAM_APPLE_EXPIRED", what="challenge 用第二次")
+        # 注册：开着邀请码，苹果注册一样要；邮箱不用收信。
+        first = self.apple_session("apl1")
+        check(first["user_id"] is None and first["email"] == "apl1@privaterelay.appleid.com", f"{first}")
+        me = {"session": first["session"]}
+        self.expect(self.apple("login", me), 404, "IO.AWE0.BEAM_APPLE_UNLINKED", what="还没账号就登录")
+        self.expect(self.apple("register", {**me, "username": "alice", "invite": self.keeper}), 400, "M_USER_IN_USE", what="用户名被占")
+        self.expect(self.apple("register", {**me, "username": "Ivy"}), 400, "IO.AWE0.BEAM_INVITE_REQUIRED", what="没带邀请码")
+        self.expect(self.apple("register", {**me, "username": "ivy", "invite": "nope"}), 400, "IO.AWE0.BEAM_INVITE_WRONG", what="邀请码不对")
+        done = self.expect(self.apple("register", {**me, "username": "ivy", "invite": self.keeper}), 200, what="苹果注册")
+        check(done["user_id"] == self.uid("ivy"), f"{done}")
+        check(not os.path.exists(os.path.join(self.args.mails, "apl1@privaterelay.appleid.com.eml")), "苹果注册不该发验证码")
+        check(self.expect(self.apple("register", {**me, "username": "ivy2"}), 200, what="回应丢了再注册一次") == done, "应该还是原来那个账号")
+        login = self.expect(self.apple("login", {**me, "device_id": "IVYPHONE", "device_name": "Beam iPhone"}), 200, what="苹果登录")
+        check(login["user_id"] == self.uid("ivy") and login["device_id"] == "IVYPHONE", f"{login}")
+        self.users["ivy"] = login["access_token"]
+        self.expect(self.call("GET", "/_matrix/client/v3/account/whoami", user="ivy"), 200, what="苹果登录拿到的令牌")
+        # 邮箱注册过的要去密码登录，再绑定。
+        # 用单独的账号：tuwunel 按账号限密码尝试次数，别占了 alice、bob 的。
+        self.add_user("kate", self.keeper)
+        self.add_user("leo", self.keeper)
+        taken = self.apple_session("apl2", email=self.emails["kate"])
+        self.expect(self.apple("register", {"session": taken["session"], "username": "ivy3", "invite": self.keeper}),
+                    400, "M_THREEPID_IN_USE", what="苹果给的邮箱注册过了")
+        hidden = self.apple_session("apl3", email=None)
+        self.expect(self.apple("register", {"session": hidden["session"], "username": "ivy4", "invite": self.keeper}),
+                    400, "IO.AWE0.BEAM_APPLE_NO_EMAIL", what="苹果没给邮箱")
+        # 绑定已有账号：要密码；一对一，不覆盖。
+        link = {"session": taken["session"], "username": "kate"}
+        self.expect(self.apple("link", {**link, "password": "wrong-password"}), 403, "M_FORBIDDEN", what="密码不对不能绑")
+        self.expect(self.apple("link", {**link, "password": self.passwords["kate"]}), 200, what="绑定")
+        self.expect(self.apple("link", {**link, "password": self.passwords["kate"]}), 200, what="重复绑定")
+        self.expect(self.apple("link", {"session": hidden["session"], "username": "kate", "password": self.passwords["kate"]}),
+                    409, "IO.AWE0.BEAM_APPLE_LINKED", what="这个账号绑过别的苹果了")
+        self.expect(self.apple("link", {"session": first["session"], "username": "leo", "password": self.passwords["leo"]}),
+                    409, "IO.AWE0.BEAM_APPLE_LINKED", what="这个苹果绑过别的账号了")
+        for name, linked in (("kate", True), ("ivy", True), ("leo", False)):
+            got = self.codes.request("GET", "/_beam/apple/link", token=self.users[name])
+            check(self.expect(got, 200, what="看绑没绑") == {"linked": linked}, f"{name}：{got}")
+        # 设登录密码（没密码的苹果账号去扫码登录电脑、删设备都要用）；原来的设备不掉线。
+        self.expect(self.apple("password", {**me, "new_password": "short"}), 400, "M_WEAK_PASSWORD", what="太短的密码")
+        self.expect(self.apple("password", {**me, "new_password": "ivy-own-password"}), 200, what="用苹果确认设密码")
+        self.passwords["ivy"] = "ivy-own-password"
+        self.expect(self.call("GET", "/_matrix/client/v3/account/whoami", user="ivy"), 200, what="设完密码原来的设备")
+        devices = self.expect(self.call("GET", "/_matrix/client/v3/devices", user="ivy"), 200, what="列设备")["devices"]
+        check([d["device_id"] for d in devices] == ["IVYPHONE"], f"留下了临时设备：{devices}")
+        self.expect(self.uia("DELETE", "/_matrix/client/v3/devices/NOPE", {}, "ivy", self.passwords["ivy"]), 200, what="新密码能确认本人")
+        # 服务重启：绑定还在，没用完的确认作废。
+        subprocess.run(shlex.split(self.args.restart_code_cmd), check=True, capture_output=True, timeout=60)
+        for _ in range(60):
+            try:
+                self.codes.request("GET", "/_beam/apple")
+                break
+            except OSError:
+                time.sleep(0.5)
+        self.expect(self.apple("login", me), 400, "IO.AWE0.BEAM_APPLE_EXPIRED", what="重启前的确认")
+        again = self.apple_session("apl1", email=None)
+        check(again["user_id"] == self.uid("ivy"), f"重启后绑定丢了：{again}")
+        # 注销：账号没了、苹果那边撤销了、同一个苹果账号能重新注册别的用户名。
+        gone = self.expect(self.apple("deactivate", {"session": again["session"], "erase": True}), 200, what="用苹果确认注销")
+        check(gone == {"revoked": True}, f"{gone}")
+        check(self.fake_apple.request("GET", "/revoked")[1] == ["refresh:apl1"], "苹果那边没撤销")
+        self.expect(self.call("GET", "/_matrix/client/v3/account/whoami", user="ivy"), 401, what="注销后的令牌")
+        fresh = self.apple_session("apl1")
+        check(fresh["user_id"] is None, f"注销后还绑着：{fresh}")
+        self.expect(self.apple("register", {"session": fresh["session"], "username": "ivy5", "invite": self.keeper}), 200, what="重新注册")
+        # 通行证只有验证码服务签得出来。
+        forged = self.s.request("POST", "/_matrix/client/v3/login", {"type": "org.matrix.login.jwt", "token": "e30.e30.x"})
+        self.expect(forged, 403, "M_FORBIDDEN", what="乱写的通行证")
 
     def t_login(self):
         """密码登录（MatrixAccountClient.login）。"""
@@ -1070,6 +1173,7 @@ class Suite:
             ("上传上限", self.t_upload_limit),
             ("动态邀请码", self.t_invite_tokens),
             ("邀请码开关", self.t_invite_switch),
+            ("苹果登录", self.t_apple),
             ("举报送达和格式", self.t_reports),
             ("私有已读回执", self.t_private_receipt),
             ("推送只带事件 ID", self.t_push),
@@ -1135,6 +1239,8 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--code-base", required=True, help="验证码服务（server/mailcode）的地址")
     parser.add_argument("--mails", required=True, help="假邮件服务器存信的目录")
+    parser.add_argument("--apple-base", required=True, help="假苹果（fake_apple.py）的地址")
+    parser.add_argument("--restart-code-cmd", required=True, help="重启验证码服务的命令")
     parser.add_argument("--logs-cmd", help="打印服务器日志的命令，用来确认举报理由不进日志")
     parser.add_argument("--signal-cmd", help="给服务器发 SIGUSR2 的命令")
     parser.add_argument("--backup-dir", help="数据库备份目录（宿主机上的路径）")
