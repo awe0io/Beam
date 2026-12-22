@@ -8,9 +8,9 @@ import UIKit
 ///
 /// - 首屏（`.mode`）：`120pt` 双层动态标志 + `34pt Bold` 名字 + `15pt` 二级定位语 + 定宽 `220×44` 的主/次胶囊按钮，
 ///   底部 `13pt` 细边小胶囊放明显弱一级的“用自己的服务器”；整组按视觉稳态比例排布，中间不扯空。
-/// - 分步填写（`.server` / `.username` / `.password` / `.invite`）：左右统一 `24pt` 边距，左边线对齐返回按钮、
-///   `34pt Bold` 标题、`17pt` 纯色输入框与 `13pt` 说明/报错，右边线对齐顶栏 `32pt` 光束信标、输入框右缘与提交胶囊按钮；
-///   iPhone 上按钮贴在键盘正上方，标题和输入框落在顶栏和按钮之间，每一步都在同一个高度，换步骤不跳。
+/// - 分步填写（`.server` / `.username` / `.password` / `.invite`）：照 Muse 的登录页排（用户 2026-12-22 定）：
+///   标志在标题正上方，标题居中，下面紧跟输入框、说明/报错和居中的 `220×44` 提交胶囊，一组落在上半屏；
+///   各步同一个高度，换步骤不跳，提交按钮始终在键盘上面。
 /// - iOS 上换步骤、等服务器、报错时键盘全程不掉（`SteadyTextField`）；退回首屏或登录成功时当场收起键盘。
 struct SignInView: View {
     /// 启动直接落到登录页时为 true：标志先停在系统开屏正中同一帧（132pt），点亮光束后再平滑收拢上移到首屏位置。
@@ -32,7 +32,7 @@ struct SignInView: View {
     /// 开屏接手时的两段节奏：先在正中点亮光束，再上移并展开首屏内容。
     @State private var launchSettled = true
     @State private var landingRevealed = true
-    /// 没有键盘时这一页有多高：填写页的位置按它算，各步键盘高矮不一，位置也不动。
+    /// 没有键盘时这一页有多高：填写页的位置和标志大小按它算，各步键盘高矮不一，位置也不动。
     @State private var fullHeight: CGFloat = 0
 
     #if os(macOS)
@@ -51,15 +51,6 @@ struct SignInView: View {
 
     private var isServerBusy: Bool {
         model.isWorking || model.isCheckingInput
-    }
-
-    /// iPhone 上按钮贴在键盘正上方；iPad 和 Mac 页面高、键盘不一定在，按钮跟在输入框下面。
-    private var pinsActionRow: Bool {
-        #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone
-        #else
-        false
-        #endif
     }
 
     var body: some View {
@@ -388,10 +379,11 @@ extension SignInView {
 // MARK: - 分步填写页（服务器 / 用户名 / 密码 / 邀请码）
 
 extension SignInView {
-    /// 顶栏与填写组共用 24pt 左右边距：左边线对齐返回键、标题、输入框与说明，右边线对齐信标、输入框右缘与提交按钮。
-    /// iPhone 上按钮固定在键盘正上方，标题和输入框落在顶栏和按钮之间偏上一点；别处按钮跟在输入框下面，整组靠上。
+    /// 顶栏下面依次是标志、标题、输入框、说明、提交按钮，中间不留大空；条款这类补充文字放在按钮下面，
+    /// 字再多也不会把按钮推到键盘后面。
     private func stepStage(in proxy: GeometryProxy) -> some View {
-        let steadyTopGap = topGap(in: proxy)
+        let height = fullHeight > 0 ? fullHeight : proxy.size.height
+        let markSize: CGFloat = height < 660 ? 44 : 72
 
         return VStack(spacing: 0) {
             stepTopBar
@@ -402,65 +394,67 @@ extension SignInView {
                 .frame(maxWidth: .infinity)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: steadyTopGap)
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: topGap(height: height, markSize: markSize))
 
                     if let notice = app.signInNotice {
                         noticeBanner(notice)
                             .padding(.bottom, 16)
                     }
 
-                    // 组内紧：34pt 标题 → 16pt → 52pt 输入框 → 8pt → 13pt 说明/报错（→ 8pt → 条款/说明）
+                    // 标志换步骤时不动，光束跟着等待、成功、报错走。
+                    BrandMarkView(
+                        size: markSize,
+                        isWorking: isServerBusy,
+                        strikeTrigger: model.confirmations,
+                        deflectTrigger: shakes
+                    )
+                    .accessibilityHidden(true)
+                    .padding(.bottom, 12)
+
                     stepHeader
-                        .padding(.bottom, 16)
+                        .padding(.bottom, 20)
 
                     opticalInputBox
 
+                    // 和输入框里的字对齐。
                     statusSlot
                         .padding(.top, 8)
+                        .padding(.horizontal, 16)
 
-                    if let footnote = stepFootnote {
-                        footnote
-                            .padding(.top, 6)
-                    }
+                    submitCapsule
+                        .padding(.top, 12)
 
-                    // 组间松：24pt 到动作行，次要按钮贴左边线、主提交胶囊贴右边线
-                    if !pinsActionRow {
-                        actionRow
-                            .padding(.top, 24)
+                    VStack(spacing: 6) {
+                        secondaryAction
+                        stepFootnote
                     }
+                    .padding(.top, 10)
                 }
                 .padding(.horizontal, Self.pageMargin)
                 .padding(.bottom, 20)
-                .frame(maxWidth: 440, alignment: .leading)
+                .frame(maxWidth: 440)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
-
-            if pinsActionRow {
-                actionRow
-                    .padding(.horizontal, Self.pageMargin)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: 440)
-                    .frame(maxWidth: .infinity)
-            }
         }
     }
 
-    /// 标题上面空多少。键盘有没有候选栏差 30pt 左右，不能跟着当时的键盘算，否则换一步标题就跳一下：
-    /// 一律按带候选栏的键盘（约 300pt，不含底部安全区）留位置。
-    private func topGap(in proxy: GeometryProxy) -> CGFloat {
-        let height = fullHeight > 0 ? fullHeight : proxy.size.height
+    /// 标志上面空多少。不跟着当时的键盘算（有没有候选栏差 30pt 左右，换一步就会跳）：
+    /// iPhone 一律按带候选栏的键盘（约 300pt）留位置，贴着顶栏往下一点；iPad 和 Mac 页面高，整组放在偏上三分之一。
+    private func topGap(height: CGFloat, markSize: CGFloat) -> CGFloat {
         let topBar: CGFloat = 56
-        guard pinsActionRow else { return min(56, max(20, (height - topBar - 240) * 0.24)) }
-        let keyboard: CGFloat = 300
-        let pinnedRow: CGFloat = 64
-        let group: CGFloat = 135
-        return max(16, (height - keyboard - topBar - pinnedRow - group) * 0.42)
+        // 标志、标题、输入框、两行说明、按钮，加上中间的间距。
+        let group: CGFloat = markSize + 226
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            return min(24, max(0, (height - 300 - topBar - group) * 0.3))
+        }
+        #endif
+        return min(140, max(8, (height - topBar - group) * 0.25))
     }
 
-    /// 顶栏：左边线对齐 24pt 的返回圆按钮 + 做完的步骤小条（硬规则 18）+ 右边线对齐 24pt 的 32pt 实时光束信标。
+    /// 顶栏：左边返回圆按钮，右边做完的步骤小条（硬规则 18）。
     private var stepTopBar: some View {
         HStack(spacing: 8) {
             Button {
@@ -489,13 +483,6 @@ extension SignInView {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .animation(Motion.snappy(reduceMotion), value: model.completed.map(\.id))
-
-            BrandMarkView(
-                size: 32,
-                isWorking: isServerBusy,
-                strikeTrigger: model.confirmations,
-                deflectTrigger: shakes
-            )
         }
         // 第一步没有小条也一样高，下面的标题不跟着动。
         .frame(minHeight: 44)
@@ -528,16 +515,16 @@ extension SignInView {
         .accessibilityHint(String(localized: "回去修改"))
     }
 
-    /// 当前步骤标题（34pt Bold，全屏唯一标题主角）：退场 0.08 秒先散掉、进场延迟 0.07 秒按方向滑入，绝不叠字。
+    /// 当前步骤标题（30pt Bold，居中）：退场 0.08 秒先散掉、进场延迟 0.07 秒按方向滑入，绝不叠字。
     private var stepHeader: some View {
         let slide: CGFloat = model.movedBack ? -14 : 14
-        return ZStack(alignment: .leading) {
+        return ZStack {
             Text(model.question(for: model.step))
-                .font(.system(size: 34, weight: .bold))
+                .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
                 .id(model.step)
                 .transition(
@@ -554,7 +541,7 @@ extension SignInView {
         .animation(Motion.standard(reduceMotion), value: model.step)
     }
 
-    /// 纯色输入框（17pt 正文字号，从属于 34pt 标题）+ 底边 2.5pt 光束导轨（硬规则 3）。
+    /// 纯色输入框（17pt 正文字号，从属于 30pt 标题）+ 底边 2.5pt 光束导轨（硬规则 3）。
     private var opticalInputBox: some View {
         let borderColor: Color = if model.error != nil && !model.isWorking {
             Color.beamDanger.opacity(0.6)
@@ -646,7 +633,7 @@ extension SignInView {
         }
     }
 
-    /// 说明与报错槽位（13pt 说明级，与 34pt 标题、17pt 输入拉开三级层次）：
+    /// 说明与报错槽位（13pt 说明级，与 30pt 标题、17pt 输入拉开三级层次）：
     /// 错开淡出/淡入时间（60ms 先退完、70ms 再进），彻底杜绝红字和灰字叠在一起。
     private var statusSlot: some View {
         let activeError = model.isWorking ? nil : model.error
@@ -679,81 +666,60 @@ extension SignInView {
         .animation(.linear(duration: 0.2), value: statusKey)
     }
 
-    /// 密码和邀请码步骤的补充文字（条款、忘了密码、跨服邀请提醒），统一 13pt 次要层级。
-    private var stepFootnote: AnyView? {
+    /// 按钮下面的补充文字（条款、忘了密码、跨服邀请提醒），统一 13pt 次要层级、居中。
+    @ViewBuilder
+    private var stepFootnote: some View {
         switch model.step {
         case .mode, .server, .username:
-            return nil
+            EmptyView()
         case .password:
             if model.mode == .register {
-                return AnyView(LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .leading))
+                LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
             } else {
-                return AnyView(
-                    Text("忘了密码：Beam 不收邮箱，没法自己找回，请服务器管理员帮你重置。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                )
+                Text("忘了密码：Beam 不收邮箱，没法自己找回，请服务器管理员帮你重置。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         case .invite:
-            return AnyView(
-                VStack(alignment: .leading, spacing: 6) {
-                    if let inviteServer = model.inviteServer {
-                        Label("这个邀请码是 \(inviteServer) 上的，要换到那台服务器注册。", systemImage: "info.circle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(StatusTone.progress.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .leading)
-                }
-                .animation(Motion.snappy(reduceMotion), value: model.inviteServer)
-            )
+            LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
         }
     }
 
-    /// 动作行：左缘对齐 24pt 放次要小胶囊（如有），右缘对齐 24pt 放主提交胶囊，主次分明且边线严整。
-    private var actionRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if model.step == .server {
-                tertiaryCapsule(
-                    title: String(localized: "改用 Beam 的服务器"),
-                    systemImage: nil,
-                    identifier: "signin-use-beam-server"
-                ) {
-                    model.useBeamServer()
-                }
-            } else if model.step == .invite, let inviteServer = model.inviteServer {
-                tertiaryCapsule(
-                    title: String(localized: "换到 \(inviteServer)"),
-                    systemImage: "arrow.triangle.2.circlepath",
-                    identifier: "signin-use-invite-server"
-                ) {
-                    model.useInviteServer()
-                }
+    /// 提交按钮下面的次要小胶囊：改用 Beam 的服务器；邀请码是别的服务器上的，换过去。
+    @ViewBuilder
+    private var secondaryAction: some View {
+        if model.step == .server {
+            tertiaryCapsule(
+                title: String(localized: "改用 Beam 的服务器"),
+                systemImage: nil,
+                identifier: "signin-use-beam-server"
+            ) {
+                model.useBeamServer()
             }
-
-            Spacer(minLength: 0)
-
-            submitCapsule
+        } else if model.step == .invite, let inviteServer = model.inviteServer {
+            Label("这个邀请码是 \(inviteServer) 上的，要换到那台服务器注册。", systemImage: "info.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(StatusTone.progress.color)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            tertiaryCapsule(
+                title: String(localized: "换到 \(inviteServer)"),
+                systemImage: "arrow.triangle.2.circlepath",
+                identifier: "signin-use-invite-server"
+            ) {
+                model.useInviteServer()
+            }
         }
     }
 
-    /// 主提交胶囊（高 44pt、宽至少 120pt，右缘与输入框右缘对齐；不做横跨整屏的大按钮）。
+    /// 主提交胶囊（居中，宽 220、高 44，和首屏的按钮一样大；不做横跨整屏的大按钮，硬规则 19）。
     /// 未填合格时仍允许点按以触发当场校验提示与轻晃；等服务器时就地转圈并锁定防重交。
     private var submitCapsule: some View {
         let isReady = model.currentInputIsValid || model.isWorking
         return Button(action: submit) {
-            ZStack {
-                Text(model.submitTitle)
-                    .opacity(model.isWorking ? 0 : 1)
-                if model.isWorking {
-                    ProgressView()
-                }
-            }
-            .font(.body.weight(.semibold))
-            .padding(.horizontal, 24)
-            .frame(minWidth: 112)
-            .padding(.vertical, 5)
+            ButtonLabel(title: model.submitTitle, width: nil, isWorking: model.isWorking)
         }
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.capsule)
@@ -761,6 +727,7 @@ extension SignInView {
         .disabled(model.isWorking)
         .accessibilityLabel(model.submitTitle)
         .accessibilityIdentifier("signin-submit")
+        .frame(width: 220)
     }
 
     /// 登录已失效等提醒：彩色圆点 + 蓝色提醒字，点一下收起（硬规则 15、21）。
