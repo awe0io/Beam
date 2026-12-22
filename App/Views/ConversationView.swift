@@ -1577,8 +1577,9 @@ final class ConversationModel {
                         let combined = await SensitiveMedia.shared.checkLivePhoto(
                             photo: files.photo, video: files.video, for: attachment.source)
                         guard !Task.isCancelled else { return }
-                        if combined != .safe, !SensitiveMedia.shared.isRevealed(attachment.source) {
-                            pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: combined, kind: .livePhoto(files))
+                        let effective = SensitiveMedia.shared.effectiveVerdict(for: attachment.source) ?? combined
+                        if effective != .safe, !SensitiveMedia.shared.isRevealed(attachment.source) {
+                            pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: effective, kind: .livePhoto(files))
                             return
                         }
                     }
@@ -1614,8 +1615,9 @@ final class ConversationModel {
                         ? await SensitiveMedia.shared.checkVideoFile(url, for: attachment.source)
                         : await SensitiveMedia.shared.checkImageFile(url, for: attachment.source)
                     guard !Task.isCancelled else { return }
-                    if verdict != .safe, !SensitiveMedia.shared.isRevealed(attachment.source) {
-                        pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: verdict, kind: .quickLook(url))
+                    let effective = SensitiveMedia.shared.effectiveVerdict(for: attachment.source) ?? verdict
+                    if effective != .safe, !SensitiveMedia.shared.isRevealed(attachment.source) {
+                        pendingSensitiveOpen = PendingSensitiveOpen(source: attachment.source, verdict: effective, kind: .quickLook(url))
                         return
                     }
                 }
