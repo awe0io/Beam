@@ -48,9 +48,10 @@ targets:
         # 和通知扩展共用的容器：聊天库、共享设置；钥匙串也拿它当访问组。
         com.apple.security.application-groups:
           - group.io.awe0.beam
-        # 通行密钥：beam.awe0.com/.well-known/apple-app-site-association 里写了这个 App。
+        # 通行密钥和好友二维码通用链接：beam.awe0.com/.well-known/apple-app-site-association 里写了这个 App。
         com.apple.developer.associated-domains:
           - webcredentials:beam.awe0.com
+          - applinks:beam.awe0.com
         # 通过 Apple 登录（Support/AppleSignIn.swift）。
         com.apple.developer.applesignin:
           - Default

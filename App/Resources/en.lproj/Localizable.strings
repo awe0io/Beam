@@ -1044,3 +1044,9 @@
 "发给谁" = "Send To";
 "没取出来，可能是空间不够了。腾点空间后回到 Beam 再试。" = "Couldn't get the shared items. Your iPhone may be low on storage. Free up some space, then return to Beam to try again.";
 "分享菜单只给了实况照片里静态的那张。要连视频一起发，在聊天里点左边的相册按钮选。" = "The share sheet only provided the still image of the Live Photo. To send the video too, pick it with the photos button in the chat.";
+
+// 系统相机扫好友二维码（通用链接）
+"这是你自己的二维码。" = "This is your own QR code.";
+"对方在 %@ 上，两边服务器都开了互通才能聊天。" = "They are on %@. Both servers need federation enabled to chat.";
+"打开聊天" = "Open Chat";
+"别人用手机相机或 Beam 里的“扫一扫”扫它，就能和你开始加密聊天。" = "Others can scan this with Camera or Scan in Beam to start an encrypted chat with you.";

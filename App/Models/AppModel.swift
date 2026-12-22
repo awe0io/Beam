@@ -618,6 +618,7 @@ final class AppModel {
         // 分享菜单存进来、还没发的也不留给下一个账号。
         SharedItems.shared.signOut()
         #endif
+        IncomingContactLinks.shared.clear()
         lastBadge = nil
     }
 

@@ -360,6 +360,10 @@ import Testing
 
 @Suite struct UserQRCodeTests {
     @Test(arguments: [
+        ("https://beam.awe0.com/u/amy", "@amy:beam.awe0.com"),
+        ("https://beam.awe0.com/u/Amy/", "@amy:beam.awe0.com"),
+        ("https://beam.awe0.com/u/@amy?ref=qr", "@amy:beam.awe0.com"),
+        ("https://BEAM.AWE0.COM/u/lin.2_a-b=c+d", "@lin.2_a-b=c+d:beam.awe0.com"),
         ("https://matrix.to/#/@amy:example.com", "@amy:example.com"),
         ("https://matrix.to/#/%40amy%3Aexample.com", "@amy:example.com"),
         ("https://matrix.to/#/@amy:example.com?via=example.com", "@amy:example.com"),
@@ -371,8 +375,38 @@ import Testing
     }
 
     @Test(arguments: ["https://matrix.to/#/!room:example.com", "https://example.com/#/@amy:example.com",
+                      "http://beam.awe0.com/u/amy", "https://beam.awe0.com:8443/u/amy",
+                      "https://beam.awe0.com/u/", "https://beam.awe0.com/u",
+                      "https://beam.awe0.com/u/amy/extra", "https://beam.awe0.com/u/amy%2Fbob",
+                      "https://beam.awe0.com/u/..", "https://beam.awe0.com/u/.",
+                      "https://evil.example/u/amy",
                       "MATRIX-QR-LOGIN", "", "amy"])
     func rejects(code: String) {
         #expect(MatrixUserID.fromQRCode(code) == nil)
+    }
+
+    @Test func contactLinkMatchesServer() {
+        #expect(MatrixUserID(localpart: "amy", server: "beam.awe0.com").contactLink.absoluteString
+            == "https://beam.awe0.com/u/amy")
+        #expect(MatrixUserID(localpart: "amy", server: "example.com").contactLink.absoluteString
+            == "https://matrix.to/#/@amy:example.com")
+        #expect(MatrixUserID(localpart: "a/b", server: "beam.awe0.com").contactLink.absoluteString
+            == "https://matrix.to/#/@a/b:beam.awe0.com")
+    }
+
+    @Test func universalLinkParsing() throws {
+        let valid = try #require(URL(string: "https://beam.awe0.com/u/Amy/?from=cam#top"))
+        #expect(MatrixUserID.fromUniversalLink(valid) == MatrixUserID(localpart: "amy", server: "beam.awe0.com"))
+
+        for bad in [
+            "http://beam.awe0.com/u/amy",
+            "https://beam.awe0.com/u/",
+            "https://beam.awe0.com/u/amy/more",
+            "https://matrix.to/#/@amy:beam.awe0.com",
+            "https://beam.awe0.com/u/amy:other.com",
+        ] {
+            let url = try #require(URL(string: bad))
+            #expect(MatrixUserID.fromUniversalLink(url) == nil)
+        }
     }
 }

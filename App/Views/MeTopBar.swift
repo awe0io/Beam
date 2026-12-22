@@ -56,8 +56,8 @@ enum ScreenInsets {
 
 // MARK: - 我的二维码
 
-/// 我的二维码：别人用相机扫了打开 matrix.to 的页面看到我的账号（别的 Matrix 客户端也认），
-/// 在 Beam 里“添加好友”填这个账号就能找我聊。下面两个小号玻璃胶囊：分享链接、拷贝用户名（硬规则 19）。
+/// 我的二维码：beam.awe0.com 账号是通用链接（系统相机一扫直接进 Beam，没装的看到说明页），
+/// 自托管账号是 matrix.to 链接（别的 Matrix 客户端也认）。下面两个小号玻璃胶囊：分享链接、拷贝用户名（硬规则 19）。
 struct MyQRCodeSheet: View {
     let userID: MatrixUserID
     let name: String
@@ -66,10 +66,7 @@ struct MyQRCodeSheet: View {
     @Environment(AppModel.self) private var app
     @State private var copied = 0
 
-    /// `https://matrix.to/#/@amy:example.com`：Matrix 通用的“找这个人”链接。
-    private var link: URL {
-        URL(string: "https://matrix.to/#/\(userID.description)")!
-    }
+    private var link: URL { userID.contactLink }
 
     var body: some View {
         NavigationStack {
@@ -100,7 +97,9 @@ struct MyQRCodeSheet: View {
                     .frame(maxWidth: .infinity)
                     .background(Color.beamSurface, in: .beamCard)
 
-                    Text("别人在 Beam 里点“扫一扫”扫它，或者“添加好友”填你的用户名，就能和你开始加密聊天。")
+                    Text(userID.isBeamServer
+                         ? "别人用手机相机或 Beam 里的“扫一扫”扫它，就能和你开始加密聊天。"
+                         : "别人在 Beam 里点“扫一扫”扫它，或者“添加好友”填你的用户名，就能和你开始加密聊天。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

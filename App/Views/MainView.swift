@@ -70,6 +70,8 @@ struct MainView: View {
             // 从系统分享菜单存进来的：问发给谁。
             .modifier(SharedItemsPrompt { open($0) })
             #endif
+            // 系统相机扫好友二维码进来的：弹加好友确认。
+            .modifier(ContactLinkPrompt { open($0) })
     }
 
     @ViewBuilder private var sections: some View {

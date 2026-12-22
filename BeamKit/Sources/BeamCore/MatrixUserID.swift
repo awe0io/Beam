@@ -35,10 +35,51 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         }
     }
 
-    /// “扫一扫”扫到的好友二维码：`https://matrix.to/#/@amy:example.com`（“我的二维码”就是这个，别的 Matrix 客户端也用），
-    /// 也认 `matrix:u/amy:example.com` 和直接写的 `@amy:example.com`。后面带的 `?via=` 之类不管。不是用户的返回 nil。
+    /// Beam 官方服务器域名：这个服务器上的账号用 `https://beam.awe0.com/u/<用户名>` 当二维码和个人链接。
+    public static let beamServer = "beam.awe0.com" // l10n: 不翻
+
+    public var isBeamServer: Bool { server.lowercased() == Self.beamServer }
+
+    /// 分享和“我的二维码”用的链接：beam.awe0.com 账号用通用链接（iPhone 系统相机一扫直接进 Beam），
+    /// 自托管账号（或用户名含 `/`）照旧用 `matrix.to`。
+    public var contactLink: URL {
+        if isBeamServer, !localpart.contains("/"), localpart != ".", localpart != "..",
+           var components = URLComponents(string: "https://\(Self.beamServer)") { // l10n: 不翻
+            components.path = "/u/\(localpart)"
+            if let url = components.url { return url }
+        }
+        var components = URLComponents(string: "https://matrix.to")! // l10n: 不翻
+        components.fragment = "/\(description)"
+        return components.url!
+    }
+
+    /// 系统相机扫到的 Beam 通用链接：`https://beam.awe0.com/u/<用户名>`（容错去掉开头的 `@` 和末尾的 `/`）。
+    /// 只认 https、默认端口、beam.awe0.com 和单段合法用户名。
+    public static func fromUniversalLink(_ url: URL) -> MatrixUserID? {
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == beamServer,
+              url.port == nil,
+              url.user == nil,
+              url.password == nil
+        else { return nil }
+        var path = url.path
+        if path.hasSuffix("/") { path.removeLast() }
+        guard path.hasPrefix("/u/") else { return nil }
+        let rest = String(path.dropFirst("/u/".count))
+        guard !rest.contains("/") else { return nil }
+        let raw = rest.hasPrefix("@") ? String(rest.dropFirst()) : rest
+        let localpart = raw.lowercased()
+        guard localpart != ".", localpart != "..", isValidLocalpart(localpart) else { return nil }
+        return MatrixUserID(localpart: localpart, server: beamServer)
+    }
+
+    /// “扫一扫”扫到的好友二维码：`https://beam.awe0.com/u/<用户名>`、`https://matrix.to/#/@amy:example.com`
+    /// （别的 Matrix 客户端也用）、`matrix:u/amy:example.com` 和直接写的 `@amy:example.com`。后面带的 `?via=` 之类不管。不是用户的返回 nil。
     public static func fromQRCode(_ text: String) -> MatrixUserID? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed), let user = fromUniversalLink(url) {
+            return user
+        }
         var candidate: String?
         if let url = URL(string: trimmed), url.host?.lowercased() == "matrix.to", let fragment = url.fragment {
             var path = fragment.removingPercentEncoding ?? fragment
