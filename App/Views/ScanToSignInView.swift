@@ -548,6 +548,11 @@ struct ScanToSignInView: View {
             Text("先核对页面上的账号是你的、设备码和电脑上显示的一样，再点允许。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if app.appleLinked == true {
+                Text(AppleSignIn.passwordHint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             if model.browserURL == nil {
                 // 浏览器关掉了：还没点允许的话可以再打开；点过了就等电脑。
                 HStack(spacing: 8) {

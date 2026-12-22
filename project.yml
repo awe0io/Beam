@@ -47,6 +47,9 @@ targets:
         # 通行密钥：beam.awe0.com/.well-known/apple-app-site-association 里写了这个 App。
         com.apple.developer.associated-domains:
           - webcredentials:beam.awe0.com
+        # 通过 Apple 登录（Support/AppleSignIn.swift）。
+        com.apple.developer.applesignin:
+          - Default
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam

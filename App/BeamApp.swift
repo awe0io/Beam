@@ -155,6 +155,8 @@ struct RootView: View {
         .accessibilityHidden(showsLock)
         #endif
         .task { await app.validateSession() }
+        // 看欢迎页的时候就先问好，进登录页时按钮已经在了。
+        .task { if app.session == nil { await app.refreshAppleOffer() } }
         #if os(macOS)
         .onAppear {
             MacAppLifecycle.shared.attach(app: app) { openWindow(id: "main") }

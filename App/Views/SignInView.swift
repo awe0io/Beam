@@ -78,6 +78,7 @@ struct SignInView: View {
         .sensoryFeedback(.selection, trigger: model.step)
         .onAppear {
             model.serverTextChanged(using: app)
+            Task { await app.refreshAppleOffer() }
             if startsFromLaunchScreen {
                 Task { await playLaunchHandoff() }
             }
@@ -182,7 +183,7 @@ extension SignInView {
         #if os(macOS)
         let estimatedHeight: CGFloat = 432 + noticeAllowance
         #else
-        let estimatedHeight: CGFloat = 376 + noticeAllowance
+        let estimatedHeight: CGFloat = 376 + noticeAllowance + (showsApple ? 56 : 0)
         #endif
         // 按 0.38 : 0.62 落在视觉稳态中心：既不顶天立地扯出大空白，也不下坠。
         let heroTop = max(24, (proxy.size.height - estimatedHeight) * 0.38)
@@ -206,7 +207,7 @@ extension SignInView {
                 // 1. 品牌主体组（组内紧：标志 → 12pt → 34pt 标题 → 6pt → 15pt 定位语）
                 BrandMarkView(
                     size: markSize,
-                    isWorking: false,
+                    isWorking: model.isWorking,
                     strikeTrigger: model.confirmations,
                     deflectTrigger: shakes,
                     clearsBeforeFirstStrike: startsFromLaunchScreen
@@ -236,6 +237,16 @@ extension SignInView {
                     .opacity(landingRevealed ? 1 : 0)
                     .offset(y: landingRevealed || reduceMotion ? 0 : 14)
 
+                if let error = model.error {
+                    Label(error, systemImage: "exclamationmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Color.beamDanger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 12)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("signin-error")
+                }
+
                 // 3. 第三层级入口（再松 20pt，13pt 细边小胶囊，视觉权重明显弱一级）
                 serverEntryFooter
                     .padding(.top, 20)
@@ -246,8 +257,15 @@ extension SignInView {
             .padding(.horizontal, Self.pageMargin)
             .frame(maxWidth: 440)
             .frame(maxWidth: .infinity)
+            .animation(Motion.standard(reduceMotion), value: showsApple)
+            .animation(Motion.standard(reduceMotion), value: model.error)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// “通过 Apple 继续”：只在用 Beam 的服务器时有。
+    private var showsApple: Bool {
+        app.offersApple && model.activeCustomServerDisplay == nil
     }
 
     /// 首屏主次动作：统一放在 220pt 定宽列里，主按钮实心强调色，次按钮浅灰纯色胶囊，一眼分出主次（硬规则 1、2、19）。
@@ -281,6 +299,14 @@ extension SignInView {
             ) {
                 model.choose(.register)
             }
+
+            #if os(iOS)
+            if showsApple {
+                AppleContinueButton { perform { await model.continueWithApple(with: app) } }
+                    .disabled(model.isWorking)
+                    .transition(.opacity)
+            }
+            #endif
         }
         .frame(width: 220)
     }
@@ -644,7 +670,7 @@ extension SignInView {
     /// 错开淡出/淡入时间（60ms 先退完、70ms 再进），彻底杜绝红字和灰字叠在一起。
     private var statusSlot: some View {
         let activeError = model.isWorking ? nil : model.error
-        let statusKey = activeError.map { "err:\($0)" } ?? "hint:\(model.step.rawValue):\(model.mode == .register)"
+        let statusKey = activeError.map { "err:\($0)" } ?? "hint:\(model.step.rawValue):\(model.isNamingAccount)"
 
         return ZStack(alignment: .topLeading) {
             Group {
@@ -677,13 +703,17 @@ extension SignInView {
     @ViewBuilder
     private var stepFootnote: some View {
         switch model.step {
+        case .username where model.mode == .apple:
+            LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
         case .mode, .server, .username, .email, .code:
             EmptyView()
         case .password:
             if model.mode == .register {
                 LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
             } else {
-                Text("忘了密码：现在还不能自己找回，请服务器管理员帮你重置。")
+                Text(app.offersApple
+                    ? "忘了密码、或者是用 Apple 注册的：返回点“通过 Apple 继续”。没关联过 Apple 的，请服务器管理员帮你重置。"
+                    : "忘了密码：现在还不能自己找回，请服务器管理员帮你重置。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -865,7 +895,7 @@ extension SignInView {
         case .server:
             .init(keyboard: .URL, contentType: .URL)
         case .username:
-            .init(keyboard: .asciiCapable, contentType: .username)
+            .init(keyboard: .asciiCapable, contentType: .username, returnKey: model.mode == .apple ? .go : .next)
         case .password:
             .init(contentType: model.mode == .register ? .newPassword : .password, isSecure: isSecure(step), returnKey: .go)
         case .email:

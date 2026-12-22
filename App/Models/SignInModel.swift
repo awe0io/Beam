@@ -16,6 +16,8 @@ final class SignInModel {
 
     enum Mode: Equatable {
         case signIn, register
+        /// 用苹果注册：不设密码、不收验证码，起个用户名就行（服务器要邀请码的话再填一项）。
+        case apple
     }
 
     enum Step: Int, CaseIterable, Comparable, Identifiable {
@@ -66,6 +68,10 @@ final class SignInModel {
     var inviteCode = ""
 
     private(set) var mode: Mode?
+    /// 正在起新的用户名（用密码或用苹果注册），不是登录。
+    var isNamingAccount: Bool { mode == .register || mode == .apple }
+    /// 服务器核对过、还没账号的苹果身份：退回首页再点一次不用重新确认。
+    @ObservationIgnored private var appleIdentity: AppleIdentity?
     private(set) var server: URL? = SignInModel.defaultServerURL
     /// 选了“用自己的服务器”：多一步填域名，对话里多一条“服务器”。默认（Beam 的服务器）都不提。
     private(set) var usesOwnServer = false
@@ -117,7 +123,7 @@ final class SignInModel {
         switch step {
         case .server: String(localized: "你的服务器")
         case .mode: Self.modeQuestion
-        case .username: mode == .register ? String(localized: "起个用户名") : String(localized: "你的用户名")
+        case .username: isNamingAccount ? String(localized: "起个用户名") : String(localized: "你的用户名")
         case .password: mode == .register ? String(localized: "设个密码") : String(localized: "输入密码")
         case .email: String(localized: "你的邮箱")
         case .code: String(localized: "输入验证码")
@@ -129,7 +135,7 @@ final class SignInModel {
         switch step {
         case .server: String(localized: "填你自己搭的 Matrix 服务器的域名")
         case .mode: Self.modeHint
-        case .username: mode == .register ? String(localized: "小写字母、数字和 . _ = - / +，注册后不能改") : String(localized: "不用带 @ 和服务器，例如 lin")
+        case .username: isNamingAccount ? String(localized: "小写字母、数字和 . _ = - / +，注册后不能改") : String(localized: "不用带 @ 和服务器，例如 lin")
         case .password: mode == .register ? String(localized: "至少 8 位，只发给你的服务器") : String(localized: "密码只发给你的服务器")
         case .email: inviteFollows ? String(localized: "用来收验证码，别的用户看不到；后面还要填邀请码") : String(localized: "用来收验证码，别的用户看不到")
         case .code: String(localized: "已发到 \(sentTo ?? "")，10 分钟内有效；没收到就看看垃圾邮件")
@@ -148,6 +154,7 @@ final class SignInModel {
     var submitTitle: String {
         switch step {
         case .password: mode == .signIn ? String(localized: "登录") : String(localized: "注册")
+        case .username where mode == .apple: String(localized: "注册")
         case .invite: String(localized: "注册")
         case .code where !inviteFollows: String(localized: "注册")
         default: String(localized: "继续")
@@ -158,6 +165,7 @@ final class SignInModel {
     var submitsForm: Bool {
         switch step {
         case .password, .invite, .code: true
+        case .username: mode == .apple
         default: false
         }
     }
@@ -180,7 +188,7 @@ final class SignInModel {
     var isInputVerified: Bool {
         switch step {
         case .server: serverCheck.isFound
-        case .username: mode == .register && isNameAvailable
+        case .username: isNamingAccount && isNameAvailable
         case .password: mode == .register && password.count >= 8
         case .mode, .email, .code, .invite: false
         }
@@ -203,7 +211,7 @@ final class SignInModel {
     /// 输入框底部光束导轨的充能进度（0...1）：跟着输入和校验走，合格了就填满。
     var inputProgress: Double {
         // 注册的用户名格式对了还不算完，查过没被占才填满。
-        if step == .username, mode == .register, currentInputIsValid { return isNameAvailable ? 1 : 0.6 }
+        if step == .username, isNamingAccount, currentInputIsValid { return isNameAvailable ? 1 : 0.6 }
         if currentInputIsValid { return 1 }
         switch step {
         case .server:
@@ -247,7 +255,7 @@ final class SignInModel {
         // 小条多了会挤成省略号：过了邮箱就不留密码那条（返回键能一步步退回去改）。
         if step > .email, let sentTo {
             items.append(CompletedStep(step: .email, value: sentTo))
-        } else if step > .password {
+        } else if step > .password, mode != .apple {
             items.append(CompletedStep(step: .password, value: String(localized: "已填好")))
         }
         return items
@@ -340,7 +348,7 @@ final class SignInModel {
     func usernameTextChanged(using app: AppModel) {
         nameTask?.cancel()
         nameCheck = .idle
-        guard step == .username, mode == .register, !isWorking, let server,
+        guard step == .username, isNamingAccount, !isWorking, let server,
               let parsed = MatrixUserID.signInName(fromInput: usernameText), parsed.server == nil else { return }
         let text = usernameText
         nameCheck = .checking
@@ -357,7 +365,7 @@ final class SignInModel {
             }
             guard !Task.isCancelled, let self else { return }
             guard self.usernameText == text, self.server == server,
-                  self.step == .username, self.mode == .register, !self.isWorking else {
+                  self.step == .username, self.isNamingAccount, !self.isWorking else {
                 // 查的时候退回去了：别一直停在“正在查”。
                 self.nameCheck = .idle
                 return
@@ -382,7 +390,7 @@ final class SignInModel {
         guard !isWorking else { return }
         switch step {
         case .invite:
-            edit(emailProof == nil ? .password : .email)
+            edit(mode == .apple ? .username : emailProof == nil ? .password : .email)
         case .code:
             edit(.email)
         case .email:
@@ -437,6 +445,8 @@ final class SignInModel {
     /// 邀请码是别的服务器上的：回到服务器一步，域名替他填好（界面看到地址变了会去找），邀请码留着。
     func useInviteServer() {
         guard step == .invite, !isWorking, let inviteServer else { return }
+        // 别的服务器不认这次的苹果登录，到那边照常注册。
+        if mode == .apple { mode = .register }
         usesOwnServer = true
         serverText = inviteServer
         self.inviteServer = nil
@@ -449,6 +459,23 @@ final class SignInModel {
         guard step == .mode, !isWorking else { return }
         self.mode = mode
         advance(to: .username)
+    }
+
+    /// 首屏的“通过 Apple 继续”：关联过账号就直接登录，没有就去起用户名。
+    func continueWithApple(with app: AppModel) async {
+        guard step == .mode, !usesOwnServer, !isWorking else { return }
+        if appleIdentity != nil { return choose(.apple) }
+        error = nil
+        await working {
+            let identity = try await app.confirmWithApple()
+            guard identity.userID != nil else {
+                appleIdentity = identity
+                mode = .apple
+                return advance(to: .username)
+            }
+            try await app.signInWithApple(identity)
+            confirmations += 1
+        } onError: { self.fail($0) }
     }
 
     // MARK: 提交
@@ -515,6 +542,7 @@ final class SignInModel {
         // 看得到登到了哪儿。原来只取用户名，密码就发给了默认的 Beam 服务器（#118）。
         if let idServer = parsed.server,
            HomeserverAddress.normalize(idServer) != HomeserverAddress.normalize(serverText) {
+            guard mode != .apple else { return reject(String(localized: "用 Apple 注册只填用户名，不用带服务器")) }
             var switched = false
             await working {
                 let url = try await app.matrix.discoverHomeserver(idServer)
@@ -536,6 +564,10 @@ final class SignInModel {
         // 后台那次查重不用等了：已经查过没被占就直接过，没查完就在这里查。
         nameTask?.cancel()
         if nameCheck == .checking { nameCheck = .idle }
+        if mode == .apple {
+            localpart = name
+            return await registerWithApple(app, invite: nil)
+        }
         if mode == .register, nameCheck != .available(name: name, server: server) {
             // 注册前先查一下有没有被占，被占了当场说，不等到最后一步。
             await working {
@@ -636,6 +668,7 @@ final class SignInModel {
     private func submitInvite(_ app: AppModel) async {
         let code = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { return reject(String(localized: "先填邀请码")) }
+        if mode == .apple { return await registerWithApple(app, invite: code) }
         await register(app, token: code)
     }
 
@@ -646,33 +679,51 @@ final class SignInModel {
                 homeserver: server, localpart: localpart, password: password, registrationToken: token,
                 email: emailProof, session: registrationSession))
             confirmations += 1
-        } onError: { error in
-            // 还要邮箱或邀请码：进那一步（不算出错）。
-            if let paused = error as? RegistrationPaused {
-                switch paused.need {
-                case .email(let inviteFollows):
-                    self.inviteFollows = inviteFollows
-                    return self.advance(to: .email)
-                case .invite:
-                    self.registrationSession = paused.session
-                    return self.advance(to: .invite)
-                }
+        } onError: { self.registrationFailed($0) }
+    }
+
+    private func registerWithApple(_ app: AppModel, invite: String?) async {
+        guard let localpart, let identity = appleIdentity else { return edit(.mode) }
+        await working {
+            do {
+                try await app.registerWithApple(identity, username: localpart, invite: invite)
+            } catch MatrixAccountError.appleExpired {
+                // 填得太久，服务器那边过期了：再用苹果确认一次，接着注册。
+                let renewed = try await app.confirmWithApple()
+                appleIdentity = renewed
+                try await app.registerWithApple(renewed, username: localpart, invite: invite)
             }
-            // 用户名、密码的问题退回那一步说，邀请码不对就留在这一步。
-            self.nameCheck = .idle
-            switch error as? MatrixAccountError {
-            case .usernameTaken, .invalidUsername, .usernameReserved: self.step = .username
-            case .weakPassword: self.step = .password
-            case .registrationExpired:
-                self.forgetEmailProof()
-                self.verification = nil
-                self.resendAt = nil
-                self.sentTo = nil
-                self.step = .email
-            default: break
+            appleIdentity = nil
+            confirmations += 1
+        } onError: { self.registrationFailed($0) }
+    }
+
+    private func registrationFailed(_ error: any Error) {
+        // 还要邮箱或邀请码：进那一步（不算出错）。
+        if let paused = error as? RegistrationPaused {
+            switch paused.need {
+            case .email(let inviteFollows):
+                self.inviteFollows = inviteFollows
+                return self.advance(to: .email)
+            case .invite:
+                if self.mode == .register { self.registrationSession = paused.session }
+                return self.advance(to: .invite)
             }
-            self.fail(error)
         }
+        // 用户名、密码的问题退回那一步说，邀请码不对就留在这一步。
+        self.nameCheck = .idle
+        switch error as? MatrixAccountError {
+        case .usernameTaken, .invalidUsername, .usernameReserved, .appleEmailTaken, .appleNoEmail: self.step = .username
+        case .weakPassword: self.step = .password
+        case .registrationExpired:
+            self.forgetEmailProof()
+            self.verification = nil
+            self.resendAt = nil
+            self.sentTo = nil
+            self.step = .email
+        default: break
+        }
+        self.fail(error)
     }
 
     private func working(_ body: () async throws -> Void, onError: (any Error) -> Void) async {
@@ -694,7 +745,7 @@ final class SignInModel {
     }
 
     private func fail(_ error: any Error) {
-        reject((error as? MatrixAccountError)?.message ?? String(localized: "没成功，稍后再试"))
+        reject((error as? MatrixAccountError)?.message ?? (error as? AppleSignInError)?.errorDescription ?? String(localized: "没成功，稍后再试"))
     }
 
     private func reject(_ message: String) {

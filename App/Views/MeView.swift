@@ -192,6 +192,7 @@ struct MeView: View {
         #endif
         // 进“我”页顺手再问一次管理房间（断网时没问成、刚被设成管理员）。
         .task(id: app.chat == nil) { await app.checkServerConsole() }
+        .task(id: app.session?.userID) { await app.refreshAppleLink() }
         #if os(iOS)
         .photosPicker(isPresented: $isPickingAvatar, selection: $pickedAvatar, matching: .images)
         .onChange(of: pickedAvatar) { _, item in
@@ -210,6 +211,12 @@ struct MeView: View {
                 DevicesView()
             case .password:
                 ChangePasswordView()
+            case .apple:
+                #if os(iOS)
+                AppleAccountView()
+                #else
+                EmptyView()
+                #endif
             case .recoveryKey:
                 RecoveryKeyView()
                     .hidesTabBarWithTransition()
@@ -439,6 +446,10 @@ struct MeView: View {
             SettingsSearchItem(id: "password", title: String(localized: "登录密码"), systemImage: "lock.rotation",
                                keywords: [String(localized: "密码")], target: .route(.password)),
         ]
+        if showsApple {
+            items.append(SettingsSearchItem(id: "apple", title: String(localized: "Apple 登录"), systemImage: "apple.logo",
+                                            keywords: [String(localized: "苹果"), "Apple ID"], target: .route(.apple)))
+        }
         if PushNotifications.isSupported {
             items.append(SettingsSearchItem(id: "notifications", title: String(localized: "通知"), systemImage: "bell",
                                             keywords: [String(localized: "推送")], target: .row("notifications")))
@@ -587,6 +598,21 @@ struct MeView: View {
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-change-password")
                 MeDivider()
+                if showsApple {
+                    NavigationLink(value: MeRoute.apple) {
+                        MeRow { SettingsRowLabel(String(localized: "Apple 登录"), systemImage: "apple.logo") } trailing: {
+                            if app.appleLinked == true {
+                                Text("已关联").foregroundStyle(StatusTone.success.color)
+                            } else {
+                                Text("未关联").foregroundStyle(.secondary)
+                            }
+                            MeChevron()
+                        }
+                    }
+                    .buttonStyle(MeRowButtonStyle())
+                    .accessibilityIdentifier("me-apple")
+                    MeDivider()
+                }
                 MeRow {
                     SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage)
                 } trailing: {
@@ -795,6 +821,9 @@ struct MeView: View {
 
     /// “聊天恢复密码”行尾的状态，和系统设置的“值 ›”一样（用户 2026-12-14 嫌顶部的大状态卡片丑）。
     /// 行尾状态用红、蓝、绿：开着绿字，没开红字，要输入蓝字（不做带底色的卡片）。
+    /// 服务器开了苹果登录、这个包签上了才有这一行。
+    private var showsApple: Bool { AppleSignIn.isSupported && app.appleLinked != nil }
+
     @ViewBuilder private var recoveryStatus: some View {
         switch app.recovery {
         // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
@@ -898,7 +927,7 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case devices, password, recoveryKey, advanced, deactivate
+    case devices, password, apple, recoveryKey, advanced, deactivate
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。

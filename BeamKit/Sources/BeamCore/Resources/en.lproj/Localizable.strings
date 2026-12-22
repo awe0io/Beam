@@ -136,3 +136,12 @@
 "另一台设备也在改通行密钥记录，这次没存上，请稍后再试。" = "Another device was changing your passkey records at the same time, so this one wasn't saved. Try again in a moment.";
 "这台服务器注册不验证邮箱，邀请码不能关" = "This server doesn't verify email at sign-up, so invite codes can't be turned off";
 "服务器配置里写着固定的邀请码，要先去掉它才能关" = "The server config has a fixed invite code. Remove it first.";
+
+// 苹果登录
+"Apple 登录没通过，再试一次" = "Sign in with Apple didn't go through. Try again.";
+"确认过期了，再用 Apple 确认一次" = "Your confirmation expired. Confirm with Apple again.";
+"这个 Apple 账号还没关联 Beam 账号" = "This Apple Account isn't linked to a Beam account.";
+"这个 Apple 账号或这个 Beam 账号已经关联了别的" = "This Apple Account or this Beam account is already linked to another one.";
+"Apple 没给邮箱，不能这样注册；返回用邮箱注册" = "Apple didn't share an email address, so you can't sign up this way. Go back and sign up with your email.";
+"这个 Apple 账号的邮箱已经注册过了。用密码登录，再到“我 → Apple 登录”里关联" = "The email on this Apple Account is already registered. Sign in with your password, then link it in Me → Sign in with Apple.";
+"这个 Apple 账号关联的是别的 Beam 账号" = "This Apple Account is linked to a different Beam account.";

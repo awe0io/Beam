@@ -29,7 +29,7 @@ struct ReauthenticateSheet: View {
                         .textContentType(.password)
                         .focused($focused)
                         .submitLabel(.continue)
-                        .onSubmit(submit)
+                        .onSubmit { submit() }
                         .onChange(of: password) { error = nil }
                         .accessibilityIdentifier("reauth-password")
                 } footer: {
@@ -39,7 +39,7 @@ struct ReauthenticateSheet: View {
                 }
                 // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17），不是一行灰字。
                 Section {
-                    Button(action: submit) {
+                    Button { submit() } label: {
                         OnboardingButtonLabel(title: String(localized: "继续"), isWorking: isWorking)
                     }
                     .buttonStyle(.glassProminent)
@@ -49,6 +49,17 @@ struct ReauthenticateSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
+                #if os(iOS)
+                if offersApple {
+                    Section {
+                        AppleContinueButton { submit(usingApple: true) }
+                            .disabled(isWorking)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                    }
+                }
+                #endif
                 Section {
                     Button("退出这个账号", role: .destructive) { isConfirmingSignOut = true }
                         .disabled(isWorking || app.isSigningOut)
@@ -68,20 +79,31 @@ struct ReauthenticateSheet: View {
             }
         }
         .onAppear { focused = true }
+        .task { await app.refreshAppleOffer() }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 380)
         #endif
     }
 
-    private func submit() {
-        guard !isWorking, !password.isEmpty else { return }
+    /// 关联过苹果（或者还没问到）的，不用密码也能接着用。
+    private var offersApple: Bool {
+        app.offersApple && app.appleLinked != false && app.session?.homeserver == SignInModel.defaultServerURL
+    }
+
+    private func submit(usingApple: Bool = false) {
+        guard !isWorking, usingApple || !password.isEmpty else { return }
         isWorking = true
         error = nil
         Task {
             defer { isWorking = false }
             do {
-                try await app.reauthenticate(password: password)
+                if usingApple {
+                    try await app.reauthenticateWithApple()
+                } else {
+                    try await app.reauthenticate(password: password)
+                }
                 password = ""
+            } catch is CancellationError {
             } catch let failure as MatrixAccountError {
                 // 密码不对是最常见的；服务器换了设备的话只能退出重登。
                 error = failure.message

@@ -1976,3 +1976,140 @@ private final class Counter: Sendable {
         }
     }
 }
+
+// MARK: - 苹果登录（响应格式照 server/mailcode/apple.py）
+
+private let apple = AppleIdentity(homeserver: base, session: "S", userID: "@lin:beam.example.com")
+
+extension MatrixAccountClientTests {
+    /// 和服务端 `nonce_for` 算的一样；服务器名用 App 传进来的，不用服务器报的。
+    @Test func appleNonceMatchesTheServer() async throws {
+        let client = makeClient { _ in .json(200, #"{"challenge":"abc","server":"evil.example.com"}"#) }
+        let challenge = try await client.appleChallenge(homeserver: base, server: "beam.example.com")
+        #expect(challenge.nonce == "d91faf37969ad40e27ace2089874d3023b90ed72e12325dc5a5d64933eca3dd4")
+    }
+
+    @Test func appleIsOfferedOnlyByTheExpectedServer() async {
+        let ok = makeClient { _ in .json(200, #"{"client_id":"io.awe0.beam","server":"beam.example.com"}"#) }
+        #expect(await ok.supportsApple(homeserver: base, server: "beam.example.com") == true)
+        #expect(await ok.supportsApple(homeserver: base, server: "other.example.com") == false)
+        let off = makeClient { _ in notFound }
+        #expect(await off.supportsApple(homeserver: base, server: "beam.example.com") == false)
+        let down = makeClient { _ in .offline }
+        #expect(await down.supportsApple(homeserver: base, server: "beam.example.com") == nil, "问不到不能当成没开")
+    }
+
+    /// 先建号、差邀请码停下来；填了再来一次就建好并登录，凭据存下来。
+    @Test func appleRegistrationPausesForTheInviteThenSignsIn() async throws {
+        let store = InMemoryCredentialStore()
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_beam/apple/register":
+                request.json["invite"] == nil
+                    ? .json(400, #"{"errcode":"IO.AWE0.BEAM_INVITE_REQUIRED","error":""}"#)
+                    : .json(200, #"{"user_id":"@lin:beam.example.com"}"#)
+            case "/_beam/apple/login":
+                .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"abc","device_id":"D2"}"#)
+            default: notFound
+            }
+        }
+        let new = AppleIdentity(homeserver: base, session: "S", userID: nil)
+        await #expect(throws: RegistrationPaused(need: .invite, session: "")) {
+            _ = try await session.registerWithApple(new, username: "lin", invite: nil)
+        }
+        let info = try await session.registerWithApple(new, username: "lin", invite: "code")
+        #expect(info.userID.localpart == "lin")
+        #expect(try store.load()?.accessToken == "abc")
+    }
+
+    @Test(arguments: [
+        ("IO.AWE0.BEAM_APPLE_EXPIRED", MatrixAccountError.appleExpired),
+        ("IO.AWE0.BEAM_APPLE_UNLINKED", .appleUnlinked),
+        ("IO.AWE0.BEAM_APPLE_LINKED", .appleLinkedElsewhere),
+        ("IO.AWE0.BEAM_APPLE_NO_EMAIL", .appleNoEmail),
+        ("IO.AWE0.BEAM_INVITE_WRONG", .invalidRegistrationToken),
+        ("M_THREEPID_IN_USE", .appleEmailTaken),
+        ("M_USER_IN_USE", .usernameTaken),
+    ])
+    func appleErrors(errcode: String, expected: MatrixAccountError) async {
+        let client = makeClient { _ in .json(400, "{\"errcode\":\"\(errcode)\",\"error\":\"\"}") }
+        await #expect(throws: expected) { _ = try await client.registerWithApple(apple, username: "lin", invite: nil) }
+    }
+
+    /// 用苹果确认的是别人（或者没关联过）：设密码、注销一概不发出去。
+    @Test(arguments: [
+        ("@mia:beam.example.com", MatrixAccountError.appleOtherAccount),
+        (nil, .appleUnlinked),
+    ] as [(String?, MatrixAccountError)])
+    func appleOfAnotherAccountCannotTouchThisOne(userID: String?, expected: MatrixAccountError) async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { _ in .json(200, "{}") }
+        let other = AppleIdentity(homeserver: base, session: "S", userID: userID)
+        await #expect(throws: expected) { try await session.setPassword("new-password", apple: other) }
+        await #expect(throws: expected) { _ = try await session.deactivate(apple: other) }
+        await #expect(throws: expected) { _ = try await session.reauthenticate(apple: other) }
+        #expect(StubServer.shared.log.isEmpty)
+        #expect(try store.load() == credentials)
+    }
+
+    /// 注销：先删钥匙备份，成功后清凭据；苹果那边撤没撤销原样告诉界面。
+    @Test func appleDeactivationDeletesBackupsFirst() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_beam/apple/deactivate" ? .json(200, #"{"revoked":false}"#) : notFound
+        }
+        #expect(try await session.deactivate(apple: apple) == false)
+        let paths = StubServer.shared.log.map(\.path)
+        #expect(paths.last == "/_beam/apple/deactivate")
+        #expect(paths.contains("/_matrix/client/v3/room_keys/version"))
+        #expect(try store.load() == nil)
+    }
+
+    /// 注销的回应丢了：令牌已经不认了就是注销成了，还认就是没成。
+    @Test(arguments: [true, false]) func appleDeactivationWithLostReply(gone: Bool) async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_beam/apple/deactivate": .offline
+            case "/_matrix/client/v3/account/whoami":
+                gone ? .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":""}"#) : .json(200, #"{"user_id":"@lin:beam.example.com"}"#)
+            default: notFound
+            }
+        }
+        if gone {
+            #expect(try await session.deactivate(apple: apple) == false)
+            #expect(try store.load() == nil)
+        } else {
+            await #expect(throws: MatrixAccountError.deactivationIncomplete) { _ = try await session.deactivate(apple: apple) }
+            #expect(try store.load() == credentials)
+        }
+    }
+
+    /// 软退出后用苹果接着用：带上原来的设备 ID。
+    @Test func appleReauthenticationKeepsTheDevice() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_beam/apple/login" && request.json["device_id"] as? String == "DEV1"
+                ? .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"token-2","device_id":"DEV1"}"#) : notFound
+        }
+        #expect(try await session.reauthenticate(apple: apple).deviceID == "DEV1")
+        #expect(try store.load()?.accessToken == "token-2")
+    }
+
+    /// 关联：已经关联着这个账号就算成，关联着别人的不动。
+    @Test func appleLinking() async throws {
+        let session = makeSession(store: InMemoryCredentialStore(credentials)) { request in
+            guard request.path == "/_beam/apple/link" else { return notFound }
+            return request.json["password"] as? String == "right"
+                ? .json(200, #"{"user_id":"@lin:beam.example.com"}"#) : .json(403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
+        }
+        let new = AppleIdentity(homeserver: base, session: "S", userID: nil)
+        try await session.linkApple(new, password: "right")
+        #expect(StubServer.shared.log.last?.json["username"] as? String == "lin")
+        await #expect(throws: MatrixAccountError.wrongCredentials) { try await session.linkApple(new, password: "wrong") }
+        try await session.linkApple(apple, password: "wrong")
+        await #expect(throws: MatrixAccountError.appleLinkedElsewhere) {
+            try await session.linkApple(AppleIdentity(homeserver: base, session: "S", userID: "@mia:beam.example.com"), password: "right")
+        }
+    }
+}

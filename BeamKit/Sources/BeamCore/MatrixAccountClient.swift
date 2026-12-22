@@ -135,6 +135,20 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case fixedInviteCode
     /// 管理员要处理的账号服务器上没有（404）。
     case userNotFound
+    /// 苹果登录没核对上（身份令牌不对、服务器没开）。
+    case appleRejected
+    /// 用苹果确认过太久了，要再确认一次。
+    case appleExpired
+    /// 这个苹果账号还没关联 Beam 账号。
+    case appleUnlinked
+    /// 这个苹果账号或这个 Beam 账号已经关联了别的。
+    case appleLinkedElsewhere
+    /// 苹果没给验证过的邮箱，服务器注册又要邮箱。
+    case appleNoEmail
+    /// 苹果账号的邮箱已经注册过 Beam 账号。
+    case appleEmailTaken
+    /// 用苹果确认的是另一个 Beam 账号，不是现在登录的这个。
+    case appleOtherAccount
 
     public var message: String { message(locale: nil) }
 
@@ -176,6 +190,13 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .inviteSwitchNeedsEmail: localized("这台服务器注册不验证邮箱，邀请码不能关", locale: locale)
         case .fixedInviteCode: localized("服务器配置里写着固定的邀请码，要先去掉它才能关", locale: locale)
         case .userNotFound: localized("服务器上没有这个账号，核对一下用户名", locale: locale)
+        case .appleRejected: localized("Apple 登录没通过，再试一次", locale: locale)
+        case .appleExpired: localized("确认过期了，再用 Apple 确认一次", locale: locale)
+        case .appleUnlinked: localized("这个 Apple 账号还没关联 Beam 账号", locale: locale)
+        case .appleLinkedElsewhere: localized("这个 Apple 账号或这个 Beam 账号已经关联了别的", locale: locale)
+        case .appleNoEmail: localized("Apple 没给邮箱，不能这样注册；返回用邮箱注册", locale: locale)
+        case .appleEmailTaken: localized("这个 Apple 账号的邮箱已经注册过了。用密码登录，再到“我 → Apple 登录”里关联", locale: locale)
+        case .appleOtherAccount: localized("这个 Apple 账号关联的是别的 Beam 账号", locale: locale)
         }
     }
 
@@ -685,6 +706,11 @@ public struct MatrixAccountClient: Sendable {
     /// 之后再调 `deactivate`。上传的文件客户端删不了，由服务器每小时清一次（`server/deploy/beam-media-cleanup.sh`）。
     public func prepareDeactivation(password: String, credentials: MatrixCredentials) async throws {
         try await verifyPassword(password, credentials: credentials)
+        try await prepareDeactivation(credentials: credentials)
+    }
+
+    /// 同上，不核对密码：用苹果确认过是本人了。
+    func prepareDeactivation(credentials: MatrixCredentials) async throws {
         // 管理接口问不到（别的服务器的反代没开放 `/_synapse/admin`：404 或 M_UNRECOGNIZED）就当不是管理员，
         // 照常注销（Codex 审查：不然这种服务器上谁都注销不了）；真是唯一的管理员，服务器自己也会拒。
         // 别的失败（断网、超时、5xx、回的东西看不懂）不能当成“不是管理员”：那样唯一的管理员会先删了备份、
@@ -1066,8 +1092,11 @@ public struct MatrixAccountClient: Sendable {
 
     // MARK: 收发
 
-    private func send(_ method: String, _ url: URL, body: (any Encodable)? = nil, token: String? = nil) async throws -> (Data, HTTPURLResponse) {
+    func send(
+        _ method: String, _ url: URL, body: (any Encodable)? = nil, token: String? = nil, timeout: TimeInterval? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
@@ -1090,7 +1119,7 @@ public struct MatrixAccountClient: Sendable {
         }
     }
 
-    private func credentials(from data: Data, homeserver: URL) throws -> MatrixCredentials {
+    func credentials(from data: Data, homeserver: URL) throws -> MatrixCredentials {
         guard let body = try? JSONDecoder().decode(LoginResponse.self, from: data),
               let deviceID = body.deviceID
         else { throw MatrixAccountError.invalidResponse }

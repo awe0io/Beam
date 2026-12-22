@@ -526,6 +526,7 @@ private struct IdentityResetPasswordSheet: View {
     let onSubmit: (String) async throws -> Void
     let onCancel: () -> Void
 
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
     @State private var isWorking = false
@@ -553,6 +554,9 @@ private struct IdentityResetPasswordSheet: View {
                     } else {
                         Text("服务器要确认是你本人在重置。")
                             .foregroundStyle(.secondary)
+                        if app.appleLinked == true {
+                            Text(AppleSignIn.passwordHint).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .font(.footnote)

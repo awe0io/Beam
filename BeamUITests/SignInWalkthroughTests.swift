@@ -92,13 +92,31 @@ final class SignInWalkthroughTests: XCTestCase {
         expectMain("signin-2-main", app)
     }
 
+    /// 首屏带“通过 Apple 继续”的排版（真的苹果登录模拟器上走不了，只看样子）。
+    @MainActor
+    func testAppleButton() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance, apple: true)
+            let welcome = app.buttons["welcome-continue"]
+            XCTAssertTrue(welcome.waitForExistence(timeout: 15), "no welcome page")
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: welcome)
+            XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "welcome button never enabled")
+            welcome.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["apple-continue"].firstMatch.waitForExistence(timeout: 10), "no Apple button")
+            Thread.sleep(forTimeInterval: 1)
+            capture("apple-\(appearance)", app)
+            app.terminate()
+        }
+    }
+
     // MARK: 步骤
 
     @MainActor
-    private func launch(_ appearance: String) -> XCUIApplication {
+    private func launch(_ appearance: String, apple: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["BEAM_UITEST_APPEARANCE"] = appearance
+        if apple { app.launchEnvironment["BEAM_UITEST_APPLE"] = "1" }
         app.launch()
         return app
     }

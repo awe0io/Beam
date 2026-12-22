@@ -7,11 +7,14 @@ import SwiftUI
 ///
 /// - `BEAM_UITEST_APPEARANCE`：`light` / `dark`
 /// - `BEAM_UITEST_SIGNED_IN`：有就直接以演示账号进主界面，跳过登录
+/// - `BEAM_UITEST_APPLE`：有就在登录页显示“通过 Apple 继续”（看排版用，点了也登不了）
 enum UITestLaunch {
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
 
     /// 是不是 UI 测试启动的：这时不读钥匙串里的登录、重新显示欢迎页，每次从干净的状态开始。
     static var isActive: Bool { environment.keys.contains { $0.hasPrefix("BEAM_UITEST_") } }
+
+    static var showsApple: Bool { environment["BEAM_UITEST_APPLE"] != nil }
 
     static var colorScheme: ColorScheme? {
         switch environment["BEAM_UITEST_APPEARANCE"] {

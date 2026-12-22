@@ -51,6 +51,7 @@
   - `Support/Notifications.swift`：通知（`PushNotifications`）：通知权限（第一次进聊天列表时问，“我 → 通知”一行看状态）、点通知等解锁后进会话、前台正在看的会话不弹、角标跟聊天列表未读走。iPhone 签了 App Group 的包（TestFlight / App Store）走远程推送（APNs token + `AppModel.reconcilePush` 注册 pusher，退出先换掉推送记号再限时删）；Mac 走本机同步触发的本地通知，不注册 pusher。
   - `Support/MacAppLifecycle.swift`：Mac 应用代理与同步生命周期（`MacAppDelegate` / `MacAppLifecycle` / `MacWindowVisibilityProbe`）：安装通知代理；窗口切走、最小化、隐藏或全关后留在 Dock 继续同步收本地通知，只在系统休眠和退出时停同步、唤醒自动恢复；跟踪 `NSApp.isActive` 与窗口未最小化供会话页判断是否真在前台；点通知时激活并恢复/重开主窗口。
   - `Support/PasskeyService.swift`：通行密钥（WebAuthn PRF，RP ID `beam.awe0.com`），只在本机算出对称钥匙配合 `BeamCore/PasskeyRecovery.swift` 加解密聊天恢复密码，密文存进账号数据 `io.awe0.beam.passkey_recovery`（写前现读、最多 5 条）。只有签了 Associated Domains 的 iOS 包启用。
+  - `Support/AppleSignIn.swift`：苹果登录（只有签了的 iOS 包、只在 Beam 自己的服务器上有）。弹系统的苹果登录拿身份令牌，核对和登录走 `AppModel.confirmWithApple` 等几个方法（网络那层在 BeamCore 的 `AppleAccount.swift`）；登录页的“通过 Apple 继续”、“我 → Apple 登录”（`AppleAccountView`）、用 Apple 确认来设密码和注销都用它。
   - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
@@ -71,7 +72,7 @@
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
-- `server/mailcode/`：注册用的邮箱验证码服务（Python，`beam-mailcode` 容器）：收 tuwunel 发的验证邮件，换成 6 位验证码经真正的邮件服务器发出去，用户填对了替他完成验证。发信地址、邮件服务器、密码只写在服务器的 `/opt/beam/mailcode/`，仓库里一律 example.com（用户 2026-12-22 定：代码公开，不带个人信息）。改了在 `server/mailcode` 里跑 `python3 -m unittest` 和 `server/tests/run.sh`。
+- `server/mailcode/`：注册用的邮箱验证码服务（Python，`beam-mailcode` 容器）：收 tuwunel 发的验证邮件，换成 6 位验证码经真正的邮件服务器发出去，用户填对了替他完成验证。`apple.py` 是苹果登录的服务端（接口写在文件开头）。发信地址、邮件服务器、密码只写在服务器的 `/opt/beam/mailcode/`，仓库里一律 example.com（用户 2026-12-22 定：代码公开，不带个人信息）。改了在 `server/mailcode` 里跑 `python3 -m unittest` 和 `server/tests/run.sh`。
 - `server/monitor/`：外部巡检 `check.sh`（`server-health.yml` 每 15 分钟跑，日志在公开仓库里，只写状态不写服务器报错原文）；改了它跑一下 `test-check.sh`（不联网，造几种备份出错的健康数据核对告警）。`watch-github.sh`（正式服上 ubuntu 用户的定时器 `beam-watch-github.timer` 每 15 分钟跑）反过来盯 GitHub：巡检 20 分钟没跑就触发，定时工作流因仓库不活跃被停就重新启用；改了跑 `test-watch-github.sh`。
 - `server/tests/`：服务器协议测试。`run.sh [版本]` 用 `server/deploy/tuwunel.toml` 和 `docker-compose.yml` 里的版本在 Docker 里起一台全新的 tuwunel，`protocol.py` 逐条核对 App 和运维脚本依赖的服务器行为（注册、邀请码、举报格式、管理接口、注销、上传上限、SIGUSR2 备份）。App 新依赖了服务器的什么行为，顺手在这里加一条。升级 tuwunel 先过这套。`test-backup.sh`（不联网）在临时目录里跑 `beam-backup.sh`、`beam-media-cleanup.sh`，造几种出错的情况；改了这两个脚本跑一下。
 - `scripts/`：开发和 CI 脚本。

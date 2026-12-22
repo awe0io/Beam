@@ -158,6 +158,26 @@ public protocol MatrixSession: Sendable {
     /// 注销账号（要密码确认）。服务器注销成功后清掉本机凭据；没成功（密码不对、断网）什么都不动。
     func deactivate(password: String) async throws
 
+    // 苹果登录（AppleAccount.swift）。
+    /// 服务器开没开苹果登录；问不到是 nil。
+    func supportsApple(server: String, on homeserver: URL) async -> Bool?
+    func appleChallenge(server: String, on homeserver: URL) async throws -> AppleChallenge
+    /// 核对苹果给的身份令牌，换来后面几个方法要的 `AppleIdentity`。
+    func confirmApple(_ challenge: AppleChallenge, identityToken: String, authorizationCode: String?) async throws -> AppleIdentity
+    func signInWithApple(_ identity: AppleIdentity) async throws -> SessionInfo
+    /// 起用户名建号，再登录。还差邀请码时抛 `RegistrationPaused`。
+    func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws -> SessionInfo
+    /// 现在登录的账号关联了苹果没有。
+    func hasLinkedApple() async throws -> Bool
+    /// 给现在登录的账号关联苹果（要登录密码）。
+    func linkApple(_ identity: AppleIdentity, password: String) async throws
+    /// 软退出后用苹果接着用，和输密码一样沿用原来的设备。
+    func reauthenticate(apple identity: AppleIdentity) async throws -> SessionInfo
+    /// 设登录密码，不用原来的密码。
+    func setPassword(_ new: String, apple identity: AppleIdentity) async throws
+    /// 用苹果确认来注销。返回苹果那边的授权撤销了没有。
+    func deactivate(apple identity: AppleIdentity) async throws -> Bool
+
     // 服务器管理（只有管理员能用）。
     /// 自己是不是服务器管理员；问不到（断网）抛错。
     func isServerAdmin() async throws -> Bool
@@ -336,18 +356,33 @@ public actor RESTMatrixSession: MatrixSession {
     /// 多个窗口同时提交时只发一次登录：同一个设备 ID 登录两次，后回来的那次作废令牌会把设备删掉，
     /// 前一次的重新登录也就白做了。后来的直接等前一次的结果。
     public func reauthenticate(password: String) async throws -> SessionInfo {
+        try await reauthenticate { client, old, user, deviceName in
+            try await client.login(
+                homeserver: old.homeserver, localpart: user.localpart, password: password, deviceName: deviceName, deviceID: old.deviceID)
+        }
+    }
+
+    public func reauthenticate(apple identity: AppleIdentity) async throws -> SessionInfo {
+        try requireCurrentAccount(identity)
+        return try await reauthenticate { client, old, _, deviceName in
+            try await client.loginWithApple(identity, deviceName: deviceName, deviceID: old.deviceID)
+        }
+    }
+
+    private typealias Relogin = @Sendable (MatrixAccountClient, MatrixCredentials, MatrixUserID, String) async throws -> MatrixCredentials
+
+    private func reauthenticate(_ login: @escaping Relogin) async throws -> SessionInfo {
         if let pending = reauthenticating { return try await pending.value }
-        let task = Task { try await self.performReauthenticate(password: password) }
+        let task = Task { try await self.performReauthenticate(login) }
         reauthenticating = task
         defer { reauthenticating = nil }
         return try await task.value
     }
 
-    private func performReauthenticate(password: String) async throws -> SessionInfo {
+    private func performReauthenticate(_ login: Relogin) async throws -> SessionInfo {
         // 扫码登录的会话不能用密码换令牌（那会变成另一种会话），只能重新扫码。
         guard let old = current, !old.usesOAuth, let user = MatrixUserID(old.userID) else { throw MatrixAccountError.invalidToken }
-        let fresh = try await client.login(
-            homeserver: old.homeserver, localpart: user.localpart, password: password, deviceName: deviceName, deviceID: old.deviceID)
+        let fresh = try await login(client, old, user, deviceName)
         // 服务器换了设备：原来那台已经被删，本机的钥匙对不上新设备，不能拿旧库接着用。
         guard fresh.deviceID == old.deviceID, fresh.userID == old.userID else {
             try? await client.logout(fresh)
@@ -500,6 +535,75 @@ public actor RESTMatrixSession: MatrixSession {
         }
         // 服务器那边账号已经停用、令牌全部作废：本机凭据清掉。
         forget()
+    }
+
+    // MARK: 苹果登录
+
+    public func supportsApple(server: String, on homeserver: URL) async -> Bool? {
+        await client.supportsApple(homeserver: homeserver, server: server)
+    }
+
+    public func appleChallenge(server: String, on homeserver: URL) async throws -> AppleChallenge {
+        try await client.appleChallenge(homeserver: homeserver, server: server)
+    }
+
+    public func confirmApple(_ challenge: AppleChallenge, identityToken: String, authorizationCode: String?) async throws -> AppleIdentity {
+        try await client.confirmApple(challenge, identityToken: identityToken, authorizationCode: authorizationCode)
+    }
+
+    public func signInWithApple(_ identity: AppleIdentity) async throws -> SessionInfo {
+        try await adopt(try await client.loginWithApple(identity, deviceName: deviceName))
+    }
+
+    public func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws -> SessionInfo {
+        _ = try await client.registerWithApple(identity, username: username, invite: invite)
+        return try await signInWithApple(identity)
+    }
+
+    public func hasLinkedApple() async throws -> Bool {
+        try await authorized { try await self.client.hasLinkedApple($0) }
+    }
+
+    public func linkApple(_ identity: AppleIdentity, password: String) async throws {
+        guard let current, current.homeserver == identity.homeserver, let user = MatrixUserID(current.userID) else {
+            throw MatrixAccountError.invalidToken
+        }
+        if let linked = identity.userID {
+            guard linked == current.userID else { throw MatrixAccountError.appleLinkedElsewhere }
+            return
+        }
+        try await client.linkApple(identity, localpart: user.localpart, password: password)
+    }
+
+    public func setPassword(_ new: String, apple identity: AppleIdentity) async throws {
+        try requireCurrentAccount(identity)
+        try await client.setPassword(new, apple: identity)
+    }
+
+    public func deactivate(apple identity: AppleIdentity) async throws -> Bool {
+        try requireCurrentAccount(identity)
+        signingOut = true
+        defer { signingOut = false }
+        let revoked = try await authorized { credentials in
+            // 和用密码注销一样：先确认不是唯一的管理员、删掉密钥备份，再注销。
+            try await self.client.prepareDeactivation(credentials: credentials)
+            do {
+                return try await self.client.deactivate(apple: identity)
+            } catch {
+                // 回应丢了、服务器半路出错：账号到底还在不在，问一次令牌还认不认。
+                try await self.confirmDeactivated(credentials)
+                return false
+            }
+        }
+        forget()
+        return revoked
+    }
+
+    /// 用苹果确认的必须是现在登录的这个账号，不然会改到、注销掉另一个账号。
+    private func requireCurrentAccount(_ identity: AppleIdentity) throws {
+        guard let current else { throw MatrixAccountError.invalidToken }
+        guard let userID = identity.userID else { throw MatrixAccountError.appleUnlinked }
+        guard userID == current.userID, identity.homeserver == current.homeserver else { throw MatrixAccountError.appleOtherAccount }
     }
 
     /// 注销到底成了没有：令牌被服务器作废了就是成了（注销会作废所有令牌，刚才它还能用），正常返回。

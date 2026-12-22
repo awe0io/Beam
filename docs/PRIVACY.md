@@ -35,6 +35,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 | 推送注册（开了通知才有）：这台手机的推送令牌（Apple 给的设备 token）、App 标识、语言、手机名 | 有新消息时通知你。退出登录时删除 |
 | 访问日志：IP 地址、时间、请求的接口；计时日志另记每个请求的耗时和收发字节数（路径只记接口种类，不记设备、聊天、文件的 ID） | 排查故障和速度问题、防止滥用（比如限制猜密码），每天轮转，留 7 天 |
 | 邮箱（服务器打开了邮箱验证以后，注册时要填） | 发注册用的验证码、防止批量注册。和账号存在一起，别的用户看不到，注销账号时删除。验证码邮件由我们自己的邮件服务器发给你的邮箱服务商，发信日志里会有你的邮箱和发送结果 |
+| Apple 登录（用“通过 Apple 继续”登录、注册或者关联过才有） | Apple 给这个 App 的用户标识，只用来认出是你。注册时还会用 Apple 给的邮箱（可以选“隐藏邮件地址”），和上面的邮箱一样处理。不存 Apple 的登录令牌，也不要你的姓名。用 Apple 确认来注销时，马上删除并撤销授权；用密码注销的，这个标识会留着，授权要你自己到 Apple 账号里移除。 |
 
 我们不要求手机号，不收集通讯录，不往你的邮箱发广告。
 
@@ -62,7 +63,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 
 ### 保存多久、怎么删除
 
-数据保存到你注销账号为止。在 App 的“我 → 注销账号”里输入登录密码就能注销，也可以通过下面的方式联系我们删除。注销时：
+数据保存到你注销账号为止。在 App 的“我 → 注销账号”里输入登录密码（或者用 Apple 确认）就能注销，也可以通过下面的方式联系我们删除。注销时：
 
 - 在 App 里注销的，服务器上的加密钥匙备份马上删除。通过联系我们删除的，我们没有办法删这份备份，它会留在服务器上；它用你的恢复密码加密，我们解不开。
 - 账号停用，登录凭据、设备、个人资料（名字、头像）和账号设置删除，你退出所有聊天，用户名不能再注册。
@@ -111,6 +112,7 @@ To make messaging work, the server has to store the following (as required by th
 | Push registration (only if you allow notifications): this phone's push token (the device token from Apple), app identifier, language and phone name | Notifying you of new messages. Removed when you sign out |
 | Access logs: IP address, time, requested endpoint; a timing log also records each request's duration and bytes sent and received (paths are reduced to the endpoint type, without device, conversation or file IDs) | Troubleshooting failures and slowness, preventing abuse (such as password guessing); rotated daily and kept for 7 days |
 | Email address (required at sign-up once the server turns on email verification) | Sending the sign-up code and preventing bulk registration. Stored with your account, not visible to other users, and deleted when you delete your account. Codes are sent by our own mail server to your email provider; its delivery log includes your address and the result |
+| Sign in with Apple (only if you signed in, signed up or linked with "Continue with Apple") | The user identifier Apple gives this app, used only to recognize you. Sign-up also uses the email address Apple provides (you can choose "Hide My Email"), handled like the email address above. We don't store Apple sign-in tokens or ask for your name. If you confirm account deletion with Apple, it is deleted immediately and the authorization is revoked; if you delete with your password, the identifier is kept and you need to remove the authorization in your Apple Account yourself. |
 
 We do not ask for a phone number, do not collect your contacts, and do not send marketing email.
 
@@ -138,7 +140,7 @@ We do not sell or rent your data or share it with advertisers or data brokers. W
 
 ### Retention and deletion
 
-Data is kept until you delete your account. You can delete it in the app under "Me → Delete account" by entering your password, or contact us to have it deleted. When you delete your account:
+Data is kept until you delete your account. You can delete it in the app under "Me → Delete account" by entering your password (or confirming with Apple), or contact us to have it deleted. When you delete your account:
 
 - If you delete your account in the app, your encrypted key backup on the server is deleted immediately. If you ask us to delete it instead, we have no way to remove that backup and it stays on the server; it is encrypted with your recovery key, which we cannot decrypt.
 - The account is deactivated, your credentials, devices, profile (name and avatar) and account settings are removed, you leave all chats, and the username cannot be registered again.

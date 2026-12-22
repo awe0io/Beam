@@ -87,6 +87,12 @@ final class AppModel {
     /// “再试一次”还是读不出来的次数（界面据此震一下、说一句）。
     private(set) var restoreRetryFailed = 0
     private(set) var isSigningOut = false
+    /// Beam 的服务器开了苹果登录、这个包也签上了：登录页显示“通过 Apple 继续”。
+    /// 上次问到的记在本机，首屏一开始就有，不会过一会儿才跳出来。
+    private(set) var offersApple = AppleSignIn.isSupported && UserDefaults.standard.bool(forKey: AppModel.offersAppleKey)
+    /// 现在的账号关联了苹果没有；还没问到、服务器没开是 nil。
+    private(set) var appleLinked: Bool?
+    private static let offersAppleKey = "apple.offered"
     /// 旧版本登录的账号：本机的聊天数据库没加密（那时还没有数据库密钥，SDK 没法给已有的库补加密）。
     /// “我”页提示重新登录一次，新登录会生成密钥、建加密的库（#17）。
     private(set) var storeUnencrypted = false
@@ -267,8 +273,60 @@ final class AppModel {
         adopt(info)
     }
 
+    // MARK: 苹果登录
+
+    /// 只认 Beam 自己的服务器：苹果的身份令牌是发给这个 App 的，自己搭的服务器核对不了。
+    func refreshAppleOffer() async {
+        #if DEBUG
+        if UITestLaunch.showsApple {
+            offersApple = true
+            return
+        }
+        #endif
+        guard AppleSignIn.isSupported, let url = SignInModel.defaultServerURL,
+              let offered = await matrix.supportsApple(server: SignInModel.defaultServer, on: url) else { return }
+        offersApple = offered
+        UserDefaults.standard.set(offered, forKey: Self.offersAppleKey)
+    }
+
+    func refreshAppleLink() async {
+        guard let asking = session, asking.homeserver == SignInModel.defaultServerURL,
+              let linked = try? await matrix.hasLinkedApple(), session == asking else { return }
+        appleLinked = linked
+    }
+
+    /// 弹苹果登录，让服务器核对。用户取消抛 `CancellationError`。
+    func confirmWithApple() async throws -> AppleIdentity {
+        guard let url = SignInModel.defaultServerURL else { throw MatrixAccountError.appleRejected }
+        let challenge = try await matrix.appleChallenge(server: SignInModel.defaultServer, on: url)
+        let grant = try await AppleSignIn.shared.authorize(nonce: challenge.nonce)
+        return try await matrix.confirmApple(
+            challenge, identityToken: grant.identityToken, authorizationCode: grant.authorizationCode)
+    }
+
+    func signInWithApple(_ identity: AppleIdentity) async throws {
+        adopt(try await matrix.signInWithApple(identity))
+    }
+
+    func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws {
+        let info = try await matrix.registerWithApple(identity, username: username, invite: invite)
+        UserDefaults.standard.set(true, forKey: Self.recoverySetupKey(info))
+        adopt(info)
+    }
+
+    func linkApple(password: String) async throws {
+        try await matrix.linkApple(try await confirmWithApple(), password: password)
+        appleLinked = true
+    }
+
+    /// 设登录密码，用苹果确认是本人，不用原来的密码。
+    func setPasswordWithApple(_ new: String) async throws {
+        try await matrix.setPassword(new, apple: try await confirmWithApple())
+    }
+
     private func adopt(_ info: SessionInfo) {
         signInNotice = nil
+        appleLinked = nil
         session = info
         pendingName = UserDefaults.standard.string(forKey: Self.pendingNameKey(info))
         Task { await startChat() }
@@ -1105,7 +1163,9 @@ final class AppModel {
             await enterSoftLogout()
         case .locked:
             await enterLocked()
-        case .valid, .unreachable, .signedOut:
+        case .valid:
+            if appleLinked == nil { Task { await refreshAppleLink() } }
+        case .unreachable, .signedOut:
             break
         }
         return result
@@ -1221,9 +1281,18 @@ final class AppModel {
 
     /// 软退出后重新输入密码：同一台设备换新令牌，用原来的库和数据库密钥重建聊天服务。
     func reauthenticate(password: String) async throws {
+        try await reauthenticate { try await self.matrix.reauthenticate(password: password) }
+    }
+
+    func reauthenticateWithApple() async throws {
+        let identity = try await confirmWithApple()
+        try await reauthenticate { try await self.matrix.reauthenticate(apple: identity) }
+    }
+
+    private func reauthenticate(_ login: () async throws -> SessionInfo) async throws {
         // 另一个窗口正在退出：不重新登录，也不动旧的聊天服务（退出要用它删库）。
         guard needsPassword, !isSigningOut else { return }
-        let info = try await matrix.reauthenticate(password: password)
+        let info = try await login()
         guard needsPassword, session != nil, !isSigningOut else { return }
         chat = nil
         session = info
@@ -1652,11 +1721,30 @@ final class AppModel {
     /// 等服务器期间挂着 `isSigningOut`：令牌作废后 SDK 报的失效不会被当成软退出或另起一次清理。
     /// 失败（密码不对、断网、唯一管理员）时什么都不动，照常用。
     func deactivateAccount(password: String) async throws {
+        try await deactivateAccount {
+            try await self.matrix.deactivate(password: password)
+            return String(localized: "账号已注销")
+        }
+    }
+
+    func deactivateAccountWithApple() async throws {
+        guard session != nil, !isSigningOut, !isChangingRecovery else { return }
+        let identity = try await confirmWithApple()
+        try await deactivateAccount {
+            try await self.matrix.deactivate(apple: identity)
+                ? String(localized: "账号已注销")
+                : String(localized: "账号已注销。还要在“设置 → 你的名字 → 通过 Apple 登录”里移除 Beam")
+        }
+    }
+
+    /// `request` 让服务器注销，返回登录页上显示的那句话。
+    private func deactivateAccount(_ request: () async throws -> String) async throws {
         guard session != nil, !isSigningOut else { return }
         guard !isChangingRecovery else { throw ChatServiceError.failed(String(localized: "正在换恢复密码，等它完成再注销")) }
         isSigningOut = true
+        let notice: String
         do {
-            try await matrix.deactivate(password: password)
+            notice = try await request()
         } catch {
             isSigningOut = false
             throw error
@@ -1667,7 +1755,7 @@ final class AppModel {
         await dropPush(unregister: false)
         await tearDownChat()
         isSigningOut = false
-        signInNotice = String(localized: "账号已注销")
+        signInNotice = notice
         session = nil
         PushNotifications.shared.sweepStale()
     }
