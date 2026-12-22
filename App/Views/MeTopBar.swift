@@ -31,6 +31,13 @@ struct MeToolbar: ToolbarContent {
     static let reservedWidth: CGFloat = 112
 }
 
+/// 只裁上沿：左右和下面放开，内容照旧能滚到底栏下面。
+struct TopEdgeClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX - 1000, y: rect.minY, width: rect.width + 2000, height: rect.height + 1000))
+    }
+}
+
 enum ScreenInsets {
     /// 窗口顶上的安全区（状态栏 / 灵动岛那一条，不含导航栏）。“我”页内容从这里开始排，
     /// 和原来藏着导航栏时屏幕上的位置一样，灵动岛头像的吸附位置就不用改。

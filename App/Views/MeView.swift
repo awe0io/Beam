@@ -318,6 +318,11 @@ struct MeView: View {
                 }
             }
         }
+        #if os(iOS)
+        // 往上滚的内容到列表上沿就裁掉。导航栏留着以后系统不再替我们裁，卡片会从停在顶上的名字上面冒出来，
+        // 叠在状态栏的时间上（用户 2026-12-22 录屏，build 625）。头像挂在整页最上层，不受影响。
+        .clipShape(TopEdgeClip())
+        #endif
         // 列表从头像上沿开始，往上滚的内容不会盖到状态栏和灵动岛那一块（那里留给头像和粘连）。
         .padding(.top, Metrics.avatarTopPadding)
     }

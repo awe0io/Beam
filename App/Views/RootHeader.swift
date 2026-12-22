@@ -17,7 +17,9 @@ struct RootHeader<Title: View>: ViewModifier {
             .toolbar(removing: .title)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    titleView()
+                    // 工具栏给左上这一项的宽度会比内容窄，“聊天”被截成“…”、“文件”整个没了
+                    // （用户 2026-12-22 录屏）：按内容要多宽就占多宽，太长才截。
+                    IdealWidth(limit: 220) { titleView() }
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -46,7 +48,29 @@ struct RootTitleText: View {
         Text(title)
             .font(.system(size: 24, weight: .bold))
             .lineLimit(1)
+            // 标题不参与压缩：文件页聊天名字太长时截名字，不截“文件”。
+            .fixedSize()
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// 不管外面给多宽，都按内容自己的宽度排，最多 `limit`（右边要留给按钮）。
+private struct IdealWidth: Layout {
+    let limit: CGFloat
+
+    private func size(_ subviews: Subviews) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(.unspecified)
+        guard ideal.width > limit else { return ideal }
+        return content.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        size(subviews)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(size(subviews)))
     }
 }
 
