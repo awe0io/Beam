@@ -49,7 +49,7 @@ final class SignInModel {
 
     /// 这次要走的步骤，按先后。进退、顶部小条、换步骤的方向都按它算。
     var flow: [Step] {
-        (usesOwnServer ? [.server] : []) + [.mode] + (mode.map(steps) ?? [])
+        (usesOwnServer ? [.server] : []) + [.mode] + (mode.map { steps(for: $0) } ?? [])
     }
 
     private func steps(for mode: Mode) -> [Step] {
@@ -514,7 +514,8 @@ final class SignInModel {
         await working {
             let support = try await self.support(of: server, app)
             // 没有验证码服务的服务器不能这样问（可能一问就建了号）：要不要邀请码到注册时才知道。
-            let policy = mode == .register && support.sendsCodes ? try await app.matrix.registrationPolicy(on: server) : nil
+            var policy: RegistrationPolicy?
+            if mode == .register, support.sendsCodes { policy = try await app.matrix.registrationPolicy(on: server) }
             signsInByEmail = support.signsIn
             verifiesEmail = policy?.requiresEmail ?? false
             inviteFollows = policy?.requiresInvite ?? false
