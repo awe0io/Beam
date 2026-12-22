@@ -177,7 +177,7 @@ struct AppLockScreen: View {
             Button {
                 Task { await lock.unlock() }
             } label: {
-                Label(method.unlockTitle, systemImage: method.systemImage)
+                Text(method.unlockTitle)
                     .padding(.horizontal, 8)
             }
             .buttonStyle(.glassProminent)
