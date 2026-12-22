@@ -2,11 +2,12 @@
 import SwiftUI
 import UIKit
 
-/// 登录 / 注册用的输入框：从头到尾键盘不掉下去。
+/// 登录 / 注册用的输入框：换步骤、等服务器、出错时键盘从头到尾不掉下去。
 ///
 /// 系统的 `TextField` 按回车会先收键盘，等服务器时 `.disabled` 也会丢焦点，键盘掉下去又弹回来。这里直接包 `UITextField`：
-/// 回车不交出焦点；锁住时（`isLocked`）只是不收新的字，字先藏起来（它变成气泡飞走了），焦点还在；
-/// 换步骤是一个新的框，进了窗口就把焦点从旧的那个直接接过来（旧框还在淡出，没离开窗口）。
+/// 回车不交出焦点；锁住时（`isLocked`）只是不收新的字，文字留在框里变淡一点，焦点还在；
+/// 换步骤是一个新的框，进了窗口就把焦点从旧的那个直接接过来（旧框还在淡出，没离开窗口）；
+/// 登录成功或退回首屏时（`isActive == false`）立即收起键盘，不挡后面的转场。
 struct SteadyTextField: UIViewRepresentable {
     struct Traits: Equatable {
         var keyboard: UIKeyboardType = .default
@@ -19,6 +20,7 @@ struct SteadyTextField: UIViewRepresentable {
     @Binding var text: String
     let traits: Traits
     let isLocked: Bool
+    var isActive = true
     /// 加一就把焦点放回来（没过校验、点了输入框）。
     let focusRequest: Int
     let label: String
@@ -39,6 +41,7 @@ struct SteadyTextField: UIViewRepresentable {
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.text = text
+        field.canTakeFocus = isActive
         apply(to: field)
         context.coordinator.focusRequest = focusRequest
         return field
@@ -46,6 +49,13 @@ struct SteadyTextField: UIViewRepresentable {
 
     func updateUIView(_ field: Field, context: Context) {
         context.coordinator.parent = self
+        field.canTakeFocus = isActive
+        if !isActive {
+            if field.isFirstResponder {
+                field.resignFirstResponder()
+            }
+            return
+        }
         // 只在真的不一样时写回去：每次都写会打断输入法组字和自动填充。
         if field.text != text { field.text = text }
         apply(to: field)
@@ -65,7 +75,7 @@ struct SteadyTextField: UIViewRepresentable {
         field.placeholder = placeholder
         field.accessibilityLabel = label
         field.accessibilityIdentifier = identifier
-        field.textColor = isLocked ? .clear : .label
+        field.textColor = isLocked ? .secondaryLabel : .label
         field.tintColor = isLocked ? .clear : nil
         if field.textContentType != traits.contentType { field.textContentType = traits.contentType }
         if field.keyboardType != traits.keyboard { field.keyboardType = traits.keyboard }
@@ -104,14 +114,18 @@ struct SteadyTextField: UIViewRepresentable {
 
     final class Field: UITextField {
         private var hasTakenFocus = false
+        var canTakeFocus = true
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil, !hasTakenFocus else { return }
+            guard window != nil, !hasTakenFocus, canTakeFocus else { return }
             hasTakenFocus = true
             if !becomeFirstResponder() {
                 // 窗口刚建好时可能还不肯给，下一轮再要一次。
-                Task { [weak self] in self?.becomeFirstResponder() }
+                Task { [weak self] in
+                    guard let self, self.canTakeFocus else { return }
+                    self.becomeFirstResponder()
+                }
             }
         }
 

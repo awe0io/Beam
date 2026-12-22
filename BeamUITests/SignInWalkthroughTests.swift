@@ -34,7 +34,7 @@ final class SignInWalkthroughTests: XCTestCase {
         settle(app)
         capture("register-4-short", app)
 
-        // 点自己的气泡回去改用户名，再往下走。
+        // 点顶部做完的用户名小条回去改用户名，再往下走。
         app.buttons["用户名：lin"].tap()
         XCTAssertTrue(field("signin-username", app).waitForExistence(timeout: 5), "did not go back to the username")
         settle(app)
@@ -97,6 +97,7 @@ final class SignInWalkthroughTests: XCTestCase {
         let own = app.buttons["signin-mode-own-server"]
         XCTAssertTrue(own.waitForExistence(timeout: 10), "no sign-in page")
         Thread.sleep(forTimeInterval: 1)
+        capture("\(name)-00-landing", app)
         own.tap()
         enter(Self.server, into: "signin-server", app)
         // 停下来 0.5 秒才去找，找到了出绿勾。
@@ -162,7 +163,7 @@ final class SignInWalkthroughTests: XCTestCase {
 
     @MainActor
     private func expectText(_ text: String, _ app: XCUIApplication) {
-        // 问题气泡合成一个元素读，说明在它的 label 里。
+        // 报错或提示文字在元素的 label 里。
         let match = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         if !match.waitForExistence(timeout: 10) {
             capture("failed-text", app)

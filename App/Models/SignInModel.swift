@@ -2,11 +2,11 @@ import BeamCore
 import Foundation
 import Observation
 
-/// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项变成自己的气泡，点了能回去改（硬规则 18）。
+/// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
 ///
 /// （登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，默认用 Beam 的服务器 beam.awe0.com，不提服务器。
 /// 选“用自己的服务器”才多一步填域名：输入停下来就在后台找服务器（`.well-known` + versions），
-/// 找到了框里出绿勾，回车即过；做完也是一条气泡。
+/// 找到了出绿勾并填满光束导轨，回车即过；做完也收进顶部小条。
 @MainActor
 @Observable
 final class SignInModel {
@@ -143,6 +143,35 @@ final class SignInModel {
         }
     }
 
+    /// 输入框底部光束导轨的充能进度（0...1）：跟着输入和校验走，合格了就填满。
+    var inputProgress: Double {
+        if currentInputIsValid { return 1 }
+        switch step {
+        case .server:
+            let trimmed = serverText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return 0 }
+            if serverCheck == .checking { return 0.72 }
+            if serverCheck == .failed { return 0.35 }
+            return min(0.55, Double(trimmed.count) * 0.04)
+        case .mode:
+            return 0
+        case .username:
+            let trimmed = usernameText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? 0 : 0.3
+        case .password:
+            if password.isEmpty { return 0 }
+            return mode == .register ? min(1, Double(password.count) / 8) : 1
+        case .invite:
+            return 0
+        }
+    }
+
+    /// 已选的自建服务器域名（首屏提示和回退恢复用）。
+    var activeCustomServerDisplay: String? {
+        guard usesOwnServer, let server else { return nil }
+        return Self.display(server)
+    }
+
     /// 已经做完、收在顶部的步骤和它们的值。
     var completed: [CompletedStep] {
         var items: [CompletedStep] = []
@@ -168,7 +197,9 @@ final class SignInModel {
     }
 
     private static func display(_ url: URL) -> String {
-        url.absoluteString.replacingOccurrences(of: "https://", with: "")
+        url.absoluteString
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
     }
 
     // MARK: 输入
@@ -218,6 +249,32 @@ final class SignInModel {
         step = target
     }
 
+    /// 顶栏返回上一级：有上一步就退一步；在自建服务器页还没选好就退回默认服务器，已选好则保留原服务器退回。
+    func goBack() {
+        guard !isWorking else { return }
+        switch step {
+        case .invite:
+            edit(.password)
+        case .password:
+            edit(.username)
+        case .username:
+            edit(.mode)
+        case .server:
+            if let server, server != Self.defaultServerURL {
+                serverTask?.cancel()
+                serverText = server.scheme == "http" ? server.absoluteString : Self.display(server)
+                serverCheck = .found(server)
+                error = nil
+                step = mode == nil ? .mode : .username
+                movedBack = true
+            } else {
+                useBeamServer()
+            }
+        case .mode:
+            break
+        }
+    }
+
     /// 不用 Beam 的服务器，自己填一个：进服务器一步，框里先空着。
     func useOwnServer() {
         guard step == .mode, !isWorking else { return }
@@ -228,9 +285,10 @@ final class SignInModel {
         movedBack = false
     }
 
-    /// 改回 Beam 的服务器：收起服务器一步，回到刚才那一步。
+    /// 改回 Beam 的服务器：收起服务器一步，回到刚才那一步（在首屏也能直接重置回默认服务器）。
     func useBeamServer() {
-        guard step == .server, !isWorking else { return }
+        guard (step == .server || step == .mode), !isWorking else { return }
+        serverTask?.cancel()
         usesOwnServer = false
         serverText = Self.defaultServer
         if let url = Self.defaultServerURL {
@@ -238,8 +296,10 @@ final class SignInModel {
             adopt(url)
         }
         error = nil
-        step = mode == nil ? .mode : .username
-        movedBack = true
+        if step == .server {
+            step = mode == nil ? .mode : .username
+            movedBack = true
+        }
     }
 
     /// 邀请码是别的服务器上的：回到服务器一步，域名替他填好（界面看到地址变了会去找），邀请码留着。

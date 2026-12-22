@@ -73,6 +73,9 @@ struct RootView: View {
     /// 这个窗口的标识：多窗口时 AppModel 按前台窗口数决定同步的开停。
     @State private var sceneID = UUID()
     @State private var lock = AppLock.shared
+    /// 启动第一屏是不是直接落在登录页：是的话登录页从开屏正中的标志直接接续动画；
+    /// 只要先经过了欢迎页、主界面或钥匙串恢复页，之后再进登录页都不走开屏位移。
+    @State private var canHandOffFromLaunch = true
     #if os(iOS)
     /// 刚启动或刚从后台回来：开着应用锁就自动弹一次 Face ID。验证弹窗本身也会让窗口
     /// 变成非活跃再回来，只认从后台回来的那次，取消了就等用户点“解锁”，不反复弹。
@@ -98,32 +101,50 @@ struct RootView: View {
         #endif
     }
 
+    private var signInStartsFromLaunch: Bool {
+        #if os(iOS)
+        #if DEBUG
+        if UITestLaunch.isActive { return false }
+        #endif
+        return canHandOffFromLaunch
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         ZStack {
             if app.restoreProblem == .keychainUnreadable {
                 CredentialsUnavailableView()
                     .transition(.opacity)
+                    .onAppear { canHandOffFromLaunch = false }
             } else if app.session != nil, app.accountLocked {
                 AccountLockedView()
                     .transition(.opacity)
+                    .onAppear { canHandOffFromLaunch = false }
             } else if app.session != nil {
                 // 重新输入密码后换了聊天服务：整个主界面重建，旧会话页不再拿着旧连接。
                 MainView()
                     .id(app.sessionGeneration)
                     .transition(.opacity)
+                    .onAppear { canHandOffFromLaunch = false }
             } else if !hasSeenWelcome {
-                // 点“继续”：欢迎页往上退着淡出，登录页淡入接上，几行选项依次升起。
-                WelcomeView { hasSeenWelcome = true }
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -24)))
+                // 点“继续”：欢迎页往上退着淡出，登录页淡入接上。
+                WelcomeView {
+                    canHandOffFromLaunch = false
+                    hasSeenWelcome = true
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -24)))
+                .onAppear { canHandOffFromLaunch = false }
             } else {
-                // 登录成功：整页朝你放大一点、淡出，露出下面的主界面（和开屏退场一样）。退场时盖在主界面上面。
-                SignInView()
+                // 登录成功：键盘当场收起，整页有确定终点地放大一点淡出（不拖弹簧长尾），露出下面的主界面。
+                SignInView(startsFromLaunchScreen: signInStartsFromLaunch)
                     .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.06))))
+                        insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.04))))
                     .zIndex(1)
             }
         }
-        .animation(Motion.standard(reduceMotion), value: app.session)
+        .animation(Motion.launch(reduceMotion), value: app.session)
         .animation(Motion.standard(reduceMotion), value: app.restoreProblem)
         .animation(Motion.standard(reduceMotion), value: app.accountLocked)
         .animation(Motion.standard(reduceMotion), value: hasSeenWelcome)
