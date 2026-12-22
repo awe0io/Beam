@@ -128,3 +128,4 @@
 "聊天恢复密码已经换过新的，这把通行密钥里存的是旧的，请手动输入新的恢复密码。" = "Your recovery key has been replaced, so this passkey holds the old one. Enter your new recovery key manually.";
 "解不开这份通行密钥记录，可能已经被改过或与当前账号不匹配，请手动输入恢复密码。" = "Couldn't unlock this passkey record. It may have been changed or belong to a different account. Enter your recovery key manually.";
 "还没读到聊天恢复密码的加密标识，稍后再试。" = "Couldn't read your recovery key identifier yet. Try again in a moment.";
+"另一台设备也在改通行密钥记录，这次没存上，请稍后再试。" = "Another device was changing your passkey records at the same time, so this one wasn't saved. Try again in a moment.";

@@ -191,6 +191,7 @@ public struct PasskeyRecoveryStore: Sendable, Equatable, Codable {
     }
 
     /// 合并一条新记录：丢掉已过期（对应旧 4S 密钥 ID）和同凭据 ID 的旧条目，按创建时间最多保留 5 条。
+    /// 新的这条一定留着：这台设备的钟慢了，按时间排它可能是最老的，不能把刚存的挤掉。
     public func adding(_ record: PasskeyRecoveryRecord, currentKeyID: String? = nil) -> PasskeyRecoveryStore {
         let keyID = currentKeyID ?? record.secretStorageKeyID
         var kept = records.filter {
@@ -198,11 +199,11 @@ public struct PasskeyRecoveryStore: Sendable, Equatable, Codable {
                 && $0.secretStorageKeyID == keyID
                 && $0.credentialID != record.credentialID
         }
-        kept.append(record)
-        if kept.count > PasskeyRecovery.maxRecords {
+        if kept.count >= PasskeyRecovery.maxRecords {
             kept.sort { $0.createdAt < $1.createdAt }
-            kept = Array(kept.suffix(PasskeyRecovery.maxRecords))
+            kept = Array(kept.suffix(PasskeyRecovery.maxRecords - 1))
         }
+        kept.append(record)
         return PasskeyRecoveryStore(version: PasskeyRecovery.version, records: kept)
     }
 
@@ -216,6 +217,69 @@ public struct PasskeyRecoveryStore: Sendable, Equatable, Codable {
     }
 }
 
+/// 往服务器的通行密钥记录里加、删（#182）。
+///
+/// 所有设备共用一条账号数据，Matrix 又没有“没变过才写”的条件写：两台设备同时读、各自改、先后写回，后写的会盖掉先写的。
+/// 所以每台设备负责自己那条：写完等一会儿再读一遍，不在了就在最新的上面重新合并再写。等的时间要比别的设备“读完到写回”
+/// 长，那样盖掉它的那次写已经落地，看得到。别的设备慢过这段时间的极少数情况仍然挡不住（服务器没给办法）。
+public enum PasskeyRecoverySync {
+    /// 写完隔多久再核对。读完到写回只差一次请求，正常几十到几百毫秒。
+    public static let settleTime = Duration.milliseconds(1500)
+    static let maxSaves = 4
+
+    /// 存一条新记录，确认它留在服务器上了才返回（返回服务器上最新的）。
+    /// 期间恢复密码换了（4S 密钥 ID 变了）抛 `.recoveryKeyRotated`；反复被盖掉抛 `.saveConflict`。
+    public static func add(
+        _ record: PasskeyRecoveryRecord,
+        isolation: isolated (any Actor)? = #isolation,
+        currentKeyID: () async throws -> String?,
+        load: () async throws -> PasskeyRecoveryStore?,
+        save: (PasskeyRecoveryStore) async throws -> Void,
+        settle: () async throws -> Void = { try await Task.sleep(for: PasskeyRecoverySync.settleTime) }
+    ) async throws -> PasskeyRecoveryStore {
+        var saved: PasskeyRecoveryStore?
+        for attempt in 0...maxSaves {
+            let latest: PasskeyRecoveryStore
+            do {
+                guard try await currentKeyID() == record.secretStorageKeyID else { throw PasskeyRecoveryError.recoveryKeyRotated }
+                latest = try await load() ?? PasskeyRecoveryStore()
+            } catch let error as PasskeyRecoveryError {
+                throw error
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                // 已经写成功了，只是核对时断网：不能说没存上。
+                guard let saved else { throw error }
+                return saved
+            }
+            if saved != nil, latest.records.contains(record) { return latest }
+            guard attempt < maxSaves else { break }
+            let merged = latest.adding(record, currentKeyID: record.secretStorageKeyID)
+            try await save(merged)
+            saved = merged
+            try await settle()
+        }
+        throw PasskeyRecoveryError.saveConflict
+    }
+
+    /// 清掉换恢复密码之前的旧记录。只删读到当前密钥 ID 之前就在、而且对不上的那几条，写回前再读一次最新的，
+    /// 别的设备刚加的（包括刚换了恢复密码、用新密钥 ID 存的）都留着。
+    public static func removeStale(
+        isolation: isolated (any Actor)? = #isolation,
+        currentKeyID: () async throws -> String?,
+        load: () async throws -> PasskeyRecoveryStore?,
+        save: (PasskeyRecoveryStore) async throws -> Void
+    ) async throws {
+        guard let seen = try await load(), !seen.records.isEmpty,
+              let keyID = try await currentKeyID(), !keyID.isEmpty else { return }
+        let stale = seen.records.filter { $0.secretStorageKeyID != keyID }
+        guard !stale.isEmpty, let latest = try await load() else { return }
+        let kept = latest.records.filter { !stale.contains($0) }
+        guard kept.count != latest.records.count else { return }
+        try await save(PasskeyRecoveryStore(version: latest.version, records: kept))
+    }
+}
+
 public enum PasskeyRecoveryError: Error, Sendable, Equatable, UserFacingError {
     case invalidInput
     case randomFailed
@@ -224,6 +288,8 @@ public enum PasskeyRecoveryError: Error, Sendable, Equatable, UserFacingError {
     case recoveryKeyRotated
     case corruptedRecord
     case missingSecretStorageKey
+    /// 别的设备同时在改，反复被盖掉，没存上。
+    case saveConflict
 
     public var errorDescription: String? {
         switch self {
@@ -237,6 +303,8 @@ public enum PasskeyRecoveryError: Error, Sendable, Equatable, UserFacingError {
             localized("解不开这份通行密钥记录，可能已经被改过或与当前账号不匹配，请手动输入恢复密码。")
         case .missingSecretStorageKey:
             localized("还没读到聊天恢复密码的加密标识，稍后再试。")
+        case .saveConflict:
+            localized("另一台设备也在改通行密钥记录，这次没存上，请稍后再试。")
         }
     }
 }

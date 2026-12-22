@@ -117,6 +117,7 @@
 "电脑没登录成功，在电脑上重新开始" = "Your computer couldn't sign in. Start again on your computer.";
 "这个二维码不是电脑登录用的" = "This QR code isn't for signing in a computer.";
 "没成功，在电脑上重新生成二维码再试一次" = "That didn't work. Generate a new QR code on your computer and try again.";
+"审批页的地址不是你的服务器，为了安全这次登录已经停下。确认电脑上的 Beam 是你自己打开的，再重新扫码" = "The approval page isn't on your server, so this sign-in was stopped to keep your account safe. Make sure you opened Beam on that computer yourself, then scan again.";
 "没能置顶，请稍后再试" = "Couldn't pin. Try again later.";
 "没能取消置顶，请稍后再试" = "Couldn't unpin. Try again later.";
 "没能静音，请稍后再试" = "Couldn't mute. Try again later.";
