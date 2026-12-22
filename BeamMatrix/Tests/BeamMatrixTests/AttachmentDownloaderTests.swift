@@ -59,7 +59,7 @@ private final class FakeFile: DownloadedFile {
     private let cache = FileManager.default.temporaryDirectory
         .appending(path: "BeamMatrixTests-\(UUID().uuidString)", directoryHint: .isDirectory)
     private let files = AccountFiles()
-    private let attachment = Attachment(kind: .file, filename: "合同.pdf", source: "mxc://beam.test/1")
+    private let attachment = BeamCore.Attachment(kind: .file, filename: "合同.pdf", source: "mxc://beam.test/1")
 
     private var downloads: URL { cache.appending(path: "Downloads", directoryHint: .isDirectory) }
     private var downloader: AttachmentDownloader { AttachmentDownloader(cache: cache, files: files) }

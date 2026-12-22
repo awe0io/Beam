@@ -186,7 +186,7 @@ extension AppTests {
 
         // MARK: 下载（#185）
 
-        private let document = Attachment(kind: .file, filename: "合同.pdf", source: "document")
+        private let document = BeamCore.Attachment(kind: .file, filename: "合同.pdf", source: "document")
 
         @Test func closingThePageCancelsTheDownload() async throws {
             let gate = TestGate()
@@ -232,7 +232,7 @@ extension AppTests {
             let gate = TestGate()
             let room = FakeRoom(downloadGate: gate, failingSources: [failing])
             let page = await open(FakeChatService(rooms: [room]))
-            let photo = Attachment(
+            let photo = BeamCore.Attachment(
                 kind: .image, filename: "IMG_1.HEIC", source: "photo",
                 livePhotoVideo: LivePhotoVideo(mimeType: "video/quicktime", size: 1, source: "video"))
             page.model.open(photo, messageID: "$1")

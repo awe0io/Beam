@@ -150,7 +150,7 @@ final class FakeRoom: ChatRoom {
         state.withLock { $0.sent.append(file.filename) }
     }
 
-    func download(_ attachment: Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
+    func download(_ attachment: BeamCore.Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         state.withLock { $0.downloadsStarted.append(attachment.source) }
         if failingSources.contains(attachment.source) { throw ChatServiceError.failed("下载失败：\(attachment.source)") }
         await downloadGate.wait()
@@ -169,7 +169,7 @@ final class FakeRoom: ChatRoom {
     func report(messageID: String, reason: String) async throws {}
     func retrySend(messageID: String) async throws {}
     func discardUnsent(messageID: String) async throws {}
-    func imageData(for attachment: Attachment) async throws -> Data { throw ChatServiceError.unavailable }
+    func imageData(for attachment: BeamCore.Attachment) async throws -> Data { throw ChatServiceError.unavailable }
     func loadOlder() async throws -> Bool { true }
     func markAsRead(publicly: Bool) async -> Bool { true }
     func close() {}
