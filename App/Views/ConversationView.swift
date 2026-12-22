@@ -2796,13 +2796,11 @@ private struct AttachmentSheet: View {
                         Button("取消") { dismiss() }
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        Button("文件", systemImage: "folder", action: pickFiles)
-                            .labelStyle(.titleAndIcon)
+                        Button("文件", action: pickFiles)
                     }
                     #else
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("文件", systemImage: "folder", action: pickFiles)
-                            .labelStyle(.titleAndIcon)
+                        Button("文件", action: pickFiles)
                     }
                     #endif
                     ToolbarItem(placement: .confirmationAction) {

@@ -317,7 +317,7 @@ struct RecoveryKeyView: View {
                         Button {
                             saveWithPasskey(key)
                         } label: {
-                            ButtonLabel(title: String(localized: "用通行密钥保存"), systemImage: "person.badge.key.fill", width: nil, isWorking: isSavingPasskey)
+                            ButtonLabel(title: String(localized: "用通行密钥保存"), width: nil, isWorking: isSavingPasskey)
                         }
                         .buttonStyle(.glassProminent)
                         .buttonBorderShape(.capsule)
@@ -329,10 +329,10 @@ struct RecoveryKeyView: View {
                     Button {
                         copy(key)
                     } label: {
-                        ButtonLabel(title: copied ? String(localized: "已拷贝") : String(localized: "拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc", width: nil)
+                        ButtonLabel(title: copied ? String(localized: "已拷贝") : String(localized: "拷贝"), width: nil)
                     }
                     ShareLink(item: export(key), preview: SharePreview(String(localized: "Beam 聊天恢复密码"))) {
-                        ButtonLabel(title: String(localized: "存成文件"), systemImage: "square.and.arrow.up", width: nil)
+                        ButtonLabel(title: String(localized: "存成文件"), width: nil)
                     }
                 }
                 .buttonStyle(.glass)

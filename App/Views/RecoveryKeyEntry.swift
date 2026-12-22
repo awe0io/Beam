@@ -124,7 +124,7 @@ struct RecoveryKeyEntry: View {
                 Button {
                     recoverWithPasskey(records)
                 } label: {
-                    ButtonLabel(title: String(localized: "用通行密钥找回"), systemImage: "person.badge.key.fill", isWorking: isUsingPasskey)
+                    ButtonLabel(title: String(localized: "用通行密钥找回"), isWorking: isUsingPasskey)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
