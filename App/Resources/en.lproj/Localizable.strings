@@ -124,7 +124,18 @@
 "上一步" = "Back";
 "端到端加密聊天，原画质互传" = "End-to-end encrypted chat, original-quality sharing";
 "改用 Beam 的服务器" = "Use Beam's server instead";
-"忘了密码：Beam 不收邮箱，没法自己找回，请服务器管理员帮你重置。" = "Forgot your password? Beam doesn't collect email, so you can't reset it yourself. Ask your server admin to reset it.";
+"忘了密码：现在还不能自己找回，请服务器管理员帮你重置。" = "Forgot your password? You can't reset it yourself yet. Ask your server admin to reset it.";
+"%lld 秒后可以重新发送" = "Resend in %llds";
+"重新发送" = "Resend";
+"邮箱" = "Email";
+"验证码" = "Code";
+"你的邮箱" = "Your email";
+"输入验证码" = "Enter the code";
+"用来收验证码，别的用户看不到；后面还要填邀请码" = "We'll send a code here. Other users can't see it. You'll also need an invite code next.";
+"用来收验证码，别的用户看不到" = "We'll send a code here. Other users can't see it.";
+"已发到 %@，10 分钟内有效；没收到就看看垃圾邮件" = "Sent to %@. Valid for 10 minutes. Not there? Check your spam folder.";
+"先填邮箱" = "Enter your email first";
+"验证码是 6 位数字" = "The code is 6 digits";
 "注册即表示同意" = "By registering you agree to the";
 "隐藏密码" = "Hide password";
 "显示密码" = "Show password";
@@ -571,7 +582,7 @@
 "服务器要求重新输入密码。这台设备上的聊天记录都还在，输入后接着用。" = "The server needs your password again. Your chats on this device are still here.";
 "继续" = "Continue";
 "退出这个账号" = "Sign Out of This Account";
-"忘了密码（Beam 不收邮箱，没法自己找回，可以请服务器管理员重置），或者服务器已经移除了这台设备时用。" = "Use this if you forgot your password (Beam doesn't collect email, so ask your server admin to reset it) or the server removed this device.";
+"忘了密码（现在还不能自己找回，可以请服务器管理员重置），或者服务器已经移除了这台设备时用。" = "Use this if you forgot your password (you can't reset it yourself yet, so ask your server admin) or the server removed this device.";
 "退出这个账号？" = "Sign Out of This Account?";
 "这台设备上的聊天记录会删掉。开启过聊天恢复密码的话，重新登录后输入它还能找回以前的消息。" = "Chats on this device will be deleted. If you turned on Recovery Key, you can get old messages back by entering it after you sign in again.";
 
@@ -966,3 +977,11 @@
 "正在打开聊天…" = "Opening chat…";
 "将二维码放入框内" = "Place the QR code in the frame";
 "扫好友的“我的二维码”加好友；扫电脑上 Beam 的二维码登录电脑" = "Scan a friend's \"My QR Code\" to add them, or the QR code from Beam on your computer to sign it in";
+"关掉邀请码？" = "Turn off invite codes?";
+"关掉并收回邀请码" = "Turn Off and Revoke Codes";
+"关掉后，有邮箱就能注册。发出去还没用的邀请码会全部作废，再打开也不会恢复。" = "Anyone with an email address will be able to sign up. Unused invite codes stop working and won't come back if you turn this on again.";
+"注册要邀请码" = "Require Invite Code";
+"这台服务器注册不验证邮箱，邀请码不能关。" = "This server doesn't verify email at sign-up, so invite codes can't be turned off.";
+"注册要先验证邮箱，再填邀请码。" = "New users verify their email, then enter an invite code.";
+"现在验证了邮箱就能注册，不用邀请码。" = "Anyone who verifies an email address can sign up.";
+"没关掉：服务器上又有了新的邀请码，再试一次" = "Still on: the server has new invite codes. Try again.";

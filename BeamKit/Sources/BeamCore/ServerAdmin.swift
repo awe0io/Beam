@@ -38,6 +38,29 @@ public struct RegistrationToken: Sendable, Equatable, Identifiable {
     /// 不限次数也不过期。配置文件里的固定码在接口里就是这个样子，和这种动态码分不出来（Codex 实测），
     /// 所以界面上不列出来，只说“另有几个”；Beam 自己发的码都带次数和期限。
     public var isUnlimited: Bool { usesAllowed == nil && expiry == nil }
+
+    /// 常驻码的开头。tuwunel 没有“注册要邀请码”的开关：服务器上还有能用的码就要，一个都没有就不要。
+    /// 光靠发出去的码，用完、过期了就等于自动放开注册。所以开着时一直留一个不限次数、不过期、
+    /// 名字随机、不给任何人看的码顶着，关掉时才收回它（server/deploy/README.md“邀请码开关”）。
+    static let keeperPrefix = "beam-invite-required-"
+
+    public var isKeeper: Bool { isUnlimited && token.hasPrefix(Self.keeperPrefix) }
+
+    static func makeKeeperName() -> String {
+        // 知道它就能一直注册，要猜不出来：两个 UUID 里取 43 位十六进制，160 多位随机。
+        keeperPrefix + (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").prefix(43).lowercased()
+    }
+}
+
+/// 现在注册要填什么（问服务器得来的，不是本机记的）。
+public struct RegistrationPolicy: Sendable, Equatable {
+    public var requiresInvite: Bool
+    public var requiresEmail: Bool
+
+    public init(requiresInvite: Bool, requiresEmail: Bool) {
+        self.requiresInvite = requiresInvite
+        self.requiresEmail = requiresEmail
+    }
 }
 
 extension RegistrationToken: Decodable {

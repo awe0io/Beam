@@ -8,7 +8,7 @@ import UIKit
 ///
 /// - 首屏（`.mode`）：`120pt` 双层动态标志 + `34pt Bold` 名字 + `15pt` 二级定位语 + 定宽 `220×44` 的主/次胶囊按钮，
 ///   底部 `13pt` 细边小胶囊放明显弱一级的“用自己的服务器”；整组按视觉稳态比例排布，中间不扯空。
-/// - 分步填写（`.server` / `.username` / `.password` / `.invite`）：照 Muse 的登录页排（用户 2026-12-22 定）：
+/// - 分步填写（`.server` / `.username` / `.password` / `.email` / `.code` / `.invite`）：照 Muse 的登录页排（用户 2026-12-22 定）：
 ///   标志在标题正上方，标题居中，下面紧跟输入框、说明/报错和居中的 `220×44` 提交胶囊，一组落在上半屏；
 ///   各步同一个高度，换步骤不跳，提交按钮始终在键盘上面。
 /// - iOS 上换步骤、等服务器、报错时键盘全程不掉（`SteadyTextField`）；退回首屏或登录成功时当场收起键盘。
@@ -107,6 +107,13 @@ struct SignInView: View {
             model.usernameTextChanged(using: app)
         }
         .onChange(of: model.password) { inputEdited() }
+        .onChange(of: model.emailText) { inputEdited() }
+        .onChange(of: model.codeText) {
+            // 发了新码会把框清空，那不是用户在改。
+            if !model.codeText.isEmpty { inputEdited() }
+            // 填满 6 位（多半是系统自动填的）就直接交，不用再点。
+            if model.codeTextChanged() { submit() }
+        }
         .onChange(of: model.inviteCode) {
             inputEdited()
             model.inviteCodeChanged()
@@ -670,13 +677,13 @@ extension SignInView {
     @ViewBuilder
     private var stepFootnote: some View {
         switch model.step {
-        case .mode, .server, .username:
+        case .mode, .server, .username, .email, .code:
             EmptyView()
         case .password:
             if model.mode == .register {
                 LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
             } else {
-                Text("忘了密码：Beam 不收邮箱，没法自己找回，请服务器管理员帮你重置。")
+                Text("忘了密码：现在还不能自己找回，请服务器管理员帮你重置。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -697,6 +704,20 @@ extension SignInView {
                 identifier: "signin-use-beam-server"
             ) {
                 model.useBeamServer()
+            }
+        } else if model.step == .code {
+            // 只在这一步走秒；到时间才点得动。
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let wait = model.resendWait(at: context.date)
+                tertiaryCapsule(
+                    title: wait > 0 ? String(localized: "\(wait) 秒后可以重新发送") : String(localized: "重新发送"),
+                    systemImage: nil,
+                    identifier: "signin-resend"
+                ) {
+                    resendCode()
+                }
+                .monospacedDigit()
+                .disabled(wait > 0)
             }
         } else if model.step == .invite, let inviteServer = model.inviteServer {
             Label("这个邀请码是 \(inviteServer) 上的，要换到那台服务器注册。", systemImage: "info.circle.fill")
@@ -769,6 +790,8 @@ extension SignInView {
         case .server: $model.serverText
         case .username: $model.usernameText
         case .password: $model.password
+        case .email: $model.emailText
+        case .code: $model.codeText
         case .invite: $model.inviteCode
         case .mode: .constant("")
         }
@@ -777,7 +800,8 @@ extension SignInView {
     private func placeholder(for step: SignInModel.Step) -> String {
         switch step {
         case .server: "matrix.example.com"
-        case .username, .password, .invite: step.label
+        case .username, .password, .invite, .code: step.label
+        case .email: "name@example.com"
         case .mode: ""
         }
     }
@@ -791,6 +815,8 @@ extension SignInView {
         case .server: "signin-server"
         case .username: "signin-username"
         case .password: "signin-password"
+        case .email: "signin-email"
+        case .code: "signin-code"
         case .invite: "signin-invite"
         case .mode: ""
         }
@@ -842,17 +868,26 @@ extension SignInView {
             .init(keyboard: .asciiCapable, contentType: .username)
         case .password:
             .init(contentType: model.mode == .register ? .newPassword : .password, isSecure: isSecure(step), returnKey: .go)
+        case .email:
+            .init(keyboard: .emailAddress, contentType: .emailAddress)
+        case .code:
+            // 邮件、短信里的验证码，键盘上方会自动提示。
+            .init(keyboard: .numberPad, contentType: .oneTimeCode, returnKey: .go)
         case .invite, .mode:
             .init(returnKey: .go)
         }
     }
     #endif
 
-    private func submit() {
+    private func submit() { perform { await model.submit(with: app) } }
+
+    private func resendCode() { perform { await model.resendCode(with: app) } }
+
+    private func perform(_ action: @escaping @MainActor () async -> Void) {
         Task {
             guard !model.isWorking else { return }
             let rejections = model.rejections
-            await model.submit(with: app)
+            await action()
             if app.session != nil {
                 dismissKeyboard()
                 return

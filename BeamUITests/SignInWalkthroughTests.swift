@@ -11,7 +11,8 @@ final class SignInWalkthroughTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// 注册：用户名被占 → 换一个 → 密码太短 → 回去改用户名 → 邀请码错 → 对 → 进主界面。
+    /// 注册：用户名被占 → 换一个 → 密码太短 → 回去改用户名 → 邮箱用过、换一个 →
+    /// 验证码错、改对 → 邀请码错 → 对 → 进主界面。
     @MainActor
     func testRegister() {
         let app = launch("light")
@@ -45,6 +46,22 @@ final class SignInWalkthroughTests: XCTestCase {
         replace("signin-password", with: "password123", app)
         capture("register-6-password", app)
         app.buttons["signin-submit"].tap()
+
+        enter("used@example.com", into: "signin-email", app)
+        capture("register-6a-email", app)
+        submitWithReturn(app)
+        expectText("已经注册过了", app)
+        settle(app)
+        capture("register-6b-email-used", app)
+        replace("signin-email", with: "lin@example.com", app)
+        app.buttons["signin-submit"].tap()
+
+        // 填满 6 位自动交，不按按钮。
+        enter("111111", into: "signin-code", app)
+        expectText("还能试 4 次", app)
+        settle(app)
+        capture("register-6c-code-wrong", app)
+        replace("signin-code", with: "246810", app)
 
         enter("wrong-code", into: "signin-invite", app)
         submitWithReturn(app)

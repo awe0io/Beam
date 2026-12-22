@@ -83,13 +83,23 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case weakPassword
     /// 注册令牌（邀请码）不对。
     case invalidRegistrationToken
-    /// 服务器要邀请码，但还没填（注册时先不带邀请码试一次，开放注册的服务器就不用这一步）。
-    case registrationTokenRequired
+    /// 邮箱格式不对，或者服务器不收这个域名。
+    case invalidEmail
+    /// 邮箱已经注册过账号。
+    case emailTaken
+    /// 服务器没把验证码发出去。
+    case emailNotSent
+    /// 验证码不对，还能试几次。
+    case wrongEmailCode(triesLeft: Int)
+    /// 验证码过期、试满了，或者已经发了新的：要重新发。
+    case emailCodeExpired
+    /// 注册到一半，服务器那边的记录没了（邮箱验证也跟着作废）：要重新验证邮箱。
+    case registrationExpired
     /// 服务器不开放注册。
     case registrationClosed
     /// 改密码时服务器不收密码确认（比如登录交给了 OAuth），App 里改不了。
     case passwordChangeUnsupported
-    /// 服务器要求的注册步骤 Beam 不会做（比如邮箱验证、人机验证）。
+    /// 服务器要求的注册步骤 Beam 不会做（比如人机验证，或者要验证邮箱但不会发验证码）。
     case unsupportedRegistration
     /// 访问令牌失效（M_UNKNOWN_TOKEN），要重新登录，本机数据清掉。
     case invalidToken
@@ -119,6 +129,10 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case lastAdmin
     /// 调管理接口，但这个账号不是服务器管理员（403 M_FORBIDDEN）。
     case notServerAdmin
+    /// 服务器注册不验证邮箱，邀请码不能关。
+    case inviteSwitchNeedsEmail
+    /// 服务器配置文件里写着固定的邀请码，接口收不回来，邀请码关不掉。
+    case fixedInviteCode
     /// 管理员要处理的账号服务器上没有（404）。
     case userNotFound
 
@@ -136,7 +150,12 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .usernameReserved: localized("这个用户名不能用，换一个", locale: locale)
         case .weakPassword: localized("密码太简单了，换个长一点的", locale: locale)
         case .invalidRegistrationToken: localized("邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的", locale: locale)
-        case .registrationTokenRequired: localized("这个服务器注册要邀请码", locale: locale)
+        case .invalidEmail: localized("这个邮箱不能用，检查一下有没有写错", locale: locale)
+        case .emailTaken: localized("这个邮箱已经注册过了，直接登录，或者换一个", locale: locale)
+        case .emailNotSent: localized("验证码没发出去，检查一下邮箱，或者稍后再试", locale: locale)
+        case .wrongEmailCode(let triesLeft): localized("验证码不对，还能试 \(triesLeft) 次", locale: locale)
+        case .emailCodeExpired: localized("验证码失效了，重新发送一个", locale: locale)
+        case .registrationExpired: localized("邮箱验证过期了，再收一次验证码", locale: locale)
         case .registrationClosed: localized("这个服务器现在不开放注册", locale: locale)
         case .passwordChangeUnsupported: localized("这个服务器不能在 App 里改密码", locale: locale)
         case .unsupportedRegistration: localized("这个服务器的注册方式 Beam 还不支持", locale: locale)
@@ -154,6 +173,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .deactivationUncertain: localized("服务器上的聊天备份已经删了，注销的请求发出去了但没收到回复，不知道注销成了没有。连上网后：回到登录页就是注销成了；还能用就是没注销，可以再注销一次", locale: locale)
         case .lastAdmin: localized("这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员", locale: locale)
         case .notServerAdmin: localized("这个账号不是服务器管理员", locale: locale)
+        case .inviteSwitchNeedsEmail: localized("这台服务器注册不验证邮箱，邀请码不能关", locale: locale)
+        case .fixedInviteCode: localized("服务器配置里写着固定的邀请码，要先去掉它才能关", locale: locale)
         case .userNotFound: localized("服务器上没有这个账号，核对一下用户名", locale: locale)
         }
     }
@@ -186,6 +207,35 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         }
         if status == 429 { return .rateLimited }
         return .server(status: status, errcode: errcode)
+    }
+}
+
+/// 注册停在半路，等用户填下一项（不是出错）。
+public struct RegistrationPaused: Error, Sendable, Equatable {
+    public enum Need: Sendable, Equatable {
+        /// 验证邮箱。`inviteFollows`：后面还要邀请码，先说一声。
+        case email(inviteFollows: Bool)
+        case invite
+    }
+
+    public var need: Need
+    /// 服务器记着做完哪几步的会话，接着注册时带回去：邮箱验证绑在它上面，换一个就要重新验证。
+    public var session: String
+
+    public init(need: Need, session: String) {
+        self.need = need
+        self.session = session
+    }
+}
+
+/// 一次邮箱验证：`sid` 是服务器给的，`clientSecret` 是本机生成的。核对过验证码以后拿它注册。
+public struct EmailProof: Sendable, Equatable {
+    public var sid: String
+    public var clientSecret: String
+
+    public init(sid: String, clientSecret: String) {
+        self.sid = sid
+        self.clientSecret = clientSecret
     }
 }
 
@@ -281,26 +331,43 @@ public struct MatrixAccountClient: Sendable {
     }
 
     /// `POST /_matrix/client/v3/register`，走交互式认证（UIAA）：先不带 auth 发一次，服务器回 401
-    /// 和要做的步骤（flows）、session；再带 `m.login.registration_token`（邀请码）重发。
-    /// 服务器直接开放注册（200）或要 `m.login.dummy` 也能走通。
+    /// 和要做的步骤（flows）、session；再一步步带上验证过的邮箱、邀请码重发。缺哪样就抛 `RegistrationPaused`，
+    /// 填好以后带着它的 `session` 再调一次。服务器直接开放注册（200）或要 `m.login.dummy` 也能走通。
     public func register(
-        homeserver: URL, localpart: String, password: String, registrationToken: String?, deviceName: String
+        homeserver: URL, localpart: String, password: String, registrationToken: String?,
+        email: EmailProof? = nil, session resumed: String? = nil, deviceName: String
     ) async throws -> MatrixCredentials {
         let url = homeserver.appending(path: "_matrix/client/v3/register")
-        var auth: AuthBody?
-        var usedToken = false
+        // 接着上次的：只带 session，服务器会说做完了哪几步。
+        var auth: AuthBody? = resumed.map { AuthBody(session: $0) }
+        var sent: String?
         // 每轮完成一步，最多几步就够了；防止服务器一直要同一步时死循环。
-        for _ in 0..<4 {
+        for _ in 0..<6 {
             let body = RegisterBody(username: localpart, password: password, deviceName: deviceName, auth: auth)
             let (data, response) = try await send("POST", url, body: body)
             if response.statusCode == 200 { return try credentials(from: data, homeserver: homeserver) }
             guard response.statusCode == 401,
                   let challenge = try? JSONDecoder().decode(ErrorBody.self, from: data),
                   let flows = challenge.flows, let session = challenge.session
-            else { throw Self.error(from: data, status: response.statusCode, during: .register) }
+            else {
+                // 服务器不认这个 session 了（重启、清理过），或者邮箱验证绑在别的 session 上。
+                let errcode = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.errcode
+                if (auth?.type == nil && auth != nil && errcode == "M_FORBIDDEN")
+                    || (sent == Self.emailStage && (errcode == "M_FORBIDDEN" || errcode == "M_THREEPID_AUTH_FAILED")) {
+                    throw MatrixAccountError.registrationExpired
+                }
+                throw Self.error(from: data, status: response.statusCode, during: .register)
+            }
 
-            // 带了邀请码还被打回来（M_FORBIDDEN），就是邀请码不对。
-            if usedToken, challenge.errcode == "M_FORBIDDEN" { throw MatrixAccountError.invalidRegistrationToken }
+            // 带了邀请码还被打回来（M_FORBIDDEN），就是邀请码不对；带的是邮箱，就是那次验证不算数了。
+            if challenge.errcode == "M_FORBIDDEN" {
+                if sent == Self.registrationTokenStage {
+                    // 邮箱验证放太久失效了，服务器也回 M_FORBIDDEN，只是“做完的”里没了邮箱。
+                    let lostEmail = email != nil && !(challenge.completed ?? []).contains(Self.emailStage)
+                    throw lostEmail ? MatrixAccountError.registrationExpired : .invalidRegistrationToken
+                }
+                if sent == Self.emailStage { throw MatrixAccountError.registrationExpired }
+            }
             if let errcode = challenge.errcode, errcode != "M_FORBIDDEN" {
                 throw MatrixAccountError.from(status: 401, errcode: errcode, during: .register)
             }
@@ -309,29 +376,80 @@ public struct MatrixAccountClient: Sendable {
             guard let next = Self.nextStage(flows: flows, completed: completed) else {
                 throw MatrixAccountError.unsupportedRegistration
             }
+            sent = next
             switch next {
+            case Self.emailStage:
+                guard let email else {
+                    // 标准 Matrix 只会发验证链接；会不会发验证码先问一声，不会就别让人白填邮箱。
+                    guard await sendsEmailCodes(homeserver) else { throw MatrixAccountError.unsupportedRegistration }
+                    let needsInvite = !completed.contains(Self.registrationTokenStage)
+                        && flows.contains { $0.stages.allSatisfy(Self.supportedStages.contains) && $0.stages.contains(Self.registrationTokenStage) }
+                    throw RegistrationPaused(need: .email(inviteFollows: needsInvite), session: session)
+                }
+                auth = AuthBody(type: next, session: session, email: .init(sid: email.sid, clientSecret: email.clientSecret))
             case Self.registrationTokenStage:
                 guard let token = registrationToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
-                    throw MatrixAccountError.registrationTokenRequired
+                    throw RegistrationPaused(need: .invite, session: session)
                 }
                 auth = AuthBody(type: next, session: session, token: token)
-                usedToken = true
             default:
-                auth = AuthBody(type: next, session: session, token: nil)
+                auth = AuthBody(type: next, session: session)
             }
         }
         throw MatrixAccountError.unsupportedRegistration
     }
 
     static let registrationTokenStage = "m.login.registration_token"
-    static let supportedStages: Set<String> = [registrationTokenStage, "m.login.dummy"]
+    static let emailStage = "m.login.email.identity"
+    static let supportedStages: Set<String> = [emailStage, registrationTokenStage, "m.login.dummy"]
 
     /// 挑一条每一步 Beam 都会做的 flow，返回它下一步还没完成的那步；没有能走的 flow 返回 nil。
+    /// 各步不分先后（tuwunel 把邀请码列在前面），Beam 一律先验证邮箱，邀请码在后面。
     static func nextStage(flows: [Flow], completed: Set<String>) -> String? {
         for flow in flows where flow.stages.allSatisfy(supportedStages.contains) {
-            if let next = flow.stages.first(where: { !completed.contains($0) }) { return next }
+            let left = flow.stages.filter { !completed.contains($0) }
+            if left.contains(emailStage) { return emailStage }
+            if let next = left.first { return next }
         }
         return nil
+    }
+
+    /// `GET /_beam/email`：这台服务器会不会发 6 位验证码（server/mailcode/）。
+    func sendsEmailCodes(_ homeserver: URL) async -> Bool {
+        guard let (data, response) = try? await send("GET", homeserver.appending(path: "_beam/email")), response.statusCode == 200,
+              let body = try? JSONDecoder().decode(EmailCodeInfo.self, from: data) else { return false }
+        return body.codeLength == 6
+    }
+
+    /// `POST /_matrix/client/v3/register/email/requestToken`：往邮箱发一个验证码，返回 sid。
+    /// - Parameter attempt: 同一个 `clientSecret` 每要一封新的就加一；不加，服务器当成重复请求，不会再发。
+    public func sendEmailCode(homeserver: URL, email: String, clientSecret: String, attempt: Int) async throws -> String {
+        let (data, response) = try await send(
+            "POST", homeserver.appending(path: "_matrix/client/v3/register/email/requestToken"),
+            body: EmailTokenBody(clientSecret: clientSecret, email: email, sendAttempt: attempt))
+        if response.statusCode == 200 {
+            guard let body = try? JSONDecoder().decode(EmailTokenResponse.self, from: data) else { throw MatrixAccountError.invalidResponse }
+            return body.sid
+        }
+        switch Self.errcode(in: data) {
+        case "M_THREEPID_IN_USE": throw MatrixAccountError.emailTaken
+        case "M_INVALID_PARAM", "M_THREEPID_DENIED": throw MatrixAccountError.invalidEmail
+        default: throw response.statusCode == 429 ? MatrixAccountError.rateLimited : .emailNotSent
+        }
+    }
+
+    /// `POST /_beam/email/verify`：核对验证码。对了以后拿 `proof` 去注册；回应丢了再问一遍也还是对的。
+    public func verifyEmailCode(homeserver: URL, proof: EmailProof, code: String) async throws {
+        let (data, response) = try await send(
+            "POST", homeserver.appending(path: "_beam/email/verify"),
+            body: EmailCodeBody(sid: proof.sid, clientSecret: proof.clientSecret, code: code))
+        if response.statusCode == 200 { return }
+        let body = try? JSONDecoder().decode(EmailCodeError.self, from: data)
+        switch body?.errcode {
+        case "IO.AWE0.BEAM_CODE_WRONG": throw MatrixAccountError.wrongEmailCode(triesLeft: body?.triesLeft ?? 1)
+        case "IO.AWE0.BEAM_CODE_EXPIRED": throw MatrixAccountError.emailCodeExpired
+        default: throw Self.error(from: data, status: response.statusCode, during: .register)
+        }
     }
 
     // MARK: 带令牌的接口
@@ -791,6 +909,50 @@ public struct MatrixAccountClient: Sendable {
         }
     }
 
+    /// 现在注册要不要邮箱、邀请码：发一次不带 auth 的注册，看服务器要哪几步（不会真的注册）。
+    public func registrationPolicy(homeserver: URL) async throws -> RegistrationPolicy {
+        let probe = RegisterBody(username: "probe-\(UUID().uuidString.lowercased())", password: UUID().uuidString, deviceName: "Beam", auth: nil)
+        let (data, response) = try await send("POST", homeserver.appending(path: "_matrix/client/v3/register"), body: probe)
+        guard response.statusCode == 401, let flows = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.flows, !flows.isEmpty else {
+            throw Self.error(from: data, status: response.statusCode, during: .register)
+        }
+        // 每一条流程都要它，才算必填。
+        return RegistrationPolicy(requiresInvite: flows.allSatisfy { $0.stages.contains(Self.registrationTokenStage) },
+                                  requiresEmail: flows.allSatisfy { $0.stages.contains(Self.emailStage) })
+    }
+
+    /// 打开或关掉“注册要邀请码”，返回改完以后服务器实际的样子。
+    /// 关掉会收回所有邀请码；常驻码最后收，中途断了也还是要邀请码，不会半开着。
+    public func setInviteRequired(_ required: Bool, credentials: MatrixCredentials) async throws -> RegistrationPolicy {
+        let tokens = try await registrationTokens(credentials)
+        if required {
+            if !tokens.contains(where: \.isKeeper) {
+                let (data, response) = try await send(
+                    "POST", Self.tokensURL(credentials).appending(component: "new"),
+                    body: KeeperBody(token: RegistrationToken.makeKeeperName()), token: credentials.accessToken)
+                guard response.statusCode == 200 else { throw Self.adminError(from: data, status: response.statusCode) }
+            }
+        } else {
+            // 不验证邮箱又不要邀请码，谁都能随便注册：不让关。
+            guard try await registrationPolicy(homeserver: credentials.homeserver).requiresEmail else {
+                throw MatrixAccountError.inviteSwitchNeedsEmail
+            }
+            // 先收不限次数的：里面可能有写在服务器配置里的固定码，收不回来就停下，别的码还没动。
+            let fixed = tokens.filter { $0.isUnlimited && !$0.isKeeper }
+            for token in fixed {
+                do {
+                    try await revokeRegistrationToken(token.token, credentials: credentials)
+                } catch MatrixAccountError.notServerAdmin {
+                    throw MatrixAccountError.fixedInviteCode
+                }
+            }
+            for token in tokens.filter({ !$0.isUnlimited }) + tokens.filter(\.isKeeper) {
+                try await revokeRegistrationToken(token.token, credentials: credentials)
+            }
+        }
+        return try await registrationPolicy(homeserver: credentials.homeserver)
+    }
+
     /// `GET /_synapse/admin/v2/users/{userId}`：一个账号是不是管理员、锁了没有、停用了没有。没这个人（404）是 nil。
     public func adminUserStatus(_ userID: String, credentials: MatrixCredentials) async throws -> AdminUserStatus? {
         let url = credentials.homeserver.appending(path: "_synapse/admin/v2/users").appending(component: userID)
@@ -1020,6 +1182,9 @@ extension MatrixAccountClient {
         init(from decoder: any Decoder) throws {}
     }
 
+    /// 常驻码：不限次数、不过期（不带那两项就是）。
+    private struct KeeperBody: Encodable { var token: String }
+
     private struct NewTokenBody: Encodable {
         var usesAllowed: Int
         var expiryTime: Int64
@@ -1056,9 +1221,62 @@ extension MatrixAccountClient {
     }
 
     private struct AuthBody: Encodable {
-        var type: String
+        struct Email: Encodable {
+            var sid: String
+            var clientSecret: String
+            enum CodingKeys: String, CodingKey {
+                case sid
+                case clientSecret = "client_secret"
+            }
+        }
+
+        /// nil：只带 session，问服务器做完了哪几步。
+        var type: String?
         var session: String
         var token: String?
+        var email: Email?
+
+        enum CodingKeys: String, CodingKey {
+            case type, session, token
+            case email = "threepid_creds"
+        }
+    }
+
+    private struct EmailCodeInfo: Decodable {
+        var codeLength: Int
+        enum CodingKeys: String, CodingKey { case codeLength = "code_length" }
+    }
+
+    private struct EmailTokenBody: Encodable {
+        var clientSecret: String
+        var email: String
+        var sendAttempt: Int
+        enum CodingKeys: String, CodingKey {
+            case email
+            case clientSecret = "client_secret"
+            case sendAttempt = "send_attempt"
+        }
+    }
+
+    private struct EmailTokenResponse: Decodable { var sid: String }
+
+    private struct EmailCodeBody: Encodable {
+        var sid: String
+        var clientSecret: String
+        var code: String
+        enum CodingKeys: String, CodingKey {
+            case sid, code
+            case clientSecret = "client_secret"
+        }
+    }
+
+    private struct EmailCodeError: Decodable {
+        var errcode: String?
+        var triesLeft: Int?
+        enum CodingKeys: String, CodingKey {
+            case errcode
+            case triesLeft = "tries_left"
+        }
     }
 
     private struct RegisterBody: Encodable {

@@ -19,12 +19,21 @@ public struct RegisterRequest: Sendable, Equatable {
     public var localpart: String
     public var password: String
     public var registrationToken: String?
+    /// 核对过验证码的邮箱（服务器要的话）。
+    public var email: EmailProof?
+    /// 上次停在半路时服务器给的会话（`RegistrationPaused.session`）。
+    public var session: String?
 
-    public init(homeserver: URL, localpart: String, password: String, registrationToken: String?) {
+    public init(
+        homeserver: URL, localpart: String, password: String, registrationToken: String?,
+        email: EmailProof? = nil, session: String? = nil
+    ) {
         self.homeserver = homeserver
         self.localpart = localpart
         self.password = password
         self.registrationToken = registrationToken
+        self.email = email
+        self.session = session
     }
 }
 
@@ -71,6 +80,17 @@ public enum SessionValidation: Sendable, Equatable {
     case locked
 }
 
+extension MatrixSession {
+    /// 演示账号、测试里的桩用不到邮箱。
+    public func sendEmailCode(to email: String, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String {
+        throw MatrixAccountError.unsupportedRegistration
+    }
+
+    public func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws {
+        throw MatrixAccountError.unsupportedRegistration
+    }
+}
+
 public enum MatrixSessionError: Error, Sendable, Equatable {
     case invalidRequest
 }
@@ -98,7 +118,12 @@ public protocol MatrixSession: Sendable {
     /// 注册前查用户名有没有被占。
     func checkUsernameAvailable(_ localpart: String, on homeserver: URL) async throws
     func signIn(_ request: SignInRequest) async throws -> SessionInfo
+    /// 还差邮箱或邀请码时抛 `RegistrationPaused`。
     func register(_ request: RegisterRequest) async throws -> SessionInfo
+    /// 注册时往邮箱发验证码，返回 sid。
+    func sendEmailCode(to email: String, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String
+    /// 核对邮箱验证码。
+    func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws
     /// 拿存着的令牌问服务器还认不认（whoami）。失效就清掉本机凭据。
     func validate() async -> SessionValidation
     /// 软退出后重新输入密码：用同一个设备 ID 登录，换新令牌，数据库密钥沿用。
@@ -139,6 +164,10 @@ public protocol MatrixSession: Sendable {
     func registrationTokens() async throws -> [RegistrationToken]
     func issueRegistrationToken(_ kind: InviteKind) async throws -> RegistrationToken
     func revokeRegistrationToken(_ token: String) async throws
+    /// 现在注册要不要邮箱、邀请码。
+    func registrationPolicy() async throws -> RegistrationPolicy
+    /// 打开或关掉“注册要邀请码”（关掉会收回所有邀请码），返回改完以后服务器实际的样子。
+    func setInviteRequired(_ required: Bool) async throws -> RegistrationPolicy
     func adminUserStatus(_ userID: String) async throws -> AdminUserStatus?
     func setUserLocked(_ userID: String, locked: Bool) async throws
     func deactivateUser(_ userID: String) async throws
@@ -264,8 +293,16 @@ public actor RESTMatrixSession: MatrixSession {
     public func register(_ request: RegisterRequest) async throws -> SessionInfo {
         let credentials = try await client.register(
             homeserver: request.homeserver, localpart: request.localpart, password: request.password,
-            registrationToken: request.registrationToken, deviceName: deviceName)
+            registrationToken: request.registrationToken, email: request.email, session: request.session, deviceName: deviceName)
         return try await adopt(credentials)
+    }
+
+    public func sendEmailCode(to email: String, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String {
+        try await client.sendEmailCode(homeserver: homeserver, email: email, clientSecret: clientSecret, attempt: attempt)
+    }
+
+    public func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws {
+        try await client.verifyEmailCode(homeserver: homeserver, proof: proof, code: code)
     }
 
     public func validate() async -> SessionValidation {
@@ -499,6 +536,14 @@ public actor RESTMatrixSession: MatrixSession {
         try await authorized { try await self.client.revokeRegistrationToken(token, credentials: $0) }
     }
 
+    public func registrationPolicy() async throws -> RegistrationPolicy {
+        try await authorized { try await self.client.registrationPolicy(homeserver: $0.homeserver) }
+    }
+
+    public func setInviteRequired(_ required: Bool) async throws -> RegistrationPolicy {
+        try await authorized { try await self.client.setInviteRequired(required, credentials: $0) }
+    }
+
     public func adminUserStatus(_ userID: String) async throws -> AdminUserStatus? {
         try await authorized { try await self.client.adminUserStatus(userID, credentials: $0) }
     }
@@ -647,6 +692,8 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func registrationTokens() async throws -> [RegistrationToken] { throw MatrixAccountError.notServerAdmin }
     public func issueRegistrationToken(_ kind: InviteKind) async throws -> RegistrationToken { throw MatrixAccountError.notServerAdmin }
     public func revokeRegistrationToken(_ token: String) async throws { throw MatrixAccountError.notServerAdmin }
+    public func registrationPolicy() async throws -> RegistrationPolicy { throw MatrixAccountError.notServerAdmin }
+    public func setInviteRequired(_ required: Bool) async throws -> RegistrationPolicy { throw MatrixAccountError.notServerAdmin }
     public func adminUserStatus(_ userID: String) async throws -> AdminUserStatus? { throw MatrixAccountError.notServerAdmin }
     public func setUserLocked(_ userID: String, locked: Bool) async throws { throw MatrixAccountError.notServerAdmin }
     public func deactivateUser(_ userID: String) async throws { throw MatrixAccountError.notServerAdmin }

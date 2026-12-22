@@ -66,7 +66,12 @@
 "这个用户名不能用，换一个" = "This username isn't available. Try another one.";
 "密码太简单了，换个长一点的" = "This password is too weak. Try a longer one.";
 "邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的" = "This invite code is wrong, used up, or expired. Ask the person who invited you for a new one.";
-"这个服务器注册要邀请码" = "This server needs an invite code to sign up.";
+"这个邮箱不能用，检查一下有没有写错" = "This email can't be used. Check for typos.";
+"这个邮箱已经注册过了，直接登录，或者换一个" = "This email is already registered. Sign in, or use another one.";
+"验证码没发出去，检查一下邮箱，或者稍后再试" = "Couldn't send the code. Check the email address or try again later.";
+"验证码不对，还能试 %lld 次" = "Wrong code. Tries left: %lld.";
+"验证码失效了，重新发送一个" = "This code no longer works. Resend a new one.";
+"邮箱验证过期了，再收一次验证码" = "Your email verification expired. Get a new code.";
 "这个服务器现在不开放注册" = "This server isn't accepting new accounts right now.";
 "这个服务器不能在 App 里改密码" = "This server doesn't let you change your password in the app.";
 "这个服务器的注册方式 Beam 还不支持" = "Beam doesn't support this server's sign-up method yet.";
@@ -129,3 +134,5 @@
 "解不开这份通行密钥记录，可能已经被改过或与当前账号不匹配，请手动输入恢复密码。" = "Couldn't unlock this passkey record. It may have been changed or belong to a different account. Enter your recovery key manually.";
 "还没读到聊天恢复密码的加密标识，稍后再试。" = "Couldn't read your recovery key identifier yet. Try again in a moment.";
 "另一台设备也在改通行密钥记录，这次没存上，请稍后再试。" = "Another device was changing your passkey records at the same time, so this one wasn't saved. Try again in a moment.";
+"这台服务器注册不验证邮箱，邀请码不能关" = "This server doesn't verify email at sign-up, so invite codes can't be turned off";
+"服务器配置里写着固定的邀请码，要先去掉它才能关" = "The server config has a fixed invite code. Remove it first.";

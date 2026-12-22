@@ -4,7 +4,7 @@ import Observation
 
 /// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
 ///
-/// （登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，默认用 Beam 的服务器 beam.awe0.com，不提服务器。
+/// （登录 / 注册）→ 用户名 → 密码 →（注册时，服务器要才有）邮箱 → 验证码 → 邀请码，默认用 Beam 的服务器 beam.awe0.com，不提服务器。
 /// 选“用自己的服务器”才多一步填域名：输入停下来就在后台找服务器（`.well-known` + versions），
 /// 找到了出绿勾并填满光束导轨，回车即过；做完也收进顶部小条。
 @MainActor
@@ -19,7 +19,7 @@ final class SignInModel {
     }
 
     enum Step: Int, CaseIterable, Comparable, Identifiable {
-        case server, mode, username, password, invite
+        case server, mode, username, password, email, code, invite
 
         var id: Int { rawValue }
 
@@ -32,6 +32,8 @@ final class SignInModel {
             case .mode: String(localized: "方式")
             case .username: String(localized: "用户名")
             case .password: String(localized: "密码")
+            case .email: String(localized: "邮箱")
+            case .code: String(localized: "验证码")
             case .invite: String(localized: "邀请码")
             }
         }
@@ -59,6 +61,8 @@ final class SignInModel {
     var serverText = SignInModel.defaultServer
     var usernameText = ""
     var password = ""
+    var emailText = ""
+    var codeText = ""
     var inviteCode = ""
 
     private(set) var mode: Mode?
@@ -81,6 +85,24 @@ final class SignInModel {
     /// 每过一步加一，界面给成功触感。
     private(set) var confirmations = 0
 
+    /// 验证码发到了哪个邮箱、什么时候能重发（存时刻不存秒数：切去邮件 App 再回来也准）。
+    private(set) var sentTo: String?
+    private(set) var resendAt: Date?
+    /// 服务器说邮箱后面还要邀请码：邮箱那一步先说一声。
+    private(set) var inviteFollows = false
+    private struct Verification {
+        var clientSecret = UUID().uuidString
+        var attempt = 0
+        var sid: String?
+    }
+    @ObservationIgnored private var verification: Verification?
+    /// 核对过的邮箱。改用户名、密码不影响；换邮箱、换服务器才作废。
+    @ObservationIgnored private var emailProof: EmailProof?
+    /// 服务器记着“邮箱做完了”的注册会话，邀请码要接着它填。
+    @ObservationIgnored private var registrationSession: String?
+    /// 自动交过的验证码：不对的话改了再自动交，不反复交同一个。
+    @ObservationIgnored private var triedCode: String?
+
     @ObservationIgnored private var serverTask: Task<Void, Never>?
     @ObservationIgnored private var nameTask: Task<Void, Never>?
 
@@ -97,6 +119,8 @@ final class SignInModel {
         case .mode: Self.modeQuestion
         case .username: mode == .register ? String(localized: "起个用户名") : String(localized: "你的用户名")
         case .password: mode == .register ? String(localized: "设个密码") : String(localized: "输入密码")
+        case .email: String(localized: "你的邮箱")
+        case .code: String(localized: "输入验证码")
         case .invite: String(localized: "填邀请码")
         }
     }
@@ -107,6 +131,8 @@ final class SignInModel {
         case .mode: Self.modeHint
         case .username: mode == .register ? String(localized: "小写字母、数字和 . _ = - / +，注册后不能改") : String(localized: "不用带 @ 和服务器，例如 lin")
         case .password: mode == .register ? String(localized: "至少 8 位，只发给你的服务器") : String(localized: "密码只发给你的服务器")
+        case .email: inviteFollows ? String(localized: "用来收验证码，别的用户看不到；后面还要填邀请码") : String(localized: "用来收验证码，别的用户看不到")
+        case .code: String(localized: "已发到 \(sentTo ?? "")，10 分钟内有效；没收到就看看垃圾邮件")
         case .invite: String(localized: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行")
         }
     }
@@ -123,6 +149,7 @@ final class SignInModel {
         switch step {
         case .password: mode == .signIn ? String(localized: "登录") : String(localized: "注册")
         case .invite: String(localized: "注册")
+        case .code where !inviteFollows: String(localized: "注册")
         default: String(localized: "继续")
         }
     }
@@ -130,7 +157,7 @@ final class SignInModel {
     /// 这一步交出去就是登录 / 注册（键盘的回车键写“前往”，不是“下一步”）。
     var submitsForm: Bool {
         switch step {
-        case .password, .invite: true
+        case .password, .invite, .code: true
         default: false
         }
     }
@@ -142,18 +169,20 @@ final class SignInModel {
         case .mode: false
         case .username: MatrixUserID.signInName(fromInput: usernameText) != nil
         case .password: mode == .register ? password.count >= 8 : !password.isEmpty
+        case .email: Self.email(from: emailText) != nil
+        case .code: codeText.count == Self.codeLength
         case .invite: !inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
     /// 输入框旁的绿勾：真的核对过才打（找到了服务器、查过用户名没被占、新密码够长）。
-    /// 登录时的用户名和密码、邀请码要交给服务器才知道对不对，不提前打勾。
+    /// 登录时的用户名和密码、邮箱、验证码、邀请码要交给服务器才知道对不对，不提前打勾。
     var isInputVerified: Bool {
         switch step {
         case .server: serverCheck.isFound
         case .username: mode == .register && isNameAvailable
         case .password: mode == .register && password.count >= 8
-        case .mode, .invite: false
+        case .mode, .email, .code, .invite: false
         }
     }
 
@@ -191,6 +220,10 @@ final class SignInModel {
         case .password:
             if password.isEmpty { return 0 }
             return mode == .register ? min(1, Double(password.count) / 8) : 1
+        case .email:
+            return emailText.isEmpty ? 0 : 0.3
+        case .code:
+            return min(1, Double(codeText.count) / Double(Self.codeLength))
         case .invite:
             return 0
         }
@@ -211,7 +244,10 @@ final class SignInModel {
         if step > .username, let localpart {
             items.append(CompletedStep(step: .username, value: localpart))
         }
-        if step > .password {
+        // 小条多了会挤成省略号：过了邮箱就不留密码那条（返回键能一步步退回去改）。
+        if step > .email, let sentTo {
+            items.append(CompletedStep(step: .email, value: sentTo))
+        } else if step > .password {
             items.append(CompletedStep(step: .password, value: String(localized: "已填好")))
         }
         return items
@@ -245,6 +281,36 @@ final class SignInModel {
         guard let wanted = parsed.server, let wantedURL = HomeserverAddress.normalize(wanted),
               wantedURL.host() != server?.host(), wantedURL.host() != HomeserverAddress.normalize(serverText)?.host() else { return }
         inviteServer = wanted
+    }
+
+    static let codeLength = 6
+
+    /// 只挡明显写错的（没有 @、域名没有点、带空格），别的交给服务器：太严会误伤 a+b@ 这类真邮箱。
+    static func email(from input: String) -> String? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = text.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !text.contains(where: \.isWhitespace),
+              parts[1].contains("."), !parts[1].hasPrefix("."), !parts[1].hasSuffix(".") else { return nil }
+        return text
+    }
+
+    /// 验证码框：只留数字；粘了整段邮件就挑出里面的 6 位码。返回 true：刚凑满 6 位、这个码还没试过，可以直接交。
+    func codeTextChanged() -> Bool {
+        let digits = Self.code(from: codeText)
+        if digits != codeText { codeText = digits }
+        guard step == .code, !isWorking, digits.count == Self.codeLength, digits != triedCode else { return false }
+        return true
+    }
+
+    static func code(from input: String) -> String {
+        let isDigit = { (c: Character) in c.isASCII && c.isNumber }
+        if let whole = input.split(whereSeparator: { !isDigit($0) }).first(where: { $0.count == codeLength }) { return String(whole) }
+        return String(input.filter(isDigit).prefix(codeLength))
+    }
+
+    /// 还要等几秒才能重发。
+    func resendWait(at now: Date) -> Int {
+        resendAt.map { max(0, Int($0.timeIntervalSince(now).rounded(.up))) } ?? 0
     }
 
     /// 服务器地址变了：停下来 0.5 秒就在后台找一次。
@@ -316,6 +382,10 @@ final class SignInModel {
         guard !isWorking else { return }
         switch step {
         case .invite:
+            edit(emailProof == nil ? .password : .email)
+        case .code:
+            edit(.email)
+        case .email:
             edit(.password)
         case .password:
             edit(.username)
@@ -391,6 +461,8 @@ final class SignInModel {
         case .mode: break
         case .username: await submitUsername(app)
         case .password: await submitPassword(app)
+        case .email: await submitEmail(app)
+        case .code: await submitCode(app)
         case .invite: await submitInvite(app)
         }
     }
@@ -421,6 +493,11 @@ final class SignInModel {
     private func adopt(_ url: URL) {
         if let server, server != url {
             password = ""
+            forgetEmailProof()
+            sentTo = nil
+            resendAt = nil
+            verification = nil
+            inviteFollows = false
             // 邀请码本来就是这台新服务器的（`useInviteServer`）才留着。和填的域名比，不和 `url` 比：
             // `.well-known` 可能指到另一个域名（example.org → matrix.example.org）。
             let host = HomeserverAddress.normalize(serverText)?.host()
@@ -486,6 +563,73 @@ final class SignInModel {
         } onError: { self.fail($0) }
     }
 
+    private func submitEmail(_ app: AppModel) async {
+        guard let email = Self.email(from: emailText) else {
+            return reject(emailText.isEmpty ? String(localized: "先填邮箱") : MatrixAccountError.invalidEmail.message)
+        }
+        if email == sentTo {
+            // 没换邮箱：验证过的直接往下走；刚发过的不再发一封。
+            if emailProof != nil { return await register(app, token: nil) }
+            if resendWait(at: .now) > 0 { return advance(to: .code) }
+        }
+        await sendCode(to: email, app)
+    }
+
+    /// 验证码那一步的“重新发送”。
+    func resendCode(with app: AppModel) async {
+        guard step == .code, !isWorking, let sentTo, resendWait(at: .now) == 0 else { return }
+        await sendCode(to: sentTo, app)
+    }
+
+    private func sendCode(to email: String, _ app: AppModel) async {
+        guard let server else { return edit(.server) }
+        // 换了邮箱、或者上一次已经核对过，就从头来；同一个邮箱重发，次数加一服务器才会再发。
+        // 没发成也算一次：服务器那边已经记下了。
+        var next = (email == sentTo && emailProof == nil ? verification : nil) ?? Verification()
+        next.attempt += 1
+        forgetEmailProof()
+        verification = next
+        let (clientSecret, attempt) = (next.clientSecret, next.attempt)
+        await working {
+            let sid = try await app.matrix.sendEmailCode(to: email, clientSecret: clientSecret, attempt: attempt, on: server)
+            verification?.sid = sid
+            sentTo = email
+            resendAt = Date.now.addingTimeInterval(60)
+            codeText = ""
+            triedCode = nil
+            advance(to: .code)
+        } onError: { self.fail($0) }
+    }
+
+    private func submitCode(_ app: AppModel) async {
+        guard codeText.count == Self.codeLength else { return reject(String(localized: "验证码是 6 位数字")) }
+        guard let server, let verification, let sid = verification.sid else { return edit(.email) }
+        // 核对过了、注册那一下没成（断网）：直接接着注册。
+        if emailProof == nil {
+            let proof = EmailProof(sid: sid, clientSecret: verification.clientSecret)
+            triedCode = codeText
+            await working {
+                try await app.matrix.verifyEmailCode(codeText, proof: proof, on: server)
+                emailProof = proof
+            } onError: { error in
+                // 码没说错（断网、限流）就还能原样再交一次。
+                switch error as? MatrixAccountError {
+                case .wrongEmailCode: break
+                case .emailCodeExpired: self.resendAt = nil
+                default: self.triedCode = nil
+                }
+                self.fail(error)
+            }
+        }
+        guard emailProof != nil else { return }
+        await register(app, token: nil)
+    }
+
+    private func forgetEmailProof() {
+        emailProof = nil
+        registrationSession = nil
+    }
+
     private func submitInvite(_ app: AppModel) async {
         let code = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { return reject(String(localized: "先填邀请码")) }
@@ -496,18 +640,32 @@ final class SignInModel {
         guard let server, let localpart else { return edit(.server) }
         await working {
             try await app.register(RegisterRequest(
-                homeserver: server, localpart: localpart, password: password, registrationToken: token))
+                homeserver: server, localpart: localpart, password: password, registrationToken: token,
+                email: emailProof, session: registrationSession))
             confirmations += 1
         } onError: { error in
-            // 要邀请码：进邀请码这一步（不算出错）。
-            if case .registrationTokenRequired? = error as? MatrixAccountError {
-                return self.advance(to: .invite)
+            // 还要邮箱或邀请码：进那一步（不算出错）。
+            if let paused = error as? RegistrationPaused {
+                switch paused.need {
+                case .email(let inviteFollows):
+                    self.inviteFollows = inviteFollows
+                    return self.advance(to: .email)
+                case .invite:
+                    self.registrationSession = paused.session
+                    return self.advance(to: .invite)
+                }
             }
             // 用户名、密码的问题退回那一步说，邀请码不对就留在这一步。
             self.nameCheck = .idle
             switch error as? MatrixAccountError {
             case .usernameTaken, .invalidUsername, .usernameReserved: self.step = .username
             case .weakPassword: self.step = .password
+            case .registrationExpired:
+                self.forgetEmailProof()
+                self.verification = nil
+                self.resendAt = nil
+                self.sentTo = nil
+                self.step = .email
             default: break
             }
             self.fail(error)

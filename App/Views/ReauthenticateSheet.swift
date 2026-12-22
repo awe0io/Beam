@@ -53,7 +53,7 @@ struct ReauthenticateSheet: View {
                     Button("退出这个账号", role: .destructive) { isConfirmingSignOut = true }
                         .disabled(isWorking || app.isSigningOut)
                 } footer: {
-                    Text("忘了密码（Beam 不收邮箱，没法自己找回，可以请服务器管理员重置），或者服务器已经移除了这台设备时用。")
+                    Text("忘了密码（现在还不能自己找回，可以请服务器管理员重置），或者服务器已经移除了这台设备时用。")
                 }
             }
             .formStyle(.grouped)

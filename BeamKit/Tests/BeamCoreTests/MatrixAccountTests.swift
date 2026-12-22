@@ -239,7 +239,7 @@ private func isolatedDefaults() -> UserDefaults {
         let client = makeClient { _ in
             .json(401, #"{"flows":[{"stages":["m.login.registration_token"]}],"session":"S1"}"#)
         }
-        await #expect(throws: MatrixAccountError.registrationTokenRequired) {
+        await #expect(throws: RegistrationPaused(need: .invite, session: "S1")) {
             try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: nil, deviceName: "Beam iPhone")
         }
         #expect(StubServer.shared.log.count == 1)
@@ -256,6 +256,91 @@ private func isolatedDefaults() -> UserDefaults {
             try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: "nope", deviceName: "Beam iPhone")
         }
         #expect(StubServer.shared.log.count == 2)
+    }
+
+    /// 要邮箱的服务器（tuwunel 把邀请码列在前面）：先停下来要邮箱，再要邀请码，最后带着同一个 session 注册好。
+    @Test func registerVerifiesEmailThenAsksForAnInvite() async throws {
+        let client = makeClient { request in
+            let flows = #""flows":[{"stages":["m.login.registration_token","m.login.email.identity"]}],"session":"S1""#
+            if request.path == "/_beam/email" { return .json(200, #"{"code_length":6,"code_lifetime":600}"#) }
+            guard let auth = request.json["auth"] as? [String: Any] else { return .json(401, "{\(flows)}") }
+            guard auth["session"] as? String == "S1" else { return .json(403, #"{"errcode":"M_FORBIDDEN","error":"UIAA session does not exist."}"#) }
+            switch auth["type"] as? String {
+            case "m.login.email.identity":
+                let creds = auth["threepid_creds"] as? [String: String]
+                guard creds == ["sid": "sid1", "client_secret": "secret1"] else {
+                    return .json(401, "{\(flows),\"errcode\":\"M_FORBIDDEN\",\"error\":\"Email address has not been validated.\"}")
+                }
+                return .json(401, "{\(flows),\"completed\":[\"m.login.email.identity\"]}")
+            case "m.login.registration_token":
+                return .json(200, #"{"access_token":"tok","user_id":"@alice:beam.example.com","device_id":"D"}"#)
+            default:
+                return .json(401, "{\(flows),\"completed\":[\"m.login.email.identity\"]}")
+            }
+        }
+        func register(token: String? = nil, email: EmailProof? = nil, session: String? = nil) async throws -> MatrixCredentials {
+            try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: token,
+                                      email: email, session: session, deviceName: "Beam iPhone")
+        }
+        let proof = EmailProof(sid: "sid1", clientSecret: "secret1")
+        await #expect(throws: RegistrationPaused(need: .email(inviteFollows: true), session: "S1")) { try await register() }
+        await #expect(throws: MatrixAccountError.registrationExpired) { try await register(email: EmailProof(sid: "x", clientSecret: "y")) }
+        await #expect(throws: RegistrationPaused(need: .invite, session: "S1")) { try await register(email: proof) }
+        // 邀请码那一步接着同一个 session，不再交一遍邮箱。
+        let before = StubServer.shared.log.count
+        let done = try await register(token: "invite", email: proof, session: "S1")
+        #expect(done.accessToken == "tok")
+        let last = StubServer.shared.log.dropFirst(before).compactMap { ($0.json["auth"] as? [String: Any])?["type"] as? String }
+        #expect(last == ["m.login.registration_token"])
+        await #expect(throws: MatrixAccountError.registrationExpired) { try await register(token: "invite", email: proof, session: "gone") }
+    }
+
+    /// 要邮箱、但不会发验证码的服务器（只会发链接）：当场说不支持，不让人白填。
+    @Test func emailRegistrationNeedsTheCodeService() async {
+        let client = makeClient { request in
+            request.path == "/_beam/email"
+                ? .json(404, #"{"errcode":"M_UNRECOGNIZED","error":"Not found"}"#)
+                : .json(401, #"{"flows":[{"stages":["m.login.email.identity"]}],"session":"S1"}"#)
+        }
+        await #expect(throws: MatrixAccountError.unsupportedRegistration) {
+            try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: nil, deviceName: "Beam iPhone")
+        }
+    }
+
+    @Test func emailCodeRequests() async throws {
+        let client = makeClient { request in
+            switch (request.path, request.json["email"] as? String, request.json["code"] as? String) {
+            case ("/_matrix/client/v3/register/email/requestToken", "a@example.com", _):
+                .json(200, #"{"sid":"sid1"}"#)
+            case ("/_matrix/client/v3/register/email/requestToken", "used@example.com", _):
+                .json(400, #"{"errcode":"M_THREEPID_IN_USE","error":"in use"}"#)
+            case ("/_matrix/client/v3/register/email/requestToken", "bad", _):
+                .json(400, #"{"errcode":"M_INVALID_PARAM","error":"malformed"}"#)
+            case ("/_matrix/client/v3/register/email/requestToken", _, _):
+                .json(500, #"{"errcode":"M_UNKNOWN","error":"Failed to send email"}"#)
+            case ("/_beam/email/verify", _, "123456"): .json(200, "{}")
+            case ("/_beam/email/verify", _, "000000"): .json(400, #"{"errcode":"IO.AWE0.BEAM_CODE_WRONG","error":"Wrong code","tries_left":3}"#)
+            default: .json(400, #"{"errcode":"IO.AWE0.BEAM_CODE_EXPIRED","error":"expired"}"#)
+            }
+        }
+        func send(_ email: String) async throws -> String {
+            try await client.sendEmailCode(homeserver: base, email: email, clientSecret: "secret1", attempt: 2)
+        }
+        #expect(try await send("a@example.com") == "sid1")
+        #expect(StubServer.shared.log.last?.json["send_attempt"] as? Int == 2)
+        #expect(StubServer.shared.log.last?.json["client_secret"] as? String == "secret1")
+        await #expect(throws: MatrixAccountError.emailTaken) { try await send("used@example.com") }
+        await #expect(throws: MatrixAccountError.invalidEmail) { try await send("bad") }
+        await #expect(throws: MatrixAccountError.emailNotSent) { try await send("other@example.com") }
+
+        let proof = EmailProof(sid: "sid1", clientSecret: "secret1")
+        try await client.verifyEmailCode(homeserver: base, proof: proof, code: "123456")
+        await #expect(throws: MatrixAccountError.wrongEmailCode(triesLeft: 3)) {
+            try await client.verifyEmailCode(homeserver: base, proof: proof, code: "000000")
+        }
+        await #expect(throws: MatrixAccountError.emailCodeExpired) {
+            try await client.verifyEmailCode(homeserver: base, proof: proof, code: "111111")
+        }
     }
 
     @Test func registerWithTakenOrBadUsername() async {
@@ -1443,6 +1528,75 @@ extension MatrixAccountClientTests {
         let body = try #require(StubServer.shared.log.first).json
         #expect(body["uses_allowed"] as? Int == 1)
         #expect((body["expiry_time"] as? NSNumber)?.int64Value == 1_798_017_526_000)
+    }
+
+    private final class InviteCodes: Sendable {
+        /// 名字 → 是不是不限次数。
+        private let codes: Mutex<[String: Bool]>
+        init(_ initial: [String: Bool]) { codes = Mutex(initial) }
+        var all: [String: Bool] { codes.withLock { $0 } }
+        func set(_ name: String, _ unlimited: Bool?) { codes.withLock { $0[name] = unlimited } }
+    }
+
+    /// 一台会记账的假服务器：有码就要邀请码，和 tuwunel 一样（server/tests/protocol.py“邀请码开关”）。
+    private func inviteServer(_ initial: [String: Bool], email: Bool = true, fixed: String? = nil) -> (MatrixAccountClient, InviteCodes) {
+        let codes = InviteCodes(initial)
+        let client = makeClient { request in
+            let base = "/_synapse/admin/v1/registration_tokens"
+            switch (request.method, request.path) {
+            case ("GET", base):
+                let list = codes.all.map { name, unlimited in
+                    unlimited ? #"{"token":"\#(name)","uses_allowed":null,"expiry_time":null}"# : #"{"token":"\#(name)","uses_allowed":1,"expiry_time":4102444800000}"#
+                }
+                return .json(200, #"{"registration_tokens":[\#(list.joined(separator: ","))]}"#)
+            case ("POST", base + "/new"):
+                let name = request.json["token"] as? String ?? "random"
+                codes.set(name, true)
+                return .json(200, #"{"token":"\#(name)","uses_allowed":null,"expiry_time":null}"#)
+            case ("DELETE", _):
+                let name = String(request.path.split(separator: "/").last ?? "")
+                if name == fixed { return Self.forbidden }
+                codes.set(name, nil)
+                return .json(200, "{}")
+            default:
+                var stages = codes.all.isEmpty ? [] : ["m.login.registration_token"]
+                if email { stages.append("m.login.email.identity") }
+                let list = stages.map { "\"\($0)\"" }.joined(separator: ",")
+                return .json(401, #"{"flows":[{"stages":[\#(list)]}],"session":"S"}"#)
+            }
+        }
+        return (client, codes)
+    }
+
+    @Test func turningInvitesOffRevokesEveryCodeKeeperLast() async throws {
+        let keeper = "beam-invite-required-abc"
+        let (client, codes) = inviteServer([keeper: true, "ONE": false, "TWO": false])
+        let policy = try await client.setInviteRequired(false, credentials: credentials)
+        #expect(policy == RegistrationPolicy(requiresInvite: false, requiresEmail: true))
+        #expect(codes.all.isEmpty)
+        let deleted = StubServer.shared.log.filter { $0.method == "DELETE" }.map(\.path)
+        #expect(deleted.count == 3)
+        #expect(deleted.last?.hasSuffix(keeper) == true)
+    }
+
+    @Test func turningInvitesOnAddsOneKeeper() async throws {
+        let (client, codes) = inviteServer([:])
+        #expect(try await client.setInviteRequired(true, credentials: credentials).requiresInvite)
+        #expect(try await client.setInviteRequired(true, credentials: credentials).requiresInvite)
+        let names = Array(codes.all.keys)
+        #expect(names.count == 1)
+        #expect(names.allSatisfy { RegistrationToken(token: $0, usesAllowed: nil, expiry: nil).isKeeper && $0.count == 64 })
+    }
+
+    @Test func invitesStayOnWithoutEmailOrWithAFixedCode() async throws {
+        let (noEmail, kept) = inviteServer(["ONE": false], email: false)
+        await #expect(throws: MatrixAccountError.inviteSwitchNeedsEmail) { try await noEmail.setInviteRequired(false, credentials: credentials) }
+        #expect(kept.all.count == 1)
+
+        let (fixed, codes) = inviteServer(["FIXED": true, "ONE": false], fixed: "FIXED")
+        await #expect(throws: MatrixAccountError.fixedInviteCode) { try await fixed.setInviteRequired(false, credentials: credentials) }
+        // 别的码还没动。
+        #expect(codes.all.count == 2)
     }
 
     @Test func revokeTreatsMissingAsDoneAndForbiddenAsNotAdmin() async throws {

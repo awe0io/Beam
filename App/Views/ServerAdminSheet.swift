@@ -14,6 +14,11 @@ struct ServerAdminSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var tokens: [RegistrationToken]?
+    /// 现在注册要什么；没读到时是 nil，不显示开关。
+    @State private var policy: RegistrationPolicy?
+    /// 正在开或关邀请码：开关先显示要变成的样子，没成再弹回来。
+    @State private var switchingTo: Bool?
+    @State private var isConfirmingOff = false
     @State private var issuing: InviteKind?
     @State private var revoking: Set<String> = []
     /// 刚发出的那个：列表里排第一、标“刚发的”。
@@ -33,8 +38,12 @@ struct ServerAdminSheet: View {
     var body: some View {
         NavigationStack {
             BeamForm {
-                issueSection
-                tokensSection
+                if policy != nil { inviteSwitchSection }
+                // 关着时发一个码就等于又打开了，所以整组收起来。
+                if invitesOn {
+                    issueSection
+                    tokensSection
+                }
                 ResetPasswordSection(onError: { error = $0 }, onCopied: { notice = $0 }, record: record)
             }
             .formStyle(.grouped)
@@ -52,6 +61,12 @@ struct ServerAdminSheet: View {
         }
         .task { await load() }
         .sensoryFeedback(.success, trigger: justIssued)
+        .sensoryFeedback(.success, trigger: policy?.requiresInvite) { old, new in old != nil && new != nil }
+        .confirmationDialog("关掉邀请码？", isPresented: $isConfirmingOff, titleVisibility: .visible) {
+            Button("关掉并收回邀请码", role: .destructive) { setInviteRequired(false) }
+        } message: {
+            Text("关掉后，有邮箱就能注册。发出去还没用的邀请码会全部作废，再打开也不会恢复。")
+        }
         .topNotice(String(localized: "没办成"), message: $error)
         .topNotice(String(localized: "已拷贝"), message: $notice, tone: .success)
         #if os(iOS)
@@ -59,6 +74,64 @@ struct ServerAdminSheet: View {
         #else
         .frame(minWidth: 440, minHeight: 460)
         #endif
+    }
+
+    // MARK: 注册要不要邀请码
+
+    private var invitesOn: Bool { switchingTo ?? policy?.requiresInvite ?? true }
+
+    private var inviteSwitchSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { invitesOn },
+                set: { on in
+                    if on { setInviteRequired(true) } else { isConfirmingOff = true }
+                }
+            )) {
+                HStack {
+                    Text("注册要邀请码")
+                    Spacer(minLength: 8)
+                    if switchingTo != nil { ProgressView() }
+                }
+            }
+            .disabled(switchingTo != nil || issuing != nil || (invitesOn && policy?.requiresEmail == false))
+            .accessibilityIdentifier("admin-invite-required")
+        } footer: {
+            if policy?.requiresEmail == false {
+                Text("这台服务器注册不验证邮箱，邀请码不能关。")
+            } else if invitesOn {
+                Text("注册要先验证邮箱，再填邀请码。")
+            } else {
+                Text("现在验证了邮箱就能注册，不用邀请码。")
+            }
+        }
+    }
+
+    private func setInviteRequired(_ required: Bool) {
+        guard switchingTo == nil else { return }
+        withAnimation { switchingTo = required }
+        Task {
+            do {
+                let result = try await app.setInviteRequired(required)
+                mutations += 1
+                withAnimation {
+                    policy = result
+                    switchingTo = nil
+                }
+                if result.requiresInvite == required {
+                    record(.inviteRequired(required))
+                } else {
+                    // 同时有别的管理员在发码：以服务器为准。
+                    error = String(localized: "没关掉：服务器上又有了新的邀请码，再试一次")
+                }
+                justIssued = nil
+            } catch {
+                mutations += 1
+                withAnimation { switchingTo = nil }
+                self.error = error.userMessage
+            }
+            await load()
+        }
     }
 
     // MARK: 发邀请码
@@ -118,7 +191,7 @@ struct ServerAdminSheet: View {
     }
 
     private var unlimitedCount: Int {
-        (tokens ?? []).filter(\.isUnlimited).count
+        (tokens ?? []).filter { $0.isUnlimited && !$0.isKeeper }.count
     }
 
     @ViewBuilder private var tokensSection: some View {
@@ -171,8 +244,10 @@ struct ServerAdminSheet: View {
         do {
             let started = mutations
             let fresh = try await app.registrationTokens()
+            let current = try? await app.registrationPolicy()
             guard mutations == started else { return await load() }
             tokens = fresh
+            if let current { policy = current }
         } catch {
             if tokens == nil { loadFailed = true }
             self.error = error.userMessage
@@ -185,6 +260,10 @@ struct ServerAdminSheet: View {
         Task {
             defer { issuing = nil }
             do {
+                // 要验证邮箱的服务器可以关邀请码，开着就得有常驻码顶着，不然这个码用完就等于关了。
+                if policy?.requiresEmail == true, tokens?.contains(where: \.isKeeper) != true {
+                    policy = try await app.setInviteRequired(true)
+                }
                 let token = try await app.issueRegistrationToken(kind)
                 mutations += 1
                 record(.issuedInvite(kind))
@@ -278,7 +357,7 @@ private struct TokenRow: View {
     }
 }
 
-/// “帮人重置密码”：Beam 不收邮箱，忘了密码只能找管理员（登录页就是这么说的）。
+/// “帮人重置密码”：还没有自助找回，忘了密码只能找管理员（登录页就是这么说的）。
 /// 新密码在本机随机生成、直接调管理接口设上，只显示在这台设备上，不经过不加密的管理房间
 /// （`!admin users reset-password` 会把新密码明文留在房间历史里）。
 private struct ResetPasswordSection: View {

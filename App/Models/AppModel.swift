@@ -658,6 +658,14 @@ final class AppModel {
         try await adminCall { try await self.matrix.revokeRegistrationToken(token) }
     }
 
+    func registrationPolicy() async throws -> RegistrationPolicy {
+        try await adminCall { try await self.matrix.registrationPolicy() }
+    }
+
+    func setInviteRequired(_ required: Bool) async throws -> RegistrationPolicy {
+        try await adminCall { try await self.matrix.setInviteRequired(required) }
+    }
+
     func adminUserStatus(_ userID: String) async throws -> AdminUserStatus? {
         try await adminCall { try await self.matrix.adminUserStatus(userID) }
     }
