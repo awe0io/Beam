@@ -187,6 +187,9 @@ public struct NotificationText: Sendable, Equatable {
     /// 解不开、认不出、开了应用锁：只说有新消息，不露发送者和聊天名。
     public static var fallback: NotificationText { NotificationText(body: Push.fallbackBody) }
 
+    /// 只写了“新消息”、不露任何内容（锁上应用时这种通知留着，别的收掉）。
+    public var isFallback: Bool { self == .fallback }
+
     /// 一条消息的通知：私聊标题是对方名字；群聊标题是群名、副标题是发送者。
     /// `kind` 是 nil 表示有这条消息但内容解不开（比如密钥还没到），正文写“新消息”。
     public static func message(

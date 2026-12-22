@@ -25,14 +25,9 @@ enum LivePhotos {
             let folder = try? OutgoingFiles.stagingFolder()
         else { return .failed }
         let destination = folder.appending(path: resource.originalFilename.isEmpty ? "LivePhoto.mov" : resource.originalFilename)
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = true
         do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                PHAssetResourceManager.default().writeData(for: resource, toFile: destination, options: options) { error in
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-                }
-            }
+            // 能取消的那种读法：点了“不发了”、关了会话页，不再从 iCloud 接着下（#186）。
+            try await PhotoResources.stream(resource, to: destination)
             return .video(destination)
         } catch {
             try? FileManager.default.removeItem(at: folder)

@@ -113,20 +113,44 @@ final class PushNotifications: NSObject {
     }
 
     func removeDelivered(roomID: String) {
-        guard Self.isSupported else { return }
-        let center = UNUserNotificationCenter.current()
-        Task {
-            let ids = await center.deliveredNotifications()
-                .filter { $0.request.content.threadIdentifier == roomID }
-                .map(\.request.identifier)
-            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
-        }
+        removeDelivered { $0.threadIdentifier == roomID }
     }
 
     /// 只清掉已送达的通知（保留角标），例如刚打开应用锁时清掉之前带明文的旧通知。
     func removeAllDelivered() {
         guard Self.isSupported else { return }
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    /// 清掉已送达的、带发送者或正文的通知，只写“新消息”的留着。
+    func removeDetailedDelivered() {
+        removeDelivered { !NotificationText(title: $0.title, subtitle: $0.subtitle, body: $0.body).isFallback }
+    }
+
+    /// 退出登录后再收一遍不属于当前登录的通知：通知扩展是另一个进程，记号清掉的那一刻它可能刚核对完、
+    /// 正把解好的内容交给系统，`clearAll()` 之后才出现在通知中心（#188）。马上收一次，过几秒再收一次。
+    /// 这期间重新登录了也不要紧：新登录的通知带新记号，不会被收掉。
+    func sweepStale() {
+        removeStale()
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            removeStale()
+        }
+    }
+
+    private func removeStale() {
+        removeDelivered { !PushPayload(userInfo: $0.userInfo).isCurrent() }
+    }
+
+    private func removeDelivered(where matches: @escaping @Sendable (UNNotificationContent) -> Bool) {
+        guard Self.isSupported else { return }
+        let center = UNUserNotificationCenter.current()
+        Task {
+            let ids = await center.deliveredNotifications()
+                .filter { matches($0.request.content) }
+                .map(\.request.identifier)
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
     }
 
     #if os(macOS)

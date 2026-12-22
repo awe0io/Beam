@@ -73,10 +73,13 @@ private final class Delivery: @unchecked Sendable {
     /// 从系统给的内容改：保留声音、userInfo（点通知时主程序要房间 ID），字全部换成自己的。
     private func content(_ text: NotificationText) -> UNNotificationContent {
         let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+        // 交给系统前最后核一次：这一刻已经退出登录、开了应用锁，就不写解出来的内容（#188）。
+        let isCurrent = payload.isCurrent()
+        let text = isCurrent && !AppLockSetting.isEnabled() ? text : .fallback
         content.title = text.title
         content.subtitle = text.subtitle
         content.body = text.body
-        if payload.isCurrent() {
+        if isCurrent {
             if let unread = payload.unreadCount {
                 content.badge = NSNumber(value: unread)
             }

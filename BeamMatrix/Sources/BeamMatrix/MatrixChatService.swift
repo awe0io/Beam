@@ -453,6 +453,8 @@ public actor MatrixChatService: ChatService {
         // 重新开始也只会再切出去一次。这种时候只停同步、不放开（很少见，同 Mac 和免签包的做法）。
         // 身份已经换好、只差开恢复密码的那一步（handle 是 nil）不依赖 Client，照常放开。
         guard !wantsSync, !tornDown, !identityResetBusy, identityReset?.handle == nil, let client else { return }
+        // 跟着旧 Client 在下的附件作废（SDK 的下载没有取消口，只能不要结果）：界面安静地回到没下载，再点重新下（#185）。
+        files.gate.invalidate()
         try? await client.pause()
         for handle in handles { handle.cancel() }
         handles = []
@@ -522,7 +524,7 @@ public actor MatrixChatService: ChatService {
     public func wipe() async {
         await shutDown()
         // 先关掉写入（等正在落盘的那一个写完），再删目录：之后下载完的都不再写。
-        files.close()
+        files.gate.close()
         paths.remove()
     }
 
@@ -1277,7 +1279,8 @@ public actor MatrixChatService: ChatService {
 
     public func clearAttachmentCache() async {
         let folder = downloadsFolder
-        try? files.write { AttachmentCache.clear(folder) }
+        // 清之前就在下的作废：下完了也不再落盘，不然刚清掉又冒出来（#185）。
+        files.gate.invalidate { AttachmentCache.clear(folder) }
     }
 
     private func refreshProfile() async {
@@ -2175,6 +2178,8 @@ final class MatrixChatRoom: ChatRoom {
             ThumbnailInfo(height: UInt64($0.height), width: UInt64($0.width),
                           mimetype: MediaThumbnail.mimeType, size: UInt64($0.data.count))
         }
+        // 会话页关了、用户取消了（#186）：还没交给 SDK 就不交。交出去以后归它的发送队列管，照常发。
+        try Task.checkCancellation()
         do {
             let handle: SendAttachmentJoinHandle
             switch file.kind {
@@ -2217,7 +2222,7 @@ final class MatrixChatRoom: ChatRoom {
         defer { try? FileManager.default.removeItem(at: encrypted) }
         do {
             // 退出登录时账号目录已经删了：不再建回来（和下载一样在锁里建）。
-            try files.write { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
+            try files.gate.write { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
             let keys = try await Task.detached(priority: .userInitiated) {
                 try EncryptedMedia.encryptFile(url, to: encrypted)
             }.value
@@ -2254,6 +2259,8 @@ final class MatrixChatRoom: ChatRoom {
     /// 下到 <账号缓存目录>/Downloads/<来源的哈希>/<文件名>，下过的直接用；退出登录时随库删掉。
     /// SDK 解密时的临时文件也放在账号目录下（MediaTemp），不落到系统的 tmp 里。
     func download(_ attachment: Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
+        // 下载期间清了缓存、退到后台放开了 SDK：代次对不上，结果不落盘（#185）。
+        let generation = files.gate.generation
         let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
         let folder = cache
             .appending(path: "Downloads", directoryHint: .isDirectory)
@@ -2265,19 +2272,21 @@ final class MatrixChatRoom: ChatRoom {
         }
         do {
             let source = try MediaSource.fromJson(json: attachment.source)
-            try files.write { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
+            try files.gate.write(since: generation) { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
             let file = try await client.getMediaFile(
                 mediaSource: source, filename: attachment.filename,
                 mimeType: attachment.mimeType ?? "application/octet-stream",
                 // 不进 SDK 的媒体缓存：下好的文件就放在 Downloads 里，存两份白占空间。
                 useCache: false, tempDir: temp.path(percentEncoded: false),
                 progressWatcher: progress.map { DownloadProgress(expectedSize: attachment.size, report: $0) })
+            // SDK 的下载不跟着任务取消，会一直下完：取消了的到这里丢掉，不落盘（#185）。
+            try Task.checkCancellation()
             // 下载期间退出登录了：账号目录已经删了，不再建回来、不落明文（临时文件随 file 释放删掉）。
             // 锁里只做建目录和改名（MediaTemp 和 Downloads 在同一个卷上，persist 是改名，很快）。
             // 同一个附件两处同时下（提前下载和点开撞上、转发的同一个文件）：先落盘的算数，后到的直接用它（#66）。
             let path = destination.path(percentEncoded: false)
             var persisted = false
-            try files.write {
+            try files.gate.write(since: generation) {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 if FileManager.default.fileExists(atPath: path) {
                     persisted = true
@@ -2290,7 +2299,7 @@ final class MatrixChatRoom: ChatRoom {
                 let partial = folder.appending(path: ".\(UUID().uuidString).part")
                 defer { try? FileManager.default.removeItem(at: partial) }
                 try FileManager.default.copyItem(atPath: try file.path(), toPath: partial.path(percentEncoded: false))
-                try files.write {
+                try files.gate.write(since: generation) {
                     if !FileManager.default.fileExists(atPath: path) { try FileManager.default.moveItem(at: partial, to: destination) }
                 }
             }
@@ -2300,6 +2309,8 @@ final class MatrixChatRoom: ChatRoom {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            // 取消了、作废了以后才报的错（目录被清掉、连接断了）不算下载失败，界面不提示。
+            if Task.isCancelled || !files.gate.isCurrent(generation) { throw CancellationError() }
             throw ChatServiceError.failed(localized("“\(attachment.filename)”没下载下来，请稍后再试"))
         }
     }
@@ -3428,9 +3439,9 @@ final class Broadcast<Value: Sendable>: Sendable {
 
 /// 这个账号 + 设备在本机的 SDK 数据库目录：数据放 Application Support（不进 iCloud 备份），
 /// 缓存放 Caches。再记一下服务器用哪种 Sliding Sync。
-/// 账号目录能不能写。写和关在同一把锁里：关的时候正在写的那一个写完才关，关了以后谁也写不进去。
+/// 账号目录的写入闸（`FileGate`）和下载落盘后的后台清理。
 final class AccountFiles: Sendable {
-    private let open = Mutex(true)
+    let gate = FileGate()
     /// 后台清理正在跑（下载很多时不重复起）。
     private let trimming = Mutex(false)
 
@@ -3445,21 +3456,11 @@ final class AccountFiles: Sendable {
         }
         guard start else { return }
         Task.detached(priority: .background) { [self] in
-            if open.withLock({ $0 }) { AttachmentCache.trim(downloads, keeping: folder, sparingRecent: 3600) }
+            if gate.isOpen { AttachmentCache.trim(downloads, keeping: folder, sparingRecent: 3600) }
             trimming.withLock { $0 = false }
         }
     }
 
-    func write(_ body: () throws -> Void) throws {
-        try open.withLock { isOpen in
-            guard isOpen else { throw CancellationError() }
-            try body()
-        }
-    }
-
-    func close() {
-        open.withLock { $0 = false }
-    }
 }
 
 /// 聊天库放哪：有共享容器（App Group，通知扩展也要开这个库）放共享容器，没有（免签包、Mac）放 App 自己的。
