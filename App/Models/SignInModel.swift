@@ -583,16 +583,19 @@ final class SignInModel {
 
     private func sendCode(to email: String, _ app: AppModel) async {
         guard let server else { return edit(.server) }
-        // 换了邮箱、或者上一次已经核对过，就从头来；同一个邮箱重发，次数加一服务器才会再发。
-        // 没发成也算一次：服务器那边已经记下了。
-        var next = (email == sentTo && emailProof == nil ? verification : nil) ?? Verification()
+        // 换了邮箱、或者上一次已经核对过，就从头来，发成了才换掉原来的：没发成还能退回原来的邮箱接着填码。
+        // 同一个邮箱重发，次数加一服务器才会再发；没发成也算一次，服务器那边已经记下了。
+        let resending = email == sentTo && emailProof == nil && verification != nil
+        var next = (resending ? verification : nil) ?? Verification()
         next.attempt += 1
-        forgetEmailProof()
-        verification = next
-        let (clientSecret, attempt) = (next.clientSecret, next.attempt)
+        if resending { verification = next }
+        let started = next
         await working {
-            let sid = try await app.matrix.sendEmailCode(to: email, clientSecret: clientSecret, attempt: attempt, on: server)
-            verification?.sid = sid
+            var sent = started
+            sent.sid = try await app.matrix.sendEmailCode(
+                to: email, clientSecret: started.clientSecret, attempt: started.attempt, on: server)
+            forgetEmailProof()
+            verification = sent
             sentTo = email
             resendAt = Date.now.addingTimeInterval(60)
             codeText = ""

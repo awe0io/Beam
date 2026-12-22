@@ -341,6 +341,7 @@ public struct MatrixAccountClient: Sendable {
         // 接着上次的：只带 session，服务器会说做完了哪几步。
         var auth: AuthBody? = resumed.map { AuthBody(session: $0) }
         var sent: String?
+        var stages: Set<String>?
         // 每轮完成一步，最多几步就够了；防止服务器一直要同一步时死循环。
         for _ in 0..<6 {
             let body = RegisterBody(username: localpart, password: password, deviceName: deviceName, auth: auth)
@@ -373,17 +374,22 @@ public struct MatrixAccountClient: Sendable {
             }
 
             let completed = Set(challenge.completed ?? [])
-            guard let next = Self.nextStage(flows: flows, completed: completed) else {
+            // 标准 Matrix 只会发验证链接；会不会发验证码先问一声，不会就不走要邮箱的 flow（还有别的就走别的）。
+            var supported = stages ?? Self.supportedStages
+            if stages == nil, email == nil, flows.contains(where: { $0.stages.contains(Self.emailStage) }) {
+                let sendsCodes = await sendsEmailCodes(homeserver)
+                if !sendsCodes { supported.remove(Self.emailStage) }
+            }
+            stages = supported
+            guard let next = Self.nextStage(flows: flows, completed: completed, supported: supported) else {
                 throw MatrixAccountError.unsupportedRegistration
             }
             sent = next
             switch next {
             case Self.emailStage:
                 guard let email else {
-                    // 标准 Matrix 只会发验证链接；会不会发验证码先问一声，不会就别让人白填邮箱。
-                    guard await sendsEmailCodes(homeserver) else { throw MatrixAccountError.unsupportedRegistration }
                     let needsInvite = !completed.contains(Self.registrationTokenStage)
-                        && flows.contains { $0.stages.allSatisfy(Self.supportedStages.contains) && $0.stages.contains(Self.registrationTokenStage) }
+                        && flows.contains { $0.stages.allSatisfy(supported.contains) && $0.stages.contains(Self.registrationTokenStage) }
                     throw RegistrationPaused(need: .email(inviteFollows: needsInvite), session: session)
                 }
                 auth = AuthBody(type: next, session: session, email: .init(sid: email.sid, clientSecret: email.clientSecret))
@@ -405,8 +411,8 @@ public struct MatrixAccountClient: Sendable {
 
     /// 挑一条每一步 Beam 都会做的 flow，返回它下一步还没完成的那步；没有能走的 flow 返回 nil。
     /// 各步不分先后（tuwunel 把邀请码列在前面），Beam 一律先验证邮箱，邀请码在后面。
-    static func nextStage(flows: [Flow], completed: Set<String>) -> String? {
-        for flow in flows where flow.stages.allSatisfy(supportedStages.contains) {
+    static func nextStage(flows: [Flow], completed: Set<String>, supported: Set<String> = supportedStages) -> String? {
+        for flow in flows where flow.stages.allSatisfy(supported.contains) {
             let left = flow.stages.filter { !completed.contains($0) }
             if left.contains(emailStage) { return emailStage }
             if let next = left.first { return next }
@@ -909,8 +915,11 @@ public struct MatrixAccountClient: Sendable {
         }
     }
 
-    /// 现在注册要不要邮箱、邀请码：发一次不带 auth 的注册，看服务器要哪几步（不会真的注册）。
+    /// 现在注册要不要邮箱、邀请码：发一次不带 auth 的注册，看服务器要哪几步。
+    /// 只问装了 Beam 验证码服务的服务器（tuwunel 一定先回 401，不会真的注册）。别的服务器可能什么都不要、
+    /// 一问就建了个账号，而且不验证邮箱本来就不让关邀请码，不用问：抛 `.inviteSwitchNeedsEmail`，界面上没有开关。
     public func registrationPolicy(homeserver: URL) async throws -> RegistrationPolicy {
+        guard await sendsEmailCodes(homeserver) else { throw MatrixAccountError.inviteSwitchNeedsEmail }
         let probe = RegisterBody(username: "probe-\(UUID().uuidString.lowercased())", password: UUID().uuidString, deviceName: "Beam", auth: nil)
         let (data, response) = try await send("POST", homeserver.appending(path: "_matrix/client/v3/register"), body: probe)
         guard response.statusCode == 401, let flows = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.flows, !flows.isEmpty else {
@@ -924,6 +933,8 @@ public struct MatrixAccountClient: Sendable {
     /// 打开或关掉“注册要邀请码”，返回改完以后服务器实际的样子。
     /// 关掉会收回所有邀请码；常驻码最后收，中途断了也还是要邀请码，不会半开着。
     public func setInviteRequired(_ required: Bool, credentials: MatrixCredentials) async throws -> RegistrationPolicy {
+        // 没有验证码服务的服务器在这里就停下，一个码都不动。
+        let current = try await registrationPolicy(homeserver: credentials.homeserver)
         let tokens = try await registrationTokens(credentials)
         if required {
             if !tokens.contains(where: \.isKeeper) {
@@ -934,7 +945,7 @@ public struct MatrixAccountClient: Sendable {
             }
         } else {
             // 不验证邮箱又不要邀请码，谁都能随便注册：不让关。
-            guard try await registrationPolicy(homeserver: credentials.homeserver).requiresEmail else {
+            guard current.requiresEmail else {
                 throw MatrixAccountError.inviteSwitchNeedsEmail
             }
             // 先收不限次数的：里面可能有写在服务器配置里的固定码，收不回来就停下，别的码还没动。

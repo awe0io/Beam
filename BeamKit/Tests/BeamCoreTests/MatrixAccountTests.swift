@@ -1184,8 +1184,11 @@ private final class FailingStore: CredentialStore {
     @Test func picksASupportedFlow() {
         typealias Flow = MatrixAccountClient.Flow
         let flows = [Flow(stages: ["m.login.email.identity"]), Flow(stages: ["m.login.registration_token", "m.login.dummy"])]
-        #expect(MatrixAccountClient.nextStage(flows: flows, completed: []) == "m.login.registration_token")
-        #expect(MatrixAccountClient.nextStage(flows: flows, completed: ["m.login.registration_token"]) == "m.login.dummy")
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: []) == "m.login.email.identity")
+        // 服务器不会发验证码：跳过只要邮箱的那条，走邀请码那条。
+        let noCodes = MatrixAccountClient.supportedStages.subtracting(["m.login.email.identity"])
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: [], supported: noCodes) == "m.login.registration_token")
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: ["m.login.registration_token"], supported: noCodes) == "m.login.dummy")
         #expect(MatrixAccountClient.nextStage(flows: [Flow(stages: ["m.login.recaptcha"])], completed: []) == nil)
     }
 
@@ -1544,6 +1547,8 @@ extension MatrixAccountClientTests {
         let client = makeClient { request in
             let base = "/_synapse/admin/v1/registration_tokens"
             switch (request.method, request.path) {
+            case ("GET", "/_beam/email"):
+                return .json(200, #"{"code_length":6,"code_lifetime":600}"#)
             case ("GET", base):
                 let list = codes.all.map { name, unlimited in
                     unlimited ? #"{"token":"\#(name)","uses_allowed":null,"expiry_time":null}"# : #"{"token":"\#(name)","uses_allowed":1,"expiry_time":4102444800000}"#
@@ -1586,6 +1591,16 @@ extension MatrixAccountClientTests {
         let names = Array(codes.all.keys)
         #expect(names.count == 1)
         #expect(names.allSatisfy { RegistrationToken(token: $0, usesAllowed: nil, expiry: nil).isKeeper && $0.count == 64 })
+    }
+
+    /// 没有验证码服务的服务器（自建的可能什么都不要就能注册）：不拿注册接口去试，不会建出账号来，码也不动。
+    @Test func policyNeverRegistersOnOtherServers() async throws {
+        let client = makeClient { request in
+            request.path.hasSuffix("/register") ? .json(200, #"{"user_id":"@probe:beam.example.com"}"#) : notFound
+        }
+        await #expect(throws: MatrixAccountError.inviteSwitchNeedsEmail) { try await client.registrationPolicy(homeserver: base) }
+        await #expect(throws: MatrixAccountError.inviteSwitchNeedsEmail) { try await client.setInviteRequired(true, credentials: credentials) }
+        #expect(StubServer.shared.log.allSatisfy { $0.method == "GET" && $0.path == "/_beam/email" })
     }
 
     @Test func invitesStayOnWithoutEmailOrWithAFixedCode() async throws {

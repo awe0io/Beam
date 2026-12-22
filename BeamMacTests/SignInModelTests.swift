@@ -93,6 +93,7 @@ extension AppTests {
                 case SignUp.available: return (200, #"{"available":true}"#)
                 case SignUp.info: return (200, #"{"code_length":6,"code_lifetime":600}"#)
                 case SignUp.send:
+                    if body.contains("down@example.com") { return (500, #"{"errcode":"M_UNKNOWN"}"#) }
                     return body.contains("used@example.com") ? (400, #"{"errcode":"M_THREEPID_IN_USE"}"#) : (200, #"{"sid":"sid1"}"#)
                 case SignUp.verify:
                     return body.contains("246810") ? (200, "{}") : (400, #"{"errcode":"IO.AWE0.BEAM_CODE_WRONG","tries_left":4}"#)
@@ -196,6 +197,27 @@ extension AppTests {
             #expect(model.step == .code)
             #expect(model.sentTo == "b@example.com")
             #expect(server.bodies(SignUp.send).count == 2)
+        }
+
+        /// 换邮箱没发成：退回原来的邮箱，原来那个码照样能用。
+        @Test func failedAddressChangeKeepsTheOldCode() async throws {
+            let (server, app, model) = try await start()
+            model.emailText = "a@example.com"
+            await model.submit(with: app)
+            model.goBack()
+            model.emailText = "down@example.com"
+            await model.submit(with: app)
+            #expect(model.step == .email)
+            #expect(model.error != nil)
+
+            model.emailText = "a@example.com"
+            await model.submit(with: app)
+            #expect(model.step == .code)
+            #expect(server.bodies(SignUp.send).count == 2)
+            model.codeText = "246810"
+            #expect(model.codeTextChanged())
+            await model.submit(with: app)
+            #expect(model.step == .invite)
         }
     }
 
