@@ -22,7 +22,7 @@
 "找不到这个用户，检查一下用户名" = "Couldn't find this user. Check the username.";
 "这是你自己，自己的设备之间用“我的设备”互传" = "That's you. To send things between your own devices, use My Devices.";
 "找不到这个聊天" = "Couldn't find this chat.";
-"没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次" = "Couldn't restore your messages. Check your recovery key (the characters you got when you turned it on, not your password), then try again while online.";
+"没找回来，通行密钥与当前加密备份不匹配，请重试或在已登录的其他设备上验证" = "Couldn't restore your messages. This passkey doesn't match your current encrypted backup. Try again or verify on another signed-in device.";
 "已经发出去了，没能取消" = "It was already sent and can't be cancelled.";
 "没有网络" = "No internet connection";
 "没连上服务器，正在重试" = "Can't reach the server. Retrying…";

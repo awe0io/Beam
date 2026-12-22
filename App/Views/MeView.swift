@@ -209,6 +209,8 @@ struct MeView: View {
             switch route {
             case .privacyAndSecurity:
                 PrivacyAndSecurityView { isExplainingStoreEncryption = true }
+            case .appLock:
+                PrivacyAndSecurityView(highlightAppLock: true) { isExplainingStoreEncryption = true }
             case .blockedUsers:
                 BlockedUsersView()
             case .devices:
@@ -452,7 +454,7 @@ struct MeView: View {
             SettingsSearchItem(id: "blocked", title: String(localized: "已屏蔽的用户"), parent: privacy, systemImage: "nosign",
                                keywords: [String(localized: "拉黑"), String(localized: "屏蔽")], target: .route(.blockedUsers)),
             SettingsSearchItem(id: "appLock", title: AppLock.method.lockTitle, parent: privacy, systemImage: AppLock.method.systemImage,
-                               keywords: [String(localized: "锁"), String(localized: "应用锁")], target: .route(.privacyAndSecurity)),
+                               keywords: [String(localized: "锁"), String(localized: "应用锁")], target: .route(.appLock)),
             SettingsSearchItem(id: "recovery", title: String(localized: "通行密钥"), parent: privacy, systemImage: "key",
                                keywords: [String(localized: "恢复"), String(localized: "备份"), String(localized: "恢复密码")],
                                target: .route(.recoveryKey)),
@@ -775,11 +777,13 @@ struct MeView: View {
     @ViewBuilder private var privacyAlertBadge: some View {
         if app.unsavedRecoveryKey != nil {
             Text("待保存").foregroundStyle(Color.beamDanger)
+        } else if PasskeyService.isSupported && app.recovery == .enabled && app.passkeyState == .outdated {
+            Text("通行密钥已过期").foregroundStyle(Color.beamDanger)
         } else if app.recovery == .needsRecoveryKey {
-            Text("待恢复").foregroundStyle(Color.accentColor)
+            Text("待恢复").foregroundStyle(StatusTone.progress.color)
         } else if app.recovery == .disabled
-                    || (PasskeyService.isSupported && app.recovery == .enabled && (app.passkeyState == .none || app.passkeyState == .outdated)) {
-            Text("未设通行密钥").foregroundStyle(Color.beamDanger)
+                    || (PasskeyService.isSupported && app.recovery == .enabled && app.passkeyState == .none) {
+            Text("未设通行密钥").foregroundStyle(StatusTone.progress.color)
         }
     }
 }
@@ -876,7 +880,7 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case privacyAndSecurity, blockedUsers, devices, email, password, apple, recoveryKey, advanced, deactivate
+    case privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, deactivate
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。

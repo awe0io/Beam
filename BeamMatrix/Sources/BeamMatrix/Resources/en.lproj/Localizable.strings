@@ -112,7 +112,7 @@
 "连不上服务器，检查网络后再扫一次" = "Can't reach the server. Check your connection and scan again.";
 "核对码没对上，这次登录已作废。在电脑上重新生成二维码再扫" = "The check codes didn't match, so this sign-in was cancelled. Generate a new QR code on your computer and scan again.";
 "二维码过期了，在电脑上重新生成一个再扫" = "The QR code expired. Generate a new one on your computer and scan again.";
-"这台手机还没拿到聊天记录的钥匙，不能给电脑授权。先在“我 → 聊天恢复密码”里输入恢复密码" = "This phone doesn't have your message keys yet, so it can't sign in your computer. Enter your recovery key in Me → Recovery Key first.";
+"这台手机还没拿到聊天记录的钥匙，不能给电脑授权。先在“我 → 隐私和安全 → 通行密钥”里恢复聊天记录" = "This phone doesn't have your message keys yet, so it can't sign in your computer. Restore your chats in Me → Privacy & Security → Passkey first.";
 "电脑上的 Beam 版本太旧，先更新" = "Beam on your computer is out of date. Update it first.";
 "电脑没登录成功，在电脑上重新开始" = "Your computer couldn't sign in. Start again on your computer.";
 "这个二维码不是电脑登录用的" = "This QR code isn't for signing in a computer.";

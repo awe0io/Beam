@@ -268,8 +268,13 @@ final class FakeChatService: ChatService {
     func enableRecovery() async throws -> String { throw ChatServiceError.unavailable }
     func resetRecoveryKey() async throws -> String { throw ChatServiceError.unavailable }
     func recover(with key: String) async throws {}
-    func startIdentityReset() async throws -> IdentityResetAuth { throw ChatServiceError.unavailable }
-    func finishIdentityReset(password: String?) async throws -> String { throw ChatServiceError.unavailable }
+    var lastIdentityResetEnableRecovery: Bool?
+
+    func startIdentityReset() async throws -> IdentityResetAuth { .none }
+    func finishIdentityReset(password: String?, enableRecovery: Bool) async throws -> String? {
+        lastIdentityResetEnableRecovery = enableRecovery
+        return enableRecovery ? "AAAA BBBB CCCC" : nil
+    }
     func cancelIdentityReset() async {}
     func signOutRisk() async -> SignOutRisk { .none }
     func finishBackupUpload(timeout: Duration) async -> Bool { true }

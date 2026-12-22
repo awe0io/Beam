@@ -4,11 +4,14 @@ import SwiftUI
 /// “隐私和安全”页（参考 Telegram 隐私和安全页结构与 docs/DESIGN.md 彩色图标块规范）：
 /// 集中管理已屏蔽的用户、面容 ID 锁、通行密钥、登录密码、邮箱登录和 Apple 登录。
 struct PrivacyAndSecurityView: View {
+    var highlightAppLock = false
     let onExplainStoreEncryption: () -> Void
 
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blockedCount: Int?
     @State private var appLockProblem: String?
+    @State private var isHighlightingAppLock = false
 
     private var showsApple: Bool { AppleSignIn.isSupported && app.appleLinked != nil }
 
@@ -33,6 +36,12 @@ struct PrivacyAndSecurityView: View {
         #endif
         .hidesTabBarWithTransition()
         .onAppear { Task { await refresh() } }
+        .task(id: highlightAppLock) {
+            guard highlightAppLock else { return }
+            withAnimation(Motion.snappy(reduceMotion)) { isHighlightingAppLock = true }
+            try? await Task.sleep(for: .seconds(1.2))
+            withAnimation(Motion.gentle(reduceMotion)) { isHighlightingAppLock = false }
+        }
         .topNotice(String(localized: "没打开"), message: $appLockProblem)
     }
 
@@ -60,6 +69,7 @@ struct PrivacyAndSecurityView: View {
             } trailing: {
                 AppLockToggle(problem: $appLockProblem)
             }
+            .background(isHighlightingAppLock ? Color.beamAccentSoft : .clear)
             .accessibilityIdentifier("privacy-app-lock")
 
             #if os(macOS)
@@ -182,21 +192,25 @@ struct PrivacyAndSecurityView: View {
         } else {
             switch app.recovery {
             case .disabled:
-                Text("未开启").foregroundStyle(Color.beamDanger)
+                Text("未开启").foregroundStyle(StatusTone.progress.color)
             case .needsRecoveryKey:
-                Text("待恢复").foregroundStyle(Color.accentColor)
+                Text("待恢复").foregroundStyle(StatusTone.progress.color)
             case .enabled:
                 if PasskeyService.isSupported {
                     switch app.passkeyState {
-                    case .available, .newerVersion, .unsupported:
+                    case .available:
                         Text("已开启").foregroundStyle(StatusTone.success.color)
-                    case .none, .outdated:
-                        Text("未开启").foregroundStyle(Color.beamDanger)
-                    case .checking, .unreachable:
+                    case .none:
+                        Text("未开启").foregroundStyle(StatusTone.progress.color)
+                    case .outdated:
+                        Text("已过期").foregroundStyle(Color.beamDanger)
+                    case .newerVersion:
+                        Text("版本较新").foregroundStyle(StatusTone.progress.color)
+                    case .checking, .unreachable, .unsupported:
                         EmptyView()
                     }
                 } else {
-                    Text("已开启").foregroundStyle(StatusTone.success.color)
+                    Text("由 iPhone 管理").foregroundStyle(.secondary)
                 }
             case .unknown:
                 EmptyView()

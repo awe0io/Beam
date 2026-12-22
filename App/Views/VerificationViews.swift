@@ -32,9 +32,13 @@ struct VerifyDeviceSheet: View {
     @State private var keyEntryShown = false
     @State private var autoStarted = false
 
+    /// 从恢复页直接点“向手机发送验证请求”进来：跳过选项页直接发起验证并展示表情比对流程（Codex 审查）。
+    private let startImmediately: Bool
+
     /// - Parameter otherDevice: 聊天页提前查好的结果，打开时不用先转圈；这里还会再查一次，以新的为准。
-    init(otherDevice: Bool? = nil) {
+    init(otherDevice: Bool? = nil, startImmediately: Bool = false) {
         _hasOtherDevice = State(initialValue: otherDevice)
+        self.startImmediately = startImmediately
     }
 
     private enum Route: Equatable {
@@ -43,6 +47,7 @@ struct VerifyDeviceSheet: View {
 
     private var route: Route {
         if app.verification != nil, !app.verificationIsIncoming { return .flow }
+        if startImmediately { return .onlyOtherDevice }
         if keyEntryShown { return .keyEntry }
         // 重置好了：新的恢复密码亮着让用户存。
         if app.unsavedRecoveryKey != nil { return .newKey }
@@ -68,8 +73,10 @@ struct VerifyDeviceSheet: View {
                 case .flow:
                     VerificationFlowView(onFinish: { dismiss() })
                 case .keyEntry, .newKey:
-                    RecoveryKeyView(title: String(localized: "验证这台设备"))
-                        .onAppear { if route == .keyEntry { keyEntryShown = true } }
+                    RecoveryKeyView(title: String(localized: "验证这台设备")) {
+                        Task { await app.startVerification() }
+                    }
+                    .onAppear { if route == .keyEntry { keyEntryShown = true } }
                 case .checking, .onlyOtherDevice:
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -85,7 +92,9 @@ struct VerifyDeviceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .navigationDestination(for: VerifyRoute.self) { _ in
-                RecoveryKeyView(title: String(localized: "验证这台设备"))
+                RecoveryKeyView(title: String(localized: "验证这台设备")) {
+                    Task { await app.startVerification() }
+                }
             }
             #if os(macOS)
             .toolbar {

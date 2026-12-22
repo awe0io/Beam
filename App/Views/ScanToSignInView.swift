@@ -311,6 +311,7 @@ struct ScanToSignInView: View {
     @State private var model = ScanToSignInModel()
     @State private var torchOn = false
     @State private var isShowingRecovery = false
+    @State private var isVerifyingDevice = false
 
     /// 扫码这一步：相机铺满整个 Sheet，导航栏藏起来，按钮和说明浮在相机上（照用户的 Tempo“扫码配对”）。
     private var showsCamera: Bool { model.phase == .scanning || model.phase == .connecting || model.phase == .addingFriend }
@@ -352,7 +353,16 @@ struct ScanToSignInView: View {
         .sheet(isPresented: $isShowingRecovery) {
             RecoveryKeySheet(isPresented: $isShowingRecovery)
         }
+        .sheet(isPresented: $isVerifyingDevice) {
+            VerifyDeviceSheet()
+        }
         .onChange(of: isShowingRecovery) { _, showing in
+            if !showing, model.phase == .needsRecovery,
+               app.deviceVerification != .unverified, app.recovery != .needsRecoveryKey {
+                model.scanAgain()
+            }
+        }
+        .onChange(of: isVerifyingDevice) { _, showing in
             if !showing, model.phase == .needsRecovery,
                app.deviceVerification != .unverified, app.recovery != .needsRecoveryKey {
                 model.scanAgain()
@@ -421,7 +431,13 @@ struct ScanToSignInView: View {
                 Text("这台手机还没拿到加密钥匙，先用通行密钥恢复后，再扫电脑的二维码，电脑就能同步全部历史聊天。")
             } actions: {
                 VStack(spacing: 12) {
-                    Button { isShowingRecovery = true } label: {
+                    Button {
+                        if app.deviceVerification == .unverified {
+                            isVerifyingDevice = true
+                        } else {
+                            isShowingRecovery = true
+                        }
+                    } label: {
                         ButtonLabel(title: String(localized: "去恢复"))
                     }
                     .buttonStyle(.glassProminent)

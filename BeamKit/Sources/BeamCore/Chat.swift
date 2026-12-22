@@ -518,7 +518,7 @@ extension ChatServiceError: LocalizedError {
         case .userNotFound: localized("找不到这个用户，检查一下用户名")
         case .cannotChatWithSelf: localized("这是你自己，自己的设备之间用“我的设备”互传")
         case .roomNotFound: localized("找不到这个聊天")
-        case .wrongRecoveryKey: localized("没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次")
+        case .wrongRecoveryKey: localized("没找回来，通行密钥与当前加密备份不匹配，请重试或在已登录的其他设备上验证")
         case .alreadySent: localized("已经发出去了，没能取消")
         case .failed(let message): message
         }
@@ -750,8 +750,9 @@ public protocol ChatService: AnyObject, Sendable {
     func recover(with key: String) async throws
     /// 忘了恢复密码：开始重置加密身份（以前的加密消息在这台设备上再也解不开）。返回要怎么确认是本人。
     func startIdentityReset() async throws -> IdentityResetAuth
-    /// 确认是本人后重置（`password` 只在要登录密码时给），重置好开一个新的恢复密码并返回（只显示这一次）。
-    func finishIdentityReset(password: String?) async throws -> String
+    /// 确认是本人后重置（`password` 只在要登录密码时给）；`enableRecovery` 为 true 时顺便开启新备份并返回内存密钥，
+    /// 不支持通行密钥的平台传 false，只重置加密身份不遗留待保存密钥。
+    func finishIdentityReset(password: String?, enableRecovery: Bool) async throws -> String?
     /// 不重置了。
     func cancelIdentityReset() async
     /// 退出前看看会不会丢聊天记录。
@@ -861,7 +862,7 @@ public final class UnavailableChatService: ChatService {
     public func resetRecoveryKey() async throws -> String { throw ChatServiceError.unavailable }
     public func recover(with key: String) async throws { throw ChatServiceError.unavailable }
     public func startIdentityReset() async throws -> IdentityResetAuth { throw ChatServiceError.unavailable }
-    public func finishIdentityReset(password: String?) async throws -> String { throw ChatServiceError.unavailable }
+    public func finishIdentityReset(password: String?, enableRecovery: Bool) async throws -> String? { throw ChatServiceError.unavailable }
     public func cancelIdentityReset() async {}
     public func signOutRisk() async -> SignOutRisk { .none }
     public func finishBackupUpload(timeout: Duration) async -> Bool { true }

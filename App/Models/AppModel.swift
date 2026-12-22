@@ -34,6 +34,15 @@ enum VerificationStep: Equatable {
     }
 }
 
+/// 再添一把通行密钥时，第 1 步在内存中解出的备份密钥及绑定上下文（绝不展示、不落盘）。
+/// 第 2 步必须核对同一会话、同一账号与同一个 4S 密钥 ID，防止跨设备轮换竞态（Codex 审查）。
+struct UnlockedPasskeyRecovery: Sendable {
+    let recoveryKey: String
+    let secretStorageKeyID: String
+    let userID: String
+    let sessionGeneration: Int
+}
+
 /// 通行密钥找回记录的检查结果（直接向服务器查询，不依赖本机同步缓存）。
 enum PasskeyRecoveryAvailability: Equatable {
     /// 正在向服务器查询。
@@ -1524,7 +1533,12 @@ final class AppModel {
             else {
                 return .none
             }
-            let currentKeyID = try await passkeyCall { try await self.matrix.defaultSecretStorageKeyID() }
+            // 默认 4S 密钥 ID 读不到或为空时不能放行所有同版本记录，按查不到处理（Codex 审查）。
+            guard let currentKeyID = try await passkeyCall({ try await self.matrix.defaultSecretStorageKeyID() }),
+                  !currentKeyID.isEmpty
+            else {
+                return .unreachable
+            }
             let matching = store.matching(keyID: currentKeyID)
             if !matching.isEmpty { return .available(matching) }
             if store.records.contains(where: { $0.version == PasskeyRecovery.version }) {
@@ -1562,13 +1576,17 @@ final class AppModel {
     /// 用通行密钥加密保存内存里的 4S 密钥，写前先现读服务器记录再合并（最多 5 条）。
     /// 存之前和弹完系统通行密钥之后都会核对 4S 默认密钥 ID，防止另一台设备中途换新导致把旧密钥标成新 ID（Codex 审查）。
     @discardableResult
-    func saveRecoveryKeyWithPasskey(_ recoveryKey: String, verifiedAgainstServer: Bool = false) async throws -> Int {
+    func saveRecoveryKeyWithPasskey(
+        _ recoveryKey: String,
+        expectedKeyID explicitExpectedKeyID: String? = nil,
+        verifiedAgainstServer: Bool = false
+    ) async throws -> Int {
         guard PasskeyService.isSupported else { throw PasskeyServiceError.unavailable }
         guard let chat, let session, !isSigningOut else { throw ChatServiceError.unavailable }
         let generation = sessionGeneration
         await passkeyCleanupTask?.value
         try ensureSamePasskeySession(session, generation: generation, chat: chat)
-        let expectedKeyID = (recoveryKey == unsavedRecoveryKey) ? unsavedRecoveryKeyID : nil
+        let expectedKeyID = explicitExpectedKeyID ?? ((recoveryKey == unsavedRecoveryKey) ? unsavedRecoveryKeyID : nil)
         if !verifiedAgainstServer && expectedKeyID == nil {
             try await chat.recover(with: recoveryKey)
             try ensureSamePasskeySession(session, generation: generation, chat: chat)
@@ -1640,8 +1658,8 @@ final class AppModel {
         try await saveUnsavedWithPasskey()
     }
 
-    /// 再添一把通行密钥的第 1 步：用已保存的通行密钥在内存中解出 4S 明文（绝不展示），交由第 2 步创建新通行密钥。
-    func unlockForAddingPasskey(records: [PasskeyRecoveryRecord]) async throws -> String {
+    /// 再添一把通行密钥的第 1 步：用已保存的通行密钥在内存中解出 4S 明文并绑定当时的密钥 ID / 会话代次，交由第 2 步核对后封存。
+    func unlockForAddingPasskey(records: [PasskeyRecoveryRecord]) async throws -> UnlockedPasskeyRecovery {
         guard PasskeyService.isSupported else { throw PasskeyServiceError.unavailable }
         guard let chat, let session, !isSigningOut else { throw ChatServiceError.unavailable }
         let generation = sessionGeneration
@@ -1650,7 +1668,11 @@ final class AppModel {
             throw PasskeyServiceError.noMatchingCredential
         }
         try ensureSamePasskeySession(session, generation: generation, chat: chat)
-        let latestKeyID = try await passkeyCall { try await self.matrix.defaultSecretStorageKeyID() }
+        guard let latestKeyID = try await passkeyCall({ try await self.matrix.defaultSecretStorageKeyID() }),
+              !latestKeyID.isEmpty
+        else {
+            throw PasskeyRecoveryError.missingSecretStorageKey
+        }
         try ensureSamePasskeySession(session, generation: generation, chat: chat)
         let key = try PasskeyRecovery.open(
             record: record,
@@ -1660,7 +1682,30 @@ final class AppModel {
         )
         // 用 SDK 核对一次，确认这把密钥与当前备份匹配。
         try await chat.recover(with: key)
-        return key
+        try ensureSamePasskeySession(session, generation: generation, chat: chat)
+        return UnlockedPasskeyRecovery(
+            recoveryKey: key,
+            secretStorageKeyID: latestKeyID,
+            userID: session.userID.description,
+            sessionGeneration: generation
+        )
+    }
+
+    /// 再添一把通行密钥的第 2 步：核对还是同一账号、同一会话且 4S 密钥 ID 未被其他设备轮换后再封存写回（Codex 审查）。
+    @discardableResult
+    func saveAdditionalPasskey(_ unlocked: UnlockedPasskeyRecovery) async throws -> Int {
+        guard PasskeyService.isSupported else { throw PasskeyServiceError.unavailable }
+        guard let session, !isSigningOut,
+              sessionGeneration == unlocked.sessionGeneration,
+              session.userID.description == unlocked.userID
+        else {
+            throw ChatServiceError.unavailable
+        }
+        return try await saveRecoveryKeyWithPasskey(
+            unlocked.recoveryKey,
+            expectedKeyID: unlocked.secretStorageKeyID,
+            verifiedAgainstServer: true
+        )
     }
 
     /// 用通行密钥解开账号数据里的密钥，交给 SDK 找回以前的消息。
@@ -1730,10 +1775,24 @@ final class AppModel {
         }
     }
 
-    /// 确认后重置，重置好的新恢复密码照“开启”一样亮给用户存。
-    /// 密码不对这类失败：这次重置还开着，可以改了再提交，或者取消。
+    /// 确认后重置加密身份：支持通行密钥时顺便开启新 4S 备份并留在内存待通行密钥封存；
+    /// 不支持通行密钥的平台（免签包 / Mac）只重置身份、不生成无法保存的待存密钥，避免卡死（Codex 审查）。
     func finishIdentityReset(password: String?) async throws {
-        try await changeRecovery { try await $0.finishIdentityReset(password: password) }
+        guard let chat else { return }
+        guard !isSigningOut else { throw ChatServiceError.failed(String(localized: "正在退出登录，没有操作")) }
+        guard !isChangingRecovery else { throw ChatServiceError.failed(String(localized: "正在处理，请稍等")) }
+        isChangingRecovery = true
+        defer { isChangingRecovery = false }
+        let generation = sessionGeneration
+        let enableRecovery = PasskeyService.isSupported
+        if let key = try await chat.finishIdentityReset(password: password, enableRecovery: enableRecovery) {
+            let keyID = try? await matrix.defaultSecretStorageKeyID()
+            showRecoveryKey(key, from: chat, keyID: keyID)
+            passkeyCleanupTask?.cancel()
+            passkeyCleanupTask = Task { [weak self] in
+                await self?.clearStalePasskeyRecords(generation: generation)
+            }
+        }
         isResettingIdentity = false
     }
 
@@ -1788,20 +1847,27 @@ final class AppModel {
     /// 退出前看会不会丢聊天记录（没保存通行密钥、钥匙还没传完、最后一台设备），界面据此决定要不要红字提醒。
     func signOutRisk() async -> SignOutRisk {
         if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
-        guard let chat else { return .unknown }
+        guard let chat, session != nil, !isSigningOut else { return .unknown }
+        let generation = sessionGeneration
         let uploaded = await chat.finishBackupUpload(timeout: .seconds(15))
         if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
+        guard sessionGeneration == generation, session != nil, !isSigningOut else { return .unknown }
         if !uploaded { return .backupNotUploaded }
         let risk = await chat.signOutRisk()
         if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
+        guard sessionGeneration == generation, session != nil, !isSigningOut else { return .unknown }
         guard risk == .none else { return risk }
-        // 去掉恢复密码显示后，通行密钥是唯一恢复载体：即使 SDK 开了 4S，服务器上没有匹配通行密钥也按未开启提醒（Codex 审查）。
-        switch await passkeyStoreAvailability() {
-        case .available, .newerVersion:
+        // 去掉恢复密码显示后，通行密钥是唯一恢复载体：即使 SDK 开了 4S，服务器上没有匹配通行密钥也按未开启提醒；
+        // 遇到未知新版本记录或读不到当前 4S ID 时按不确定提醒，不误放行（Codex 审查）。
+        let availability = await passkeyStoreAvailability()
+        if unsavedRecoveryKey != nil || isChangingRecovery { return .unsavedRecoveryKey }
+        guard sessionGeneration == generation, session != nil, !isSigningOut else { return .unknown }
+        switch availability {
+        case .available:
             return .none
         case .none, .outdated:
             return .noRecovery
-        case .checking, .unreachable, .unsupported:
+        case .newerVersion, .checking, .unreachable, .unsupported:
             return .unknown
         }
     }

@@ -8,7 +8,10 @@ struct RecoveryKeyEntry: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var succeeded: Bool
+    /// 嵌在 `VerifyDeviceSheet` 里时由外层接管设备验证；独立打开时直接弹出 `VerifyDeviceSheet`。
+    var onStartDeviceVerification: (() -> Void)? = nil
     @State private var isUsingPasskey = false
+    @State private var isVerifyingDevice = false
     @State private var passkeyState: PasskeyRecoveryAvailability = PasskeyService.isSupported ? .checking : .unsupported
     @State private var passkeyError: String?
 
@@ -40,6 +43,9 @@ struct RecoveryKeyEntry: View {
         .animation(Motion.snappy(reduceMotion), value: passkeyError)
         .sensoryFeedback(.success, trigger: succeeded) { _, new in new }
         .task { await checkPasskey() }
+        .sheet(isPresented: $isVerifyingDevice) {
+            VerifyDeviceSheet(startImmediately: true)
+        }
     }
 
     private var recoveredCard: some View {
@@ -111,13 +117,14 @@ struct RecoveryKeyEntry: View {
         case .none:
             statusCard(
                 symbol: "key.slash.fill",
-                tint: Color.beamDanger,
+                tint: Color.accentColor,
                 title: String(localized: "还没有保存通行密钥"),
                 detail: String(localized: "这个账号还没保存通行密钥。如果还有其他已登录设备，先在那边验证或开启通行密钥；否则只能重置加密备份。"),
-                actionTitle: String(localized: "重新检查")
-            ) {
-                Task { await checkPasskey() }
-            }
+                primaryTitle: String(localized: "用另一台设备验证"),
+                primaryAction: triggerDeviceVerification,
+                secondaryTitle: String(localized: "重新检查"),
+                secondaryAction: { Task { await checkPasskey() } }
+            )
 
         case .outdated:
             statusCard(
@@ -125,10 +132,11 @@ struct RecoveryKeyEntry: View {
                 tint: Color.beamDanger,
                 title: String(localized: "通行密钥已过期"),
                 detail: String(localized: "这个账号的备份钥匙已经更换，旧通行密钥不能再用了。请在已登录的其他设备上重新保存通行密钥或验证这台设备。"),
-                actionTitle: String(localized: "重新检查")
-            ) {
-                Task { await checkPasskey() }
-            }
+                primaryTitle: String(localized: "用另一台设备验证"),
+                primaryAction: triggerDeviceVerification,
+                secondaryTitle: String(localized: "重新检查"),
+                secondaryAction: { Task { await checkPasskey() } }
+            )
 
         case .newerVersion:
             statusCard(
@@ -136,8 +144,10 @@ struct RecoveryKeyEntry: View {
                 tint: Color.accentColor,
                 title: String(localized: "需要更新 Beam"),
                 detail: String(localized: "这份通行密钥记录来自更新版本的 Beam，更新 App 后即可恢复。"),
-                actionTitle: nil,
-                action: {}
+                primaryTitle: nil,
+                primaryAction: {},
+                secondaryTitle: nil,
+                secondaryAction: {}
             )
 
         case .unreachable:
@@ -146,10 +156,11 @@ struct RecoveryKeyEntry: View {
                 tint: Color.accentColor,
                 title: String(localized: "暂时查不到通行密钥"),
                 detail: String(localized: "没连上服务器，检查网络后再试一次。"),
-                actionTitle: String(localized: "重试")
-            ) {
-                Task { await checkPasskey() }
-            }
+                primaryTitle: nil,
+                primaryAction: {},
+                secondaryTitle: String(localized: "重试"),
+                secondaryAction: { Task { await checkPasskey() } }
+            )
 
         case .unsupported:
             deviceSyncCard
@@ -164,13 +175,11 @@ struct RecoveryKeyEntry: View {
                 .accessibilityHidden(true)
             Text("用已登录的手机恢复")
                 .font(.title3.weight(.semibold))
-            Text("当前设备不支持直接调用通行密钥。请先在 iPhone 上用通行密钥恢复聊天记录，然后通过设备验证或在登录时用手机“扫一扫”同步全部历史消息。")
+            Text("当前设备不支持直接调用通行密钥。请先在 iPhone 上用通行密钥恢复聊天记录，然后通过设备验证或在登录时用手机“扫一扫”同步历史消息。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button {
-                Task { await app.startVerification() }
-            } label: {
+            Button(action: triggerDeviceVerification) {
                 OnboardingButtonLabel(title: String(localized: "向手机发送验证请求"))
             }
             .buttonStyle(.glassProminent)
@@ -184,13 +193,23 @@ struct RecoveryKeyEntry: View {
         .background(Color.beamSurface, in: .beamCard)
     }
 
+    private func triggerDeviceVerification() {
+        if let onStartDeviceVerification {
+            onStartDeviceVerification()
+        } else {
+            isVerifyingDevice = true
+        }
+    }
+
     private func statusCard(
         symbol: String,
         tint: Color,
         title: String,
         detail: String,
-        actionTitle: String?,
-        action: @escaping () -> Void
+        primaryTitle: String?,
+        primaryAction: @escaping () -> Void,
+        secondaryTitle: String?,
+        secondaryAction: @escaping () -> Void
     ) -> some View {
         VStack(spacing: 12) {
             Image(systemName: symbol)
@@ -203,12 +222,21 @@ struct RecoveryKeyEntry: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            if let actionTitle {
-                Button(actionTitle, action: action)
+            if let primaryTitle {
+                Button(action: primaryAction) {
+                    OnboardingButtonLabel(title: primaryTitle)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .disabled(app.chat == nil)
+                .padding(.top, 4)
+            }
+            if let secondaryTitle {
+                Button(secondaryTitle, action: secondaryAction)
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
                     .controlSize(.small)
-                    .padding(.top, 4)
+                    .padding(.top, primaryTitle == nil ? 4 : 0)
             }
         }
         .padding(.vertical, 24)
