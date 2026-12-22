@@ -299,8 +299,10 @@ final class SignInModel {
     private func adopt(_ url: URL) {
         if let server, server != url {
             password = ""
-            // 邀请码本来就是这台新服务器的（`useInviteServer`）才留着。
-            if parsedInvite?.host != url.host() || parsedInvite?.token != inviteCode { inviteCode = "" }
+            // 邀请码本来就是这台新服务器的（`useInviteServer`）才留着。和填的域名比，不和 `url` 比：
+            // `.well-known` 可能指到另一个域名（example.org → matrix.example.org）。
+            let host = HomeserverAddress.normalize(serverText)?.host()
+            if parsedInvite?.host != host || parsedInvite?.token != inviteCode { inviteCode = "" }
         }
         server = url
     }
