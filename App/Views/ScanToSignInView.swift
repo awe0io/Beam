@@ -25,6 +25,8 @@ final class ScanToSignInModel {
         case scanning
         /// 扫到好友的二维码，正在开私聊。
         case addingFriend
+        /// 手机自己还没恢复聊天记录（缺少交叉签名私钥），不能直接授权电脑扫码登录（Codex 审查）。
+        case needsRecovery
         case connecting
         case checkCode(String)
         case approve
@@ -121,6 +123,12 @@ final class ScanToSignInModel {
         guard app.supportsQRLogin else {
             rejectedCode = code
             scanHint = String(localized: "你的服务器不支持扫码登录电脑")
+            return
+        }
+        // MSC4108 扫码授权依赖手机已持有交叉签名私钥；手机未恢复时直接拦截并引导先用通行密钥恢复（Codex 审查）。
+        if app.deviceVerification == .unverified || app.recovery == .needsRecoveryKey {
+            scanner.setScanning(false)
+            phase = .needsRecovery
             return
         }
         phase = .connecting
@@ -302,6 +310,7 @@ struct ScanToSignInView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 64
     @State private var model = ScanToSignInModel()
     @State private var torchOn = false
+    @State private var isShowingRecovery = false
 
     /// 扫码这一步：相机铺满整个 Sheet，导航栏藏起来，按钮和说明浮在相机上（照用户的 Tempo“扫码配对”）。
     private var showsCamera: Bool { model.phase == .scanning || model.phase == .connecting || model.phase == .addingFriend }
@@ -340,6 +349,15 @@ struct ScanToSignInView: View {
         .task(id: model.browserURL) { await openBrowser() }
         .onDisappear { model.cancel() }
         .sensoryFeedback(.success, trigger: model.successes)
+        .sheet(isPresented: $isShowingRecovery) {
+            RecoveryKeySheet(isPresented: $isShowingRecovery)
+        }
+        .onChange(of: isShowingRecovery) { _, showing in
+            if !showing, model.phase == .needsRecovery,
+               app.deviceVerification != .unverified, app.recovery != .needsRecoveryKey {
+                model.scanAgain()
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -396,6 +414,24 @@ struct ScanToSignInView: View {
         case .scanning, .connecting, .addingFriend:
             // 相机另外铺满整个 Sheet（见 body）。
             EmptyView()
+        case .needsRecovery:
+            ContentUnavailableView {
+                Label("先恢复这台手机的聊天记录", systemImage: "person.badge.key.fill")
+            } description: {
+                Text("这台手机还没拿到加密钥匙，先用通行密钥恢复后，再扫电脑的二维码，电脑就能同步全部历史聊天。")
+            } actions: {
+                VStack(spacing: 12) {
+                    Button { isShowingRecovery = true } label: {
+                        ButtonLabel(title: String(localized: "去恢复"))
+                    }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    Button("重新扫码") { model.scanAgain() }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                }
+            }
+            .padding(.top, 40)
         case .checkCode(let code):
             checkCode(code)
         case .approve:

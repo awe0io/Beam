@@ -176,5 +176,52 @@ extension AppTests {
             #expect(!harness.services[0].events.contains(.stop))
             #expect(!harness.services[0].events.contains(.wipe))
         }
+
+        // MARK: 通行密钥退出风险核对
+
+        /// SDK 说已开备份，但服务器上没有匹配的通行密钥记录：按未开启提醒（不能静默放行）。
+        @Test func signOutRiskWarnsWhenPasskeyRecordMissing() async throws {
+            let harness = try Harness(Self.tokenOK)
+            #expect(await harness.started(1))
+            let risk = await harness.app.signOutRisk()
+            #expect(risk == .noRecovery)
+        }
+
+        /// 服务器有匹配当前 4S 密钥 ID 的通行密钥记录：允许放心退出。
+        @Test func signOutRiskPassesWhenMatchingPasskeyExists() async throws {
+            let record = PasskeyRecoveryRecord(
+                credentialID: Data([1, 2, 3]),
+                salt: Data(repeating: 7, count: 32),
+                secretStorageKeyID: "key-1",
+                sealedBox: Data([4, 5, 6]),
+                createdAt: 1_700_000_000_000
+            )
+            let storeJSON = String(decoding: try JSONEncoder().encode(PasskeyRecoveryStore(records: [record])), as: UTF8.self)
+            let harness = try Harness { route, body in
+                if route.hasSuffix("/account_data/\(PasskeyRecovery.accountDataType)") {
+                    return (200, storeJSON)
+                }
+                if route.hasSuffix("/account_data/\(PasskeyRecovery.defaultSecretStorageKeyType)") {
+                    return (200, #"{"key":"key-1"}"#)
+                }
+                return Self.tokenOK(route, body)
+            }
+            #expect(await harness.started(1))
+            let risk = await harness.app.signOutRisk()
+            #expect(risk == .none)
+        }
+
+        /// 服务器查通行密钥接口报错：按不确定提醒，不误放行。
+        @Test func signOutRiskReturnsUnknownWhenPasskeyCheckFails() async throws {
+            let harness = try Harness { route, body in
+                if route.hasSuffix("/account_data/\(PasskeyRecovery.accountDataType)") {
+                    return (503, #"{"errcode":"M_UNKNOWN","error":"down"}"#)
+                }
+                return Self.tokenOK(route, body)
+            }
+            #expect(await harness.started(1))
+            let risk = await harness.app.signOutRisk()
+            #expect(risk == .unknown)
+        }
     }
 }

@@ -43,10 +43,15 @@ struct ChatsView: View {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// “我的设备”下面有没有提醒行（验证设备、存恢复密码、没连上）。
+    /// 账号开了 4S，但服务器上还没存匹配的通行密钥记录（仅在支持通行密钥的设备上提醒）。
+    private var missingPasskey: Bool {
+        PasskeyService.isSupported && app.recovery == .enabled && (app.passkeyState == .none || app.passkeyState == .outdated)
+    }
+
+    /// “我的设备”下面有没有提醒行（验证设备、通行密钥、没连上）。
     private var hasReminder: Bool {
         app.deviceVerification == .unverified || app.unsavedRecoveryKey != nil
-            || app.recovery == .disabled || app.recovery == .needsRecoveryKey || app.chatProblem != nil
+            || app.recovery == .disabled || app.recovery == .needsRecoveryKey || missingPasskey || app.chatProblem != nil
     }
 
     private var visibleRooms: [RoomSummary] {
@@ -80,12 +85,12 @@ struct ChatsView: View {
                     VerifyDeviceReminder(iconSize: ChatListMetrics.avatarSize) { isVerifyingDevice = true }
                         .chatListRow()
                 } else if app.unsavedRecoveryKey != nil {
-                    // 注册后给的恢复密码点了“稍后”：一直提醒，点了回到那一页存。
+                    // 建好备份但还没保存通行密钥：一直提醒，点了继续保存。
                     RecoveryReminder(status: app.recovery, unsaved: true, iconSize: ChatListMetrics.avatarSize) { isShowingRecovery = true }
                         .chatListRow()
-                } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey {
-                    // 没开聊天恢复密码、或这台设备还没输入时提醒一下（点了打开设置页）。
-                    RecoveryReminder(status: app.recovery, iconSize: ChatListMetrics.avatarSize) { isShowingRecovery = true }
+                } else if app.recovery == .disabled || app.recovery == .needsRecoveryKey || missingPasskey {
+                    // 没开通行密钥、待恢复或缺少通行密钥时提醒一下（点了打开通行密钥页）。
+                    RecoveryReminder(status: app.recovery, missingPasskey: missingPasskey, iconSize: ChatListMetrics.avatarSize) { isShowingRecovery = true }
                         .chatListRow()
                 }
             }
@@ -688,9 +693,7 @@ private struct AddFriendSheet: View {
     }
 }
 
-/// 恢复密码的 Sheet：亮出来以后下拉关不掉，点“我已经存好了”收起来；手边没地方存可以点左上角“稍后”，
-/// 那串留在内存里，聊天页顶上一直提醒，点了回到这页（App 被关了下次打开先问存好没有）。
-/// 聊天页顶上的提醒、注册后自动弹出（MainView）都用它。
+/// 通行密钥设置与恢复的 Sheet：聊天页顶部提醒、注册引导和扫码前恢复都用它。
 struct RecoveryKeySheet: View {
     @Binding var isPresented: Bool
     @Environment(AppModel.self) private var app
@@ -703,7 +706,7 @@ struct RecoveryKeySheet: View {
                     if app.unsavedRecoveryKey != nil {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("稍后") { isPresented = false }
-                                .accessibilityHint("先不存，聊天页顶上会一直提醒")
+                                .accessibilityHint("先不保存，聊天页顶上会一直提醒")
                         }
                     }
                     // iOS 下拉就能关，不放多余的关闭按钮（规范第 14 条）；Mac 的 Sheet 没有手势，要留一个。
@@ -716,8 +719,8 @@ struct RecoveryKeySheet: View {
                     #endif
                 }
         }
-        .interactiveDismissDisabled(app.unsavedRecoveryKey != nil)
-        // 点了“我已经存好了”：这页是为了存恢复密码弹的，存好就收起来，不留在设置页让人不知道往哪走。
+        .interactiveDismissDisabled(app.unsavedRecoveryKey != nil || app.isChangingRecovery)
+        // 刚保存完通行密钥：自动收起面板。
         .onChange(of: app.unsavedRecoveryKey) { old, new in
             if old != nil, new == nil { isPresented = false }
         }

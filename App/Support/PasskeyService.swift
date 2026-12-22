@@ -51,7 +51,7 @@ final class PasskeyService: NSObject {
 
         let outcome = try await perform([request])
         guard case .registration(let credentialID, let prfSupported, let prfFirst) = outcome else {
-            throw PasskeyServiceError.failed(String(localized: "系统没返回通行密钥凭据，请改用拷贝或存成文件。"))
+            throw PasskeyServiceError.failed(String(localized: "系统没返回通行密钥凭据，请稍后再试。"))
         }
         guard prfSupported else {
             throw PasskeyServiceError.prfUnsupported
@@ -86,7 +86,7 @@ final class PasskeyService: NSObject {
 
         let outcome = try await perform([request])
         guard case .assertion(let credentialID, let prfFirst) = outcome else {
-            throw PasskeyServiceError.failed(String(localized: "没拿到通行密钥验证结果，请手动输入恢复密码。"))
+            throw PasskeyServiceError.failed(String(localized: "没拿到通行密钥验证结果，请再试一次。"))
         }
         guard records.contains(where: { $0.credentialID == credentialID }) else {
             throw PasskeyServiceError.noMatchingCredential
@@ -160,10 +160,10 @@ final class PasskeyService: NSObject {
             case .notHandled, .notInteractive:
                 return .unavailable
             default:
-                return .failed(String(localized: "通行密钥没验证成，可以再试一次或手动输入恢复密码。"))
+                return .failed(String(localized: "通行密钥没验证成，请再试一次。"))
             }
         }
-        return .failed(String(localized: "通行密钥没验证成，可以再试一次或手动输入恢复密码。"))
+        return .failed(String(localized: "通行密钥没验证成，请再试一次。"))
     }
 }
 
@@ -215,11 +215,11 @@ enum PasskeyServiceError: Error, Sendable, Equatable, UserFacingError {
         case .cancelled:
             nil
         case .unavailable:
-            String(localized: "这台设备现在用不了通行密钥，请改用恢复密码文字或文件。")
+            String(localized: "这台设备现在用不了通行密钥，请使用正式版 iPhone 或已登录设备验证。")
         case .prfUnsupported:
-            String(localized: "这台设备或所选的密码管理器不支持通行密钥加密，请改用拷贝或存成文件。")
+            String(localized: "所选的密码管理器不支持通行密钥加密，请改用 iCloud 钥匙串或系统“密码”重试。")
         case .noMatchingCredential:
-            String(localized: "这台设备上找不到和当前账号匹配的通行密钥，请手动输入恢复密码或用另一台设备验证。")
+            String(localized: "这台设备上找不到和当前账号匹配的通行密钥，请用另一台已登录的设备验证。")
         case .failed(let message):
             message
         }

@@ -110,7 +110,7 @@ struct DeactivateAccountView: View {
             if let error {
                 Text(error).foregroundStyle(StatusTone.danger.color)
             } else {
-                Text("这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的恢复密码加密，服务器解不开）。")
+                Text("这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的聊天备份密钥加密，服务器解不开）。")
             }
         }
     }
@@ -142,7 +142,7 @@ struct DeactivateAccountView: View {
                     if let error {
                         Text(error).foregroundStyle(StatusTone.danger.color)
                     } else {
-                        Text("输入登录密码确认是你本人（不是聊天恢复密码）。")
+                        Text("输入登录密码确认是你本人。")
                     }
                     if app.appleLinked == true {
                         Text("这个账号关联了 Apple。用密码注销的话，那个 Apple 账号以后不能再注册 Beam；授权要自己到“设置 → 你的名字 → 通过 Apple 登录”里移除。")

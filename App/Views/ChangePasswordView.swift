@@ -103,7 +103,7 @@ struct ChangePasswordView: View {
                         .buttonStyle(.borderless)
                 }
             } else {
-                Text("至少 8 位。聊天恢复密码不受影响。")
+                Text("至少 8 位。通行密钥和加密聊天不受影响。")
             }
         }
         if !usesApple {

@@ -127,11 +127,11 @@
 "%@ 邀请你加入群聊" = "%@ invited you to join the group";
 
 // 通行密钥找回
-"没能用通行密钥加密恢复密码，请改用拷贝或存成文件。" = "Couldn't encrypt your recovery key with a passkey. Copy it or save it to a file instead.";
-"这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 或手动输入恢复密码。" = "This passkey record was saved by a newer version of Beam. Update Beam or enter your recovery key manually.";
-"聊天恢复密码已经换过新的，这把通行密钥里存的是旧的，请手动输入新的恢复密码。" = "Your recovery key has been replaced, so this passkey holds the old one. Enter your new recovery key manually.";
-"解不开这份通行密钥记录，可能已经被改过或与当前账号不匹配，请手动输入恢复密码。" = "Couldn't unlock this passkey record. It may have been changed or belong to a different account. Enter your recovery key manually.";
-"还没读到聊天恢复密码的加密标识，稍后再试。" = "Couldn't read your recovery key identifier yet. Try again in a moment.";
+"没能用通行密钥加密聊天备份，请稍后再试。" = "Couldn't encrypt your chat backup with a passkey. Try again in a moment.";
+"这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 后再试。" = "This passkey record was saved by a newer version of Beam. Update Beam and try again.";
+"通行密钥已重置过，这把旧通行密钥不能再用了。请改用新的通行密钥或在已登录的其他设备上验证。" = "Your passkey has been reset, so this older passkey no longer works. Use your new passkey or verify on another signed-in device.";
+"解不开这份通行密钥记录，可能与当前账号不匹配，请用另一把通行密钥或在已登录的其他设备上验证。" = "Couldn't unlock this passkey record. It may belong to a different account. Use another passkey or verify on another signed-in device.";
+"还没读到聊天备份的加密标识，稍后再试。" = "Couldn't read your chat backup identifier yet. Try again in a moment.";
 "另一台设备也在改通行密钥记录，这次没存上，请稍后再试。" = "Another device was changing your passkey records at the same time, so this one wasn't saved. Try again in a moment.";
 "这台服务器注册不验证邮箱，邀请码不能关" = "This server doesn't verify email at sign-up, so invite codes can't be turned off";
 "服务器配置里写着固定的邀请码，要先去掉它才能关" = "The server config has a fixed invite code. Remove it first.";

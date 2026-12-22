@@ -444,7 +444,7 @@ private struct ResetPasswordSection: View {
             Button("重置，已登录的设备不动") { reset(target, logoutDevices: false) }
             Button("重置，并让他所有设备退出", role: .destructive) { reset(target, logoutDevices: true) }
         } message: { target in
-            Text("\(target.userID) 的旧密码马上失效。怀疑账号被别人用了，就让所有设备退出；退出后没设聊天恢复密码的话，以前的加密消息可能看不到。")
+            Text("\(target.userID) 的旧密码马上失效。怀疑账号被别人用了，就让所有设备退出；退出后没开通行密钥的话，以前的加密消息可能看不到。")
         }
     }
 

@@ -186,7 +186,7 @@ final class SignInModel {
                 : String(localized: "输登录密码关联上，以后点“通过 Apple 继续”就能登录")
             default: String(localized: "密码只发给你的服务器")
             }
-        case .newPassword: String(localized: "至少 8 位。聊天恢复密码是另一个，不受影响")
+        case .newPassword: String(localized: "至少 8 位。通行密钥和加密聊天不受影响")
         case .name: String(localized: "别人在聊天里看到的名字，以后随时能改；空着就先显示用户名")
         case .email:
             switch mode {

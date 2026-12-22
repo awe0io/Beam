@@ -2043,8 +2043,8 @@ private struct UndecryptableHelp: ViewModifier {
                     isShowingRecovery = true
                 } else {
                     // 分不出是哪一种（SDK 不给），两种都说：重置过的旧消息以前也说“会自动补上”，是错的（用户 2026-12-22）。
-                    let base = String(localized: "新消息可能是钥匙还没传过来，对方上线后一般会自动补上。登录这台设备之前的旧消息，重置过聊天恢复密码就找不回来了。")
-                    hint = app.recovery == .disabled ? base + String(localized: "开启聊天恢复密码后，换设备也能找回以前的消息。") : base
+                    let base = String(localized: "新消息可能是钥匙还没传过来，对方上线后一般会自动补上。登录这台设备之前的旧消息，重置过通行密钥或加密备份就找不回来了。")
+                    hint = app.recovery == .disabled ? base + String(localized: "开启通行密钥后，换设备也能恢复以前的消息。") : base
                 }
             }
             .topNotice(String(localized: "为什么解不开"), message: $hint, tone: .progress)
