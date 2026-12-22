@@ -301,9 +301,29 @@ jobs:
             fi
           fi
           key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          # 新 runner 没有开发证书，archive 会在账号里新建一张（私钥随 runner 删掉就没用了），攒到上限签名就失败
+          # （2026-12-18）。传完（成不成都）只吊销这台 runner 钥匙串里的那张
+          # （别的分支可能同时在传，不能碰它们的）；开头再清掉别的轮留下、超过 2 小时的。
+          venv="$RUNNER_TEMP/asc-venv"
+          export ASC_KEY_PATH="$key" ASC_KEY_ID ASC_ISSUER_ID
+          can_clean=""
+          cleanup() {
+            if [ -n "$can_clean" ]; then
+              "$venv/bin/python" scripts/asc-dev-certs.py revoke-mine \
+                || echo "::warning::没吊销掉这一轮新建的开发证书（scripts/asc-dev-certs.py）"
+            fi
+            rm -f "$key"
+          }
           # 签名、上传中途失败退出时也要删掉钥匙文件（原来最后一行的 rm 走不到）。
-          trap 'rm -f "$key"' EXIT
+          trap cleanup EXIT
           (umask 077 && printf '%s\n' "$ASC_KEY_P8" > "$key")
+          if python3 -m venv "$venv" && "$venv/bin/pip" install -q 'pyjwt[crypto]'; then
+            "$venv/bin/python" scripts/asc-dev-certs.py revoke-older 2 \
+              || echo "::warning::没清掉旧的开发证书"
+            can_clean=1
+          else
+            echo "::warning::装不上 pyjwt，这一轮不清理开发证书"
+          fi
           # 写进文件后环境变量里就不留了，后面 xcodebuild 等子进程拿不到。
           unset ASC_KEY_P8
           auth=(-allowProvisioningUpdates

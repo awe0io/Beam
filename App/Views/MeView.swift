@@ -101,13 +101,20 @@ struct MeView: View {
     var body: some View {
         ZStack(alignment: .top) {
             scrollView
-            #if os(iOS)
-            topBar
-            #endif
+                #if os(iOS)
+                // 系统导航栏留着（推入、返回的转场照系统的），内容却照旧从状态栏下面开始排，不让到导航栏下面：
+                // 屏幕上的位置和原来藏着导航栏时一样，灵动岛头像吸附、名字停在两边按钮中间都不变。
+                .padding(.top, ScreenInsets.top)
+                .ignoresSafeArea(.container, edges: .top)
+                #endif
         }
         .background(Color.beamBackground)
         #if os(iOS)
-        .toolbarVisibility(.hidden, for: .navigationBar)
+        // 标题留着给返回菜单和旁白用，显示上拿掉（名字在页面里，往上滚时停在顶上）。
+        .navigationTitle("我")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
+        .toolbar { toolbar }
         .sheet(isPresented: $isSearchingSettings) {
             SettingsSearchSheet(items: searchItems) { openSearchResult($0) }
         }
@@ -239,7 +246,7 @@ struct MeView: View {
     private var headerBottomPadding: CGFloat { interpolate(0, 18) }
     /// 展开 16（和页面边距一样），收起 88（让出右上角“编辑”）。
     #if os(iOS)
-    private static let reservedTopWidth = MeTopBar.reservedWidth
+    private static let reservedTopWidth = MeToolbar.reservedWidth
     #else
     private static let reservedTopWidth: CGFloat = 88
     #endif
@@ -271,6 +278,10 @@ struct MeView: View {
                 .frame(minHeight: visibleHeight + Metrics.collapseDistance, alignment: .top)
             }
             .scrollIndicators(.hidden)
+            #if os(iOS)
+            // 导航栏底下不糊：停在顶上的名字就在导航栏那一条里，糊了看不清。
+            .scrollEdgeEffectHidden(true, for: .top)
+            #endif
             // 可见高度和滚动位置一起读。上一版单独读可见高度，补高度没生效（用户第二段录屏：往上滚到底
             // 还是只能停在约 45pt，然后慢慢弹回展开）；可见高度本身不变，回调很可能一次都没来。
             // 和滚动位置放在一起，滚动一变就一起送来。
@@ -307,6 +318,11 @@ struct MeView: View {
                 }
             }
         }
+        #if os(iOS)
+        // 往上滚的内容到列表上沿就裁掉。导航栏留着以后系统不再替我们裁，卡片会从停在顶上的名字上面冒出来，
+        // 叠在状态栏的时间上（用户 2026-12-22 录屏，build 625）。头像挂在整页最上层，不受影响。
+        .clipShape(TopEdgeClip())
+        #endif
         // 列表从头像上沿开始，往上滚的内容不会盖到状态栏和灵动岛那一块（那里留给头像和粘连）。
         .padding(.top, Metrics.avatarTopPadding)
     }
@@ -401,9 +417,9 @@ struct MeView: View {
     }
 
     #if os(iOS)
-    /// 顶栏：没有系统导航栏。左边搜设置，右边一颗胶囊放“我的二维码”和“编辑”（参考 WhatsApp）。
-    private var topBar: some View {
-        MeTopBar(isEnabled: app.chat != nil && app.session != nil) {
+    /// 顶栏：系统导航栏里左边搜设置，右边一颗胶囊放“我的二维码”和“编辑”（参考 WhatsApp）。
+    private var toolbar: some ToolbarContent {
+        MeToolbar(isEnabled: app.chat != nil && app.session != nil) {
             isSearchingSettings = true
         } onShowQRCode: {
             isShowingQRCode = true

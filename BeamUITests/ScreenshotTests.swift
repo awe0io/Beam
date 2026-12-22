@@ -30,9 +30,12 @@ final class ScreenshotTests: XCTestCase {
         capture("2-files", appearance)
 
         tab(app, "我")
-        // iOS 的“我”页没有系统导航栏（头像页头），等列表里的一行出现。
+        // “我”页的导航栏不写标题（名字在头像下面），等列表里的一行出现。
         wait(for: app.staticTexts["已登录的设备"], "the me tab", in: appearance)
         capture("3-me", appearance)
+        // 往上滚：头像收进灵动岛，名字停在顶上，卡片不能冒到状态栏那一条。
+        app.swipeUp()
+        capture("3-me-scrolled", appearance)
         app.terminate()
     }
 

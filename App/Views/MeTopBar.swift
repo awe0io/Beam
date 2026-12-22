@@ -3,57 +3,55 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 #if os(iOS)
-/// “我”页顶栏（参考 WhatsApp 的“自己”页，用户 2026-12-18 定）：左边一颗玻璃圆按钮搜设置，
-/// 右边一颗玻璃胶囊里放“我的二维码”和“编辑”。都悬浮在内容上面，不占地方（硬规则 3、4）。
-struct MeTopBar: View {
+/// “我”页顶栏（参考 WhatsApp 的“自己”页，用户 2026-12-18 定）：左上一颗玻璃圆按钮搜设置，
+/// 右上一颗玻璃胶囊里放“我的二维码”和“编辑”。放进系统导航栏（不自己画、不藏导航栏）：
+/// 藏着导航栏时推入二级页、右滑返回，返回键和标题会先往左跳一下再跟着页面走（2026-12-18 录屏逐帧看到的）。
+struct MeToolbar: ToolbarContent {
     let isEnabled: Bool
     let onSearch: () -> Void
     let onShowQRCode: () -> Void
     let onEdit: () -> Void
 
-    var body: some View {
-        HStack {
-            Button(action: onSearch) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: Circle())
-            .accessibilityLabel("搜索设置")
-            .accessibilityIdentifier("me-search")
-            Spacer()
-            HStack(spacing: 0) {
-                Button(action: onShowQRCode) {
-                    Image(systemName: "qrcode")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 48, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("我的二维码")
-                .accessibilityIdentifier("me-qr-code")
-                Button(action: onEdit) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 48, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("编辑昵称")
-                .accessibilityIdentifier("me-edit")
-            }
-            .glassEffect(.regular.interactive(), in: Capsule())
-            .disabled(!isEnabled)
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button("搜索设置", systemImage: "magnifyingglass", action: onSearch)
+                .accessibilityIdentifier("me-search")
         }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 16)
-        .padding(.top, 2)
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("我的二维码", systemImage: "qrcode", action: onShowQRCode)
+                .accessibilityIdentifier("me-qr-code")
+                .disabled(!isEnabled)
+            Button("编辑昵称", systemImage: "pencil", action: onEdit)
+                .accessibilityIdentifier("me-edit")
+                .disabled(!isEnabled)
+        }
     }
 
-    /// 停在顶上的名字左右要让出的宽度：右边胶囊 96 + 边距 16。
+    /// 停在顶上的名字左右要让出的宽度：右边胶囊约 96 + 边距 16。
     static let reservedWidth: CGFloat = 112
+}
+
+/// 只裁上沿：左右和下面放开，内容照旧能滚到底栏下面。
+struct TopEdgeClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX - 1000, y: rect.minY, width: rect.width + 2000, height: rect.height + 1000))
+    }
+}
+
+enum ScreenInsets {
+    /// 窗口顶上的安全区（状态栏 / 灵动岛那一条，不含导航栏）。“我”页内容从这里开始排，
+    /// 和原来藏着导航栏时屏幕上的位置一样，灵动岛头像的吸附位置就不用改。
+    @MainActor static var top: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }?
+            .safeAreaInsets.top
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.windows.first?.safeAreaInsets.top }
+                .first
+            ?? 0
+    }
 }
 
 // MARK: - 我的二维码
