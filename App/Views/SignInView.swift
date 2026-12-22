@@ -854,10 +854,11 @@ extension SignInView {
 /// 纯色胶囊按钮的按下反馈：按下时微降不透明度，不可点时变淡。
 private struct CapsulePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        Body(configuration: configuration)
+        PressedLabel(configuration: configuration)
     }
 
-    private struct Body: View {
+    // 不能叫 Body：会和 ButtonStyle 的关联类型 Body 撞名，编译不过。
+    private struct PressedLabel: View {
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
 
