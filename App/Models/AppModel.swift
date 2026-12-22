@@ -118,6 +118,8 @@ final class AppModel {
     private(set) var chat: (any ChatService)?
 
     @ObservationIgnored let matrix: any MatrixSession
+    typealias ChatFactory = @MainActor (MatrixCredentials, CredentialVault?) -> any ChatService
+    @ObservationIgnored private let makeChat: ChatFactory
     /// 正在进行的那次核对令牌：同时来的都等它的结果，不各自返回“没核对”（#118 第二轮：SDK 报认证错误时
     /// 正赶上回到前台的核对，以前直接拿到 nil、进了“输入密码”，那次核对随后说令牌有效也撤不回来）。
     @ObservationIgnored private var validation: Task<SessionValidation?, Never>?
@@ -180,8 +182,10 @@ final class AppModel {
     @ObservationIgnored private var verificationEventsTask: Task<Void, Never>?
 
     /// 钥匙串里有上次登录的令牌就直接进主界面，不等联网（后台再核对）。
-    init(matrix: any MatrixSession) {
+    /// `makeChat` 只有测试才换（BeamMacTests）。
+    init(matrix: any MatrixSession, makeChat: @escaping ChatFactory = AppModel.makeChatService) {
         self.matrix = matrix
+        self.makeChat = makeChat
         // 上次没发完的副本、旧版本的下载目录：这时还没有在发的东西，整个清掉。
         OutgoingFiles.sweep()
         RecoveryKeyExport.cleanUp()
@@ -291,7 +295,7 @@ final class AppModel {
             if let prebuilt = prebuiltChat, prebuilt.deviceID == credentials.deviceID {
                 service = prebuilt.service
             } else {
-                service = Self.makeChatService(credentials, vault: matrix.vault)
+                service = makeChat(credentials, matrix.vault)
             }
             prebuiltChat = nil
             storeUnencrypted = credentials.storeKey == nil
@@ -983,7 +987,7 @@ final class AppModel {
         await chat?.suspend()
     }
 
-    private static func makeChatService(_ credentials: MatrixCredentials, vault: CredentialVault?) -> any ChatService {
+    private static func makeChatService(_ credentials: MatrixCredentials, _ vault: CredentialVault?) -> any ChatService {
         MatrixChatService(credentials: credentials, vault: vault)
     }
 

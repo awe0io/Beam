@@ -1,5 +1,4 @@
 import BeamCore
-import CryptoKit
 import Foundation
 import MatrixRustSDK
 import Synchronization
@@ -1280,7 +1279,7 @@ public actor MatrixChatService: ChatService {
     public func clearAttachmentCache() async {
         let folder = downloadsFolder
         // 清之前就在下的作废：下完了也不再落盘，不然刚清掉又冒出来（#185）。
-        files.gate.invalidate { AttachmentCache.clear(folder) }
+        files.clear(folder)
     }
 
     private func refreshProfile() async {
@@ -2256,62 +2255,15 @@ final class MatrixChatRoom: ChatRoom {
         return try await client.uploadMedia(mimeType: "application/octet-stream", data: data, progressWatcher: nil)
     }
 
-    /// 下到 <账号缓存目录>/Downloads/<来源的哈希>/<文件名>，下过的直接用；退出登录时随库删掉。
-    /// SDK 解密时的临时文件也放在账号目录下（MediaTemp），不落到系统的 tmp 里。
+    /// 落盘、取消、作废怎么处理见 `AttachmentDownloader`。
     func download(_ attachment: Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
-        // 下载期间清了缓存、退到后台放开了 SDK：代次对不上，结果不落盘（#185）。
-        let generation = files.gate.generation
-        let temp = cache.appending(path: "MediaTemp", directoryHint: .isDirectory)
-        let folder = cache
-            .appending(path: "Downloads", directoryHint: .isDirectory)
-            .appending(path: Self.digest(attachment.source), directoryHint: .isDirectory)
-        let destination = folder.appending(path: Self.safeFilename(attachment.filename))
-        if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
-            AttachmentCache.touch(folder)
-            return destination
-        }
-        do {
-            let source = try MediaSource.fromJson(json: attachment.source)
-            try files.gate.write(since: generation) { try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true) }
-            let file = try await client.getMediaFile(
-                mediaSource: source, filename: attachment.filename,
+        try await AttachmentDownloader(cache: cache, files: files).download(attachment) { [client] tempDir in
+            try await client.getMediaFile(
+                mediaSource: try MediaSource.fromJson(json: attachment.source), filename: attachment.filename,
                 mimeType: attachment.mimeType ?? "application/octet-stream",
                 // 不进 SDK 的媒体缓存：下好的文件就放在 Downloads 里，存两份白占空间。
-                useCache: false, tempDir: temp.path(percentEncoded: false),
+                useCache: false, tempDir: tempDir,
                 progressWatcher: progress.map { DownloadProgress(expectedSize: attachment.size, report: $0) })
-            // SDK 的下载不跟着任务取消，会一直下完：取消了的到这里丢掉，不落盘（#185）。
-            try Task.checkCancellation()
-            // 下载期间退出登录了：账号目录已经删了，不再建回来、不落明文（临时文件随 file 释放删掉）。
-            // 锁里只做建目录和改名（MediaTemp 和 Downloads 在同一个卷上，persist 是改名，很快）。
-            // 同一个附件两处同时下（提前下载和点开撞上、转发的同一个文件）：先落盘的算数，后到的直接用它（#66）。
-            let path = destination.path(percentEncoded: false)
-            var persisted = false
-            try files.gate.write(since: generation) {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                if FileManager.default.fileExists(atPath: path) {
-                    persisted = true
-                } else {
-                    persisted = try file.persist(path: path)
-                }
-            }
-            if !persisted {
-                // 改不了名（不在同一个卷上）才拷：拷大文件放在锁外，拷完再在锁里挪过去。目录被清掉时拷会失败，不会建回来。
-                let partial = folder.appending(path: ".\(UUID().uuidString).part")
-                defer { try? FileManager.default.removeItem(at: partial) }
-                try FileManager.default.copyItem(atPath: try file.path(), toPath: partial.path(percentEncoded: false))
-                try files.gate.write(since: generation) {
-                    if !FileManager.default.fileExists(atPath: path) { try FileManager.default.moveItem(at: partial, to: destination) }
-                }
-            }
-            // 运行期间也按上限清（以前只在启动时清，一直不关 App 会越攒越多，#66）。
-            files.trimSoon(cache.appending(path: "Downloads", directoryHint: .isDirectory), keeping: folder)
-            return destination
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // 取消了、作废了以后才报的错（目录被清掉、连接断了）不算下载失败，界面不提示。
-            if Task.isCancelled || !files.gate.isCurrent(generation) { throw CancellationError() }
-            throw ChatServiceError.failed(localized("“\(attachment.filename)”没下载下来，请稍后再试"))
         }
     }
 
@@ -2324,16 +2276,6 @@ final class MatrixChatRoom: ChatRoom {
         } catch {
             throw ChatServiceError.failed(localized("图片没加载出来"))
         }
-    }
-
-    private static func digest(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// 文件名里去掉路径分隔符，空的叫“文件”。
-    private static func safeFilename(_ name: String) -> String {
-        let cleaned = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? localized("文件") : cleaned
     }
 
     func loadOlder() async throws -> Bool {
@@ -3437,32 +3379,6 @@ final class Broadcast<Value: Sendable>: Sendable {
 
 // MARK: - 本机存储
 
-/// 这个账号 + 设备在本机的 SDK 数据库目录：数据放 Application Support（不进 iCloud 备份），
-/// 缓存放 Caches。再记一下服务器用哪种 Sliding Sync。
-/// 账号目录的写入闸（`FileGate`）和下载落盘后的后台清理。
-final class AccountFiles: Sendable {
-    let gate = FileGate()
-    /// 后台清理正在跑（下载很多时不重复起）。
-    private let trimming = Mutex(false)
-
-    /// 下载落盘后在后台按上限清一次；刚下好的那个先摸一下（改成最近用过），不会被清掉。
-    /// 一小时内打开过的也不删：预下载在后台完成时，用户可能正开着另一个大视频在看、在分享。
-    func trimSoon(_ downloads: URL, keeping folder: URL) {
-        AttachmentCache.touch(folder)
-        let start = trimming.withLock { running -> Bool in
-            guard !running else { return false }
-            running = true
-            return true
-        }
-        guard start else { return }
-        Task.detached(priority: .background) { [self] in
-            if gate.isOpen { AttachmentCache.trim(downloads, keeping: folder, sparingRecent: 3600) }
-            trimming.withLock { $0 = false }
-        }
-    }
-
-}
-
 /// 聊天库放哪：有共享容器（App Group，通知扩展也要开这个库）放共享容器，没有（免签包、Mac）放 App 自己的。
 enum StoreRoots {
     typealias Roots = (data: URL, cache: URL)
@@ -3492,6 +3408,8 @@ enum StoreRoots {
     static var all: [Roots] { [app] + (shared.map { [$0] } ?? []) }
 }
 
+/// 这个账号 + 设备在本机的 SDK 数据库目录：数据放 Application Support（不进 iCloud 备份），
+/// 缓存放 Caches。再记一下服务器用哪种 Sliding Sync。
 struct StorePaths: Sendable {
     let data: URL
     let cache: URL

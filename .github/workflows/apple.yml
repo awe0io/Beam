@@ -21,6 +21,7 @@ on:
       - "BeamMatrix/**"
       - "NotificationService/**"
       - "BeamUITests/**"
+      - "BeamMacTests/**"
       - "project.yml"
       - "VERSION"
       - "scripts/l10n.py"
@@ -221,6 +222,20 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      # App（BeamMacTests）和 BeamMatrix 的单元测试，都在这台 Mac 上直接跑（#190）。
+      - name: Test macOS
+        if: ${{ !cancelled() && needs.plan.outputs.simulator == 'true' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Beam.xcodeproj \
+            -scheme BeamMac \
+            -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            test | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
       - name: Build the unsigned app for devices
         if: needs.plan.outputs.ipa == 'true'
         env:

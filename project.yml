@@ -180,6 +180,22 @@ targets:
         LSApplicationCategoryType: public.app-category.social-networking
         ITSAppUsesNonExemptEncryption: false
         NSHumanReadableCopyright: GPL-3.0
+  # App 的单元测试（会话、退出登录、会话页的收尾），挂在 Mac 版上跑，不用开模拟器。
+  # 不在这里再写 BeamCore 的依赖：测试包直接用 App 里链好的那份，再链一份类型就对不上了。
+  BeamMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: BeamMacTests
+    dependencies:
+      - target: BeamMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam.mactests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Beam.app/Contents/MacOS/Beam"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        CODE_SIGN_STYLE: Automatic
   # 截图用的 UI 测试（scripts/screenshots.sh），只在 iPhone 模拟器上跑。
   BeamUITests:
     type: bundle.ui-testing
@@ -208,3 +224,12 @@ schemes:
     build:
       targets:
         BeamMac: all
+        BeamMacTests: [test]
+    test:
+      config: Debug
+      # 宿主 App 不读钥匙串里的登录、不问通知权限（UITestLaunch）。
+      environmentVariables:
+        BEAM_UITEST_UNIT: "1"
+      targets:
+        - BeamMacTests
+        - package: BeamMatrix/BeamMatrixTests

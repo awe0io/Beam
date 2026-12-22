@@ -75,7 +75,7 @@ private final class Delivery: @unchecked Sendable {
         let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         // 交给系统前最后核一次：这一刻已经退出登录、开了应用锁，就不写解出来的内容（#188）。
         let isCurrent = payload.isCurrent()
-        let text = isCurrent && !AppLockSetting.isEnabled() ? text : .fallback
+        let text = payload.displayable(text)
         content.title = text.title
         content.subtitle = text.subtitle
         content.body = text.body
