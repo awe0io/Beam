@@ -316,7 +316,7 @@ private func isolatedDefaults() -> UserDefaults {
                 : .json(403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
         }
         let done = try await client.login(homeserver: base, email: "a@example.com", password: "right", deviceName: "Beam iPhone")
-        #expect(done.userID.localpart == "lin")
+        #expect(done.userID == "@lin:beam.example.com")
         #expect(StubServer.shared.log.last?.json["email"] as? String == "a@example.com")
         #expect(StubServer.shared.log.last?.json["initial_device_display_name"] as? String == "Beam iPhone")
         await #expect(throws: MatrixAccountError.wrongEmailOrPassword) {

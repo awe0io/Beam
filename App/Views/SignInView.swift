@@ -54,6 +54,88 @@ struct SignInView: View {
     }
 
     var body: some View {
+        watchingInputs
+            .sensoryFeedback(.success, trigger: model.confirmations)
+            .sensoryFeedback(.warning, trigger: shakes)
+            .sensoryFeedback(.selection, trigger: model.step)
+            .onAppear {
+                model.serverTextChanged(using: app)
+                Task { await app.refreshAppleOffer() }
+                if startsFromLaunchScreen {
+                    Task { await playLaunchHandoff() }
+                }
+            }
+            .onChange(of: model.step) { _, newStep in
+                showsPassword = false
+                if newStep == .mode {
+                    dismissKeyboard()
+                } else {
+                    #if os(macOS)
+                    focusedStep = newStep
+                    #endif
+                }
+            }
+            .onChange(of: app.session != nil) { _, signedIn in
+                if signedIn {
+                    dismissKeyboard()
+                }
+            }
+            #if os(macOS)
+            .onChange(of: model.isWorking) { _, working in
+                if !working, model.step != .mode {
+                    focusedStep = model.step
+                }
+            }
+            .onChange(of: focusRequests) {
+                if model.step != .mode {
+                    focusedStep = model.step
+                }
+            }
+            #endif
+            // 苹果给的是转发地址，看不出以前注册过没有。
+            .alert(String(localized: "你有 Beam 账号了吗？"), isPresented: $model.asksAppleAccount) {
+                Button("创建新账号") { model.createWithApple(app) }
+                Button("关联已有账号") { model.linkWithApple() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("你隐藏了邮箱，Beam 认不出你以前注册过没有。已经有账号就关联上，不然会多出一个新账号。")
+            }
+            .sheet(isPresented: $isShowingQRSignIn) {
+                if let server = model.server {
+                    QRSignInView(homeserver: server)
+                }
+            }
+    }
+
+    /// 输入框改动的监听单独一层：和 body 里的写成一长串，编译器推不动类型。
+    private var watchingInputs: some View {
+        stages
+            .onChange(of: model.serverText) {
+                typingPulse += 1
+                app.dismissSignInNotice()
+                model.serverTextChanged(using: app)
+            }
+            .onChange(of: model.usernameText) {
+                inputEdited()
+                model.usernameTextChanged(using: app)
+            }
+            .onChange(of: model.password) { inputEdited() }
+            .onChange(of: model.newPassword) { inputEdited() }
+            .onChange(of: model.nameText) { inputEdited() }
+            .onChange(of: model.emailText) { inputEdited() }
+            .onChange(of: model.codeText) {
+                // 发了新码会把框清空，那不是用户在改。
+                if !model.codeText.isEmpty { inputEdited() }
+                // 填满 6 位（多半是系统自动填的）就直接交，不用再点。
+                if model.codeTextChanged() { submit() }
+            }
+            .onChange(of: model.inviteCode) {
+                inputEdited()
+                model.inviteCodeChanged()
+            }
+    }
+
+    private var stages: some View {
         GeometryReader { proxy in
             ZStack {
                 if model.step == .mode {
@@ -73,79 +155,6 @@ struct SignInView: View {
         }
         .background(Color.beamChatBackground.ignoresSafeArea())
         .animation(Motion.brand(reduceMotion), value: model.step == .mode)
-        .sensoryFeedback(.success, trigger: model.confirmations)
-        .sensoryFeedback(.warning, trigger: shakes)
-        .sensoryFeedback(.selection, trigger: model.step)
-        .onAppear {
-            model.serverTextChanged(using: app)
-            Task { await app.refreshAppleOffer() }
-            if startsFromLaunchScreen {
-                Task { await playLaunchHandoff() }
-            }
-        }
-        .onChange(of: model.step) { _, newStep in
-            showsPassword = false
-            if newStep == .mode {
-                dismissKeyboard()
-            } else {
-                #if os(macOS)
-                focusedStep = newStep
-                #endif
-            }
-        }
-        .onChange(of: app.session != nil) { _, signedIn in
-            if signedIn {
-                dismissKeyboard()
-            }
-        }
-        .onChange(of: model.serverText) {
-            typingPulse += 1
-            app.dismissSignInNotice()
-            model.serverTextChanged(using: app)
-        }
-        .onChange(of: model.usernameText) {
-            inputEdited()
-            model.usernameTextChanged(using: app)
-        }
-        .onChange(of: model.password) { inputEdited() }
-        .onChange(of: model.newPassword) { inputEdited() }
-        .onChange(of: model.nameText) { inputEdited() }
-        .onChange(of: model.emailText) { inputEdited() }
-        .onChange(of: model.codeText) {
-            // 发了新码会把框清空，那不是用户在改。
-            if !model.codeText.isEmpty { inputEdited() }
-            // 填满 6 位（多半是系统自动填的）就直接交，不用再点。
-            if model.codeTextChanged() { submit() }
-        }
-        .onChange(of: model.inviteCode) {
-            inputEdited()
-            model.inviteCodeChanged()
-        }
-        #if os(macOS)
-        .onChange(of: model.isWorking) { _, working in
-            if !working, model.step != .mode {
-                focusedStep = model.step
-            }
-        }
-        .onChange(of: focusRequests) {
-            if model.step != .mode {
-                focusedStep = model.step
-            }
-        }
-        #endif
-        // 苹果给的是转发地址，看不出以前注册过没有。
-        .alert(String(localized: "你有 Beam 账号了吗？"), isPresented: $model.asksAppleAccount) {
-            Button("创建新账号") { model.createWithApple(app) }
-            Button("关联已有账号") { model.linkWithApple() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("你隐藏了邮箱，Beam 认不出你以前注册过没有。已经有账号就关联上，不然会多出一个新账号。")
-        }
-        .sheet(isPresented: $isShowingQRSignIn) {
-            if let server = model.server {
-                QRSignInView(homeserver: server)
-            }
-        }
     }
 
     /// 首屏与分步页切换：退场 0.10 秒先走完，进场延迟 0.09 秒再出来，新旧两屏文字绝不叠在一起。
