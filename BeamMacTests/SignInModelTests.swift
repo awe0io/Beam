@@ -13,7 +13,7 @@ import Testing
         model.choose(.register)
         #expect(model.step == .username)
         #expect(model.completed.map(\.step) == [.mode])
-        #expect(model.completed.first?.value == "注册")
+        #expect(model.completed.first?.value == SignInModel.Mode.register.label)
 
         model.usernameText = "lin"
         #expect(model.currentInputIsValid)
