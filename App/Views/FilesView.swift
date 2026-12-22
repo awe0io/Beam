@@ -25,7 +25,8 @@ struct FilesView: View {
             #if os(iOS)
             // 照 Luma：左上头像 + “文件”，后面跟着现在看的聊天，点了换（和聊天页同一种顶栏，切栏时标题不跳）。
             .rootHeader(String(localized: "文件")) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // 上下居中：按基线对齐时，44pt 高的菜单把标题往上顶，比聊天页的标题高 4pt，切栏时会跳。
+                HStack(spacing: 8) {
                     RootTitleText(title: String(localized: "文件"))
                     roomMenu
                 }
