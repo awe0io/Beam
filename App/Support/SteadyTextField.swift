@@ -1,0 +1,127 @@
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+/// 登录 / 注册用的输入框：从头到尾键盘不掉下去。
+///
+/// 系统的 `TextField` 按回车会先收键盘，等服务器时 `.disabled` 也会丢焦点，键盘掉下去又弹回来。这里直接包 `UITextField`：
+/// 回车不交出焦点；锁住时（`isLocked`）只是不收新的字，字先藏起来（它变成气泡飞走了），焦点还在；
+/// 换步骤是一个新的框，进了窗口就把焦点从旧的那个直接接过来（旧框还在淡出，没离开窗口）。
+struct SteadyTextField: UIViewRepresentable {
+    struct Traits: Equatable {
+        var keyboard: UIKeyboardType = .default
+        var contentType: UITextContentType?
+        var isSecure = false
+        var returnKey: UIReturnKeyType = .next
+    }
+
+    let placeholder: String
+    @Binding var text: String
+    let traits: Traits
+    let isLocked: Bool
+    /// 加一就把焦点放回来（没过校验、点了输入框）。
+    let focusRequest: Int
+    let label: String
+    let identifier: String
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.autocapitalizationType = .none
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.text = text
+        apply(to: field)
+        context.coordinator.focusRequest = focusRequest
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        // 只在真的不一样时写回去：每次都写会打断输入法组字和自动填充。
+        if field.text != text { field.text = text }
+        apply(to: field)
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            field.becomeFirstResponder()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Field, context: Context) -> CGSize? {
+        let ideal = uiView.intrinsicContentSize
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal.width
+        return CGSize(width: width, height: max(44, ideal.height))
+    }
+
+    private func apply(to field: Field) {
+        field.placeholder = placeholder
+        field.accessibilityLabel = label
+        field.accessibilityIdentifier = identifier
+        field.textColor = isLocked ? .clear : .label
+        field.tintColor = isLocked ? .clear : nil
+        if field.textContentType != traits.contentType { field.textContentType = traits.contentType }
+        if field.keyboardType != traits.keyboard { field.keyboardType = traits.keyboard }
+        if field.returnKeyType != traits.returnKey { field.returnKeyType = traits.returnKey }
+        if field.isSecureTextEntry != traits.isSecure { field.setSecure(traits.isSecure) }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: SteadyTextField
+        var focusRequest = 0
+
+        init(_ parent: SteadyTextField) { self.parent = parent }
+
+        @objc func changed(_ field: UITextField) {
+            let text = field.text ?? ""
+            if parent.text != text { parent.text = text }
+        }
+
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+            guard !parent.isLocked else { return false }
+            // 整段粘贴（邀请文字）：系统会把换行变成空格，邀请码就拆不出来了，所以原样交给模型。
+            if string.count > 1, string.contains(where: \.isNewline), let range = Range(range, in: textField.text ?? "") {
+                parent.text = (textField.text ?? "").replacingCharacters(in: range, with: string)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return false
+            }
+            return true
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            if !parent.isLocked { parent.onSubmit() }
+            return false
+        }
+    }
+
+    final class Field: UITextField {
+        private var hasTakenFocus = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !hasTakenFocus else { return }
+            hasTakenFocus = true
+            if !becomeFirstResponder() {
+                // 窗口刚建好时可能还不肯给，下一轮再要一次。
+                Task { [weak self] in self?.becomeFirstResponder() }
+            }
+        }
+
+        /// 切回密文后系统会在下一次输入时清空整个框：重新填一遍，它就不清了。
+        func setSecure(_ secure: Bool) {
+            isSecureTextEntry = secure
+            guard secure, isFirstResponder, let current = text, !current.isEmpty else { return }
+            text = nil
+            insertText(current)
+        }
+    }
+}
+#endif

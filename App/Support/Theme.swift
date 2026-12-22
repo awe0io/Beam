@@ -74,6 +74,11 @@ enum Motion {
         reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.36, bounce: 0.1)
     }
 
+    /// 登录 / 注册：回答从输入框飞成气泡、飞回去，下一个问题冒出来。
+    static func send(_ reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.18) : .spring(duration: 0.34, bounce: 0.12)
+    }
+
     /// 开屏退场：气泡放大一点、整层淡出（`LaunchSplash`）。
     static func launch(_ reduceMotion: Bool) -> Animation {
         reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.36)

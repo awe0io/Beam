@@ -51,6 +51,8 @@ final class ScreenshotTests: XCTestCase {
         welcome.tap()
         // 默认用 Beam 的服务器、不提服务器，首屏是“登录还是注册”。
         wait(for: app.buttons["signin-mode-register"], "the sign-in mode step", in: appearance)
+        // 三行选项依次升起，等它们停稳。
+        Thread.sleep(forTimeInterval: 1)
         capture("5-signin", appearance)
         app.terminate()
     }

@@ -2436,7 +2436,7 @@ private struct MessageBubble: View {
 
 /// 文字气泡的底（照 Luma）：圆角 18，单行是两头全圆的胶囊；一段的最后一条带“冒泡”的尾巴：
 /// 气泡下角鼓出一个小圆，外面再跟一个小圆点。自己的在右下，对方的在左下。
-private struct BubbleBackground: View {
+struct BubbleBackground: View {
     let isOwn: Bool
     let hasTail: Bool
 

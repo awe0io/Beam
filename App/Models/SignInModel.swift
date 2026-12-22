@@ -2,11 +2,11 @@ import BeamCore
 import Foundation
 import Observation
 
-/// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
+/// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项变成自己的气泡，点了能回去改（硬规则 18）。
 ///
 /// （登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码，默认用 Beam 的服务器 beam.awe0.com，不提服务器。
 /// 选“用自己的服务器”才多一步填域名：输入停下来就在后台找服务器（`.well-known` + versions），
-/// 找到了框里出绿勾，回车即过；做完收成顶部的“服务器”小条。
+/// 找到了框里出绿勾，回车即过；做完也是一条气泡。
 @MainActor
 @Observable
 final class SignInModel {
@@ -32,7 +32,7 @@ final class SignInModel {
 
         static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
 
-        /// 收成小条时的名字。
+        /// 读屏念气泡、输入框占位用的名字。
         var label: String {
             switch self {
             case .server: String(localized: "服务器")
@@ -61,7 +61,7 @@ final class SignInModel {
     var step: Step = .mode {
         didSet { if step != oldValue { movedBack = step < oldValue } }
     }
-    /// 最近一次换步骤是往回（点做完的小条改、服务器说用户名被占又退回去）：新的一步从左边进来（#39）。
+    /// 最近一次换步骤是往回（点做完的气泡改、服务器说用户名被占又退回去）：问题直接显示，不打点。
     private(set) var movedBack = false
     var serverText = SignInModel.defaultServer
     var usernameText = ""
@@ -70,13 +70,15 @@ final class SignInModel {
 
     private(set) var mode: Mode?
     private(set) var server: URL? = SignInModel.defaultServerURL
-    /// 选了“用自己的服务器”：多一步填域名，顶部显示“服务器”小条。默认（Beam 的服务器）都不提。
+    /// 选了“用自己的服务器”：多一步填域名，对话里多一条“服务器”。默认（Beam 的服务器）都不提。
     private(set) var usesOwnServer = false
     private(set) var localpart: String?
     private(set) var serverCheck: ServerCheck = .idle
     private(set) var error: String?
-    /// 粘贴的邀请文字说要换服务器、和现在的不一样：邀请码那一步下面蓝字提醒怎么换（不是出错）。
-    private(set) var inviteServerHint: String?
+    /// 粘贴的邀请文字写着别的服务器：邀请码那一步下面蓝字提醒，旁边一个按钮换过去（不是出错）。
+    private(set) var inviteServer: String?
+    /// 从邀请文字里拆出来的邀请码和它的服务器：换到那台服务器时这个码留着，不用再粘一遍。
+    @ObservationIgnored private var parsedInvite: (token: String, host: String?)?
     /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮就地转圈。
     private(set) var isWorking = false
     /// 每次校验没过加一，界面跟着晃一下、给警告触感。
@@ -86,7 +88,7 @@ final class SignInModel {
 
     @ObservationIgnored private var serverTask: Task<Void, Never>?
 
-    var question: String {
+    func question(for step: Step) -> String {
         switch step {
         case .server: String(localized: "你的服务器")
         case .mode: Self.modeQuestion
@@ -96,7 +98,7 @@ final class SignInModel {
         }
     }
 
-    var hint: String {
+    func hint(for step: Step) -> String {
         switch step {
         case .server: String(localized: "填你自己搭的 Matrix 服务器的域名")
         case .mode: Self.modeHint
@@ -180,10 +182,11 @@ final class SignInModel {
     func inviteCodeChanged() {
         guard let parsed = InviteShareText.parse(inviteCode) else { return }
         inviteCode = parsed.token
-        inviteServerHint = nil
+        inviteServer = nil
+        parsedInvite = (parsed.token, parsed.server.flatMap(HomeserverAddress.normalize)?.host())
         guard let wanted = parsed.server, let wantedURL = HomeserverAddress.normalize(wanted),
               wantedURL.host() != server?.host(), wantedURL.host() != HomeserverAddress.normalize(serverText)?.host() else { return }
-        inviteServerHint = String(localized: "这个邀请码是 \(wanted) 上的：点上面的“方式”回到开头，选“用自己的服务器”填 \(wanted)，再注册。")
+        inviteServer = wanted
     }
 
     /// 服务器地址变了：停下来 0.5 秒就在后台找一次。
@@ -239,6 +242,16 @@ final class SignInModel {
         movedBack = true
     }
 
+    /// 邀请码是别的服务器上的：回到服务器一步，域名替他填好（界面看到地址变了会去找），邀请码留着。
+    func useInviteServer() {
+        guard step == .invite, !isWorking, let inviteServer else { return }
+        usesOwnServer = true
+        serverText = inviteServer
+        self.inviteServer = nil
+        error = nil
+        step = .server
+    }
+
     /// 选登录还是注册。
     func choose(_ mode: Mode) {
         guard step == .mode, !isWorking else { return }
@@ -286,7 +299,10 @@ final class SignInModel {
     private func adopt(_ url: URL) {
         if let server, server != url {
             password = ""
-            inviteCode = ""
+            // 邀请码本来就是这台新服务器的（`useInviteServer`）才留着。和填的域名比，不和 `url` 比：
+            // `.well-known` 可能指到另一个域名（example.org → matrix.example.org）。
+            let host = HomeserverAddress.normalize(serverText)?.host()
+            if parsedInvite?.host != host || parsedInvite?.token != inviteCode { inviteCode = "" }
         }
         server = url
     }
@@ -385,7 +401,7 @@ final class SignInModel {
 
     private func advance(to next: Step) {
         error = nil
-        inviteServerHint = nil
+        inviteServer = nil
         confirmations += 1
         step = next
     }

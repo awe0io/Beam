@@ -112,12 +112,15 @@ struct RootView: View {
                     .id(app.sessionGeneration)
                     .transition(.opacity)
             } else if !hasSeenWelcome {
-                // 点“继续”：欢迎页淡出，登录第一步淡入接上，不推入导航。
+                // 点“继续”：欢迎页往上退着淡出，登录页淡入接上，几行选项依次升起。
                 WelcomeView { hasSeenWelcome = true }
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -24)))
             } else {
+                // 登录成功：整页朝你放大一点、淡出，露出下面的主界面（和开屏退场一样）。退场时盖在主界面上面。
                 SignInView()
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.06))))
+                    .zIndex(1)
             }
         }
         .animation(Motion.standard(reduceMotion), value: app.session)

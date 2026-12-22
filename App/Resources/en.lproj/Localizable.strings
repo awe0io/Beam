@@ -108,7 +108,8 @@
 "登录还是注册" = "Sign in or register?";
 "注册要是需要邀请码，找邀请你的人要" = "If registration needs an invite code, ask whoever invited you.";
 "已填好" = "Entered";
-"这个邀请码是 %@ 上的：点上面的“方式”回到开头，选“用自己的服务器”填 %@，再注册。" = "This invite code is for %1$@. Tap “Method” above to go back, choose “Use your own server”, enter %2$@, then register.";
+"这个邀请码是 %@ 上的，要换到那台服务器注册。" = "This invite code is for %@. Switch to that server to register.";
+"换到 %@" = "Switch to %@";
 "先填服务器地址" = "Enter the server address first.";
 "地址不对，填服务器的域名，例如 beam.awe0.com" = "That address isn't right. Enter the server's domain, e.g. beam.awe0.com";
 "先填用户名" = "Enter a username first.";
@@ -120,6 +121,8 @@
 "登录" = "Sign In";
 "%@：%@" = "%1$@: %2$@";
 "回去修改" = "Go back and edit";
+"轻点可修改" = "Tap to edit";
+"正在处理" = "Working on it";
 "改用 Beam 的服务器" = "Use Beam's server instead";
 "忘了密码：Beam 不收邮箱，没法自己找回，请服务器管理员帮你重置。" = "Forgot your password? Beam doesn't collect email, so you can't reset it yourself. Ask your server admin to reset it.";
 "注册即表示同意" = "By registering you agree to the";
