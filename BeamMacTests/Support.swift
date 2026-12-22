@@ -53,7 +53,8 @@ final class TestGate: Sendable {
 
 /// 账号接口的桩：按“方法 路径”和请求体回状态码和 JSON。
 final class StubServer: URLProtocol {
-    typealias Handler = @Sendable (_ route: String, _ body: String) -> (status: Int, json: String)
+    /// 返回 (状态码, JSON)。
+    typealias Handler = @Sendable (_ route: String, _ body: String) -> (Int, String)
     private static let handler = Mutex<Handler?>(nil)
 
     static func client(_ handler: @escaping Handler) -> MatrixAccountClient {
@@ -72,12 +73,12 @@ final class StubServer: URLProtocol {
         let body = request.httpBody ?? request.httpBodyStream.map(Self.read) ?? Data()
         let route = "\(request.httpMethod ?? "GET") \(url.path())"
         let handler = Self.handler.withLock { $0 }
-        let reply = handler?(route, String(decoding: body, as: UTF8.self)) ?? (404, #"{"errcode":"M_NOT_FOUND"}"#)
+        let (status, json) = handler?(route, String(decoding: body, as: UTF8.self)) ?? (404, #"{"errcode":"M_NOT_FOUND"}"#)
         guard let response = HTTPURLResponse(
-            url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])
+            url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])
         else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(reply.json.utf8))
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 

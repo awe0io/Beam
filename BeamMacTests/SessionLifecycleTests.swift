@@ -9,7 +9,7 @@ extension AppTests {
     @Suite @MainActor struct SessionLifecycle {
         nonisolated private static let uia = #"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"uia-1"}"#
         nonisolated private static let whoami = "GET /_matrix/client/v3/account/whoami"
-        nonisolated private static let tokenOK: @Sendable (String, String) -> (status: Int, json: String) = { route, _ in
+        nonisolated private static let tokenOK: StubServer.Handler = { route, _ in
             route == whoami ? (200, #"{"user_id":"@lin:beam.example.com"}"#) : (404, #"{"errcode":"M_NOT_FOUND"}"#)
         }
 

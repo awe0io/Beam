@@ -61,7 +61,7 @@ extension AppTests {
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
             let image = try #require(context.makeImage())
             let data = NSMutableData()
-            let destination = try #require(CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil))
+            let destination = try #require(CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil))
             let gps: [CFString: Any] = [
                 kCGImagePropertyGPSLatitude: 35.68, kCGImagePropertyGPSLatitudeRef: "N",
                 kCGImagePropertyGPSLongitude: 139.76, kCGImagePropertyGPSLongitudeRef: "E",
