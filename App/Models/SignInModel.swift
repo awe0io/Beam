@@ -75,8 +75,10 @@ final class SignInModel {
     private(set) var localpart: String?
     private(set) var serverCheck: ServerCheck = .idle
     private(set) var error: String?
-    /// 粘贴的邀请文字说要换服务器、和现在的不一样：邀请码那一步下面蓝字提醒怎么换（不是出错）。
-    private(set) var inviteServerHint: String?
+    /// 粘贴的邀请文字写着别的服务器：邀请码那一步下面蓝字提醒，旁边一个按钮换过去（不是出错）。
+    private(set) var inviteServer: String?
+    /// 从邀请文字里拆出来的邀请码和它的服务器：换到那台服务器时这个码留着，不用再粘一遍。
+    @ObservationIgnored private var parsedInvite: (token: String, host: String?)?
     /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮就地转圈。
     private(set) var isWorking = false
     /// 每次校验没过加一，界面跟着晃一下、给警告触感。
@@ -86,7 +88,7 @@ final class SignInModel {
 
     @ObservationIgnored private var serverTask: Task<Void, Never>?
 
-    var question: String {
+    func question(for step: Step) -> String {
         switch step {
         case .server: String(localized: "你的服务器")
         case .mode: Self.modeQuestion
@@ -96,7 +98,7 @@ final class SignInModel {
         }
     }
 
-    var hint: String {
+    func hint(for step: Step) -> String {
         switch step {
         case .server: String(localized: "填你自己搭的 Matrix 服务器的域名")
         case .mode: Self.modeHint
@@ -180,10 +182,11 @@ final class SignInModel {
     func inviteCodeChanged() {
         guard let parsed = InviteShareText.parse(inviteCode) else { return }
         inviteCode = parsed.token
-        inviteServerHint = nil
+        inviteServer = nil
+        parsedInvite = (parsed.token, parsed.server.flatMap(HomeserverAddress.normalize)?.host())
         guard let wanted = parsed.server, let wantedURL = HomeserverAddress.normalize(wanted),
               wantedURL.host() != server?.host(), wantedURL.host() != HomeserverAddress.normalize(serverText)?.host() else { return }
-        inviteServerHint = String(localized: "这个邀请码是 \(wanted) 上的：点上面的“方式”回到开头，选“用自己的服务器”填 \(wanted)，再注册。")
+        inviteServer = wanted
     }
 
     /// 服务器地址变了：停下来 0.5 秒就在后台找一次。
@@ -239,6 +242,16 @@ final class SignInModel {
         movedBack = true
     }
 
+    /// 邀请码是别的服务器上的：回到服务器一步，域名替他填好（界面看到地址变了会去找），邀请码留着。
+    func useInviteServer() {
+        guard step == .invite, !isWorking, let inviteServer else { return }
+        usesOwnServer = true
+        serverText = inviteServer
+        self.inviteServer = nil
+        error = nil
+        step = .server
+    }
+
     /// 选登录还是注册。
     func choose(_ mode: Mode) {
         guard step == .mode, !isWorking else { return }
@@ -286,7 +299,8 @@ final class SignInModel {
     private func adopt(_ url: URL) {
         if let server, server != url {
             password = ""
-            inviteCode = ""
+            // 邀请码本来就是这台新服务器的（`useInviteServer`）才留着。
+            if parsedInvite?.host != url.host() || parsedInvite?.token != inviteCode { inviteCode = "" }
         }
         server = url
     }
@@ -385,7 +399,7 @@ final class SignInModel {
 
     private func advance(to next: Step) {
         error = nil
-        inviteServerHint = nil
+        inviteServer = nil
         confirmations += 1
         step = next
     }
