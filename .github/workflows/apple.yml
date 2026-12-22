@@ -93,7 +93,7 @@ jobs:
               # 晚上那轮：App 自上一个正式版以来有改动才发。查正式版时排除预发布。
               latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
                 | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
-              if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App BeamKit BeamMatrix NotificationService project.yml VERSION; then
+              if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App BeamKit BeamMatrix NotificationService ShareExtension project.yml VERSION; then
                 echo "v$latest 以来 App 没有改动"
                 release=false
               fi
@@ -433,7 +433,7 @@ jobs:
           if [ "$head" != "$GITHUB_SHA" ]; then
             app_changes() { # 两个提交之间改了几个 App 相关的文件
               gh api "repos/$GITHUB_REPOSITORY/compare/$1...$2" \
-                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix|NotificationService)/|^(project\\.yml|VERSION)$"))] | length'
+                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix|NotificationService|ShareExtension)/|^(project\\.yml|VERSION)$"))] | length'
             }
             notice() {
               echo "::warning title=这一轮没按原样发版::$1"

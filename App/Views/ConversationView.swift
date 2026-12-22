@@ -721,7 +721,7 @@ final class ConversationModel {
     /// 正在取原文件的项数（iCloud 上的要先下载、大视频要拷一份，可能要好一会儿）：输入栏上方显示“正在准备”（#39）。
     private(set) var preparingCount = 0
     /// 正在取原文件的几批：“正在准备”条上点叉一起取消。
-    @ObservationIgnored private var preparingTasks: [UUID: Task<Void, Never>] = [:]
+    private var preparingTasks: [UUID: Task<Void, Never>] = [:]
 
     /// 不发正在准备的了：每一批在下一项开始前停下，已经拿到的原文件删掉，什么都不发。
     /// 正在从相册取的那一项马上停；别的来源取完才停，取到的也删掉。已经开始发的不受影响。
@@ -739,7 +739,7 @@ final class ConversationModel {
         }
     }
     /// 正在一项项交给 SDK 的几批：关了会话页就不再交后面的。
-    @ObservationIgnored private var sendTasks: [UUID: Task<Void, Never>] = [:]
+    private var sendTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var isClosed = false
     /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
     @ObservationIgnored private var sendGeneration = 0
@@ -803,6 +803,10 @@ final class ConversationModel {
     }
 
     isolated deinit { close() }
+
+    /// 选好的文件还没全交给 SDK（在准备、在查位置、等用户答要不要去掉、在一项项交）：这时关掉会话页，剩下的就不发了。
+    /// 看任务不看 `preparingCount`：它在文件拷完时就归零，后面还要查位置。
+    var isHandlingFiles: Bool { !preparingTasks.isEmpty || !sendTasks.isEmpty || locationQuestion != nil }
 
     struct PreparedFile {
         var file: OutgoingFile

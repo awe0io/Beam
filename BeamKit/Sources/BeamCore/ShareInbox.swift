@@ -166,24 +166,35 @@ public struct ShareInbox: Sendable {
     }
 
     /// 选好发给谁了：文件挪到 `destination`（主程序自己的临时目录），收件箱里的那份删掉。
+    /// 挪到一半不成（空间不够）就挪回去，收件箱里照旧是完整的一份，可以再试。
     /// 挪出来以后锁屏也能读：准备和上传的时候用户可能已经把手机锁了。
     public func claim(_ share: Share, into destination: URL) throws -> [URL] {
         guard let session = session(), share.folder.deletingLastPathComponent().lastPathComponent == session else {
             throw Failure.signedOut
         }
-        defer { remove(share) }
-        return try share.files.enumerated().map { index, file in
-            let slot = destination.appending(path: "\(index)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
-            let target = slot.appending(path: file.lastPathComponent)
-            try FileManager.default.moveItem(at: file, to: target)
-            #if os(iOS)
+        var moved: [(from: URL, to: URL)] = []
+        do {
+            for (index, file) in share.files.enumerated() {
+                let slot = destination.appending(path: "\(index)", directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
+                let target = slot.appending(path: file.lastPathComponent)
+                try FileManager.default.moveItem(at: file, to: target)
+                moved.append((file, target))
+            }
+        } catch {
+            for (from, to) in moved { try? FileManager.default.moveItem(at: to, to: from) }
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        remove(share)
+        #if os(iOS)
+        for (_, target) in moved {
             try? FileManager.default.setAttributes(
                 [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                 ofItemAtPath: target.path(percentEncoded: false))
-            #endif
-            return target
         }
+        #endif
+        return moved.map(\.to)
     }
 
     public func remove(_ share: Share) {

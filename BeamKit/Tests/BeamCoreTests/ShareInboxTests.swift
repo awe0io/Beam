@@ -65,6 +65,25 @@ import Testing
         #expect(fixture.isEmpty())
     }
 
+    /// 取到一半不成：收件箱里还是完整的一份，能再取。
+    @Test func failedClaimKeepsEverything() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let draft = try fixture.inbox.begin()
+        _ = try draft.add(copying: fixture.source("a.txt", "a"), index: 0)
+        _ = try draft.add(copying: fixture.source("b.txt", "b"), index: 1)
+        try fixture.inbox.publish(draft, text: nil)
+        let share = try #require(fixture.inbox.pending().first)
+        // 第二个文件的位置被占着：建不了文件夹。
+        let blocked = fixture.root.appending(path: "blocked", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        try Data().write(to: blocked.appending(path: "1"))
+        #expect(throws: (any Error).self) { _ = try fixture.inbox.claim(share, into: blocked) }
+        #expect(fixture.inbox.pending() == [share])
+        let claimed = try fixture.inbox.claim(share, into: fixture.root.appending(path: "out", directoryHint: .isDirectory))
+        #expect(try claimed.map { String(decoding: try Data(contentsOf: $0), as: UTF8.self) } == ["a", "b"])
+    }
+
     @Test func signedOutCannotSave() throws {
         let fixture = try Fixture(session: nil)
         defer { fixture.cleanUp() }

@@ -27,6 +27,12 @@ final class SharedItems {
 
     /// 这次回到前台已经往下拉、先放着的：不接着弹，下次回来再问。
     @ObservationIgnored private var postponed: Set<String> = []
+    /// 取走上一份的会话页：文件还没全交出去时不问下一份，不然一换会话那份就没了（Codex 审查）。
+    @ObservationIgnored private weak var receiver: ConversationModel?
+
+    private var isHandingOff: Bool {
+        outgoing != nil || receiver?.isHandlingFiles == true
+    }
 
     /// 回到前台、解锁时：清掉过期的，有等着发的就问。
     func refresh() {
@@ -36,15 +42,16 @@ final class SharedItems {
         askNext()
     }
 
+    /// 有下一份就问；上一份还没交接完先不问，交接完会话页再来叫（`SharedItemsReceiver`）。
     func askNext() {
-        guard asking == nil else { return }
+        guard asking == nil, !isHandingOff else { return }
         asking = ShareInbox.shared?.pending().first { !postponed.contains($0.id) }
         if asking != nil {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [ShareText.notificationID])
         }
     }
 
-    /// 选好发给谁。挪不出来（存着的时候过期了、退出登录了）返回 false。
+    /// 选好发给谁。挪不出来（空间不够）返回 false，收件箱里的还在。
     func send(_ share: ShareInbox.Share, to target: String) -> Bool {
         // 放进临时目录的 `*-Inbox`：会话页把它当选择器给的副本，发的时候直接挪走，没发的启动、退出登录时清掉（`OutgoingFiles.sweep`）。
         let folder = FileManager.default.temporaryDirectory
@@ -56,9 +63,10 @@ final class SharedItems {
     }
 
     /// 会话页打开了，来取给它的那份。
-    func take(for target: String) -> Outgoing? {
+    func take(for target: String, by model: ConversationModel) -> Outgoing? {
         guard let outgoing, outgoing.target == target else { return nil }
         self.outgoing = nil
+        receiver = model
         return outgoing
     }
 
@@ -114,8 +122,9 @@ struct SharedItemsReceiver: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.onChange(of: Key(ready: model.phase == .ready, id: items.outgoing?.id), initial: true) { _, key in
-            guard key.ready, let share = items.take(for: target) else { return }
+        content
+        .onChange(of: Key(ready: model.phase == .ready, id: items.outgoing?.id), initial: true) { _, key in
+            guard key.ready, let share = items.take(for: target, by: model) else { return }
             if let text = share.text {
                 model.draft = model.draft.isEmpty ? text : model.draft + "\n" + text
             }
@@ -123,6 +132,11 @@ struct SharedItemsReceiver: ViewModifier {
             if share.stillPhotos > 0 {
                 model.notice = String(localized: "分享菜单只给了实况照片里静态的那张。要连视频一起发，在聊天里点左边的相册按钮选。")
             }
+            // 只有文字：当场就交接完了。
+            if share.files.isEmpty { items.askNext() }
+        }
+        .onChange(of: model.isHandlingFiles) { _, handling in
+            if !handling { items.askNext() }
         }
     }
 }

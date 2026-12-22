@@ -111,11 +111,11 @@ struct ShareTargetSheet: View {
 
     private func send() {
         guard let selection else { return }
-        isHandled = true
         guard SharedItems.shared.send(share, to: selection.draftKey) else {
-            error = String(localized: "分享的内容已经不在了，请重新分享一次")
+            error = String(localized: "没取出来，可能是空间不够了。腾点空间再点一次“发送”。")
             return
         }
+        isHandled = true
         dismiss()
         open(selection)
     }
