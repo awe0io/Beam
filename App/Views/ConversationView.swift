@@ -1965,11 +1965,12 @@ private struct UndecryptableHelp: ViewModifier {
                 } else if app.recovery == .needsRecoveryKey {
                     isShowingRecovery = true
                 } else {
-                    let base = String(localized: "发消息的设备还没把钥匙给这台设备，对方上线后一般会自动补上；一直解不开就请对方再发一次。")
+                    // 分不出是哪一种（SDK 不给），两种都说：重置过的旧消息以前也说“会自动补上”，是错的（用户 2026-12-22）。
+                    let base = String(localized: "新消息可能是钥匙还没传过来，对方上线后一般会自动补上。登录这台设备之前的旧消息，重置过聊天恢复密码就找不回来了。")
                     hint = app.recovery == .disabled ? base + String(localized: "开启聊天恢复密码后，换设备也能找回以前的消息。") : base
                 }
             }
-            .topNotice(String(localized: "解不开这条消息"), message: $hint, tone: .progress)
+            .topNotice(String(localized: "为什么解不开"), message: $hint, tone: .progress)
             .sheet(isPresented: $isVerifyingDevice) { VerifyDeviceSheet() }
             .sheet(isPresented: $isShowingRecovery) { RecoveryKeySheet(isPresented: $isShowingRecovery) }
     }
@@ -1982,6 +1983,8 @@ struct MessageRow: Identifiable {
     enum Content {
         case day(String)
         case message(ChatMessage, senderName: String?, joinsPrevious: Bool)
+        /// 连着的几条（不分谁发的、隔多久）都解不开，合成一行“N 条消息无法解密”（用户 2026-12-22）。
+        case undecryptable(count: Int)
     }
 
     let id: String
@@ -2002,15 +2005,29 @@ struct MessageRow: Identifiable {
         var rows: [MessageRow] = []
         var previous: ChatMessage?
         var lastMessageIndex: Int?
+        /// 正在连着的解不开的消息：几条、第一条的时间。
+        var unreadable: (count: Int, start: Date)?
         for message in messages {
-            let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
-            let gap = previous.map { message.date.timeIntervalSince($0.date) } ?? .infinity
+            if message.kind == .undecryptable, let run = unreadable, let last = lastMessageIndex {
+                // 第一条原来接在同一人的消息后面、现在并成居中的一行：前面那段到此为止，带上尾巴。
+                if run.count == 1, last > 0, case .message = rows[last - 1].content { rows[last - 1].endsGroup = true }
+                rows[last] = MessageRow(id: rows[last].id, content: .undecryptable(count: run.count + 1))
+                unreadable = (count: run.count + 1, start: run.start)
+                previous = message
+                continue
+            }
+            // 刚过了合成的一行：上面的日期是那串第一条的，时间从那里算，跨了天、隔久了就要另写一行。
+            let merged = unreadable.flatMap { $0.count > 1 ? $0 : nil }
+            let anchor = merged?.start ?? previous?.date
+            unreadable = message.kind == .undecryptable ? (count: 1, start: message.date) : nil
+            let newDay = anchor.map { !calendar.isDate($0, inSameDayAs: message.date) } ?? true
+            let gap = anchor.map { message.date.timeIntervalSince($0) } ?? .infinity
             if newDay || gap >= timeGap {
                 // “今天，16:59”：日期后面带这一段第一条的钟点（照 Luma）。
                 let day = RelativeDay.title(for: message.date, now: now, calendar: calendar)
                 rows.append(MessageRow(id: "day-\(message.id)", content: .day(String(localized: "\(day)，\(ChatTime.clock(message.date))"))))
             }
-            let sameSender = !newDay && previous?.senderID == message.senderID
+            let sameSender = merged == nil && !newDay && previous?.senderID == message.senderID
                 && message.date.timeIntervalSince(previous?.date ?? .distantPast) < 300
             let name = showsSenderNames && !message.isOwn && !sameSender ? message.senderName : nil
             if sameSender, message.kind == .redacted, let last = lastMessageIndex,
@@ -2051,6 +2068,22 @@ private struct MessageRowView: View {
             MessageBubble(message: message, senderName: senderName, endsGroup: row.endsGroup,
                           redactedCount: row.redactedCount, receipt: receipt, model: model)
                 .padding(.top, joinsPrevious ? 2 : 8)
+        case .undecryptable(let count):
+            // 和“N 条消息已撤回”一样灰字描边；里面可能有两个人的，放中间。点了看为什么、怎么办。
+            Button { model.explainUndecryptable() } label: {
+                Label("\(count) 条消息无法解密", systemImage: "lock.trianglebadge.exclamationmark")
+                    .font(.subheadline)
+                    .italic()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .overlay { RoundedRectangle.beamMedium.strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5) }
+                    .verticalHitPadding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("看看怎么解开")
+            .frame(maxWidth: .infinity)
+            .padding(.top, 8)
         }
     }
 }
