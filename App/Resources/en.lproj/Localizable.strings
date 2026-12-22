@@ -131,6 +131,8 @@
 "正在找服务器" = "Looking for the server";
 "找到了服务器" = "Server found";
 "格式正确" = "Looks good";
+"正在查用户名" = "Checking the username";
+"这个用户名可以用" = "This username is available";
 "iPhone 上已经登录了 Beam，用这个最省事" = "Easiest if Beam is already signed in on your iPhone";
 "用账号密码登录" = "Sign in with username and password";
 "已经有账号" = "I already have an account";

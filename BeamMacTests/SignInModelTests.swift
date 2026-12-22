@@ -12,12 +12,16 @@ import Testing
 
         model.choose(.register)
         #expect(model.step == .username)
-        #expect(model.completed.map(\.step) == [.mode])
-        #expect(model.completed.first?.value == SignInModel.Mode.register.label)
+        #expect(model.completed.isEmpty)
 
         model.usernameText = "lin"
+        // 格式对了能继续，但没查过有没有被占：不打勾，光也不填满。
         #expect(model.currentInputIsValid)
-        #expect(model.inputProgress == 1)
+        #expect(!model.isInputVerified)
+        #expect(model.inputProgress < 1)
+
+        model.step = .invite
+        #expect(model.completed.map(\.step) == [.password])
 
         model.edit(.mode)
         #expect(model.step == .mode)

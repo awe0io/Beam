@@ -16,13 +16,6 @@ final class SignInModel {
 
     enum Mode: Equatable {
         case signIn, register
-
-        var label: String {
-            switch self {
-            case .signIn: String(localized: "登录")
-            case .register: String(localized: "注册")
-            }
-        }
     }
 
     enum Step: Int, CaseIterable, Comparable, Identifiable {
@@ -74,6 +67,8 @@ final class SignInModel {
     private(set) var usesOwnServer = false
     private(set) var localpart: String?
     private(set) var serverCheck: ServerCheck = .idle
+    /// 注册时在后台查用户名有没有被占：查过没被占才打勾，被占了当场说。
+    private(set) var nameCheck: NameCheck = .idle
     private(set) var error: String?
     /// 粘贴的邀请文字写着别的服务器：邀请码那一步下面蓝字提醒，旁边一个按钮换过去（不是出错）。
     private(set) var inviteServer: String?
@@ -87,6 +82,14 @@ final class SignInModel {
     private(set) var confirmations = 0
 
     @ObservationIgnored private var serverTask: Task<Void, Never>?
+    @ObservationIgnored private var nameTask: Task<Void, Never>?
+
+    enum NameCheck: Equatable {
+        case idle
+        case checking
+        /// 这台服务器上这个名字没被占。换了名字或服务器就不算数。
+        case available(name: String, server: URL)
+    }
 
     func question(for step: Step) -> String {
         switch step {
@@ -143,8 +146,35 @@ final class SignInModel {
         }
     }
 
+    /// 输入框旁的绿勾：真的核对过才打（找到了服务器、查过用户名没被占、新密码够长）。
+    /// 登录时的用户名和密码、邀请码要交给服务器才知道对不对，不提前打勾。
+    var isInputVerified: Bool {
+        switch step {
+        case .server: serverCheck.isFound
+        case .username: mode == .register && isNameAvailable
+        case .password: mode == .register && password.count >= 8
+        case .mode, .invite: false
+        }
+    }
+
+    private var isNameAvailable: Bool {
+        guard let server, let name = MatrixUserID.signInName(fromInput: usernameText)?.localpart else { return false }
+        return nameCheck == .available(name: name, server: server)
+    }
+
+    /// 正在后台核对当前这一项（不锁输入）。
+    var isCheckingInput: Bool {
+        switch step {
+        case .server: serverCheck == .checking
+        case .username: nameCheck == .checking
+        default: false
+        }
+    }
+
     /// 输入框底部光束导轨的充能进度（0...1）：跟着输入和校验走，合格了就填满。
     var inputProgress: Double {
+        // 注册的用户名格式对了还不算完，查过没被占才填满。
+        if step == .username, mode == .register, currentInputIsValid { return isNameAvailable ? 1 : 0.6 }
         if currentInputIsValid { return 1 }
         switch step {
         case .server:
@@ -172,14 +202,11 @@ final class SignInModel {
         return Self.display(server)
     }
 
-    /// 已经做完、收在顶部的步骤和它们的值。
+    /// 已经做完、收在顶部的步骤和它们的值。登录还是注册不占一条：标题和按钮已经写着，返回键能退回去换。
     var completed: [CompletedStep] {
         var items: [CompletedStep] = []
         if usesOwnServer, step > .server, let server {
             items.append(CompletedStep(step: .server, value: Self.display(server)))
-        }
-        if step > .mode, let mode {
-            items.append(CompletedStep(step: .mode, value: mode.label))
         }
         if step > .username, let localpart {
             items.append(CompletedStep(step: .username, value: localpart))
@@ -239,6 +266,41 @@ final class SignInModel {
             // 默认服务器一开始就当作过了：后台找到的地址悄悄换上（一般一样），不打扰已经往下走的用户。
             // 没找到（没网）也不退回，登录时连不上会照常报错。
             if self.step > .server, let result { self.adopt(result) }
+        }
+    }
+
+    /// 注册时用户名变了：停下来 0.5 秒就在后台查一次有没有被占。
+    /// 没连上之类的先不说，点“继续”时会再查一次、照常报错。
+    func usernameTextChanged(using app: AppModel) {
+        nameTask?.cancel()
+        nameCheck = .idle
+        guard step == .username, mode == .register, !isWorking, let server,
+              let parsed = MatrixUserID.signInName(fromInput: usernameText), parsed.server == nil else { return }
+        let text = usernameText
+        nameCheck = .checking
+        nameTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            var problem: MatrixAccountError?
+            var isAvailable = false
+            do {
+                try await app.matrix.checkUsernameAvailable(parsed.localpart, on: server)
+                isAvailable = true
+            } catch {
+                problem = error as? MatrixAccountError
+            }
+            guard !Task.isCancelled, let self else { return }
+            guard self.usernameText == text, self.server == server,
+                  self.step == .username, self.mode == .register, !self.isWorking else {
+                // 查的时候退回去了：别一直停在“正在查”。
+                self.nameCheck = .idle
+                return
+            }
+            self.nameCheck = isAvailable ? .available(name: parsed.localpart, server: server) : .idle
+            switch problem {
+            case .usernameTaken, .usernameReserved, .invalidUsername: self.error = problem?.message
+            default: break
+            }
         }
     }
 
@@ -394,7 +456,10 @@ final class SignInModel {
             guard switched else { return }
         }
         guard let server else { return edit(.server) }
-        if mode == .register {
+        // 后台那次查重不用等了：已经查过没被占就直接过，没查完就在这里查。
+        nameTask?.cancel()
+        if nameCheck == .checking { nameCheck = .idle }
+        if mode == .register, nameCheck != .available(name: name, server: server) {
             // 注册前先查一下有没有被占，被占了当场说，不等到最后一步。
             await working {
                 try await app.matrix.checkUsernameAvailable(name, on: server)
@@ -439,6 +504,7 @@ final class SignInModel {
                 return self.advance(to: .invite)
             }
             // 用户名、密码的问题退回那一步说，邀请码不对就留在这一步。
+            self.nameCheck = .idle
             switch error as? MatrixAccountError {
             case .usernameTaken, .invalidUsername, .usernameReserved: self.step = .username
             case .weakPassword: self.step = .password

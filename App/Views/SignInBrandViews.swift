@@ -531,7 +531,15 @@ struct BeamConduitBar: View {
             }
             let w = min(width, max(24, width * rebound))
             let glowRect = CGRect(x: 0, y: size.height - 7, width: w, height: 7)
-            context.fill(Path(glowRect), with: .color(danger.opacity(isDark ? 0.26 : 0.16)))
+            // 底晕往上化开，不留一条硬边。
+            context.fill(
+                Path(glowRect),
+                with: .linearGradient(
+                    Gradient(colors: [.clear, danger.opacity(isDark ? 0.4 : 0.26)]),
+                    startPoint: CGPoint(x: 0, y: glowRect.minY),
+                    endPoint: CGPoint(x: 0, y: glowRect.maxY)
+                )
+            )
             let barRect = CGRect(x: 0, y: y, width: w, height: barHeight)
             context.fill(Path(barRect), with: .color(danger))
             return
@@ -577,9 +585,9 @@ struct BeamConduitBar: View {
         context.fill(
             Path(glowRect),
             with: .linearGradient(
-                Gradient(colors: [coreBlue.opacity(glowAlpha * 0.45), coreBlue.opacity(glowAlpha)]),
-                startPoint: CGPoint(x: 0, y: y),
-                endPoint: CGPoint(x: litWidth, y: y)
+                Gradient(colors: [.clear, coreBlue.opacity(glowAlpha * 1.5)]),
+                startPoint: CGPoint(x: 0, y: glowRect.minY),
+                endPoint: CGPoint(x: 0, y: glowRect.maxY)
             )
         )
 
