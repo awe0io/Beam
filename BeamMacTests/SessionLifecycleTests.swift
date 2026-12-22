@@ -36,7 +36,8 @@ extension AppTests {
 
             init(_ handler: @escaping StubServer.Handler) throws {
                 let name = "BeamMacTests-\(UUID().uuidString)"
-                let defaults = try #require(UserDefaults(suiteName: name))
+                // UserDefaults 本身线程安全，只是没标 Sendable。
+                nonisolated(unsafe) let defaults = try #require(UserDefaults(suiteName: name))
                 defaults.removePersistentDomain(forName: name)
                 let store = InMemoryCredentialStore(MatrixCredentials(
                     userID: "@lin:beam.example.com", deviceID: "DEV1",
