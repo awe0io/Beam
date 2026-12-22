@@ -205,7 +205,7 @@ private struct ContactLinkSheet: View {
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
-                    .disabled(isWorking || isChecking || notFound || (existingRoom == nil && app.chat == nil))
+                    .disabled(isWorking || isChecking || notFound || app.chat == nil)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("contact-link-start")
@@ -240,11 +240,7 @@ private struct ContactLinkSheet: View {
     }
 
     private func start() {
-        if let room = existingRoom {
-            dismiss()
-            open(.room(id: room.id, name: room.name, isDirect: true))
-            return
-        }
+        // 已有私聊也统一走 directChat(with:)：由它确认房间已加密且只有两人，避免直接打开别的客户端建的明文私聊（Codex 审查）。
         guard let chat = app.chat, !isWorking else { return }
         isWorking = true
         error = nil
@@ -253,7 +249,7 @@ private struct ContactLinkSheet: View {
             do {
                 let roomID = try await chat.directChat(with: user)
                 dismiss()
-                open(.room(id: roomID, name: fetchedName ?? user.localpart, isDirect: true))
+                open(.room(id: roomID, name: displayName, isDirect: true))
             } catch {
                 if case ChatServiceError.userNotFound = error { notFound = true }
                 self.error = error.userMessage
