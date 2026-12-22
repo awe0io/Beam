@@ -67,7 +67,7 @@
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-org/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
 - `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示（`BeamMatrix` 的 `NotificationDecryptor`，只读开库、多进程锁、不刷新令牌），做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。推送里的字一律不用（网关不可信）：认不出这次登录的记号（`PushSession`）、解不开、开了应用锁、超时都只显示“新消息”。推送的约定（网关、appID、`default_payload`、显示的字）在 BeamCore 的 `Push.swift`。
 - `BeamMacTests/`：App 的单元测试（Swift Testing，挂在 Mac 版上跑，不开模拟器）：退出 / 失效 / 注销的先后、认证误报后重建、会话页关掉时的发送和下载。聊天服务、会话、账号接口用 `Support.swift` 里的桩。和 `BeamMatrix/Tests`（下载落盘、扫码审批页、通知扩展和退出抢着来）一起由 `BeamMac` 方案跑，PR 上的“Test macOS”那步就是。
-- `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它。
+- `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它；`SignInWalkthroughTests` 登录注册走查，`scripts/record-signin.sh` 跑它并录屏。
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
@@ -76,7 +76,8 @@
 - `scripts/`：开发和 CI 脚本。
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
   - `screenshots.sh`：iPhone 模拟器上跑 UI 测试，导出浅色、深色截图。
-  - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动），`source` 进来用。
+  - `record-signin.sh`：iPhone 模拟器上连假服务器 `fake-homeserver.py`（mac 上跑不了 tuwunel，只有登录注册的几个接口，格式照 tuwunel 实际返回的抄），把注册、登录走一遍并录屏。改了登录页的动画、键盘就跑：`gh workflow run screenshots.yml --ref <分支> -f signin=true`。
+  - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动、导出截图），`source` 进来用。
   - `asc-dev-certs.py`：吊销云端传 TestFlight 时 Xcode 自动建的开发证书（“Created via API”；每轮新 runner 建一张，私钥随 runner 删掉，攒到上限签名就失败，2026-12-18）。`apple.yml` 每轮开头清掉超过 2 小时的、传完吊销这一轮建的；人在 Xcode 里建的证书不碰。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
   - `launch-logo.py`：从应用图标抠出开屏标志（浅色、深色两套，透明底），换了图标重跑。

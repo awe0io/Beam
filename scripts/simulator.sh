@@ -1,4 +1,4 @@
-# 模拟器上跑 UI 测试共用的几个函数，screenshots.sh 和 record-tabbar.sh 用 source 引进来。
+# 模拟器上跑 UI 测试共用的几个函数，screenshots.sh 和 record-signin.sh 用 source 引进来。
 # 要先设好 ROOT（仓库根目录）和 DERIVED（DerivedData 目录）。
 
 beautify() {
@@ -45,4 +45,39 @@ build_for_simulator() {
 boot_simulator() {
   xcrun simctl boot "$1" 2>/dev/null || true
   xcrun simctl bootstatus "$1" -b >/dev/null
+}
+
+# 把结果包里的截图按附件名导出来：export_screenshots <结果包> <输出目录>
+export_screenshots() {
+  local raw
+  raw="$(mktemp -d)"
+  xcrun xcresulttool export attachments --path "$1" --output-path "$raw" >/dev/null
+  python3 - "$raw" "$2" <<'PY'
+import json, os, re, shutil, sys
+raw, out = sys.argv[1:3]
+copied = 0
+try:
+    with open(os.path.join(raw, "manifest.json")) as f:
+        manifest = json.load(f)
+    for test in manifest:
+        for item in test.get("attachments", []):
+            name = item.get("suggestedHumanReadableName") or item["exportedFileName"]
+            name = re.sub(r"_\d+_[0-9A-Fa-f-]{36}(?=\.\w+$)", "", name)
+            name = re.sub(r'[\\/:*?"<>|\r\n]', "-", name)
+            # 测试自己起名的截图放外面；XCTest 失败时自己加的（元素树、它的截图）放 debug/。
+            if re.match(r"iphone-.*\.(png|jpe?g|heic)$", name, re.I):
+                shutil.copy(os.path.join(raw, item["exportedFileName"]), os.path.join(out, name))
+                copied += 1
+            else:
+                debug = os.path.join(out, "debug")
+                os.makedirs(debug, exist_ok=True)
+                shutil.copy(os.path.join(raw, item["exportedFileName"]), os.path.join(debug, name))
+except (OSError, KeyError, TypeError, ValueError) as error:
+    print(f"manifest.json not as expected ({error}); copying the files as they are")
+    for name in os.listdir(raw):
+        if name.lower().endswith((".png", ".jpg", ".jpeg", ".heic")):
+            shutil.copy(os.path.join(raw, name), os.path.join(out, name))
+            copied += 1
+print(f"{copied} screenshots → {out}")
+PY
 }
