@@ -1,6 +1,7 @@
 import BeamCore
 import Foundation
 import MatrixRustSDK
+import Synchronization
 
 /// 通知扩展用：按推送里的房间 ID、事件 ID，在本机开聊天库把这条消息解出来（docs/M4.md“通知扩展”）。
 ///
@@ -10,11 +11,11 @@ public actor NotificationDecryptor {
     public static let shared = NotificationDecryptor()
 
     /// 同一个进程里一次只开一个 Client：两条推送同时到时排队，不同时开两份库。
-    private var running: Task<NotificationText?, Never>?
+    private var running: Task<DecryptedNotification?, Never>?
 
-    public func text(roomID: String, eventID: String) async -> NotificationText? {
+    public func notification(roomID: String, eventID: String) async -> DecryptedNotification? {
         let previous = running
-        let task = Task<NotificationText?, Never> {
+        let task = Task<DecryptedNotification?, Never> {
             _ = await previous?.value
             guard StoreRoots.shared != nil else { return nil }
             return await Self.guarded(
@@ -29,12 +30,12 @@ public actor NotificationDecryptor {
     /// 解的时候主程序可能退出登录、直接删了库目录（SDK 的跨进程锁只管数据库访问，管不了删目录）。
     /// 约定：主程序先清推送记号和凭据再删库；这边解完重读凭据，已经不是这份了就丢掉结果，
     /// 并把自己开库时可能重建出来的目录也删掉，不留没人管的库（#188）。钥匙串一时读不出来不算，不删。
-    static func guarded(
+    static func guarded<Result: Sendable>(
         store: any CredentialStore, removeStore: (_ folder: String) -> Void,
-        decrypt: (MatrixCredentials) async -> NotificationText?
-    ) async -> NotificationText? {
+        decrypt: (MatrixCredentials) async -> Result?
+    ) async -> Result? {
         guard let credentials = try? store.load() else { return nil }
-        let text = await decrypt(credentials)
+        let result = await decrypt(credentials)
         do {
             guard try store.load()?.localStoreFolder == credentials.localStoreFolder else {
                 removeStore(credentials.localStoreFolder)
@@ -43,12 +44,12 @@ public actor NotificationDecryptor {
         } catch {
             return nil
         }
-        return text
+        return result
     }
 
     private static func decrypt(
         roomID: String, eventID: String, credentials: MatrixCredentials
-    ) async -> NotificationText? {
+    ) async -> DecryptedNotification? {
         let paths = StorePaths(credentials: credentials)
         // 库还没建（没登录过、主程序还没把旧库挪过来）：不在这里建空库，等主程序。
         guard FileManager.default.fileExists(atPath: paths.data.path(percentEncoded: false)),
@@ -73,7 +74,11 @@ public actor NotificationDecryptor {
             let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
             let status = try await notifications.getNotification(roomId: roomID, eventId: eventID)
             guard case .event(let item) = status else { return nil }
-            return text(for: item)
+            var sender = Self.sender(for: item)
+            if sender != nil, let url = avatarURL(for: item) {
+                sender?.avatar = await limited(to: avatarTimeout) { await avatar(url, client: client) }
+            }
+            return DecryptedNotification(text: text(for: item), sender: sender)
         } catch {
             return nil
         }
@@ -101,6 +106,51 @@ public actor NotificationDecryptor {
             // 扩展总共大约 30 秒：单个请求 10 秒，最多重试一次。
             .requestConfig(config: RequestConfig(
                 retryLimit: 1, timeout: 10_000, maxConcurrentRequests: nil, maxRetryTime: 2_000, readTimeout: 10_000))
+    }
+
+    /// 头像最多等这么久：扩展一共大约 30 秒，几条推送还要排队，不能为头像耽误通知。
+    private static let avatarTimeout: Duration = .seconds(2)
+
+    /// 尺寸和聊天列表（`MatrixChatService.avatarThumbnail`）一样，多半能命中 SDK 本机的媒体缓存；没有才下。
+    /// 服务器不出缩略图时不下原图，扩展内存小。
+    private static func avatar(_ url: String, client: Client) async -> Data? {
+        guard let source = try? MediaSource.fromUrl(url: url),
+              let data = try? await client.getMediaThumbnail(mediaSource: source, width: 192, height: 192, animated: false),
+              data.count <= 1 << 20
+        else { return nil }
+        return data
+    }
+
+    /// 等 `work`，到时间还没好就不等了（SDK 的请求取消不掉，晚到的结果直接丢）。
+    static func limited<Result: Sendable>(
+        to limit: Duration, _ work: @escaping @Sendable () async -> Result?
+    ) async -> Result? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Result?, Never>) in
+            let once = Once(continuation)
+            Task { once.resume(await work()) }
+            Task {
+                try? await Task.sleep(for: limit)
+                once.resume(nil)
+            }
+        }
+    }
+
+    /// 只有消息按通信通知显示；邀请不按。
+    private static func sender(for item: NotificationItem) -> NotificationSender? {
+        guard case .timeline(let event) = item.event else { return nil }
+        let userID = event.senderId()
+        let room = item.roomInfo.displayName
+        let isDirect = item.roomInfo.isDm || item.roomInfo.isDirect
+        return NotificationSender(
+            userID: userID,
+            name: NotificationText.senderName(
+                displayName: item.senderInfo.displayName, userID: userID, isAmbiguous: item.senderInfo.isNameAmbiguous),
+            groupName: isDirect || room.isEmpty ? nil : room)
+    }
+
+    private static func avatarURL(for item: NotificationItem) -> String? {
+        let isDirect = item.roomInfo.isDm || item.roomInfo.isDirect
+        return isDirect || item.roomInfo.displayName.isEmpty ? item.senderInfo.avatarUrl : item.roomInfo.avatarUrl
     }
 
     static func text(for item: NotificationItem) -> NotificationText {
@@ -151,6 +201,23 @@ public actor NotificationDecryptor {
 
     private static func attachment(_ kind: ChatMessage.AttachmentKind, _ filename: String) -> ChatMessage.Kind {
         .attachment(Attachment(kind: kind, filename: filename, source: ""))
+    }
+}
+
+/// 只续一次的 continuation：谁先到用谁。
+private final class Once<Value: Sendable>: Sendable {
+    private let continuation: Mutex<CheckedContinuation<Value?, Never>?>
+
+    init(_ continuation: CheckedContinuation<Value?, Never>) {
+        self.continuation = Mutex(continuation)
+    }
+
+    func resume(_ value: Value?) {
+        let continuation = continuation.withLock { continuation in
+            defer { continuation = nil }
+            return continuation
+        }
+        continuation?.resume(returning: value)
     }
 }
 

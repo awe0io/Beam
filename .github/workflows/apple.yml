@@ -367,6 +367,7 @@ jobs:
           ent=$(codesign -d --entitlements :- "$apps/Beam.app" 2>/dev/null)
           grep -q aps-environment <<<"$ent" || { echo "::error::Beam.app 没签上推送"; exit 1; }
           grep -q webcredentials:beam.awe0.com <<<"$ent" || { echo "::error::Beam.app 没签上关联域名"; exit 1; }
+          grep -q com.apple.developer.usernotifications.communication <<<"$ent" || { echo "::error::Beam.app 没签上通信通知"; exit 1; }
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

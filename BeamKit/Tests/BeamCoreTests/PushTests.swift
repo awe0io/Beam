@@ -121,6 +121,15 @@ import Testing
         #expect(text == NotificationText(title: "周末爬山", subtitle: "小林", body: "几点集合"))
     }
 
+    /// 首字圆的颜色 App 和通知扩展共用，哈希变了大家的头像颜色都会跟着变。
+    @Test func letterAvatarIsStable() {
+        #expect(AvatarSeed.colorIndex(for: "") == Int(14_695_981_039_346_656_037 % UInt64(AvatarSeed.colorCount)))
+        #expect(AvatarSeed.colorIndex(for: "!r:beam.example.com") == AvatarSeed.colorIndex(for: "!r:beam.example.com"))
+        #expect((0..<50).allSatisfy { (0..<AvatarSeed.colorCount).contains(AvatarSeed.colorIndex(for: "!\($0)")) })
+        #expect(AvatarSeed.initial(of: "lin") == "L")
+        #expect(AvatarSeed.initial(of: "") == "?")
+    }
+
     @Test func undecryptableOrEmptyBodyFallsBack() {
         let unknown = NotificationText.message(sender: "小林", room: "", isDirect: true, kind: nil)
         #expect(unknown.title == "小林")

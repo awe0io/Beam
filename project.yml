@@ -41,6 +41,8 @@ targets:
       properties:
         # 自动签名在导出 App Store / TestFlight 包时改成 production。
         aps-environment: development
+        # 通信通知：通知上显示发信人头像（docs/APPLE_SERVICES.md）。只加在主程序，通知扩展不用。
+        com.apple.developer.usernotifications.communication: true
         # 和通知扩展共用的容器：聊天库、共享设置；钥匙串也拿它当访问组。
         com.apple.security.application-groups:
           - group.io.awe0.beam
@@ -72,6 +74,9 @@ targets:
           - zh-Hans
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # 通信通知要声明用到的意图（通知扩展里建）。
+        NSUserActivityTypes:
+          - INSendMessageIntent
         # 开屏：纯白 / 纯黑底（跟随系统外观）正中一个气泡，从图标抠出来的（scripts/launch-logo.py）。
         # 系统开屏撤掉后 LaunchSplash 接着画同一帧再淡出。
         UILaunchScreen:

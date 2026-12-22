@@ -98,4 +98,15 @@ import Testing
         #expect(text == nil)
         #expect(!decrypted)
     }
+
+    /// 头像慢了不等：到时间就不带头像，晚到的结果丢掉。
+    @Test func slowAvatarIsDropped() async {
+        let late = await NotificationDecryptor.limited(to: .milliseconds(20)) { () async -> Int? in
+            try? await Task.sleep(for: .milliseconds(400))
+            return 1
+        }
+        #expect(late == nil)
+        let ready = await NotificationDecryptor.limited(to: .seconds(20)) { () async -> Int? in 2 }
+        #expect(ready == 2)
+    }
 }
