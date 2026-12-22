@@ -283,10 +283,10 @@ final class SignInModel {
         inviteServer = wanted
     }
 
-    static let codeLength = 6
+    nonisolated static let codeLength = 6
 
     /// 只挡明显写错的（没有 @、域名没有点、带空格），别的交给服务器：太严会误伤 a+b@ 这类真邮箱。
-    static func email(from input: String) -> String? {
+    nonisolated static func email(from input: String) -> String? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = text.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, !parts[0].isEmpty, !text.contains(where: \.isWhitespace),
@@ -302,7 +302,7 @@ final class SignInModel {
         return true
     }
 
-    static func code(from input: String) -> String {
+    nonisolated static func code(from input: String) -> String {
         let isDigit = { (c: Character) in c.isASCII && c.isNumber }
         if let whole = input.split(whereSeparator: { !isDigit($0) }).first(where: { $0.count == codeLength }) { return String(whole) }
         return String(input.filter(isDigit).prefix(codeLength))
