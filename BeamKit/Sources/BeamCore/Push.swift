@@ -254,7 +254,7 @@ public struct NotificationSender: Sendable, Equatable {
     public var name: String
     /// 群聊才有；私聊是 nil。
     public var groupName: String?
-    /// 通知上显示的头像：私聊是对方的，群聊是群的。没有、没下来是 nil，画首字圆。
+    /// 通知上显示的头像：私聊是对方的，群聊是群的。没有、本机没存过是 nil，画首字圆。
     public var avatar: Data?
 
     public init(userID: String, name: String, groupName: String? = nil, avatar: Data? = nil) {

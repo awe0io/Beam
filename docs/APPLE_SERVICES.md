@@ -14,7 +14,7 @@
 
 - 签名：主程序加 `com.apple.developer.usernotifications.communication`，`NSUserActivityTypes` 加 `INSendMessageIntent`；通知扩展不用加。Mac 版现在是临时签名，带受限能力会打不开，等第 4 项。
 - **不捐赠**（`INInteraction.donate`）：捐了会留在系统的建议里，退出登录后主程序能不能清掉扩展捐的，官方没有说法。只对这一条通知 `content.updating(from:)`，头像照样显示，系统里不留记录。
-- `NotificationDecryptor` 除了字多给一份 `NotificationSender`（发信人 ID、名字、群名、头像）。头像用和聊天列表一样的 192×192 缩略图，多半命中 SDK 本机的媒体缓存；最多等 2 秒，超时或没有就画首字圆（颜色和 App 同一套，`AvatarSeed`），不下原图。
+- `NotificationDecryptor` 除了字多给一份 `NotificationSender`（发信人 ID、名字、群名、头像）。头像只读 SDK 本机的媒体缓存（和聊天列表一样的 192×192 缩略图，列表里显示过的都有），不联网；没有就画首字圆（颜色和 App 同一套，`AvatarSeed`）。
 - 意图里不放正文；`personHandle` 只填完整 Matrix ID，不填通讯录 ID：显示名谁都能改，不能靠它认人。
 - 应用锁开着、记号对不上、解不开：不建意图，照旧“新消息”。拼好以后交付前再核一次，核不过就从系统给的原始内容重新拼，不沿用带身份的那份。
 - 邀请不做成通信通知：陌生人能随便设名字和头像，不该借系统样式显得可信。

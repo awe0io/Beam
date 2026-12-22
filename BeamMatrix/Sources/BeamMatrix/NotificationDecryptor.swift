@@ -1,7 +1,6 @@
 import BeamCore
 import Foundation
 import MatrixRustSDK
-import Synchronization
 
 /// 通知扩展用：按推送里的房间 ID、事件 ID，在本机开聊天库把这条消息解出来（docs/M4.md“通知扩展”）。
 ///
@@ -76,7 +75,7 @@ public actor NotificationDecryptor {
             guard case .event(let item) = status else { return nil }
             var sender = Self.sender(for: item)
             if sender != nil, let url = avatarURL(for: item) {
-                sender?.avatar = await limited(to: avatarTimeout) { await avatar(url, client: client) }
+                sender?.avatar = await cachedAvatar(url, client: client)
             }
             return DecryptedNotification(text: text(for: item), sender: sender)
         } catch {
@@ -108,31 +107,15 @@ public actor NotificationDecryptor {
                 retryLimit: 1, timeout: 10_000, maxConcurrentRequests: nil, maxRetryTime: 2_000, readTimeout: 10_000))
     }
 
-    /// 头像最多等这么久：扩展一共大约 30 秒，几条推送还要排队，不能为头像耽误通知。
-    private static let avatarTimeout: Duration = .seconds(2)
-
-    /// 尺寸和聊天列表（`MatrixChatService.avatarThumbnail`）一样，多半能命中 SDK 本机的媒体缓存；没有才下。
-    /// 服务器不出缩略图时不下原图，扩展内存小。
-    private static func avatar(_ url: String, client: Client) async -> Data? {
+    /// 只读 SDK 本机的媒体缓存，不联网：尺寸和聊天列表（`MatrixChatService.avatarThumbnail`）一样，列表里显示过的都有。
+    /// 没有就画首字圆。联网下载要限时，超时后请求取消不掉、还占着这份 Client，几条推送叠起来扩展内存不够（Codex 审查）。
+    private static func cachedAvatar(_ url: String, client: Client) async -> Data? {
         guard let source = try? MediaSource.fromUrl(url: url),
-              let data = try? await client.getMediaThumbnail(mediaSource: source, width: 192, height: 192, animated: false),
+              let data = try? await client.getCachedMediaThumbnail(
+                  mediaSource: source, width: 192, height: 192, animated: false),
               data.count <= 1 << 20
         else { return nil }
         return data
-    }
-
-    /// 等 `work`，到时间还没好就不等了（SDK 的请求取消不掉，晚到的结果直接丢）。
-    static func limited<Result: Sendable>(
-        to limit: Duration, _ work: @escaping @Sendable () async -> Result?
-    ) async -> Result? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Result?, Never>) in
-            let once = Once(continuation)
-            Task { once.resume(await work()) }
-            Task {
-                try? await Task.sleep(for: limit)
-                once.resume(nil)
-            }
-        }
     }
 
     /// 只有消息按通信通知显示；邀请不按。
@@ -201,23 +184,6 @@ public actor NotificationDecryptor {
 
     private static func attachment(_ kind: ChatMessage.AttachmentKind, _ filename: String) -> ChatMessage.Kind {
         .attachment(Attachment(kind: kind, filename: filename, source: ""))
-    }
-}
-
-/// 只续一次的 continuation：谁先到用谁。
-private final class Once<Value: Sendable>: Sendable {
-    private let continuation: Mutex<CheckedContinuation<Value?, Never>?>
-
-    init(_ continuation: CheckedContinuation<Value?, Never>) {
-        self.continuation = Mutex(continuation)
-    }
-
-    func resume(_ value: Value?) {
-        let continuation = continuation.withLock { continuation in
-            defer { continuation = nil }
-            return continuation
-        }
-        continuation?.resume(returning: value)
     }
 }
 
