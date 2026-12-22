@@ -5,14 +5,11 @@ import SwiftUI
 /// （登录 / 注册）→ 用户名 → 密码 →（注册时）邀请码；默认用 Beam 的服务器、不提服务器，“用自己的服务器”才多一步填域名。
 ///
 /// 动画都由 `SignInModel` 的状态推出来（`SignInTranscript`）：
-/// - 发出去：字从输入框的位置飞到右边落位。要等服务器就显示“正在输入”，等完换成下一个问题。
-/// - 没过：气泡飞回输入框，输入框晃一下、给警告触感，Beam 说哪里不对。当场就能看出不对的（没填、太短）不飞，直接晃。
+/// - 发出去：字从输入框的位置飞到右边落位，下一个问题马上出来；真要等服务器才显示“正在输入”。
+/// - 没过：气泡飞回输入框，输入框晃一下、给警告触感，问题下面的说明换成哪里不对。当场就能看出不对的（没填、太短）不飞，直接晃。
 /// - 回去改：那一条飞回输入框，后面的淡出。
 /// 减弱动态效果时全部只淡入淡出。键盘从头到尾不掉（iOS 的 `SteadyTextField`）。
 struct SignInView: View {
-    /// 刚从欢迎页过来：第一句先打几个点再出来。
-    let greets: Bool
-
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = SignInModel()
@@ -23,11 +20,6 @@ struct SignInView: View {
 
     /// 发出去还在等服务器的那条。
     @State private var pending: SignInTranscript.Pending?
-    /// 问题已经说出口的那一步；和 `model.step` 不一样时显示“正在输入”。
-    @State private var revealed: SignInModel.Step?
-    @State private var revealTask: Task<Void, Never>?
-    /// 上一条回答是什么时候发的：等服务器已经等够了，下一个问题就不用再打点。
-    @State private var sentAt = ContinuousClock.now
     @State private var shakes = 0
     @State private var focusRequests = 0
     @State private var flight = FlightPlan()
@@ -35,18 +27,10 @@ struct SignInView: View {
     @FocusState private var focusedStep: SignInModel.Step?
     #endif
 
-    /// 没有网络要等的步骤，下一个问题出来前打几个点的时间。输入框这时已经能打字，不耽误人。
-    private static let beat = Duration.milliseconds(350)
-
-    init(greets: Bool = false) {
-        self.greets = greets
-        _revealed = State(initialValue: greets ? nil : .mode)
-    }
-
     private var items: [SignInTranscript.Item] {
         SignInTranscript.items(
             notice: app.signInNotice, completed: model.completed, step: model.step,
-            isRevealed: revealed == model.step, pending: pending, error: model.error)
+            pending: pending, error: model.error)
     }
 
     var body: some View {
@@ -75,9 +59,7 @@ struct SignInView: View {
         .sensoryFeedback(.success, trigger: model.confirmations)
         .sensoryFeedback(.warning, trigger: shakes)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: pending) { _, new in new != nil }
-        .task { await greet() }
         .onAppear { model.serverTextChanged(using: app) }
-        .onChange(of: model.step) { _, step in stepChanged(to: step) }
         .onChange(of: model.serverText) { model.serverTextChanged(using: app) }
         .onChange(of: model.usernameText) { inputChanged() }
         .onChange(of: model.password) { inputChanged() }
@@ -164,15 +146,21 @@ struct SignInView: View {
                         .foregroundStyle(StatusTone.progress.color)
                 }
             }
-        case .question(let step, let isCurrent):
+        case .question(let step, let isCurrent, let error):
             incoming {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.question(for: step))
                         .font(isCurrent ? .body.weight(.semibold) : .body)
-                    if isCurrent {
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.beamDanger)
+                            .transition(.opacity)
+                    } else if isCurrent {
                         Text(model.hint(for: step))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .transition(.opacity)
                     }
                 }
             }
@@ -184,12 +172,6 @@ struct SignInView: View {
         case .typing:
             incoming { TypingDots() }
                 .accessibilityLabel("正在处理")
-        case .error(let message):
-            incoming {
-                Label(message, systemImage: "exclamationmark.circle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.beamDanger)
-            }
         }
     }
 
@@ -246,12 +228,18 @@ struct SignInView: View {
         case .extras:
             // 里面的按钮自己依次升起，走的时候直接淡出。
             return .opacity
-        case .question, .typing, .notice, .error:
-            // 从左下角冒出来，像刚收到一条。
+        case .question, .notice:
+            return .asymmetric(insertion: arrival, removal: .opacity)
+        case .typing:
+            // 服务器回得快就看不到点，不闪一下。
             return .asymmetric(
-                insertion: .scale(scale: 0.7, anchor: .bottomLeading).combined(with: .opacity),
-                removal: .opacity)
+                insertion: arrival.animation(Motion.send(reduceMotion).delay(0.15)), removal: .opacity)
         }
+    }
+
+    /// 从左下角冒出来，像刚收到一条。
+    private var arrival: AnyTransition {
+        .scale(scale: 0.92, anchor: .bottomLeading).combined(with: .offset(y: 8)).combined(with: .opacity)
     }
 
     // MARK: 问题下面的东西
@@ -345,7 +333,6 @@ struct SignInView: View {
     private func modeRow(_ index: Int, title: String, detail: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button {
             flight.start(fromRow: identifier)
-            sentAt = .now
             action()
         } label: {
             HStack(spacing: 12) {
@@ -370,7 +357,7 @@ struct SignInView: View {
         }
         .buttonStyle(.plain)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flight.rows[identifier] = $0 }
-        .modifier(RiseIn(delay: Double(index) * 0.05))
+        .modifier(RiseIn(delay: Double(index) * 0.035))
         .accessibilityIdentifier(identifier)
     }
 }
@@ -431,14 +418,8 @@ extension SignInView {
         .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { focusRequests += 1 }
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Color.beamDanger.opacity(model.error == nil ? 0 : 1), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
         .animation(Motion.snappy(reduceMotion), value: model.currentInputIsValid)
         .animation(Motion.snappy(reduceMotion), value: model.serverCheck)
-        .animation(Motion.snappy(reduceMotion), value: model.error)
         .animation(Motion.snappy(reduceMotion), value: pending)
         .modifier(Shake(trigger: reduceMotion ? 0 : shakes))
         .padding(.horizontal, 12)
@@ -577,29 +558,6 @@ extension SignInView {
 
     // MARK: 推进
 
-    /// 从欢迎页过来：页面淡进来时先打几个点，再说第一句。
-    private func greet() async {
-        guard revealed == nil, model.step == .mode else { return }
-        if !reduceMotion { try? await Task.sleep(for: .milliseconds(750)) }
-        guard model.step == .mode else { return }
-        revealed = .mode
-    }
-
-    /// 换了一步：往前走，点打够了再说下一句；往回走直接显示。
-    private func stepChanged(to step: SignInModel.Step) {
-        revealTask?.cancel()
-        let waited = sentAt.duration(to: .now)
-        guard !reduceMotion, !model.movedBack, waited < Self.beat else {
-            revealed = step
-            return
-        }
-        revealTask = Task {
-            try? await Task.sleep(for: Self.beat - waited)
-            guard !Task.isCancelled else { return }
-            revealed = step
-        }
-    }
-
     /// 点做完的气泡：它飞回输入框（“方式”飞回那一行），后面的淡出。
     private func edit(_ step: SignInModel.Step) {
         guard pending == nil else { return }
@@ -612,7 +570,7 @@ extension SignInView {
             guard pending == nil, !model.isWorking else { return }
             let step = model.step
             let rejections = model.rejections
-            sentAt = .now
+            let sentAt = ContinuousClock.now
             flight.startFromInput()
             // 当场就有结果的（没填、太短、不用问服务器）在画出来之前就放下了，不会闪。
             pending = .init(step: step, value: SignInTranscript.value(for: step, text: text(for: step).wrappedValue))
@@ -625,7 +583,7 @@ extension SignInView {
             guard isRejected else { return }
             // 气泡先飞回来，落进输入框时再晃。
             if !reduceMotion, sentAt.duration(to: .now) > .milliseconds(50) {
-                try? await Task.sleep(for: .milliseconds(220))
+                try? await Task.sleep(for: .milliseconds(180))
             }
             shakes += 1
             focusRequests += 1

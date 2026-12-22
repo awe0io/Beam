@@ -65,7 +65,8 @@ struct WelcomeView: View {
                             animation: .spring(response: 0.56, dampingFraction: 0.84))
             }
         }
-        .background(Color.beamBackground.ignoresSafeArea())
+        // 开屏、欢迎页、登录页同一个底色，中间不跳。
+        .background(Color.beamChatBackground.ignoresSafeArea())
         .sensoryFeedback(.impact(weight: .medium), trigger: isTitleVisible) { _, visible in visible }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: visibleFeatureCount) { old, new in new > old }
         .sensoryFeedback(.success, trigger: isActionVisible) { _, visible in visible }

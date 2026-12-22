@@ -70,8 +70,6 @@ struct RootView: View {
     @Environment(\.openWindow) private var openWindow
     #endif
     @AppStorage(WelcomeView.seenKey) private var hasSeenWelcome = false
-    /// 刚从欢迎页过来：登录页第一句先打几个点。退出登录、令牌失效后回到登录页直接显示。
-    @State private var greetsOnSignIn = false
     /// 这个窗口的标识：多窗口时 AppModel 按前台窗口数决定同步的开停。
     @State private var sceneID = UUID()
     @State private var lock = AppLock.shared
@@ -114,19 +112,15 @@ struct RootView: View {
                     .id(app.sessionGeneration)
                     .transition(.opacity)
             } else if !hasSeenWelcome {
-                // 点“继续”：欢迎页往上退着淡出，登录页淡入接上，Beam 打几个点再开口。
-                WelcomeView {
-                    greetsOnSignIn = true
-                    hasSeenWelcome = true
-                }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -24)))
+                // 点“继续”：欢迎页往上退着淡出，登录页淡入接上，几行选项依次升起。
+                WelcomeView { hasSeenWelcome = true }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -24)))
             } else {
                 // 登录成功：整页朝你放大一点、淡出，露出下面的主界面（和开屏退场一样）。退场时盖在主界面上面。
-                SignInView(greets: greetsOnSignIn)
+                SignInView()
                     .transition(reduceMotion ? .opacity : .asymmetric(
                         insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.06))))
                     .zIndex(1)
-                    .onDisappear { greetsOnSignIn = false }
             }
         }
         .animation(Motion.standard(reduceMotion), value: app.session)

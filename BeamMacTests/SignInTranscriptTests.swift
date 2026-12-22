@@ -8,16 +8,15 @@ import Testing
     private typealias Done = SignInModel.CompletedStep
 
     private func ids(
-        completed: [SignInModel.CompletedStep] = [], step: SignInModel.Step, isRevealed: Bool = true,
+        completed: [SignInModel.CompletedStep] = [], step: SignInModel.Step,
         pending: SignInTranscript.Pending? = nil, error: String? = nil
     ) -> [String] {
         SignInTranscript.items(
-            notice: nil, completed: completed, step: step, isRevealed: isRevealed, pending: pending, error: error
+            notice: nil, completed: completed, step: step, pending: pending, error: error
         ).map(\.id)
     }
 
-    @Test func startsWithDotsThenTheQuestion() {
-        #expect(ids(step: .mode, isRevealed: false) == ["typing"])
+    @Test func startsWithTheQuestion() {
         #expect(ids(step: .mode) == ["question-1", "extras-1"])
     }
 
@@ -26,15 +25,17 @@ import Testing
         let mode = Done(step: .mode, value: "注册")
         let waiting = ids(completed: [mode], step: .username, pending: .init(step: .username, value: "lin"))
         #expect(waiting == ["question-1", "answer-1", "question-2", "answer-2", "typing"])
-        let done = ids(completed: [mode, Done(step: .username, value: "lin")], step: .password, isRevealed: false)
-        #expect(done == ["question-1", "answer-1", "question-2", "answer-2", "typing"])
+        let done = ids(completed: [mode, Done(step: .username, value: "lin")], step: .password)
+        #expect(done == ["question-1", "answer-1", "question-2", "answer-2", "question-3", "extras-3"])
     }
 
-    /// 没过：回答收走，原处是一句哪里不对；还在等的时候不显示上一次的错。
-    @Test func errorReplacesTheAnswer() {
-        #expect(ids(step: .username, error: "被占了") == ["question-2", "error"])
-        #expect(ids(step: .username, pending: .init(step: .username, value: "lin"), error: "被占了")
-            == ["question-2", "answer-2", "typing"])
+    /// 没过：回答收走，问题下面写哪里不对；还在等的时候不显示上一次的错。
+    @Test func errorGoesIntoTheQuestion() {
+        func items(_ pending: SignInTranscript.Pending?) -> [SignInTranscript.Item] {
+            SignInTranscript.items(notice: nil, completed: [], step: .username, pending: pending, error: "被占了")
+        }
+        #expect(items(nil) == [.question(.username, isCurrent: true, error: "被占了")])
+        #expect(items(.init(step: .username, value: "lin")).first == .question(.username, isCurrent: true, error: nil))
     }
 
     /// 服务器说用户名不行、退回用户名那一步：密码那条不能还挂着。
@@ -48,7 +49,7 @@ import Testing
         #expect(SignInTranscript.value(for: .username, text: " lin ") == "lin")
         let items = SignInTranscript.items(
             notice: nil, completed: [Done(step: .password, value: "secret")], step: .invite,
-            isRevealed: true, pending: nil, error: nil)
+            pending: nil, error: nil)
         #expect(items.contains(.answer(.password, value: SignInTranscript.maskedPassword, isPending: false, isLatest: true)))
     }
 
@@ -56,7 +57,7 @@ import Testing
     @Test func onlyTheLatestAnswerShowsTheHint() {
         let completed = [Done(step: .mode, value: "注册"), Done(step: .username, value: "lin")]
         func latest(_ pending: SignInTranscript.Pending?) -> [SignInModel.Step] {
-            SignInTranscript.items(notice: nil, completed: completed, step: .password, isRevealed: true, pending: pending, error: nil)
+            SignInTranscript.items(notice: nil, completed: completed, step: .password, pending: pending, error: nil)
                 .compactMap { if case .answer(let step, _, _, true) = $0 { step } else { nil } }
         }
         #expect(latest(nil) == [.username])
