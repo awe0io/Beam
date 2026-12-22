@@ -20,6 +20,7 @@ on:
       - "BeamKit/**"
       - "BeamMatrix/**"
       - "NotificationService/**"
+      - "ShareExtension/**"
       - "BeamUITests/**"
       - "BeamMacTests/**"
       - "project.yml"
@@ -266,6 +267,9 @@ jobs:
           test -d "$app/PlugIns/BeamNotificationService.appex" || { echo "::error::通知扩展没打进 App"; exit 1; }
           mkdir -p build/ipa/Payload
           cp -R "$app" build/ipa/Payload/
+          # 免签包重签后没有 App Group，分享菜单存不进来：不带这个扩展，免得菜单里有个用不了的 Beam。
+          test -d "$app/PlugIns/BeamShareExtension.appex" || { echo "::error::分享扩展没打进 App"; exit 1; }
+          rm -rf build/ipa/Payload/Beam.app/PlugIns/BeamShareExtension.appex
           (cd build/ipa && zip -qry "../../Beam-$APP_VERSION-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v7
         if: needs.plan.outputs.ipa == 'true'
@@ -359,7 +363,7 @@ jobs:
             "${auth[@]}" | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
           # 主程序和通知扩展实际签上的能力（docs/M4.md）：都要有 App Group，主程序还要推送和关联域名。
           apps=build/Beam.xcarchive/Products/Applications
-          for bundle in "$apps/Beam.app" "$apps/Beam.app/PlugIns/BeamNotificationService.appex"; do
+          for bundle in "$apps/Beam.app" "$apps/Beam.app/PlugIns/BeamNotificationService.appex" "$apps/Beam.app/PlugIns/BeamShareExtension.appex"; do
             ent=$(codesign -d --entitlements :- "$bundle" 2>/dev/null)
             echo "== ${bundle##*/}"; plutil -p - <<<"$ent"
             grep -q group.io.awe0.beam <<<"$ent" || { echo "::error::${bundle##*/} 没签上 App Group"; exit 1; }

@@ -412,6 +412,9 @@ final class AppModel {
             armNotificationsTask = nil
             // 确保这次登录有稳定的推送记号：点 Mac 本地通知时按它校验是不是当前登录会话。
             _ = PushSession.ensure()
+            #else
+            // 登录着，系统分享菜单才收东西。
+            if SharedContainer.url != nil { ShareSession.ensure() }
             #endif
             roomsTask = Task { [weak self] in
                 for await rooms in service.rooms() {
@@ -611,6 +614,10 @@ final class AppModel {
     private func invalidateNotifications() {
         PushSession.clear()
         PushNotifications.shared.clearAll()
+        #if os(iOS)
+        // 分享菜单存进来、还没发的也不留给下一个账号。
+        SharedItems.shared.signOut()
+        #endif
         lastBadge = nil
     }
 

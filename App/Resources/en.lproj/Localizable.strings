@@ -1039,3 +1039,8 @@
 "邮箱验证过期了，再点一次“忘了密码”" = "The email verification expired. Tap “Forgot password” again";
 "服务器打开了邮箱验证以后，注册时要填。用来登录、找回密码、发验证码、防止批量注册；和账号存在一起，别的用户看不到，注销账号时删除。验证码邮件由我们自己的邮件服务器发给你的邮箱服务商，发信日志里会有你的邮箱和发送结果。" = "Required at sign-up once the server turns on email verification. Used to sign in, reset your password, send verification codes and prevent bulk registration. Stored with your account, not visible to other users, and deleted when you delete your account. Codes are sent by our own mail server to your email provider; its delivery log includes your address and the result.";
 "用“通过 Apple 继续”登录、注册或者关联过才有：Apple 给这个 App 的用户标识，只用来认出是你。注册时还会用 Apple 给的邮箱（可以选“隐藏邮件地址”），和上面的邮箱一样处理。不存 Apple 的登录令牌；Apple 给的姓名只用来填好你的 Beam 姓名。用 Apple 确认来注销时，马上删除并撤销授权；用密码注销的，这个标识会留着，授权要你自己到 Apple 账号里移除。" = "Only if you signed in, signed up or linked with “Continue with Apple”: the user identifier Apple gives this app, used only to recognize you. Sign-up also uses the email address Apple provides (you can choose “Hide My Email”), handled like the email address above. We don't store Apple sign-in tokens; the name Apple provides is only used to fill in your Beam name. If you confirm account deletion with Apple, it is deleted immediately and the authorization is revoked; if you delete with your password, the identifier is kept and you need to remove the authorization in your Apple Account yourself.";
+
+// 从系统分享菜单进来：发给谁
+"发给谁" = "Send To";
+"分享的内容已经不在了，请重新分享一次" = "The shared items are gone. Please share them again.";
+"分享菜单只给了实况照片里静态的那张。要连视频一起发，在聊天里点左边的相册按钮选。" = "The share sheet only provided the still image of the Live Photo. To send the video too, pick it with the photos button in the chat.";

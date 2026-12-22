@@ -198,6 +198,9 @@ struct ConversationView: View {
                 if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
             }
             .modifier(ComposerSync(model: model, draftKey: route.draftKey, inputFocused: $inputFocused))
+            #if os(iOS)
+            .modifier(SharedItemsReceiver(model: model, target: route.draftKey))
+            #endif
             .onDisappear { model.setOnScreen(false) }
             .sheet(isPresented: $isAdministering) {
                 ServerAdminSheet(record: model.record)

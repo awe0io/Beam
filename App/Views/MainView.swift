@@ -66,6 +66,10 @@ struct MainView: View {
             .modifier(IncomingVerificationPrompt())
             // 注册后自动开好的恢复密码：在哪一栏都弹出来让用户存（以前只在聊天页弹）。
             .modifier(RecoverySetupPrompt())
+            #if os(iOS)
+            // 从系统分享菜单存进来的：问发给谁。
+            .modifier(SharedItemsPrompt { open($0) })
+            #endif
     }
 
     @ViewBuilder private var sections: some View {

@@ -35,6 +35,8 @@ targets:
         product: BeamMatrix
       # 通知服务扩展（docs/M4.md）：推送到了先在本机解密再显示。
       - target: BeamNotificationService
+      # 系统分享菜单（docs/APPLE_SERVICES.md）。
+      - target: BeamShareExtension
     # 签名能力（docs/M4.md）。CI 的模拟器编译和免签包不签名，这些不生效；免签包重签后没有 App Group 就不注册推送。
     entitlements:
       path: Generated/Beam-iOS.entitlements
@@ -150,6 +152,49 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"
+  # 系统分享菜单里的 Beam：把分享来的文件、文字存进 App Group 的收件箱，发给谁由主程序问。
+  # 只链 BeamCore，不带 Matrix SDK（扩展内存小，也不在这里开聊天库）。
+  BeamShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    dependencies:
+      - package: BeamKit
+        product: BeamCore
+    entitlements:
+      path: Generated/BeamShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.awe0.beam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam.share
+        PRODUCT_NAME: BeamShareExtension
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+    info:
+      path: Generated/BeamShareExtension-Info.plist
+      properties:
+        CFBundleDisplayName: Beam
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionAttributes:
+            # 数量和 ShareInbox.maxItems 一致。
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
   BeamMac:
     type: application
     platform: macOS

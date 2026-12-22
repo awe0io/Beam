@@ -149,3 +149,23 @@
 "这个邮箱还没注册过，检查一下有没有写错" = "This email isn't registered. Check for typos";
 "服务器上没有这个用户名，核对一下" = "No such username on this server. Check it and try again";
 "这个 Apple 账号的邮箱已经注册过了，输登录密码就能关联" = "This Apple Account's email is already registered. Enter your password to link it";
+
+// 系统分享菜单
+"先打开 Beam 登录，再来分享。" = "Open Beam and sign in first, then share again.";
+"“%@”有 %@，超过了 %@ 的上限，发不了。" = "“%@” is %@, over the %@ limit, so it can't be sent.";
+"“%@”是文件夹，先压缩成一个文件再分享。" = "“%@” is a folder. Compress it into a single file, then share it.";
+"这些加起来太大了，分几次分享。" = "That's too much at once. Share it in smaller batches.";
+"这里面没有能发的东西。" = "There's nothing here that can be sent.";
+"正在存进 Beam…" = "Saving to Beam…";
+"已经存好" = "Saved";
+"打开 Beam，选发给谁。原样发出，不压缩。" = "Open Beam and choose who to send it to. Files are sent as they are, never compressed.";
+"没存进去" = "Couldn't Save";
+"完成" = "Done";
+"取消" = "Cancel";
+"有一项没读出来，换个地方再分享一次。" = "One item couldn't be read. Try sharing it from another app.";
+"选发给谁" = "Choose who to send to";
+"分享的内容已经存好，点这里继续发送" = "Your shared items are saved. Tap to finish sending.";
+"%lld 张照片" = "%lld photos";
+"%lld 个视频" = "%lld videos";
+"%lld 个文件" = "%lld files";
+"一段文字" = "text";
