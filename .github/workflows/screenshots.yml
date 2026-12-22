@@ -5,8 +5,17 @@ name: Screenshots
 #
 #   gh workflow run screenshots.yml --ref <分支>
 #   gh run download <run id> -n screenshots -D <目录>
+#
+# 勾上 signin 就换成登录 / 注册走查：连假服务器真的走一遍，录屏加每一步的截图（scripts/record-signin.sh）：
+#
+#   gh workflow run screenshots.yml --ref <分支> -f signin=true
 on:
   workflow_dispatch:
+    inputs:
+      signin:
+        description: "登录 / 注册走查，录屏（不截各页）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,7 +44,11 @@ jobs:
       - name: Generate the project
         run: xcodegen generate
       - name: Screenshots (UI tests on iPhone)
+        if: ${{ !inputs.signin }}
         run: scripts/screenshots.sh screenshots
+      - name: Walk through sign-in and record it
+        if: ${{ inputs.signin }}
+        run: scripts/record-signin.sh screenshots
       - name: Upload the screenshots
         if: always()
         uses: actions/upload-artifact@v7

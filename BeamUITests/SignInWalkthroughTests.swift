@@ -1,0 +1,197 @@
+import XCTest
+
+/// 登录 / 注册走查：连本机的假服务器（`scripts/fake-homeserver.py`），像用户一样一步步填，走到主界面。
+/// `scripts/record-signin.sh` 跑它并全程录屏；截图那轮（`scripts/screenshots.sh`）不跑。
+///
+/// 每一步之间停一下，录屏里动画才看得完整。键盘从头到尾不能掉：每过一步都核对。
+final class SignInWalkthroughTests: XCTestCase {
+    private static let server = "http://127.0.0.1:18990"
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// 注册：用户名被占 → 换一个 → 密码太短 → 回去改用户名 → 邀请码错 → 对 → 进主界面。
+    @MainActor
+    func testRegister() {
+        let app = launch("light")
+        chooseServer(app, "register")
+        app.buttons["signin-mode-register"].tap()
+
+        enter("taken", into: "signin-username", app)
+        capture("register-1-username", app)
+        submitWithReturn(app)
+        expectText("已经有人用了", app)
+        settle(app)
+        capture("register-2-taken", app)
+
+        replace("signin-username", with: "lin", app)
+        submitWithReturn(app)
+        enter("123", into: "signin-password", app)
+        capture("register-3-password", app)
+        submitWithReturn(app)
+        expectText("密码至少 8 位", app)
+        settle(app)
+        capture("register-4-short", app)
+
+        // 点自己的气泡回去改用户名，再往下走。
+        app.buttons["用户名：lin"].tap()
+        XCTAssertTrue(field("signin-username", app).waitForExistence(timeout: 5), "did not go back to the username")
+        settle(app)
+        capture("register-5-edit", app)
+        replace("signin-username", with: "lin2", app)
+        submitWithReturn(app)
+
+        replace("signin-password", with: "password123", app)
+        capture("register-6-password", app)
+        app.buttons["signin-submit"].tap()
+
+        enter("wrong-code", into: "signin-invite", app)
+        submitWithReturn(app)
+        expectText("邀请码不对", app)
+        settle(app)
+        capture("register-7-invite", app)
+        replace("signin-invite", with: "beam-dev-token", app)
+        app.buttons["signin-submit"].tap()
+        expectMain("register-8-main", app)
+    }
+
+    /// 登录：密码错 → 改对 → 进主界面。
+    @MainActor
+    func testSignIn() {
+        let app = launch("dark")
+        chooseServer(app, "signin")
+        app.buttons["signin-mode-signin"].tap()
+
+        enter("alice", into: "signin-username", app)
+        submitWithReturn(app)
+        enter("wrong-password", into: "signin-password", app)
+        submitWithReturn(app)
+        expectText("用户名或密码不对", app)
+        settle(app)
+        capture("signin-1-wrong", app)
+        replace("signin-password", with: "password123", app)
+        app.buttons["signin-submit"].tap()
+        expectMain("signin-2-main", app)
+    }
+
+    // MARK: 步骤
+
+    @MainActor
+    private func launch(_ appearance: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment["BEAM_UITEST_APPEARANCE"] = appearance
+        app.launch()
+        return app
+    }
+
+    /// 欢迎页 → 继续 → 用自己的服务器，填假服务器的地址，停在“登录还是注册”。
+    @MainActor
+    private func chooseServer(_ app: XCUIApplication, _ name: String) {
+        let welcome = app.buttons["welcome-continue"]
+        XCTAssertTrue(welcome.waitForExistence(timeout: 15), "no welcome page")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: welcome)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "welcome button never enabled")
+        welcome.tap()
+        let own = app.buttons["signin-mode-own-server"]
+        XCTAssertTrue(own.waitForExistence(timeout: 10), "no sign-in page")
+        Thread.sleep(forTimeInterval: 1)
+        own.tap()
+        enter(Self.server, into: "signin-server", app)
+        // 停下来 0.5 秒才去找，找到了出绿勾。
+        Thread.sleep(forTimeInterval: 2.5)
+        capture("\(name)-0-server", app)
+        submitWithReturn(app, keepsKeyboard: false)
+        XCTAssertTrue(app.buttons["signin-mode-register"].waitForExistence(timeout: 10), "the server was not found")
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    // MARK: 输入
+
+    @MainActor
+    private func field(_ identifier: String, _ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    /// 等这一步的框出来、键盘在，一个字一个字打。
+    @MainActor
+    private func enter(_ text: String, into identifier: String, _ app: XCUIApplication) {
+        let field = field(identifier, app)
+        if !field.waitForExistence(timeout: 10) {
+            capture("failed-\(identifier)", app)
+            XCTFail("no field \(identifier)")
+        }
+        settle(app)
+        app.typeText(text)
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    @MainActor
+    private func replace(_ identifier: String, with text: String, _ app: XCUIApplication) {
+        let field = field(identifier, app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no field \(identifier)")
+        settle(app)
+        // 密码框读出来是一串点，长度一样；占位字也会当成值读出来，多删几下没关系。
+        let count = (field.value as? String)?.count ?? 0
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count) + text)
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    /// 按回车交出去，紧接着连看几次键盘还在不在。
+    @MainActor
+    private func submitWithReturn(_ app: XCUIApplication, keepsKeyboard: Bool = true) {
+        app.typeText("\n")
+        guard keepsKeyboard else { return }
+        for _ in 0..<4 {
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard went away after submitting")
+        }
+    }
+
+    /// 等动画停下，键盘应该还在。
+    @MainActor
+    private func settle(_ app: XCUIApplication) {
+        Thread.sleep(forTimeInterval: 1)
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+            capture("failed-keyboard", app)
+            XCTFail("no keyboard")
+        }
+    }
+
+    // MARK: 核对
+
+    @MainActor
+    private func expectText(_ text: String, _ app: XCUIApplication) {
+        // 问题气泡合成一个元素读，说明在它的 label 里。
+        let match = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        if !match.waitForExistence(timeout: 10) {
+            capture("failed-text", app)
+            XCTFail("“\(text)” did not show up")
+        }
+    }
+
+    @MainActor
+    private func expectMain(_ name: String, _ app: XCUIApplication) {
+        if !app.tabBars.buttons["聊天"].firstMatch.waitForExistence(timeout: 20) {
+            capture("failed-main", app)
+            XCTFail("did not get to the main screen")
+        }
+        Thread.sleep(forTimeInterval: 2)
+        capture(name, app)
+        app.terminate()
+    }
+
+    @MainActor
+    private func capture(_ name: String, _ app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "iphone-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if name.hasPrefix("failed") {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "\(name)-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+    }
+}
