@@ -31,7 +31,7 @@ struct BeamApp: App {
             RootView()
                 .environment(app)
                 #if os(iOS)
-                .overlay { LaunchSplash() }
+                .overlay { LaunchSplash(app: app) }
                 #endif
                 .preferredColorScheme(resolvedColorScheme)
                 .onAppear { AppAppearance.apply(resolvedColorScheme) }
