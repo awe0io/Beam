@@ -93,29 +93,3 @@ struct SettingsRowLabel: View {
         }
     }
 }
-
-/// 隐私和安全页的行标签：28pt 圆角 7pt 系统色图标块 + 白色图标 + 标题（参考 Telegram 隐私和安全页与 docs/DESIGN.md 视觉基础）。
-struct ColoredIconRowLabel: View {
-    let title: String
-    let systemImage: String
-    let background: Color
-
-    init(_ title: String, systemImage: String, background: Color) {
-        self.title = title
-        self.systemImage = systemImage
-        self.background = background
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(background, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .accessibilityHidden(true)
-            Text(title)
-                .foregroundStyle(.primary)
-        }
-    }
-}

@@ -1,7 +1,7 @@
 import BeamCore
 import SwiftUI
 
-/// “隐私和安全”页（参考 Telegram 隐私和安全页结构与 docs/DESIGN.md 彩色图标块规范）：
+/// “隐私和安全”页（分组参考 Telegram 隐私和安全页，行和“我”首页一个样：单色线稿图标）：
 /// 集中管理已屏蔽的用户、面容 ID 锁、通行密钥、登录密码、邮箱登录和 Apple 登录。
 struct PrivacyAndSecurityView: View {
     var highlightAppLock = false
@@ -48,7 +48,7 @@ struct PrivacyAndSecurityView: View {
         MeGroup {
             NavigationLink(value: MeRoute.blockedUsers) {
                 MeRow {
-                    ColoredIconRowLabel(String(localized: "已屏蔽的用户"), systemImage: "nosign", background: Color.beamDanger)
+                    SettingsRowLabel(String(localized: "已屏蔽的用户"), systemImage: "nosign")
                 } trailing: {
                     if let blockedCount {
                         Text(blockedCount == 0 ? String(localized: "无") : "\(blockedCount)")
@@ -64,7 +64,7 @@ struct PrivacyAndSecurityView: View {
             MeDivider()
 
             MeRow {
-                ColoredIconRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage, background: .green)
+                SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage)
             } trailing: {
                 AppLockToggle(problem: $appLockProblem)
             }
@@ -75,7 +75,7 @@ struct PrivacyAndSecurityView: View {
             if AppLock.shared.isEnabled {
                 MeDivider()
                 MeRow {
-                    ColoredIconRowLabel(String(localized: "自动锁定"), systemImage: "timer", background: .teal)
+                    SettingsRowLabel(String(localized: "自动锁定"), systemImage: "timer")
                 } trailing: {
                     Picker("自动锁定", selection: Binding(
                         get: { AppLock.shared.macTimeout },
@@ -96,7 +96,7 @@ struct PrivacyAndSecurityView: View {
 
             NavigationLink(value: MeRoute.recoveryKey) {
                 MeRow {
-                    ColoredIconRowLabel(String(localized: "通行密钥"), systemImage: "key.fill", background: .indigo)
+                    SettingsRowLabel(String(localized: "通行密钥"), systemImage: "key")
                 } trailing: {
                     passkeyStatus
                     MeChevron()
@@ -109,7 +109,7 @@ struct PrivacyAndSecurityView: View {
 
             NavigationLink(value: MeRoute.password) {
                 MeRow {
-                    ColoredIconRowLabel(String(localized: "登录密码"), systemImage: "lock.fill", background: .orange)
+                    SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation")
                 } trailing: {
                     MeChevron()
                 }
@@ -121,7 +121,7 @@ struct PrivacyAndSecurityView: View {
                 MeDivider()
                 Button(action: onExplainStoreEncryption) {
                     MeRow {
-                        ColoredIconRowLabel(String(localized: "本机数据加密"), systemImage: "lock.slash.fill", background: .gray)
+                        SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock.slash")
                     } trailing: {
                         Text("未加密").foregroundStyle(Color.accentColor)
                         MeChevron()
@@ -139,7 +139,7 @@ struct PrivacyAndSecurityView: View {
                 if let email = app.boundEmail {
                     NavigationLink(value: MeRoute.email) {
                         MeRow {
-                            ColoredIconRowLabel(String(localized: "邮箱登录"), systemImage: "at", background: .blue)
+                            SettingsRowLabel(String(localized: "邮箱登录"), systemImage: "envelope")
                         } trailing: {
                             if let address = email.address {
                                 Text(address)
@@ -163,7 +163,7 @@ struct PrivacyAndSecurityView: View {
                 if showsApple {
                     NavigationLink(value: MeRoute.apple) {
                         MeRow {
-                            ColoredIconRowLabel(String(localized: "Apple 登录"), systemImage: "apple.logo", background: Color(white: 0.35))
+                            SettingsRowLabel(String(localized: "Apple 登录"), systemImage: "apple.logo")
                         } trailing: {
                             if app.appleLinked == true {
                                 Text("已关联").foregroundStyle(StatusTone.success.color)

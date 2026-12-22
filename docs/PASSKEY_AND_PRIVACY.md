@@ -17,7 +17,7 @@
    - 未登录电脑：继续用手机“扫一扫”登录（MSC4108），手机已恢复时一步完成登录并同步全部历史加密密钥。
    - 已登录但待恢复的电脑：引导“用已登录的手机确认（设备验证）”或重新扫码；未来 Mac 签上正式 `webcredentials:beam.awe0.com` 后，同一 Apple ID 的 Mac 也可直接用通行密钥恢复。
    - 手机扫码登录电脑前，如果手机本身还没恢复历史聊天记录，先明确提醒“先在手机上用通行密钥恢复，电脑才能看到以前的消息”。
-3. **参考 Telegram 的“隐私和安全”页整理“我”页**：把已屏蔽的用户、面容 ID 锁、通行密钥、登录密码、邮箱登录、Apple 登录收拢进清晰的“隐私和安全”二级页，行首用统一 28pt 圆角彩色图标块（符合 `docs/DESIGN.md`）。
+3. **参考 Telegram 的“隐私和安全”页整理“我”页**：把已屏蔽的用户、面容 ID 锁、通行密钥、登录密码、邮箱登录、Apple 登录收拢进清晰的“隐私和安全”二级页，行首用和“我”首页一样的单色线稿图标（用户 2026-12-22 定，符合 `docs/DESIGN.md`）。
 
 ---
 
@@ -78,23 +78,23 @@
 - 顶部灵动岛头像 + 姓名 + `@用户名` + 顶栏（搜设置 / 二维码 / 编辑）保持不变。
 - **分组 1**：`设置头像 / 更换头像`（iOS）。
 - **分组 2（核心）**：
-  - `隐私和安全`（系统蓝/绿圆角图标 `lock.shield.fill`，行尾仅在需要处理时显示红/蓝状态，如“通行密钥未开启”或“待恢复”；都正常时只显示 `>`）→ `MeRoute.privacyAndSecurity`
+  - `隐私和安全`（图标 `lock.shield`，行尾仅在需要处理时显示红/蓝状态，如“通行密钥未开启”或“待恢复”；都正常时只显示 `>`）→ `MeRoute.privacyAndSecurity`
   - `已登录的设备`（`laptopcomputer.and.iphone`）→ `MeRoute.devices`
   - `扫一扫`（iOS，`qrcode.viewfinder`）
 - **分组 3（常规）**：`通知`、`外观`、`自动下载文件`、`附件缓存`。
 - **分组 4（其他）**：`服务器管理`（管理员）、`高级`（已读回执、隐私政策、用户协议、开源致谢）、`退出登录`、`注销账号`。
 
 ### 2. 新增 `PrivacyAndSecurityView`（“隐私和安全”）
-照 Telegram 截图上半部分的分组与彩色圆角图标块：
+照 Telegram 截图上半部分的分组，图标用单色线稿（和“我”首页一样）：
 - **分组 1（安全与保护）**：
-  1. `已屏蔽的用户`（红底白图标 `nosign`，行尾显示人数或“无”，点进 `BlockedUsersView` — 从“高级”移上来）
-  2. `面容 ID 锁` / `触控 ID 锁` / `锁屏密码锁`（绿底白图标 `faceid` / `touchid` / `lock.fill`，直接开关；Mac 开启后紧跟“自动锁定”菜单）
-  3. `通行密钥`（靛蓝底白图标 `key.fill`，行尾显示状态：已开启（绿）/ 未开启（红）/ 待恢复（蓝）/ 正在核对，点进 `PasskeyRecoveryView`）
-  4. `登录密码`（橙底白图标 `lock.fill`，点进 `ChangePasswordView`）
-  5. （仅旧版未加密本机库）`本机数据加密`（灰底白图标 `lock.slash.fill`，行尾蓝字“未加密”）
+  1. `已屏蔽的用户`（`nosign`，行尾显示人数或“无”，点进 `BlockedUsersView` — 从“高级”移上来）
+  2. `面容 ID 锁` / `触控 ID 锁` / `锁屏密码锁`（`faceid` / `touchid` / `lock.fill`，直接开关；Mac 开启后紧跟“自动锁定”菜单）
+  3. `通行密钥`（`key`，行尾显示状态：已开启（绿）/ 未开启（红）/ 待恢复（蓝）/ 正在核对，点进 `PasskeyRecoveryView`）
+  4. `登录密码`（`lock.rotation`，点进 `ChangePasswordView`）
+  5. （仅旧版未加密本机库）`本机数据加密`（`lock.slash`，行尾蓝字“未加密”）
 - **分组 2（账号登录）**：
-  1. `邮箱登录`（蓝底白图标 `at` / `envelope.fill`，行尾显示已绑定邮箱或蓝字“未绑定”，点进 `EmailAccountView`；仅当 `app.boundEmail != nil`）
-  2. `Apple 登录`（深灰底白图标 `apple.logo`，行尾显示“已关联”绿 / “未关联”灰，点进 `AppleAccountView`；仅当 `showsApple`）
+  1. `邮箱登录`（`envelope`，行尾显示已绑定邮箱或蓝字“未绑定”，点进 `EmailAccountView`；仅当 `app.boundEmail != nil`）
+  2. `Apple 登录`（`apple.logo`，行尾显示“已关联”绿 / “未关联”灰，点进 `AppleAccountView`；仅当 `showsApple`）
   - 分组脚注：“登录和找回密码使用以上方式，其他用户看不到。”
 - **设置搜索同步**：`SettingsSearchSheet` 中将“已屏蔽的用户”“面容 ID 锁”“通行密钥”“登录密码”“邮箱登录”“Apple 登录”的父页面更新为“隐私和安全”，搜索旧词“恢复密码 / 备份 / 拉黑”依然能命中。
 
