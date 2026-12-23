@@ -86,6 +86,73 @@ extension AppTests {
             await model.submit(with: app)
         }
 
+        // MARK: 登录和注册一个入口
+
+        /// 注册过的邮箱直接输密码，不发信；退回去换成没注册过的就建新账号，再换回来又是登录。
+        @Test func theEmailDecidesBetweenSigningInAndRegistering() async throws {
+            let (server, app, model) = try start()
+            #expect(model.mergesEntries)
+            await model.continueWithEmail(with: app)
+            #expect(model.step == .email)
+            #expect(server.bodies(Route.register).isEmpty)
+            model.emailText = "used@example.com"
+            await model.submit(with: app)
+            #expect(model.step == .password)
+            #expect(model.mode == .signIn)
+            #expect(model.error == nil)
+            #expect(model.emailCode.sent == nil)
+            #expect(model.canResetPassword)
+            model.password = "wrong"
+
+            model.goBack()
+            model.emailText = "lin@example.com"
+            await model.submit(with: app)
+            #expect(model.step == .code)
+            #expect(model.mode == .register)
+            #expect(model.inviteFollows)
+            #expect(model.password.isEmpty)
+            #expect(model.hint(for: .code).contains("lin@example.com"))
+            model.codeText = "246810"
+            await model.submit(with: app)
+            #expect(model.step == .password)
+            model.password = "password456"
+
+            // 没换邮箱：填过的还在，不重新收码。
+            model.goBack()
+            await model.submit(with: app)
+            #expect(model.step == .password)
+            #expect(model.password == "password456")
+            #expect(server.bodies(Route.send).count == 2)
+
+            model.edit(.email)
+            model.emailText = "used@example.com"
+            await model.submit(with: app)
+            #expect(model.mode == .signIn)
+            #expect(model.password.isEmpty)
+            model.password = "password123"
+            await model.submit(with: app)
+            #expect(app.session?.userID.localpart == "lin")
+        }
+
+        /// 信没发出去：留在邮箱一步说清楚，不能当成注册过。
+        @Test func aFailedCodeStaysOnTheEmail() async throws {
+            let (_, app, model) = try start()
+            await model.continueWithEmail(with: app)
+            model.emailText = "down@example.com"
+            await model.submit(with: app)
+            #expect(model.step == .email)
+            #expect(model.error == MatrixAccountError.emailNotSent.message)
+        }
+
+        /// 不会用邮箱登录的服务器分不出来：首屏还是登录、注册两个按钮。
+        @Test func plainMatrixServersKeepTwoEntries() async throws {
+            let (_, app, model) = try start(hasEmail: false)
+            await model.continueWithEmail(with: app)
+            #expect(model.step == .username)
+            #expect(!model.decidesByEmail)
+            #expect(!model.mergesEntries)
+        }
+
         // MARK: 登录
 
         @Test func signsInWithEmail() async throws {

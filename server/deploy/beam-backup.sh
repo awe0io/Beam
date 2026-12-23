@@ -33,6 +33,8 @@ SNAPSHOTS=$ROOT/media-snapshots
 OFFSITE_MEDIA=$SNAPSHOTS/offsite
 STATUS_DIR=$ROOT/status
 RESTIC_ENV=$ROOT/restic.env
+# 有这个文件就是“该清旧的异地备份了”：每周日放上，清成功才删，这周没清成第二天接着清。
+PRUNE_DUE=$STATUS_DIR/offsite-prune-due
 # 库变大后热备份会变慢：等到 10 分钟（service 的 TimeoutStartSec 留了余量）。
 DB_WAIT=600
 
@@ -43,6 +45,8 @@ t0=$(date +%s)
 db_status=failed db_id=0 db_seconds=0
 media_status=failed media_snapshot=""
 offsite_status=not_configured offsite_seconds=0 offsite_error=""
+# 今天这份推上去了没有：只有清旧的那步失败时，状态是 failed，但备份本身是好的。
+offsite_saved=no
 
 write_status() {
     # 目录没了 du 会失败，不能让它把整份状态带没：那样外面只看得到“超过 26 小时没成功”，不知道坏在哪（#190）。
@@ -62,10 +66,11 @@ write_status() {
         > "$STATUS_DIR/backup.json.tmp"
     mv "$STATUS_DIR/backup.json.tmp" "$STATUS_DIR/backup.json"
     # 最近一次全部成功的时间单独记，巡检看它有没有超过 26 小时。
-    if [ "$db_status" = ok ] && [ "$media_status" = ok ] && [ "$offsite_status" != failed ]; then
+    # 只是清旧的失败也算：今天的备份已经在 R2 上了，不能让巡检过一天又报“超过 26 小时没备份”。
+    if [ "$db_status" = ok ] && [ "$media_status" = ok ] && { [ "$offsite_status" != failed ] || [ "$offsite_saved" = yes ]; }; then
         date -u +%Y-%m-%dT%H:%M:%SZ > "$STATUS_DIR/backup-last-ok"
     fi
-    if [ "$offsite_status" = ok ]; then
+    if [ "$offsite_saved" = yes ]; then
         date -u +%Y-%m-%dT%H:%M:%SZ > "$STATUS_DIR/offsite-last-ok"
     fi
 }
@@ -142,6 +147,8 @@ set +a
 # 这个函数在 if 条件里调，set -e 不管用：每一步都要自己判断失败并返回。
 # 返回码表示失败在哪一步：2 连仓库（init），3 推备份，4 清旧的。
 run_offsite() {
+    # 先记下该清了：今天推备份就失败的话，明天推成功了接着清，不用等下个周日。
+    [ "$(date -u +%u)" != 7 ] || : > "$PRUNE_DUE"
     restic cat config >/dev/null 2>&1 || restic init || return 2
     # 邮箱验证码服务（server/mailcode/），没装就跳过：推配置和苹果账号的绑定，不推密钥（secrets/、apple.env）。
     mailcode=
@@ -154,13 +161,18 @@ run_offsite() {
         "$BACKUP" "$OFFSITE_MEDIA" "$ROOT/tuwunel" "$ROOT/sygnal" "$ROOT/docker-compose.yml" $mailcode || return 3
     # 每周日清一次旧的（prune 要读写不少对象，没必要天天跑）。
     # --group-by host：默认还按路径分组，2026-12 以前的快照推的是 data/media，单独成组就永远不过期。
-    if [ "$(date -u +%u)" = 7 ]; then
-        restic forget --quiet --group-by host --keep-daily 7 --keep-weekly 4 --prune || return 4
+    # 清旧的要独占仓库，别的 restic 进程半路被杀留下的锁会一直挡着它（2026-12-20 就是 12-16 演练留下的 3 把锁）。
+    # unlock 不带 --remove-all，只删没人用的锁（进程不在了，或 30 分钟没续）；正在跑的演练的锁不动，等它 10 分钟。
+    if [ -e "$PRUNE_DUE" ]; then
+        restic unlock || return 4
+        restic forget --quiet --retry-lock 10m --group-by host --keep-daily 7 --keep-weekly 4 --prune || return 4
+        rm -f "$PRUNE_DUE"
     fi
     return 0
 }
 rc=0
 out=$(run_offsite 2>&1) || rc=$?
+case "$rc" in 0|4) offsite_saved=yes ;; esac
 if [ "$rc" = 0 ]; then
     offsite_status=ok
     echo "异地备份完成。"

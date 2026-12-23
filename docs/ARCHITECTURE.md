@@ -9,7 +9,7 @@
 |---|---|---|
 | 聊天协议、E2EE | Matrix（Olm/Megolm，vodozemac） | 账号、私聊、群、多设备、交叉签名都现成 |
 | 服务器 | tuwunel（Rust，Apache-2.0） | 原生支持 Simplified Sliding Sync、内置 OIDC、扫码登录（MSC4108/4388）。关闭公开注册（邀请码），联邦默认关 |
-| iOS / Mac 聊天层 | matrix-rust-components-swift（官方预编译 matrix-sdk-ffi） | 不自己重包 matrix-sdk，云端编译快；NSE 多进程锁照 Element X 的做法 |
+| iOS / Mac 聊天层 | `awe0io/matrix-rust-components-swift`（基于官方 `matrix-org/matrix-rust-components-swift` 的公开分支） | 2026-12-17 起在公开 fork `awe0io/matrix-rust-sdk`（`beam-26.12.07`）中加密 `m.reaction` 与加密取消表情回应 `io.awe0.beam.reaction.remove`，云端编出 5 架构 xcframework 发布；NSE 多进程锁照 Element X 的做法 |
 | 传输引擎（自研 Rust，UniFFI；以后再说） | iroh（QUIC，Ed25519 公钥直连）+ 分块 AEAD 加密 | 双方在线：局域网直连 → 外网打洞 → iroh-relay 回退；断点续传、分块校验 |
 | 离线中转（以后再说） | tusd（Apache-2.0）存密文 + TTL 清理 + 用户配额 | 对方不在线时先存后取；小文件（如 < 50 MB）直接走 Matrix 加密附件 |
 | Windows | Tauri 2（Rust 后端直接用 matrix-sdk / matrix-sdk-ui + 同一传输引擎） | Mica/Acrylic 近似玻璃；文件字节不过 IPC |
@@ -26,7 +26,9 @@
 - 首次注册就自动开启密钥备份，引导保存"聊天恢复密码"（可存 iCloud 钥匙串）。
 
 ## Mac 端的 Matrix SDK（定了）
-M1 起 iOS 和 Mac 都用 **matrix-org/matrix-rust-components-swift**（Apache-2.0，官方每两周发一版）。它的 `Package.swift` 声明 iOS 16 + macOS 12，`MatrixSDKFFI.xcframework` 里有 `ios-arm64`、`ios-arm64_x86_64-simulator`、`macos-arm64_x86_64` 三份，静态链接。版本钉在 `BeamMatrix/Package.swift` 的 `matrixSDK`（26.12.07 = matrix-rust-sdk `190527d`）。
+M1 起 iOS 和 Mac 都用基于 **matrix-org/matrix-rust-components-swift** 的静态 xcframework（Apache-2.0）。2026-12-17 用户定将表情回应也端到端加密：因为上游 `matrix-rust-sdk` 硬编码跳过 `m.reaction` 加密，改用公开分支 **awe0io/matrix-rust-components-swift**（对应 **awe0io/matrix-rust-sdk** 分支 `beam-26.12.07`，保持公开与 Apache-2.0，符合 `docs/EXPORT_COMPLIANCE.md`）。`MatrixSDKFFI.xcframework` 里有 `ios-arm64`、`ios-arm64_x86_64-simulator`、`macos-arm64_x86_64` 三份，静态链接。版本钉在 `BeamMatrix/Package.swift` 的 `matrixSDK`（`26.12.17`）。
+
+加密表情回应的代价（2026-12-17 用户选的“方案 2”）：回应和取消回应在服务器眼里都是普通的 `m.room.encrypted`，推送规则分不出来，所以点或取消一个表情，对方会收到一条“新消息”推送、角标加一。没在外面加明文标记来让服务器跳过推送，那样等于又把“这是表情回应”告诉了服务器。取消回应不用撤回（redaction 不能加密、会暴露被撤回的是哪条），改发加密的 `io.awe0.beam.reaction.remove`（内容 `{event_id, key}`），时间线按时间戳、同时间戳按事件 ID 决定最后是加还是取消，各端结果一致。别的 Matrix 客户端不一定显示加密的回应，也认不出这个取消事件（Beam 只在自己的 App 之间用，不影响）。
 
 M0/M1 前半用的是 **element-hq**/matrix-rust-components-swift（Element X 专用，只有 iOS 切片、动态库），所以当时 Mac 只能登录不能聊天；Gemini 查方案时发现了 matrix-org 这一份，就不用自己编了。
 

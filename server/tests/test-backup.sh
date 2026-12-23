@@ -28,7 +28,25 @@ if [ -n "${STUB_RSYNC_FAIL:-}" ]; then
 fi
 exec "$REAL_RSYNC" "$@"
 STUB
+# 假 restic：调了什么记进 $BEAM_ROOT/restic-calls。$BEAM_ROOT/locked 是别人留下的死锁：挡住 forget，unlock 才删得掉。
+cat > "$tmp/bin/restic" <<'STUB'
+#!/bin/sh
+echo "$1" >> "$BEAM_ROOT/restic-calls"
+case "$1" in
+    backup) [ -z "${STUB_PUSH_FAIL:-}" ] ;;
+    unlock) rm -f "$BEAM_ROOT/locked" ;;
+    forget) [ -z "${STUB_PRUNE_FAIL:-}" ] && [ ! -e "$BEAM_ROOT/locked" ] ;;
+esac
+STUB
+# 假 date：只换“星期几”，别的照旧。
+cat > "$tmp/bin/date" <<'STUB'
+#!/bin/sh
+[ "$*" = "-u +%u" ] && { echo "${STUB_DOW:-3}"; exit 0; }
+exec "$REAL_DATE" "$@"
+STUB
 chmod +x "$tmp/bin/"*
+REAL_DATE=$(command -v date)
+export REAL_DATE
 REAL_RSYNC=$(command -v rsync) || { echo "要装 rsync" >&2; exit 1; }
 export REAL_RSYNC
 
@@ -78,6 +96,30 @@ new_root; mkdir "$root/media-snapshots/20200102"; run STUB_RSYNC_FAIL=1
 check "拍快照断了：状态写成失败"     status_is '.db.status == "ok" and .media.status == "failed"'
 check "拍快照断了：旧快照还在"       [ -d "$root/media-snapshots/20200102" ]
 check "拍快照断了：半截的不当成快照" [ ! -e "$root/media-snapshots/$today" ]
+
+# 异地备份和每周清旧的。
+calls() { paste -sd' ' "$root/restic-calls"; }
+offsite_root() { new_root; echo 'RESTIC_REPOSITORY=test' > "$root/restic.env"; }
+offsite_root; run
+check "异地：平时只推不清"           [ "$code $(calls)" = "0 cat backup" ]
+check "异地：记下成功时间"           [ -s "$root/status/offsite-last-ok" ]
+
+offsite_root; touch "$root/locked"; run STUB_DOW=7
+check "周日有死锁：先解锁再清"       [ "$code $(calls)" = "0 cat backup unlock forget" ]
+check "周日有死锁：状态 ok"          status_is '.offsite.status == "ok"'
+check "周日清完：不用再清"           [ ! -e "$root/status/offsite-prune-due" ]
+
+offsite_root; run STUB_DOW=7 STUB_PRUNE_FAIL=1
+check "清旧的失败：退出非 0"         [ "$code" != 0 ]
+check "清旧的失败：状态写成 prune"   status_is '.offsite.status == "failed" and .offsite.error == "prune"'
+check "清旧的失败：备份算成功"       [ -s "$root/status/backup-last-ok" -a -s "$root/status/offsite-last-ok" ]
+rm "$root/restic-calls"; touch "$root/backup/meta/7"; rm -f "$root/backup/meta/8"; run STUB_DOW=1
+check "清旧的失败：第二天接着清"     [ "$code $(calls)" = "0 cat backup unlock forget" ]
+
+offsite_root; run STUB_DOW=7 STUB_PUSH_FAIL=1
+check "推备份失败：不清旧的"         [ "$(calls)" = "cat backup" ]
+check "推备份失败：不算成功"         [ ! -e "$root/status/backup-last-ok" -a ! -e "$root/status/offsite-last-ok" ]
+check "推备份失败：记着还要清"       [ -e "$root/status/offsite-prune-due" ]
 
 # 清理已停用账号的文件：连不上服务器时报 HTTP 000，不是 000000。
 new_root; echo token > "$root/ops-token"

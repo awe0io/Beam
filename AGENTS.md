@@ -26,7 +26,7 @@
 
 | 部分 | 用什么 |
 |---|---|
-| 聊天、E2EE | Matrix；iOS/Mac 用官方预编译的 `matrix-org/matrix-rust-components-swift`（带 macOS 切片；别用 element-hq 那份，只有 iOS），不自己重包 matrix-sdk |
+| 聊天、E2EE | Matrix；iOS/Mac 用基于官方 `matrix-org/matrix-rust-components-swift` 的公开分支 `awe0io/matrix-rust-components-swift`（带 macOS 切片，对应 `awe0io/matrix-rust-sdk` 分支 `beam-26.12.07`；2026-12-17 用户定：为加密 `m.reaction` 和加密取消表情回应 `io.awe0.beam.reaction.remove` 自编发布） |
 | 服务器 | tuwunel（内置 OIDC、Simplified Sliding Sync、扫码登录），邀请码注册，默认不开联邦 |
 | 传文件 | 现在：Matrix 加密附件。以后（附加功能，聊天上架后再说）：自研 Rust 传输引擎（iroh + 分块 AEAD），UniFFI 导出给 Swift，Windows 直接链接；离线中转用 tusd |
 | 信令 | 只走 Matrix to-device 加密消息，不写进聊天时间线 |
@@ -41,7 +41,7 @@
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
   - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView` + `SignInBrandViews`，25.6° 折射光束品牌动效与底部光束导轨分步填写，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
-  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要时）邀请码；不会用邮箱登录的自建服务器照旧用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
+  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）；登录和注册共用一个入口（用户 2026-12-23 定），填了邮箱由服务器说注册过没有（`decidesByEmail`，靠注册发码接口的 `M_THREEPID_IN_USE`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要时）邀请码；不会用邮箱登录的自建服务器照旧分登录、注册两个按钮，用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
   - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`，2026-12-18 起照 Luma：顶上正中头像 + 名字玻璃胶囊，点了推进聊天详情 `RoomDetailsView`；消息气泡、日期分隔、自己最后一条下面“已读 / 已发送”、悬浮玻璃输入栏；左边相册按钮弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开；iPhone 上左滑气泡回复（`SwipeToReply`，只认往左横着拖，不抢列表滚动和返回手势））、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填用户名开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，列名字和完整 ID），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝；已加入的聊天左右滑：已读 / 未读、置顶、静音、删除（`RoomSwipeActions`）。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组，右上角菜单筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页默认放“我的设备”的，点标题换别的聊天。
   - `Views/RootHeader.swift`：聊天、文件两个一级页面的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
   - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页和聊天详情共用；“我”的二级页面用 `MePage` + `MeSection`，和首页一个样（docs/DESIGN.md 硬规则 28）。
@@ -73,7 +73,7 @@
     - `MessageText`：消息里的网址认成可点链接（只在本机认，不请求网页预览）。
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
-- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-org/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
+- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖公开分支 `awe0io/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
 - `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示（`BeamMatrix` 的 `NotificationDecryptor`，只读开库、多进程锁、不刷新令牌），做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。推送里的字一律不用（网关不可信）：认不出这次登录的记号（`PushSession`）、解不开、开了应用锁、超时都只显示“新消息”。推送的约定（网关、appID、`default_payload`、显示的字）在 BeamCore 的 `Push.swift`。通知上的发信人头像走通信通知（`Communication.swift`），不捐赠给系统。
 - `ShareExtension/`：系统分享菜单里的 Beam（`io.awe0.beam.share`，只有 iPhone），做法见 `docs/APPLE_SERVICES.md` 第 2 项。只把东西原样存进 App Group 的收件箱（BeamCore 的 `ShareInbox`，按登录记号 `ShareSession` 隔开），不开聊天库、不拉起主程序；主程序回到前台、解锁后由 `App/Support/SharedItems.swift` 弹“发给谁”（`ShareTargetSheet`），选好交给会话页照常发。界面上的字在 BeamCore 的 `ShareText`。
 - `BeamMacTests/`：App 的单元测试（Swift Testing，挂在 Mac 版上跑，不开模拟器）：退出 / 失效 / 注销的先后、认证误报后重建、会话页关掉时的发送和下载。聊天服务、会话、账号接口用 `Support.swift` 里的桩。和 `BeamMatrix/Tests`（下载落盘、扫码审批页、通知扩展和退出抢着来）一起由 `BeamMac` 方案跑，PR 上的“Test macOS”那步就是。
@@ -82,7 +82,7 @@
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
 - `server/mailcode/`：邮箱验证码和邮箱登录（Python，`beam-mailcode` 容器）：收 tuwunel 发的验证邮件，换成 6 位验证码经真正的邮件服务器发出去，用户填对了替他完成验证；`login.py` 按邮箱登录、换邮箱（tuwunel 只认用户名）。App 这边是 BeamCore 的 `EmailAccount.swift`、App 的 `EmailCode` 和 `EmailAccountView`。`apple.py` 是苹果登录的服务端（接口写在文件开头）。发信地址、邮件服务器、密码只写在服务器的 `/opt/beam/mailcode/`，仓库里一律 example.com（用户 2026-12-22 定：代码公开，不带个人信息）。改了在 `server/mailcode` 里跑 `python3 -m unittest` 和 `server/tests/run.sh`。
-- `server/monitor/`：外部巡检 `check.sh`（`server-health.yml` 每 15 分钟跑，日志在公开仓库里，只写状态不写服务器报错原文）；改了它跑一下 `test-check.sh`（不联网，造几种备份出错的健康数据核对告警）。`watch-github.sh`（正式服上 ubuntu 用户的定时器 `beam-watch-github.timer` 每 15 分钟跑）反过来盯 GitHub：巡检 20 分钟没跑就触发，定时工作流因仓库不活跃被停就重新启用；改了跑 `test-watch-github.sh`。
+- `server/monitor/`：外部巡检 `check.sh`（`server-health.yml` 每 15 分钟跑，日志在公开仓库里，只写状态不写服务器报错原文；同一个故障只失败一次，没好之前是绿的，摘要里写“还没好”，所以核对正式服别只看红绿）；改了它跑一下 `test-check.sh`（不联网，造几种备份出错的健康数据核对告警）。`watch-github.sh`（正式服上 ubuntu 用户的定时器 `beam-watch-github.timer` 每 15 分钟跑）反过来盯 GitHub：巡检 20 分钟没跑就触发，定时工作流因仓库不活跃被停就重新启用；改了跑 `test-watch-github.sh`。
 - `server/tests/`：服务器协议测试。`run.sh [版本]` 用 `server/deploy/tuwunel.toml` 和 `docker-compose.yml` 里的版本在 Docker 里起一台全新的 tuwunel，`protocol.py` 逐条核对 App 和运维脚本依赖的服务器行为（注册、邀请码、举报格式、管理接口、注销、上传上限、SIGUSR2 备份）。App 新依赖了服务器的什么行为，顺手在这里加一条。升级 tuwunel 先过这套。`test-backup.sh`（不联网）在临时目录里跑 `beam-backup.sh`、`beam-media-cleanup.sh`，造几种出错的情况；改了这两个脚本跑一下。
 - `scripts/`：开发和 CI 脚本。
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。

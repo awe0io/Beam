@@ -144,6 +144,11 @@
 "用账号密码登录" = "Sign in with username and password";
 "已经有账号" = "I already have an account";
 "注册新账号" = "Create an account";
+"登录或注册" = "Sign in or register";
+"用邮箱登录或注册" = "Continue with email";
+"注册过就直接登录，没注册过就建新账号" = "Sign in if you have an account, or create one if you don't";
+"%@ 还没注册过，验证码已发过去，10 分钟内有效；没收到就看看垃圾邮件" = "%@ is new here, so we sent it a code. Valid for 10 minutes. Not there? Check your spam folder.";
+"%@ 还没注册过，验证码已发过去，10 分钟内有效；后面还要填邀请码" = "%@ is new here, so we sent it a code. Valid for 10 minutes. You'll need an invite code later.";
 "需要邀请码" = "Requires an invite code";
 "用自己的服务器" = "Use your own server";
 "邀请码" = "Invite code";
@@ -792,7 +797,7 @@
 "Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matrix 协议。本政策说明 Beam App 和默认服务器 beam.awe0.com（下称“我们的服务器”）会处理哪些数据。如果你在 App 里换成了别的 Matrix 服务器，那台服务器上的数据由它的运营者负责，适用它的隐私政策。" = "Beam is an end-to-end encrypted messaging and file-transfer app built on the open Matrix protocol. This policy explains what data the Beam app and the default server beam.awe0.com (“our server”) handle. If you switch to another Matrix server in the app, that server's operator is responsible for the data there and their privacy policy applies.";
 "我们看不到的" = "What we cannot see";
 "消息和文件的内容。" = "The content of your messages and files. ";
-"消息、照片、视频、文件在你的设备上加密后才发出去，只有聊天里的设备能解开。我们的服务器只存加密后的数据，没有解开的钥匙。" = "Messages, photos, videos and files are encrypted on your device before they are sent, and only the devices in the conversation can decrypt them. Our server stores only encrypted data and has no keys to decrypt it.";
+"消息、表情回应、照片、视频、文件在你的设备上加密后才发出去，只有聊天里的设备能解开。我们的服务器只存加密后的数据，没有解开的钥匙。" = "Messages, emoji reactions, photos, videos and files are encrypted on your device before they are sent, and only the devices in the conversation can decrypt them. Our server stores only encrypted data and has no keys to decrypt it.";
 "你的聊天备份钥匙。" = "Your chat backup key. ";
 "聊天记录的加密备份由你的通行密钥在本机保护后存在服务器上，解开的钥匙只在你的设备与通行密钥里，我们拿不到。" = "The encrypted backup of your message keys is protected on your device by your passkey before it is stored on the server. The unlocking key stays with your device and passkey, and we never have it.";
 "例外：" = "Exceptions:";
@@ -800,8 +805,6 @@
 "举报一条消息时，App 会把那条的内容（太长的截到约 2000 字节）随举报一起发给我们审核（见用户协议）。" = "When you report a message, the app sends that message's content (cut to about 2000 bytes if longer) to us with the report for review (see the Terms).";
 "服务器管理房间。" = "The server admin room. ";
 "只有服务器管理员能看到的“服务器管理”会话按服务器的要求不加密，App 里会标明“这里不加密”。普通用户不会遇到。" = "The “Server Admin” conversation, visible only to server administrators, is unencrypted as the server requires, and the app labels it as not encrypted. Regular users never see it.";
-"表情回应。" = "Reactions. ";
-"对消息点的表情回应（比如 👍）现在不加密（Beam 用的 Matrix SDK 不加密表情回应），服务器能看到你对哪条消息回应了哪个表情，看不到那条消息的内容。" = "Emoji reactions you add to messages (such as 👍) are currently not encrypted (the Matrix SDK Beam uses does not encrypt reactions). The server can see which emoji you reacted with and to which message, but cannot see the message content.";
 "我们的服务器存了什么" = "What our server stores";
 "为了让聊天能用，服务器需要存这些（Matrix 协议本身决定的）：" = "To make messaging work, the server has to store the following (as required by the Matrix protocol):";
 "账号：" = "Account: ";

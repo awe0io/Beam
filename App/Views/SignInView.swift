@@ -6,7 +6,7 @@ import UIKit
 /// 登录 / 注册：走干净克制的简洁路线，靠精准的位置、留白档位和字号深浅拉开主次，
 /// 把全部品牌动效集中在 Beam 图标那道“25.6° 折射光束”与输入框底边的“光束导轨”上。
 ///
-/// - 首屏（`.mode`）：`120pt` 双层动态标志 + `34pt Bold` 名字 + `15pt` 二级定位语 + 定宽 `220×44` 的主/次胶囊按钮，
+/// - 首屏（`.mode`）：`160pt` 双层动态标志 + `44pt Bold` 名字 + `17pt` 二级定位语 + 定宽 `280×52` 的“登录或注册”和苹果登录，
 ///   底部 `13pt` 细边小胶囊放明显弱一级的“用自己的服务器”；整组按视觉稳态比例排布，中间不扯空。
 /// - 分步填写（有哪些步、先后见 `SignInModel.flow`）：照 Muse 的登录页排（用户 2026-12-22 定）：
 ///   标志在标题正上方，标题居中，下面紧跟输入框、说明/报错和居中的 `220×44` 提交胶囊，一组落在上半屏；
@@ -40,7 +40,10 @@ struct SignInView: View {
     #endif
 
     private static let pageMargin: CGFloat = 24
-    private static let heroMarkSize: CGFloat = 120
+    /// 首屏内容少，标志、字、按钮都比填写页大一档，不然四周太空（用户 2026-12-23 定）。
+    private static let heroMarkSize: CGFloat = 160
+    private static let landingButtonSize = CGSize(width: 280, height: 52)
+    private static let landingButtonSpacing: CGFloat = 12
     private static let launchMarkSize: CGFloat = 132
 
     init(startsFromLaunchScreen: Bool = false) {
@@ -199,11 +202,10 @@ extension SignInView {
     private func landingStage(in proxy: GeometryProxy) -> some View {
         let markSize = Self.heroMarkSize
         let noticeAllowance: CGFloat = app.signInNotice == nil ? 0 : 60
-        #if os(macOS)
-        let estimatedHeight: CGFloat = 432 + noticeAllowance
-        #else
-        let estimatedHeight: CGFloat = 376 + noticeAllowance + (showsApple ? 56 : 0)
-        #endif
+        let buttons = CGFloat(landingButtonCount)
+        // 标志、名字、定位语、服务器入口，加上中间的间距，再加几颗按钮。
+        let estimatedHeight: CGFloat = markSize + 205 + noticeAllowance
+            + buttons * Self.landingButtonSize.height + (buttons - 1) * Self.landingButtonSpacing
         // 按 0.38 : 0.62 落在视觉稳态中心：既不顶天立地扯出大空白，也不下坠。
         let heroTop = max(24, (proxy.size.height - estimatedHeight) * 0.38)
         // 系统开屏的几何中心（换算到安全区局部坐标），让第 0 帧与 UILaunchScreen 严丝合缝。
@@ -223,7 +225,7 @@ extension SignInView {
                         .opacity(landingRevealed ? 1 : 0)
                 }
 
-                // 1. 品牌主体组（组内紧：标志 → 12pt → 34pt 标题 → 6pt → 15pt 定位语）
+                // 1. 品牌主体组（组内紧：标志 → 12pt → 44pt 标题 → 8pt → 17pt 定位语）
                 BrandMarkView(
                     size: markSize,
                     isWorking: model.isWorking,
@@ -235,12 +237,12 @@ extension SignInView {
                 .offset(y: launchOffset)
                 .zIndex(1)
 
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     Text(verbatim: "Beam")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(.system(size: 44, weight: .bold))
                         .foregroundStyle(.primary)
                     Text("端到端加密聊天，原画质互传")
-                        .font(.system(size: 15))
+                        .font(.system(size: 17))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
@@ -250,9 +252,9 @@ extension SignInView {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
 
-                // 2. 主次按钮组（组间松：36pt；定宽 220×44 对齐，主蓝实心 vs 次浅灰纯色，组内 12pt）
+                // 2. 入口按钮组（组间松：40pt；定宽 280×52 对齐，组内 12pt）
                 modeActions
-                    .padding(.top, 36)
+                    .padding(.top, 40)
                     .opacity(landingRevealed ? 1 : 0)
                     .offset(y: landingRevealed || reduceMotion ? 0 : 14)
 
@@ -276,7 +278,7 @@ extension SignInView {
             .padding(.horizontal, Self.pageMargin)
             .frame(maxWidth: 440)
             .frame(maxWidth: .infinity)
-            .animation(Motion.standard(reduceMotion), value: showsApple)
+            .animation(Motion.standard(reduceMotion), value: landingButtonCount)
             .animation(Motion.standard(reduceMotion), value: model.error)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -287,9 +289,10 @@ extension SignInView {
         app.offersApple && model.activeCustomServerDisplay == nil
     }
 
-    /// 首屏主次动作：统一放在 220pt 定宽列里，主按钮实心强调色，次按钮浅灰纯色胶囊，一眼分出主次（硬规则 1、2、19）。
+    /// 首屏的入口，放在同一个定宽列里，一样大：登录和注册合成一个按钮，填了邮箱再分（用户 2026-12-23 定）；
+    /// 不会用邮箱登录的自建服务器才分成两个，主按钮实心强调色，次按钮浅灰纯色胶囊（硬规则 1、2、19）。
     private var modeActions: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Self.landingButtonSpacing) {
             #if os(macOS)
             primaryLandingButton(
                 title: String(localized: "用手机扫码登录"),
@@ -297,42 +300,75 @@ extension SignInView {
             ) {
                 isShowingQRSignIn = true
             }
-            secondaryLandingButton(
-                title: String(localized: "用账号密码登录"),
-                identifier: "signin-mode-signin"
-            ) {
-                perform { await model.choose(.signIn, with: app) }
+            if model.mergesEntries {
+                secondaryLandingButton(
+                    title: String(localized: "用邮箱登录或注册"),
+                    identifier: "signin-mode-email"
+                ) {
+                    perform { await model.continueWithEmail(with: app) }
+                }
+            } else {
+                secondaryLandingButton(
+                    title: String(localized: "用账号密码登录"),
+                    identifier: "signin-mode-signin"
+                ) {
+                    perform { await model.choose(.signIn, with: app) }
+                }
+                registerButton
             }
             #else
-            primaryLandingButton(
-                title: String(localized: "登录"),
-                identifier: "signin-mode-signin"
-            ) {
-                perform { await model.choose(.signIn, with: app) }
+            if model.mergesEntries {
+                primaryLandingButton(
+                    title: String(localized: "登录或注册"),
+                    identifier: "signin-mode-email"
+                ) {
+                    perform { await model.continueWithEmail(with: app) }
+                }
+            } else {
+                primaryLandingButton(
+                    title: String(localized: "登录"),
+                    identifier: "signin-mode-signin"
+                ) {
+                    perform { await model.choose(.signIn, with: app) }
+                }
+                registerButton
             }
-            #endif
-
-            secondaryLandingButton(
-                title: String(localized: "注册新账号"),
-                identifier: "signin-mode-register"
-            ) {
-                perform { await model.choose(.register, with: app) }
-            }
-
-            #if os(iOS)
             if showsApple {
-                AppleContinueButton { perform { await model.continueWithApple(with: app) } }
+                AppleContinueButton(size: Self.landingButtonSize) { perform { await model.continueWithApple(with: app) } }
                     .disabled(model.isWorking)
                     .transition(.opacity)
             }
             #endif
         }
-        .frame(width: 220)
+        .frame(width: Self.landingButtonSize.width)
+    }
+
+    private var registerButton: some View {
+        secondaryLandingButton(
+            title: String(localized: "注册新账号"),
+            identifier: "signin-mode-register"
+        ) {
+            perform { await model.choose(.register, with: app) }
+        }
+    }
+
+    /// 首屏现在有几颗按钮，算整组高度用。
+    private var landingButtonCount: Int {
+        #if os(macOS)
+        model.mergesEntries ? 2 : 3
+        #else
+        (model.mergesEntries ? 1 : 2) + (showsApple ? 1 : 0)
+        #endif
     }
 
     private func primaryLandingButton(title: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            ButtonLabel(title: title, width: nil)
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                // 玻璃按钮自己上下各加 6pt 左右，合起来和旁边的一样高。
+                .frame(maxWidth: .infinity, minHeight: Self.landingButtonSize.height - 12)
         }
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.capsule)
@@ -343,12 +379,12 @@ extension SignInView {
     private func secondaryLandingButton(title: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.body.weight(.semibold))
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.8)
                 .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: Self.landingButtonSize.height)
                 .background(Color.incomingBubble, in: Capsule())
                 .overlay {
                     Capsule()
@@ -791,7 +827,7 @@ extension SignInView {
         }
     }
 
-    /// 主提交胶囊（居中，宽 220、高 44，和首屏的按钮一样大；不做横跨整屏的大按钮，硬规则 19）。
+    /// 主提交胶囊（居中，宽 220、高 44；不做横跨整屏的大按钮，硬规则 19）。
     /// 未填合格时仍允许点按以触发当场校验提示与轻晃；等服务器时就地转圈并锁定防重交。
     private var submitCapsule: some View {
         let isReady = model.currentInputIsValid || model.isWorking
@@ -937,7 +973,7 @@ extension SignInView {
         case .name:
             .init(contentType: .name, capitalizesWords: true, returnKey: returnKey)
         case .email:
-            .init(keyboard: .emailAddress, contentType: model.mode == .register ? .emailAddress : .username, returnKey: returnKey)
+            .init(keyboard: .emailAddress, contentType: model.mode == .register && !model.decidesByEmail ? .emailAddress : .username, returnKey: returnKey)
         case .code:
             // 邮件、短信里的验证码，键盘上方会自动提示。
             .init(keyboard: .numberPad, contentType: .oneTimeCode, returnKey: returnKey)
