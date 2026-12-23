@@ -100,30 +100,32 @@ extension AppleSignIn: ASAuthorizationControllerPresentationContextProviding {
 }
 
 #if os(iOS)
-/// 系统画的“通过 Apple 继续”按钮（苹果要求用官方样式），220×44，和登录页别的按钮一样大。
+/// 系统画的“通过 Apple 继续”按钮（苹果要求用官方样式），默认 220×44，登录页首屏放大到和旁边的按钮一样。
 struct AppleContinueButton: View {
+    var size = CGSize(width: 220, height: 44)
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        SystemButton(style: colorScheme == .dark ? .white : .black, action: action)
+        SystemButton(style: colorScheme == .dark ? .white : .black, size: size, action: action)
             // 样式只能在建的时候定，换深浅色就重建。
             .id(colorScheme)
-            .frame(width: 220, height: 44)
+            .frame(width: size.width, height: size.height)
             .opacity(isEnabled ? 1 : 0.45)
             .accessibilityIdentifier("apple-continue")
     }
 
     private struct SystemButton: UIViewRepresentable {
         let style: ASAuthorizationAppleIDButton.Style
+        let size: CGSize
         let action: () -> Void
 
         func makeCoordinator() -> Target { Target(action) }
 
         func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
             let button = ASAuthorizationAppleIDButton(type: .continue, style: style)
-            button.cornerRadius = 22
+            button.cornerRadius = size.height / 2
             button.addTarget(context.coordinator, action: #selector(Target.tapped), for: .touchUpInside)
             return button
         }
@@ -134,7 +136,7 @@ struct AppleContinueButton: View {
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, uiView: ASAuthorizationAppleIDButton, context: Context) -> CGSize? {
-            proposal.replacingUnspecifiedDimensions(by: CGSize(width: 220, height: 44))
+            proposal.replacingUnspecifiedDimensions(by: size)
         }
     }
 

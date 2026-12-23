@@ -143,6 +143,11 @@
 "用账号密码登录" = "Sign in with username and password";
 "已经有账号" = "I already have an account";
 "注册新账号" = "Create an account";
+"登录或注册" = "Sign in or register";
+"用邮箱登录或注册" = "Continue with email";
+"注册过就直接登录，没注册过就建新账号" = "Sign in if you have an account, or create one if you don't";
+"%@ 还没注册过，验证码已发过去，10 分钟内有效；没收到就看看垃圾邮件" = "%@ is new here, so we sent it a code. Valid for 10 minutes. Not there? Check your spam folder.";
+"%@ 还没注册过，验证码已发过去，10 分钟内有效；后面还要填邀请码" = "%@ is new here, so we sent it a code. Valid for 10 minutes. You'll need an invite code later.";
 "需要邀请码" = "Requires an invite code";
 "用自己的服务器" = "Use your own server";
 "邀请码" = "Invite code";
