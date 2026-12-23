@@ -959,7 +959,8 @@ public struct MatrixAccountClient: Sendable {
     /// 一问就建了个账号，而且不验证邮箱本来就不让关邀请码，不用问：抛 `.inviteSwitchNeedsEmail`，界面上没有开关。
     public func registrationPolicy(homeserver: URL) async throws -> RegistrationPolicy {
         guard await sendsEmailCodes(homeserver) else { throw MatrixAccountError.inviteSwitchNeedsEmail }
-        let probe = RegisterBody(username: "probe-\(UUID().uuidString.lowercased())", password: UUID().uuidString, deviceName: "Beam", auth: nil)
+        // 用随机给的那种样子：服务器锁上以后（docs/ACCOUNT_ID.md），别的样子在说要什么之前就被拒了。
+        let probe = RegisterBody(username: Username.randomAccountID(), password: UUID().uuidString, deviceName: "Beam", auth: nil)
         let (data, response) = try await send("POST", homeserver.appending(path: "_matrix/client/v3/register"), body: probe)
         guard response.statusCode == 401, let flows = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.flows, !flows.isEmpty else {
             throw Self.error(from: data, status: response.statusCode, during: .register)

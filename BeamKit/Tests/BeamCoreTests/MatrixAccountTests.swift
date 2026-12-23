@@ -2251,7 +2251,7 @@ extension MatrixAccountClientTests {
         }
         #expect(try await client.findUser(username: "linlin", credentials: credentials).description == "@b0000001:beam.example.com")
         await #expect(throws: MatrixAccountError.userNotFound) { try await client.findUser(username: "nobody", credentials: credentials) }
-        await #expect(throws: MatrixAccountError.cannotConnect) { try await client.findUser(username: "down", credentials: credentials) }
+        await #expect(throws: MatrixAccountError.server(status: 502, errcode: nil)) { try await client.findUser(username: "down", credentials: credentials) }
     }
 
     /// 没改过的不在里面；值是 null 的（那一段是别人的账户 ID）要和“不在里面”分得开。

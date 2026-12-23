@@ -142,7 +142,7 @@ tuwunel 没有这个开关：服务器上只要还有一个能用的邀请码，
 - **关掉**：收回所有邀请码，常驻码最后收，中途断了也还是要邀请码。服务器注册不验证邮箱时不让关。
 - 配置里不能有 `token` / `token_file`：那种码接口收不回来，开关就关不掉。
 - 关着时开始、打开后才填完的注册不用邀请码（tuwunel 记的是开始时的流程），邮箱照样要验证。
-- 看现在要什么：`curl -s -XPOST https://beam.awe0.com/_matrix/client/v3/register -H 'Content-Type: application/json' -d '{"username":"probe-x","password":"probe-x-123"}' | jq .flows`（不会真的注册）。
+- 看现在要什么：`curl -s -XPOST https://beam.awe0.com/_matrix/client/v3/register -H 'Content-Type: application/json' -d '{"username":"b0000000","password":"probe-x-123"}' | jq .flows`（不会真的注册）。
 
 ## 邮箱验证码
 

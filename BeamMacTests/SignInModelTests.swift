@@ -328,6 +328,8 @@ extension AppTests {
             model.password = "password123"
             await model.submit(with: app)
             #expect(model.step == .name)
+            // 问过一次要不要邀请码，不算注册。
+            let asked = server.bodies(Route.register).count
             for blank in ["", "  ", "\u{200B}"] {
                 model.nameText = blank
                 #expect(!model.currentInputIsValid)
@@ -335,7 +337,7 @@ extension AppTests {
                 #expect(model.step == .name)
                 #expect(model.error != nil)
             }
-            #expect(!server.bodies(Route.register).contains { $0.contains(#""username""#) })
+            #expect(server.bodies(Route.register).count == asked)
 
             model.nameText = "林"
             await model.submit(with: app)
@@ -357,11 +359,12 @@ extension AppTests {
             model.password = "not-registered"
             await model.submit(with: app)
             model.nameText = "林"
+            let asked = server.bodies(Route.register).count
             server.takenReplies.withLock { $0 = 1 }
             await model.submit(with: app)
             #expect(model.step == .invite)
             #expect(model.error == nil)
-            let tried = Set(server.bodies(Route.register).compactMap { Self.username(in: $0) })
+            let tried = Set(server.bodies(Route.register).dropFirst(asked).compactMap { Self.username(in: $0) })
             #expect(tried.count == 2)
         }
 
