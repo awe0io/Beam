@@ -2,6 +2,8 @@ name: 正式服巡检
 
 # 每 15 分钟从外面看一眼 beam.awe0.com：接口通不通、证书、tuwunel 容器、磁盘、备份、有没有新举报。
 # 不对就失败，GitHub 给仓库主人发失败邮件（定时任务的通知发给最后改 cron 的人）。
+# 同一个故障只失败一次（发一封邮件）；没好之前这里是绿的，摘要里写着“还没好”。好了在 issue #212
+# 留一句，再发一封。所以绿的不等于一切正常：手动核对时看摘要，或者在本机跑 check.sh。
 # 检查内容和阈值见 server/monitor/check.sh。手动跑：gh workflow run server-health.yml
 # GitHub 的定时只是尽力而为（一天可能只触发两三次），正式服上的 beam-watch-github.timer 发现
 # 20 分钟没跑就手动触发一次，仓库不活跃被停用了也由它重新启用（server/monitor/watch-github.sh）。
@@ -12,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  issues: write # 恢复通知
 
 concurrency:
   group: server-health
@@ -34,11 +37,19 @@ jobs:
           path: .beam-state
           key: beam-reports-seen-${{ github.run_id }}
           restore-keys: beam-reports-seen-
+      # 报过、还没好的故障。没取到就当没报过，会再报一次。
+      - name: 取报过的故障
+        uses: actions/cache/restore@v6
+        with:
+          path: .beam-alerts
+          key: beam-alerts-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: beam-alerts-
       - name: 检查正式服
         id: check
         env:
           BEAM_HEALTH_TOKEN: ${{ secrets.BEAM_HEALTH_TOKEN }}
           REPORTS_SEEN_FILE: .beam-state/reports-seen
+          ALERTS_FILE: .beam-alerts/open
         run: server/monitor/check.sh
       # 有新举报时检查会失败（发邮件），也要记下，所以 always()。
       - name: 记下见过的举报时间
@@ -47,3 +58,19 @@ jobs:
         with:
           path: .beam-state
           key: beam-reports-seen-${{ steps.check.outputs.reports_seen }}
+      # 报了新故障检查会失败，也要记下，所以 always()。
+      - name: 记下报过的故障
+        if: always() && steps.check.outputs.alerts_changed == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .beam-alerts
+          key: beam-alerts-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: 恢复通知
+        if: always() && steps.check.outputs.recovered != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERED: ${{ steps.check.outputs.recovered }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '正式服恢复了：\n\n%s\n\n[这次巡检](%s)\n' "$RECOVERED" "$RUN_URL" |
+            gh issue comment 212 --repo "$GITHUB_REPOSITORY" --body-file -

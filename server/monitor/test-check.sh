@@ -105,4 +105,37 @@ expect "举报时间是字符串"                 1 "$(jq '.reports.last_epoch =
 expect "整份不是 JSON"                    1 "SECRET_MARKER"
 expect "整份是数组"                       1 "[]"
 
+# 同一个故障只报一次：连着跑几轮，ALERTS_FILE 一直留着，核对每轮的退出码、报错和恢复。
+round() { # 名字 期望退出码 期望的 recovered（没有写空，多个用空格隔开） JSON
+    local name=$1 want=$2 want_rec=$3 out code rec
+    printf '%s' "$4" > "$tmp/health.json"
+    : > "$tmp/output"
+    out=$(BEAM_HEALTH_FILE="$tmp/health.json" ALERTS_FILE="$tmp/alerts/open" GITHUB_OUTPUT="$tmp/output" GITHUB_STEP_SUMMARY= ./check.sh 2>&1)
+    code=$?
+    rec=$(sed -n 's/^- \(.*\)（.* 起）$/\1/p' "$tmp/output" | paste -sd' ')
+    if [ "$code" != "$want" ] || [ "$rec" != "$want_rec" ] || grep -q SECRET_MARKER <<<"$out$(cat "$tmp/alerts/open" 2>/dev/null)"; then
+        echo "FAIL $name：退出码 $code（要 $want），恢复“$rec”（要“$want_rec”）"; echo "$out" | sed 's/^/    /'; failures=$((failures + 1))
+    else
+        echo "ok   $name"
+    fi
+}
+prune=$(health true 3 3 ok ok failed prune)
+offsite=$(health true 3 3 ok ok failed backup)
+round "只报一次：一开始正常"             0 "" "$base"
+round "只报一次：清理失败，报"           1 "" "$prune"
+round "只报一次：还没好，不报"           0 "" "$prune"
+round "只报一次：换了一步失败，再报"     1 "" "$offsite"
+round "只报一次：拖过 26 小时，不再报"   0 "" "$(health true 30 30 ok ok failed backup)"
+round "只报一次：又多一个别的故障，报"   1 "" "$(jq '.disk.used_pct = 90' <<<"$offsite")"
+round "只报一次：健康数据坏了，报"       1 "" "[]"
+round "只报一次：没查成的不算恢复"       0 "" "[]"
+round "只报一次：磁盘读不出，不算恢复"   1 "健康数据" "$(jq '.disk.used_pct = null' <<<"$offsite")"
+round "只报一次：磁盘还满着，不再报"     0 "健康数据里的 disk.used_pct" "$(jq '.disk.used_pct = 90' <<<"$offsite")"
+round "只报一次：全好了，说一次"         0 "备份 磁盘空间" "$base"
+round "只报一次：好了以后不再说"         0 "" "$base"
+round "只报一次：好了又坏，再报"         1 "" "$prune"
+rm -rf "$tmp/alerts"
+round "只报一次：记录丢了，再报"         1 "" "$prune"
+round "只报一次：好的坏的一起来"         1 "备份" "$(jq '.disk.used_pct = 86' <<<"$base")"
+
 [ "$failures" -eq 0 ] && echo "全部通过" || { echo "$failures 项不对"; exit 1; }
