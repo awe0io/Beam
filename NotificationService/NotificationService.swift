@@ -29,13 +29,13 @@ final class NotificationService: UNNotificationServiceExtension {
             return
         }
         work = Task {
-            let text = await NotificationDecryptor.shared.text(roomID: roomID, eventID: eventID)
+            let notification = await NotificationDecryptor.shared.notification(roomID: roomID, eventID: eventID)
             // 解的时候用户可能退出登录、打开了应用锁：再核一次。
-            guard let text, payload.isCurrent(), !AppLockSetting.isEnabled() else {
+            guard let notification, payload.isCurrent(), !AppLockSetting.isEnabled() else {
                 delivery.deliver(.fallback)
                 return
             }
-            delivery.deliver(text)
+            delivery.deliver(notification.text, sender: notification.sender)
         }
     }
 
@@ -62,12 +62,21 @@ private final class Delivery: @unchecked Sendable {
         self.handler = Mutex(ContentHandler(call: handler))
     }
 
-    func deliver(_ text: NotificationText) {
+    func deliver(_ text: NotificationText, sender: NotificationSender? = nil) {
         let handler = handler.withLock { handler in
             defer { handler = nil }
             return handler
         }
-        handler?.call(content(text))
+        handler?.call(content(text, sender: sender))
+    }
+
+    /// 有发信人就按通信通知显示（头像、姓名）。每次都从系统给的原始内容重新拼：
+    /// 拼头像时退出登录、开了应用锁，就丢掉带身份的那份，只剩“新消息”。
+    private func content(_ text: NotificationText, sender: NotificationSender?) -> UNNotificationContent {
+        let plain = content(text)
+        guard let sender, let roomID = payload.roomID, payload.displayable(text) == text else { return plain }
+        let updated = Communication.content(plain, sender: sender, roomID: roomID)
+        return payload.displayable(text) == text ? updated : content(text)
     }
 
     /// 从系统给的内容改：保留声音、userInfo（点通知时主程序要房间 ID），字全部换成自己的。

@@ -6,6 +6,7 @@
 
 - **能和别人聊**：账号、好友私聊、群聊，基于 Matrix 协议，消息和文件全部端到端加密，服务器只见密文。
 - **互传是附加功能，不和聊天并行**（用户 2026-12-16 定）：聊天列表顶部固定“我的设备”，自己的设备之间互传，走的就是普通的加密聊天附件。聊天的事优先，互传不单独排里程碑、不抢聊天的人手；服务端也一样，先把聊天要的（推送、上架要求、稳定）做完。
+- **邮箱用来登录，用户名只用来找人，姓名是别人看到的名字**（用户 2026-12-22 定）：登录、找回密码认邮箱；加好友、二维码认用户名；界面上显示姓名（原来叫“昵称”）。
 - **不压缩**：任何时候发的都是原文件（HEIC、ProRes、RAW、Live Photo 原样），不提供“压缩”选项。
 - **大文件、局域网直连以后再说**：现在文件都走 Matrix 加密附件（单个 100 MiB 以内）。自研传输引擎（iroh 局域网直连、打洞）和 tusd 离线中转，等聊天稳定、上架以后真有需要再做。
 - 中文优先，另有英文版（2026-12-17 起做）：代码照旧写中文，英文写进各模块的 `en.lproj/Localizable.strings`，改完跑 `scripts/l10n.py sync`；存进服务器、发给别人的字不翻，那一行标 `// l10n: 不翻`。做法和原因见 `docs/ARCHITECTURE.md`“本地化”。界面先读 `docs/DESIGN.md`，它优先于全局的 `~/.claude/skills/ui-design/SKILL.md`，两者冲突先指出来。
@@ -17,6 +18,7 @@
 
 - `docs/ARCHITECTURE.md`：整体方案（选型、传输路径、安全、iOS 的坑、里程碑）。动架构前先看，定了新东西补进去。
 - `docs/DESIGN.md`：界面规范。
+- `docs/APPLE_SERVICES.md`：付费开发者账号能用的苹果服务怎么接（#203），做哪项先看哪项。
 - `docs/EXPORT_COMPLIANCE.md`：出口合规（加密）走哪条豁免、为什么、通知邮件。动加密相关的依赖或仓库可见性前先看。
 - `docs/SERVER.md`：服务端方案（优先级、运维底座、协议测试、推送 / 举报 / 邀请码等组件怎么做）。动服务器前先看。
 
@@ -38,24 +40,29 @@
   - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，也链接 `BeamCore` 和 `BeamMatrix`（见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
-  - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView`，像和 Beam 聊一段，气泡顺序由 `Models/SignInTranscript.swift` 推出来，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
-  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（登录 / 注册 → 用户名 → 密码 →（注册且服务器要求时）邀请码，一次一项；注册先不带邀请码试一次。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
+  - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView` + `SignInBrandViews`，25.6° 折射光束品牌动效与底部光束导轨分步填写，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
+  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要时）邀请码；不会用邮箱登录的自建服务器照旧用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
   - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`，2026-12-18 起照 Luma：顶上正中头像 + 名字玻璃胶囊，点了推进聊天详情 `RoomDetailsView`；消息气泡、日期分隔、自己最后一条下面“已读 / 已发送”、悬浮玻璃输入栏；左边相册按钮弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开；iPhone 上左滑气泡回复（`SwipeToReply`，只认往左横着拖，不抢列表滚动和返回手势））、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填用户名开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，列名字和完整 ID），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝；已加入的聊天左右滑：已读 / 未读、置顶、静音、删除（`RoomSwipeActions`）。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组，右上角菜单筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页默认放“我的设备”的，点标题换别的聊天。
   - `Views/RootHeader.swift`：聊天、文件两个一级页面的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
-  - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页和聊天详情共用。
-  - `Views/ScanToSignInView.swift`：“扫一扫”（聊天页“＋”菜单和“我”页都能进）：扫好友的“我的二维码”（matrix.to 链接，`MatrixUserID.fromQRCode`）直接开私聊；扫电脑上 Beam 的登录码（以 `MATRIX` 开头）先验证机主再让电脑登录。
-  - `Views/MeTopBar.swift`：“我”页顶栏 `MeToolbar`（参考 WhatsApp，放在系统导航栏里，不藏导航栏）：左上搜设置（`SettingsSearchSheet`），右上胶囊里“我的二维码”（`MyQRCodeSheet`，matrix.to 链接）和编辑昵称。
+  - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页、“隐私和安全”页和聊天详情共用。
+  - `Views/PrivacyAndSecurityView.swift`：“隐私和安全”页（分组参考 Telegram 隐私和安全页，图标和“我”首页一样是单色线稿）：集中放已屏蔽的用户、面容 ID / 触控 ID 锁、通行密钥、登录密码、邮箱登录和 Apple 登录。
+  - `Views/RecoveryKeyView.swift` / `Views/RecoveryKeyEntry.swift`：纯通行密钥保护与恢复（不再展示、拷贝、导出或手输 48 位恢复密码，Mac / Windows 通过已恢复的 iPhone 扫一扫或设备验证同步；方案见 `docs/PASSKEY_AND_PRIVACY.md`）。
+  - `Views/ScanToSignInView.swift`：“扫一扫”（聊天页“＋”菜单和“我”页都能进）：扫好友的“我的二维码”（`https://beam.awe0.com/u/<用户名>` 通用链接或 matrix.to 链接，`MatrixUserID.fromQRCode`）直接开私聊；扫电脑上 Beam 的登录码（以 `MATRIX` 开头）先验证机主再让电脑登录。
+  - `Views/MeTopBar.swift`：“我”页顶栏 `MeToolbar`（参考 WhatsApp，放在系统导航栏里，不藏导航栏）：左上搜设置（`SettingsSearchSheet`），右上胶囊里“我的二维码”（`MyQRCodeSheet`，`beam.awe0.com` 账号用 `https://beam.awe0.com/u/<用户名>` 通用链接、自托管账号用 matrix.to 链接）和编辑姓名。
+  - `Support/ContactLink.swift`：系统相机扫好友二维码（`https://beam.awe0.com/u/<用户名>` 通用链接）的接住和确认页（`IncomingContactLinks` / `ContactLinkPrompt`）：锁屏、未登录时先暂存，解锁进入主界面后弹加好友确认，不静默建房间；退出登录清空。
+  - `Support/SensitiveMedia.swift`：本机敏感图片 / 视频识别（`SensitiveMedia`、`SensitiveContentAnalysis`）：只在系统“敏感内容警告”开启且签名带能力时对别人发来的图片和视频运行，结果只放内存；判断完前只显示占位，敏感和检查失败分开遮盖，退后台、上锁重新盖上，退出登录清空。
   - `Support/AvatarCache.swift`：聊天列表头像（`RoomAvatar`）的内存缓存，退出登录清空；下载和本机存储交给 SDK（`ChatService.avatarThumbnail`）。
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/AppLock.swift`：应用锁（“我”页的“Face ID 锁”）。开着时退到后台就锁，回来自动弹一次 Face ID（不行用锁屏密码）；iPhone 上不在前台就盖住界面，多任务界面看不到聊天；锁屏放在单独的高层级窗口里，盖得住弹着的面板和全屏看图。
   - `Support/Notifications.swift`：通知（`PushNotifications`）：通知权限（第一次进聊天列表时问，“我 → 通知”一行看状态）、点通知等解锁后进会话、前台正在看的会话不弹、角标跟聊天列表未读走。iPhone 签了 App Group 的包（TestFlight / App Store）走远程推送（APNs token + `AppModel.reconcilePush` 注册 pusher，退出先换掉推送记号再限时删）；Mac 走本机同步触发的本地通知，不注册 pusher。
   - `Support/MacAppLifecycle.swift`：Mac 应用代理与同步生命周期（`MacAppDelegate` / `MacAppLifecycle` / `MacWindowVisibilityProbe`）：安装通知代理；窗口切走、最小化、隐藏或全关后留在 Dock 继续同步收本地通知，只在系统休眠和退出时停同步、唤醒自动恢复；跟踪 `NSApp.isActive` 与窗口未最小化供会话页判断是否真在前台；点通知时激活并恢复/重开主窗口。
   - `Support/PasskeyService.swift`：通行密钥（WebAuthn PRF，RP ID `beam.awe0.com`），只在本机算出对称钥匙配合 `BeamCore/PasskeyRecovery.swift` 加解密聊天恢复密码，密文存进账号数据 `io.awe0.beam.passkey_recovery`（写前现读、最多 5 条）。只有签了 Associated Domains 的 iOS 包启用。
+  - `Support/AppleSignIn.swift`：苹果登录（只有签了的 iOS 包、只在 Beam 自己的服务器上有）。弹系统的苹果登录拿身份令牌，核对和登录走 `AppModel.confirmWithApple` 等几个方法（网络那层在 BeamCore 的 `AppleAccount.swift`）；登录页的“通过 Apple 继续”、“我 → Apple 登录”（`AppleAccountView`）、用 Apple 确认来设密码和注销都用它。
   - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
-  - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，标志由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；系统开屏撤掉后这层画同一帧，停 0.5 秒，气泡放大一点淡出。
+  - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，标志及登录动效用的 `BrandBody`、`BrandBeam` 两层由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；进主界面或欢迎页时画同一帧停 0.5 秒、气泡放大一点淡出，直接进登录页时交由 `SignInView` 原位接手点亮并上移。
   - `Views/ImageViewer.swift`：iPhone 上点开图片的看图页（不用快速查看），左右滑看同一个聊天里的其他图片，能原样存进相册（实况照片存成实况照片）。
 - `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
   - `BeamCore`：纯 Swift，两个平台都用。
@@ -65,12 +72,14 @@
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖官方 `matrix-org/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
-- `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示（`BeamMatrix` 的 `NotificationDecryptor`，只读开库、多进程锁、不刷新令牌），做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。推送里的字一律不用（网关不可信）：认不出这次登录的记号（`PushSession`）、解不开、开了应用锁、超时都只显示“新消息”。推送的约定（网关、appID、`default_payload`、显示的字）在 BeamCore 的 `Push.swift`。
+- `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示（`BeamMatrix` 的 `NotificationDecryptor`，只读开库、多进程锁、不刷新令牌），做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。推送里的字一律不用（网关不可信）：认不出这次登录的记号（`PushSession`）、解不开、开了应用锁、超时都只显示“新消息”。推送的约定（网关、appID、`default_payload`、显示的字）在 BeamCore 的 `Push.swift`。通知上的发信人头像走通信通知（`Communication.swift`），不捐赠给系统。
+- `ShareExtension/`：系统分享菜单里的 Beam（`io.awe0.beam.share`，只有 iPhone），做法见 `docs/APPLE_SERVICES.md` 第 2 项。只把东西原样存进 App Group 的收件箱（BeamCore 的 `ShareInbox`，按登录记号 `ShareSession` 隔开），不开聊天库、不拉起主程序；主程序回到前台、解锁后由 `App/Support/SharedItems.swift` 弹“发给谁”（`ShareTargetSheet`），选好交给会话页照常发。界面上的字在 BeamCore 的 `ShareText`。
 - `BeamMacTests/`：App 的单元测试（Swift Testing，挂在 Mac 版上跑，不开模拟器）：退出 / 失效 / 注销的先后、认证误报后重建、会话页关掉时的发送和下载。聊天服务、会话、账号接口用 `Support.swift` 里的桩。和 `BeamMatrix/Tests`（下载落盘、扫码审批页、通知扩展和退出抢着来）一起由 `BeamMac` 方案跑，PR 上的“Test macOS”那步就是。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它；`SignInWalkthroughTests` 登录注册走查，`scripts/record-signin.sh` 跑它并录屏。
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
+- `server/mailcode/`：邮箱验证码和邮箱登录（Python，`beam-mailcode` 容器）：收 tuwunel 发的验证邮件，换成 6 位验证码经真正的邮件服务器发出去，用户填对了替他完成验证；`login.py` 按邮箱登录、换邮箱（tuwunel 只认用户名）。App 这边是 BeamCore 的 `EmailAccount.swift`、App 的 `EmailCode` 和 `EmailAccountView`。`apple.py` 是苹果登录的服务端（接口写在文件开头）。发信地址、邮件服务器、密码只写在服务器的 `/opt/beam/mailcode/`，仓库里一律 example.com（用户 2026-12-22 定：代码公开，不带个人信息）。改了在 `server/mailcode` 里跑 `python3 -m unittest` 和 `server/tests/run.sh`。
 - `server/monitor/`：外部巡检 `check.sh`（`server-health.yml` 每 15 分钟跑，日志在公开仓库里，只写状态不写服务器报错原文）；改了它跑一下 `test-check.sh`（不联网，造几种备份出错的健康数据核对告警）。`watch-github.sh`（正式服上 ubuntu 用户的定时器 `beam-watch-github.timer` 每 15 分钟跑）反过来盯 GitHub：巡检 20 分钟没跑就触发，定时工作流因仓库不活跃被停就重新启用；改了跑 `test-watch-github.sh`。
 - `server/tests/`：服务器协议测试。`run.sh [版本]` 用 `server/deploy/tuwunel.toml` 和 `docker-compose.yml` 里的版本在 Docker 里起一台全新的 tuwunel，`protocol.py` 逐条核对 App 和运维脚本依赖的服务器行为（注册、邀请码、举报格式、管理接口、注销、上传上限、SIGUSR2 备份）。App 新依赖了服务器的什么行为，顺手在这里加一条。升级 tuwunel 先过这套。`test-backup.sh`（不联网）在临时目录里跑 `beam-backup.sh`、`beam-media-cleanup.sh`，造几种出错的情况；改了这两个脚本跑一下。
 - `scripts/`：开发和 CI 脚本。
@@ -80,7 +89,7 @@
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动、导出截图），`source` 进来用。
   - `asc-dev-certs.py`：吊销云端传 TestFlight 时 Xcode 自动建的开发证书（“Created via API”；每轮新 runner 建一张，私钥随 runner 删掉，攒到上限签名就失败，2026-12-18）。`apple.yml` 每轮开头清掉超过 2 小时的、传完吊销这一轮建的；人在 Xcode 里建的证书不碰。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
-  - `launch-logo.py`：从应用图标抠出开屏标志（浅色、深色两套，透明底），换了图标重跑。
+  - `launch-logo.py`：从应用图标抠出开屏标志 `LaunchLogo` 及登录品牌动效的气泡层 `BrandBody`、折射光束层 `BrandBeam`（浅色、深色两套，透明底），换了图标重跑。
   - `l10n.py`：翻译表工具（`sync` 生成中文表、`check [--strict]` 核对、`missing` 列还没翻的）；`l10n-xliff.py`：Mac 上按 `-exportLocalizations` 导出的 key 核对英文表。
 - `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 发版、传 TestFlight）、`screenshots.yml`、`pr-size.yml`、`rerun-stranded.yml`、`server-protocol.yml`（运维脚本测试和服务器协议测试：改服务器配置的 PR、每周一用 tuwunel 最新版、手动）、`server-health.yml`（正式服巡检）。
 

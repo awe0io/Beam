@@ -227,12 +227,41 @@ public struct NotificationText: Sendable, Equatable {
         return NotificationText(title: room, body: localized("\(sender) 邀请你加入群聊"))
     }
 
-    /// 发送者的名字：没设昵称用完整 ID；和别人重名时后面带上 ID。
+    /// 发送者的名字：没设姓名用完整 ID；和别人重名时后面带上 ID。
     public static func senderName(displayName: String?, userID: String, isAmbiguous: Bool) -> String {
         guard let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
             return userID
         }
         return isAmbiguous ? "\(name) (\(userID))" : name
+    }
+}
+
+/// 通知扩展解出来的一条通知：显示的字，和发信人是谁（通信通知用，docs/APPLE_SERVICES.md）。
+public struct DecryptedNotification: Sendable, Equatable {
+    public var text: NotificationText
+    /// nil：不按通信通知显示（邀请：陌生人能随便设名字和头像，不借系统样式显得可信）。
+    public var sender: NotificationSender?
+
+    public init(text: NotificationText, sender: NotificationSender? = nil) {
+        self.text = text
+        self.sender = sender
+    }
+}
+
+/// 通信通知上的发信人。只交给系统显示这一条通知，不捐赠给 Siri 和系统建议。
+public struct NotificationSender: Sendable, Equatable {
+    public var userID: String
+    public var name: String
+    /// 群聊才有；私聊是 nil。
+    public var groupName: String?
+    /// 通知上显示的头像：私聊是对方的，群聊是群的。没有、本机没存过是 nil，画首字圆。
+    public var avatar: Data?
+
+    public init(userID: String, name: String, groupName: String? = nil, avatar: Data? = nil) {
+        self.userID = userID
+        self.name = name
+        self.groupName = groupName
+        self.avatar = avatar
     }
 }
 

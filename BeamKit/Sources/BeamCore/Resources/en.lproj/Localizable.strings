@@ -22,7 +22,7 @@
 "找不到这个用户，检查一下用户名" = "Couldn't find this user. Check the username.";
 "这是你自己，自己的设备之间用“我的设备”互传" = "That's you. To send things between your own devices, use My Devices.";
 "找不到这个聊天" = "Couldn't find this chat.";
-"没找回来。检查一下恢复密码（开启时给你的一串字符，不是登录密码），网络正常的话再试一次" = "Couldn't restore your messages. Check your recovery key (the characters you got when you turned it on, not your password), then try again while online.";
+"没找回来，通行密钥与当前加密备份不匹配，请重试或在已登录的其他设备上验证" = "Couldn't restore your messages. This passkey doesn't match your current encrypted backup. Try again or verify on another signed-in device.";
 "已经发出去了，没能取消" = "It was already sent and can't be cancelled.";
 "没有网络" = "No internet connection";
 "没连上服务器，正在重试" = "Can't reach the server. Retrying…";
@@ -66,7 +66,12 @@
 "这个用户名不能用，换一个" = "This username isn't available. Try another one.";
 "密码太简单了，换个长一点的" = "This password is too weak. Try a longer one.";
 "邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的" = "This invite code is wrong, used up, or expired. Ask the person who invited you for a new one.";
-"这个服务器注册要邀请码" = "This server needs an invite code to sign up.";
+"这个邮箱不能用，检查一下有没有写错" = "This email can't be used. Check for typos.";
+"这个邮箱已经注册过了，直接登录，或者换一个" = "This email is already registered. Sign in, or use another one.";
+"验证码没发出去，检查一下邮箱，或者稍后再试" = "Couldn't send the code. Check the email address or try again later.";
+"验证码不对，还能试 %lld 次" = "Wrong code. Tries left: %lld.";
+"验证码失效了，重新发送一个" = "This code no longer works. Resend a new one.";
+"邮箱验证过期了，再收一次验证码" = "Your email verification expired. Get a new code.";
 "这个服务器现在不开放注册" = "This server isn't accepting new accounts right now.";
 "这个服务器不能在 App 里改密码" = "This server doesn't let you change your password in the app.";
 "这个服务器的注册方式 Beam 还不支持" = "Beam doesn't support this server's sign-up method yet.";
@@ -84,7 +89,6 @@
 "服务器上的聊天备份已经删了，注销的请求发出去了但没收到回复，不知道注销成了没有。连上网后：回到登录页就是注销成了；还能用就是没注销，可以再注销一次" = "Your chat backup on the server was deleted and the request to delete your account was sent, but no reply came back, so it's unclear whether your account was deleted. Once you're online: if Beam returns to the sign-in screen, it was deleted; if you can still use it, it wasn't, and you can try again.";
 "这是服务器唯一的管理员账号，服务器不让注销。先把别的账号设成管理员" = "This is the server's only admin account, so it can't be deleted. Make another account an admin first.";
 "这个账号不是服务器管理员" = "This account isn't a server admin.";
-"服务器上没有这个账号，核对一下用户名" = "There's no such account on this server. Check the username.";
 
 // 扫码登录
 "这不是电脑登录的二维码。在电脑上打开 Beam，选“用手机扫码登录”" = "This isn't a Beam sign-in code. Open Beam on your computer and choose “Sign in with your phone”.";
@@ -123,9 +127,45 @@
 "%@ 邀请你加入群聊" = "%@ invited you to join the group";
 
 // 通行密钥找回
-"没能用通行密钥加密恢复密码，请改用拷贝或存成文件。" = "Couldn't encrypt your recovery key with a passkey. Copy it or save it to a file instead.";
-"这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 或手动输入恢复密码。" = "This passkey record was saved by a newer version of Beam. Update Beam or enter your recovery key manually.";
-"聊天恢复密码已经换过新的，这把通行密钥里存的是旧的，请手动输入新的恢复密码。" = "Your recovery key has been replaced, so this passkey holds the old one. Enter your new recovery key manually.";
-"解不开这份通行密钥记录，可能已经被改过或与当前账号不匹配，请手动输入恢复密码。" = "Couldn't unlock this passkey record. It may have been changed or belong to a different account. Enter your recovery key manually.";
-"还没读到聊天恢复密码的加密标识，稍后再试。" = "Couldn't read your recovery key identifier yet. Try again in a moment.";
+"没能用通行密钥加密聊天备份，请稍后再试。" = "Couldn't encrypt your chat backup with a passkey. Try again in a moment.";
+"这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 后再试。" = "This passkey record was saved by a newer version of Beam. Update Beam and try again.";
+"通行密钥已重置过，这把旧通行密钥不能再用了。请改用新的通行密钥或在已登录的其他设备上验证。" = "Your passkey has been reset, so this older passkey no longer works. Use your new passkey or verify on another signed-in device.";
+"解不开这份通行密钥记录，可能与当前账号不匹配，请用另一把通行密钥或在已登录的其他设备上验证。" = "Couldn't unlock this passkey record. It may belong to a different account. Use another passkey or verify on another signed-in device.";
+"还没读到聊天备份的加密标识，稍后再试。" = "Couldn't read your chat backup identifier yet. Try again in a moment.";
 "另一台设备也在改通行密钥记录，这次没存上，请稍后再试。" = "Another device was changing your passkey records at the same time, so this one wasn't saved. Try again in a moment.";
+"这台服务器注册不验证邮箱，邀请码不能关" = "This server doesn't verify email at sign-up, so invite codes can't be turned off";
+"服务器配置里写着固定的邀请码，要先去掉它才能关" = "The server config has a fixed invite code. Remove it first.";
+
+// 苹果登录
+"Apple 登录没通过，再试一次" = "Sign in with Apple didn't go through. Try again.";
+"确认过期了，再用 Apple 确认一次" = "Your confirmation expired. Confirm with Apple again.";
+"这个 Apple 账号还没关联 Beam 账号" = "This Apple Account isn't linked to a Beam account.";
+"这个 Apple 账号或这个 Beam 账号已经关联了别的" = "This Apple Account or this Beam account is already linked to another one.";
+"Apple 没给邮箱，不能这样注册；返回用邮箱注册" = "Apple didn't share an email address, so you can't sign up this way. Go back and sign up with your email.";
+"这个 Apple 账号关联的是别的 Beam 账号" = "This Apple Account is linked to a different Beam account.";
+
+// 邮箱登录、姓名和用户名
+"邮箱或密码不对" = "Wrong email or password";
+"这个邮箱还没注册过，检查一下有没有写错" = "This email isn't registered. Check for typos";
+"服务器上没有这个用户名，核对一下" = "No such username on this server. Check it and try again";
+"这个 Apple 账号的邮箱已经注册过了，输登录密码就能关联" = "This Apple Account's email is already registered. Enter your password to link it";
+
+// 系统分享菜单
+"先打开 Beam 登录，再来分享。" = "Open Beam and sign in first, then share again.";
+"“%@”有 %@，超过了 %@ 的上限，发不了。" = "“%@” is %@, over the %@ limit, so it can't be sent.";
+"“%@”是文件夹，先压缩成一个文件再分享。" = "“%@” is a folder. Compress it into a single file, then share it.";
+"这些加起来太大了，分几次分享。" = "That's too much at once. Share it in smaller batches.";
+"这里面没有能发的东西。" = "There's nothing here that can be sent.";
+"正在存进 Beam…" = "Saving to Beam…";
+"已经存好" = "Saved";
+"打开 Beam，选发给谁。原样发出，不压缩。" = "Open Beam and choose who to send it to. Files are sent as they are, never compressed.";
+"没存进去" = "Couldn't Save";
+"完成" = "Done";
+"取消" = "Cancel";
+"有一项没读出来，换个地方再分享一次。" = "One item couldn't be read. Try sharing it from another app.";
+"选发给谁" = "Choose who to send to";
+"分享的内容已经存好，点这里继续发送" = "Your shared items are saved. Tap to finish sending.";
+"%lld 张照片" = "%lld photos";
+"%lld 个视频" = "%lld videos";
+"%lld 个文件" = "%lld files";
+"一段文字" = "text";

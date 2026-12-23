@@ -111,7 +111,7 @@ import Testing
 
     /// 不能是管理命令（`!admin` 开头的会被机器人执行）。
     @Test func neverLooksLikeACommand() {
-        let all: [AdminRecord] = [.issuedInvite(.single), .revokedInvite, .redacted(sender: "@a:b", reporter: "@c:d"),
+        let all: [AdminRecord] = [.issuedInvite(.single), .revokedInvite, .inviteRequired(true), .inviteRequired(false), .redacted(sender: "@a:b", reporter: "@c:d"),
                                   .locked("@a:b"), .unlocked("@a:b"), .deactivated("@a:b"), .passwordReset("@a:b", loggedOutDevices: false)]
         #expect(all.allSatisfy { $0.text.hasPrefix(AdminRecord.prefix) && !$0.text.contains("!admin") })
     }

@@ -206,6 +206,8 @@ public struct ReportedEvent: Sendable, Equatable {
 public enum AdminRecord: Sendable, Equatable {
     case issuedInvite(InviteKind)
     case revokedInvite
+    /// 打开、关掉了“注册要邀请码”。
+    case inviteRequired(Bool)
     /// 删掉了被举报的一条消息。
     case redacted(sender: String, reporter: String)
     case locked(String)
@@ -224,6 +226,7 @@ public enum AdminRecord: Sendable, Equatable {
                 ? "发了一个邀请码（一次，\(kind.validDays) 天内有效）"
                 : "发了一个邀请码（最多 \(kind.usesAllowed) 人，\(kind.validDays) 天内有效）"
         case .revokedInvite: "收回了一个邀请码"
+        case .inviteRequired(let on): on ? "打开了“注册要邀请码”" : "关掉了“注册要邀请码”，发出去的邀请码全部收回"
         case .redacted(let sender, let reporter): "删掉了 \(sender) 发的一条被举报的消息（举报人 \(reporter)）"
         case .locked(let user): "锁定了 \(user)"
         case .unlocked(let user): "解锁了 \(user)"

@@ -7,13 +7,28 @@ import SwiftUI
 /// 下面的界面同时在画，停的这会儿正好让聊天列表载好。
 ///
 /// 系统开屏只跟随系统外观，App 里选了浅色 / 深色也不管，所以这层也按系统外观画，接得上不闪。
+///
+/// 启动直接进登录首屏（没登录、且已经看过欢迎页）时，这一层当场让位给 `SignInView`：
+/// 登录页里的同一颗标志在屏幕正中接手，点亮光束后直接滑入首屏上方，不再先淡没再重新出现。
 struct LaunchSplash: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var isShown = true
+    @State private var isShown: Bool
     @State private var progress: CGFloat = 0
     /// 开屏那一刻的系统外观（窗口上 App 自己设的外观不影响 scene 的特征）。
     @State private var systemScheme: ColorScheme? = LaunchSplash.currentSystemScheme
+
+    /// 这一层盖在 `RootView` 外面，环境里没有 `AppModel`，由外面传进来。
+    /// 要不要让位只在创建时定一次，后面登录成功或退出登录都不再变。
+    init(app: AppModel) {
+        let handsOffToSignIn = app.session == nil && app.restoreProblem == nil
+            && UserDefaults.standard.bool(forKey: WelcomeView.seenKey)
+        var isShown = !handsOffToSignIn
+        #if DEBUG
+        if UITestLaunch.isActive { isShown = false }
+        #endif
+        _isShown = State(initialValue: isShown)
+    }
 
     var body: some View {
         if isShown {
@@ -28,12 +43,6 @@ struct LaunchSplash: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task {
-                #if DEBUG
-                if UITestLaunch.isActive {
-                    isShown = false
-                    return
-                }
-                #endif
                 // 和系统开屏一样的这一帧停一会儿，再开始动画。
                 try? await Task.sleep(for: .milliseconds(500))
                 withAnimation(Motion.launch(reduceMotion)) {

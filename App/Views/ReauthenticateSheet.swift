@@ -9,6 +9,9 @@ struct ReauthenticateSheet: View {
     @State private var isWorking = false
     @State private var error: String?
     @State private var isConfirmingSignOut = false
+    /// 这台服务器能用邮箱自己重置密码。
+    @State private var canReset = false
+    @State private var isResetting = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -23,23 +26,29 @@ struct ReauthenticateSheet: View {
                 }
                 Section {
                     if let session = app.session {
-                        LabeledContent("账号", value: session.userID.description)
+                        LabeledContent("用户名", value: app.handle(session.userID.description))
                     }
                     SecureField("密码", text: $password)
                         .textContentType(.password)
                         .focused($focused)
                         .submitLabel(.continue)
-                        .onSubmit(submit)
+                        .onSubmit { submit() }
                         .onChange(of: password) { error = nil }
                         .accessibilityIdentifier("reauth-password")
                 } footer: {
-                    if let error {
-                        Text(error).foregroundStyle(Color.beamDanger)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let error { Text(error).foregroundStyle(Color.beamDanger) }
+                        if canReset {
+                            Button("忘了密码") { isResetting = true }
+                                .font(.footnote)
+                                .buttonStyle(.borderless)
+                                .disabled(isWorking)
+                        }
                     }
                 }
                 // 填了东西的页面要有看得出是按钮的提交（规范硬规则 17），不是一行灰字。
                 Section {
-                    Button(action: submit) {
+                    Button { submit() } label: {
                         OnboardingButtonLabel(title: String(localized: "继续"), isWorking: isWorking)
                     }
                     .buttonStyle(.glassProminent)
@@ -49,11 +58,26 @@ struct ReauthenticateSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
+                #if os(iOS)
+                if offersApple {
+                    Section {
+                        AppleContinueButton { submit(usingApple: true) }
+                            .disabled(isWorking)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                    }
+                }
+                #endif
                 Section {
                     Button("退出这个账号", role: .destructive) { isConfirmingSignOut = true }
                         .disabled(isWorking || app.isSigningOut)
                 } footer: {
-                    Text("忘了密码（Beam 不收邮箱，没法自己找回，可以请服务器管理员重置），或者服务器已经移除了这台设备时用。")
+                    if canReset {
+                        Text("服务器已经移除了这台设备时用。")
+                    } else {
+                        Text("忘了密码（这台服务器不能自己找回，可以请管理员重置），或者服务器已经移除了这台设备时用。")
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -64,24 +88,45 @@ struct ReauthenticateSheet: View {
             .confirmationDialog("退出这个账号？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
                 Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
             } message: {
-                Text("这台设备上的聊天记录会删掉。开启过聊天恢复密码的话，重新登录后输入它还能找回以前的消息。")
+                Text("这台设备上的聊天记录会删掉。开启过通行密钥的话，重新登录后用通行密钥还能恢复以前的消息。")
             }
         }
         .onAppear { focused = true }
+        .task { await app.refreshAppleOffer() }
+        .task {
+            guard let server = app.session?.homeserver else { return }
+            canReset = (try? await app.matrix.emailSupport(on: server))?.sendsCodes == true
+        }
+        .sheet(isPresented: $isResetting) {
+            ResetPasswordSheet { new in
+                password = new
+                submit()
+            }
+        }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 380)
         #endif
     }
 
-    private func submit() {
-        guard !isWorking, !password.isEmpty else { return }
+    /// 关联过苹果（或者还没问到）的，不用密码也能接着用。
+    private var offersApple: Bool {
+        app.offersApple && app.appleLinked != false && app.session?.homeserver == SignInModel.defaultServerURL
+    }
+
+    private func submit(usingApple: Bool = false) {
+        guard !isWorking, usingApple || !password.isEmpty else { return }
         isWorking = true
         error = nil
         Task {
             defer { isWorking = false }
             do {
-                try await app.reauthenticate(password: password)
+                if usingApple {
+                    try await app.reauthenticateWithApple()
+                } else {
+                    try await app.reauthenticate(password: password)
+                }
                 password = ""
+            } catch is CancellationError {
             } catch let failure as MatrixAccountError {
                 // 密码不对是最常见的；服务器换了设备的话只能退出重登。
                 error = failure.message

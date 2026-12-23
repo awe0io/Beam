@@ -35,18 +35,29 @@ targets:
         product: BeamMatrix
       # 通知服务扩展（docs/M4.md）：推送到了先在本机解密再显示。
       - target: BeamNotificationService
+      # 系统分享菜单（docs/APPLE_SERVICES.md）。
+      - target: BeamShareExtension
     # 签名能力（docs/M4.md）。CI 的模拟器编译和免签包不签名，这些不生效；免签包重签后没有 App Group 就不注册推送。
     entitlements:
       path: Generated/Beam-iOS.entitlements
       properties:
         # 自动签名在导出 App Store / TestFlight 包时改成 production。
         aps-environment: development
+        # 通信通知：通知上显示发信人头像（docs/APPLE_SERVICES.md）。只加在主程序，通知扩展不用。
+        com.apple.developer.usernotifications.communication: true
         # 和通知扩展共用的容器：聊天库、共享设置；钥匙串也拿它当访问组。
         com.apple.security.application-groups:
           - group.io.awe0.beam
-        # 通行密钥：beam.awe0.com/.well-known/apple-app-site-association 里写了这个 App。
+        # 通行密钥和好友二维码通用链接：beam.awe0.com/.well-known/apple-app-site-association 里写了这个 App。
         com.apple.developer.associated-domains:
           - webcredentials:beam.awe0.com
+          - applinks:beam.awe0.com
+        # 通过 Apple 登录（Support/AppleSignIn.swift）。
+        com.apple.developer.applesignin:
+          - Default
+        # 敏感图片识别（docs/APPLE_SERVICES.md 第 3 项）：只在系统“敏感内容警告”开启时本机运行。
+        com.apple.developer.sensitivecontentanalysis.client:
+          - analysis
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam
@@ -69,6 +80,9 @@ targets:
           - zh-Hans
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # 通信通知要声明用到的意图（通知扩展里建）。
+        NSUserActivityTypes:
+          - INSendMessageIntent
         # 开屏：纯白 / 纯黑底（跟随系统外观）正中一个气泡，从图标抠出来的（scripts/launch-logo.py）。
         # 系统开屏撤掉后 LaunchSplash 接着画同一帧再淡出。
         UILaunchScreen:
@@ -83,8 +97,8 @@ targets:
         NSPhotoLibraryUsageDescription: 在聊天里直接选照片和视频发送。照片只在你选中发送时才会加密发出。
         # 只给了部分照片时不让系统每次自动弹提示，网格顶上有“选更多照片”。
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
-        # 扫电脑上的登录二维码；让电脑登录前、应用锁解锁时确认是机主本人。
-        NSCameraUsageDescription: 扫好友的二维码加好友、扫电脑上的二维码让电脑登录你的 Beam 账号，或者扫纸上的聊天恢复密码。
+        # 扫好友二维码和电脑上的登录二维码；让电脑登录前、应用锁解锁时确认是机主本人。
+        NSCameraUsageDescription: 扫好友的二维码加好友，或者扫电脑上的二维码让电脑登录你的 Beam 账号。
         NSFaceIDUsageDescription: 打开 Beam 时确认是你本人（应用锁）；让电脑登录你的账号前，也先确认是你本人。
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
@@ -142,6 +156,49 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"
+  # 系统分享菜单里的 Beam：把分享来的文件、文字存进 App Group 的收件箱，发给谁由主程序问。
+  # 只链 BeamCore，不带 Matrix SDK（扩展内存小，也不在这里开聊天库）。
+  BeamShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    dependencies:
+      - package: BeamKit
+        product: BeamCore
+    entitlements:
+      path: Generated/BeamShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.awe0.beam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.awe0.beam.share
+        PRODUCT_NAME: BeamShareExtension
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+    info:
+      path: Generated/BeamShareExtension-Info.plist
+      properties:
+        CFBundleDisplayName: Beam
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionAttributes:
+            # 数量和 ShareInbox.maxItems 一致。
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
   BeamMac:
     type: application
     platform: macOS

@@ -12,10 +12,14 @@ struct DeactivateAccountView: View {
     /// 服务器不收密码确认（只认网页确认）：改成去账号管理网页注销。
     @State private var needsBrowser = false
     @State private var isOpeningBrowser = false
+    /// 关联了苹果，但用不了苹果确认（换了 Apple 账号）：改用登录密码。
+    @State private var prefersPassword = false
     @FocusState private var focused: Bool
     @Environment(\.openURL) private var openURL
 
     private var usesBrowser: Bool { needsBrowser }
+    /// 关联了苹果的默认用苹果确认：注销时服务器才能顺便撤销苹果那边的授权，这个 Apple 账号以后还能再注册。
+    private var usesApple: Bool { AppleSignIn.isSupported && app.appleLinked == true && !prefersPassword }
 
     var body: some View {
         BeamForm {
@@ -35,6 +39,8 @@ struct DeactivateAccountView: View {
             }
             if usesBrowser {
                 browserSection
+            } else if usesApple {
+                appleSection
             } else {
                 passwordSections
             }
@@ -51,6 +57,40 @@ struct DeactivateAccountView: View {
         } message: {
             Text("注销后不能恢复，这个用户名也不能再注册。")
         }
+    }
+
+    @ViewBuilder private var appleSection: some View {
+        Section {
+            submitButton(isDisabled: false)
+        } footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error {
+                    Text(error).foregroundStyle(StatusTone.danger.color)
+                } else {
+                    Text("点了以后用 Apple 确认是你本人。")
+                }
+                Button("用不了 Apple 确认？改用登录密码") {
+                    error = nil
+                    prefersPassword = true
+                }
+                .font(.footnote)
+                .buttonStyle(.borderless)
+                .disabled(isWorking)
+            }
+        }
+    }
+
+    private func submitButton(isDisabled: Bool) -> some View {
+        Button(role: .destructive, action: askToConfirm) {
+            OnboardingButtonLabel(title: String(localized: "注销账号"), isWorking: isWorking)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+        .tint(StatusTone.danger.color)
+        .disabled(isWorking || isDisabled || app.isChangingRecovery)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
     }
 
     /// 服务器不收密码确认：到服务器的账号管理网页上注销（网页上会再确认一次）。
@@ -70,7 +110,7 @@ struct DeactivateAccountView: View {
             if let error {
                 Text(error).foregroundStyle(StatusTone.danger.color)
             } else {
-                Text("这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的恢复密码加密，服务器解不开）。")
+                Text("这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的聊天备份密钥加密，服务器解不开）。")
             }
         }
     }
@@ -102,7 +142,10 @@ struct DeactivateAccountView: View {
                     if let error {
                         Text(error).foregroundStyle(StatusTone.danger.color)
                     } else {
-                        Text("输入登录密码确认是你本人（不是聊天恢复密码）。")
+                        Text("输入登录密码确认是你本人。")
+                    }
+                    if app.appleLinked == true {
+                        Text("这个账号关联了 Apple。用密码注销的话，那个 Apple 账号以后不能再注册 Beam；授权要自己到“设置 → 你的名字 → 通过 Apple 登录”里移除。")
                     }
                     // 扫码登录的这台设备：账号可能根本没设过密码（比如在别的服务器上用网页登录注册的）。
                     if app.session?.usesOAuth == true {
@@ -113,16 +156,7 @@ struct DeactivateAccountView: View {
                 }
             }
             Section {
-                Button(role: .destructive, action: askToConfirm) {
-                    OnboardingButtonLabel(title: String(localized: "注销账号"), isWorking: isWorking)
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
-                .tint(StatusTone.danger.color)
-                .disabled(isWorking || password.isEmpty || app.isChangingRecovery)
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+                submitButton(isDisabled: password.isEmpty)
             }
     }
 
@@ -135,20 +169,25 @@ struct DeactivateAccountView: View {
     ]
 
     private func askToConfirm() {
-        guard !isWorking, !password.isEmpty else { return }
+        guard !isWorking, usesApple || !password.isEmpty else { return }
         focused = false
         isConfirming = true
     }
 
     private func submit() {
-        guard !isWorking, !password.isEmpty else { return }
+        guard !isWorking, usesApple || !password.isEmpty else { return }
         isWorking = true
         error = nil
         Task {
             defer { isWorking = false }
             do {
                 // 成功后 session 清空，整个主界面换成登录页，这一页跟着没了。
-                try await app.deactivateAccount(password: password)
+                if usesApple {
+                    try await app.deactivateAccountWithApple()
+                } else {
+                    try await app.deactivateAccount(password: password)
+                }
+            } catch is CancellationError {
             } catch MatrixAccountError.wrongCredentials {
                 error = String(localized: "登录密码不对")
                 focused = true

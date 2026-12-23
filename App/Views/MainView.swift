@@ -66,6 +66,12 @@ struct MainView: View {
             .modifier(IncomingVerificationPrompt())
             // 注册后自动开好的恢复密码：在哪一栏都弹出来让用户存（以前只在聊天页弹）。
             .modifier(RecoverySetupPrompt())
+            #if os(iOS)
+            // 从系统分享菜单存进来的：问发给谁。
+            .modifier(SharedItemsPrompt { open($0) })
+            #endif
+            // 系统相机扫好友二维码进来的：弹加好友确认。
+            .modifier(ContactLinkPrompt { open($0) })
     }
 
     @ViewBuilder private var sections: some View {
@@ -314,13 +320,13 @@ private struct SectionRoot: View {
     }
 }
 
-/// 注册后自动开好了恢复密码：弹出来让用户存；上次亮出来后 App 被关了、没点“已存好”，先问存好了没有。
+/// 新账号注册后引导开启通行密钥：在哪一栏都弹出来，点“稍后”收起。
 private struct RecoverySetupPrompt: ViewModifier {
     @Environment(AppModel.self) private var app
     @State private var isShowing = false
 
     private var canAskForNotifications: Bool {
-        app.roomsSettled && !isShowing && !app.presentsRecoverySetup && !app.asksIfRecoverySaved
+        app.roomsSettled && !isShowing && !app.presentsRecoverySetup
     }
 
     func body(content: Content) -> some View {
@@ -330,22 +336,15 @@ private struct RecoverySetupPrompt: ViewModifier {
                 isShowing = true
                 app.recoverySetupPresented()
             }
-            .sheet(isPresented: $isShowing) {
+            .sheet(isPresented: $isShowing, onDismiss: { app.dismissRecoverySetup() }) {
                 RecoveryKeySheet(isPresented: $isShowing)
             }
-            // 通知权限：第一次进到聊天列表时问，不和存恢复密码的面板、询问撞在一起（docs/M4.md）。
-            // 等一会儿再问：刚注册完，恢复密码的面板可能马上就要弹出来。
+            // 通知权限：第一次进到聊天列表时问，不和开启通行密钥的面板撞在一起（docs/M4.md）。
             .task(id: canAskForNotifications) {
                 guard canAskForNotifications else { return }
                 try? await Task.sleep(for: .seconds(1.5))
                 guard !Task.isCancelled, canAskForNotifications else { return }
                 await PushNotifications.shared.requestAuthorizationIfNeeded()
-            }
-            .alert("上次的恢复密码存好了吗？", isPresented: Binding(get: { app.asksIfRecoverySaved }, set: { _ in })) {
-                Button("存好了") { Task { await app.answerRecoverySaved(true) } }
-                Button("没存，换一个新的") { Task { await app.answerRecoverySaved(false) } }
-            } message: {
-                Text("注册时给了你一串恢复密码，但还没点“我已经存好了”。存好了就不用管；没存就换一个新的，旧的那串作废。")
             }
     }
 }

@@ -349,7 +349,10 @@ private struct RemoveDevicePasswordSheet: View {
                     if let error {
                         Text(error).foregroundStyle(Color.beamDanger)
                     } else {
-                        Text("服务器要确认是你本人在操作。")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("服务器要确认是你本人在操作。")
+                            if app.appleLinked == true { Text(AppleSignIn.passwordHint) }
+                        }
                     }
                 }
                 Section {

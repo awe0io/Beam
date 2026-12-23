@@ -32,8 +32,8 @@ enum AutoDownload: String, CaseIterable, Identifiable {
     }
 }
 
-/// “我”：顶部大头像、昵称和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
-/// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改昵称。
+/// “我”：顶部大头像、姓名和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
+/// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改姓名。
 ///
 /// 头像往上滚时被吸进灵动岛的动效移植自 Innei/Yohaku（它照 Telegram 的遮罩动画做的，见 `IslandAvatarView`）：
 /// 不画假的灵动岛，头像本身被裁成吸进岛下沿的形状、变黑变糊，最后藏到真岛下面（用户 2026-12-13 定的）。
@@ -60,7 +60,6 @@ struct MeView: View {
     @State private var isConfirmingCacheClear = false
     @State private var copiedAccount = 0
     @State private var showsCopied = false
-    @State private var appLockProblem: String?
     @State private var isSearchingSettings = false
     @State private var isShowingQRCode = false
     /// 从搜索跳过来、要滚到并闪一下的那一行。
@@ -73,7 +72,7 @@ struct MeView: View {
     /// 列表能看到的高度（去掉状态栏、底栏）。
     @State private var visibleHeight: CGFloat = 0
     #if os(iOS)
-    /// 交给 UIKit 画的头像图（照片或首字母），头像或昵称变了才重画。
+    /// 交给 UIKit 画的头像图（照片或首字母），头像或姓名变了才重画。
     @State private var avatarImage: UIImage?
     #endif
 
@@ -165,12 +164,12 @@ struct MeView: View {
         .confirmationDialog("重新登录来加密本机数据？", isPresented: $isExplainingStoreEncryption, titleVisibility: .visible) {
             Button("退出并重新登录") { checkSignOut() }
         } message: {
-            Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用聊天恢复密码找回。")
+            Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用通行密钥恢复。")
         }
-        .alert("修改昵称", isPresented: $isEditingName) {
-            TextField("昵称", text: $editingName)
-                // Matrix 对昵称长度有限制，太长服务器会拒，这里先截住。
-                // 只截用户新输入的；原来就超长的昵称不动，打开再关掉不会被改掉。
+        .alert("修改姓名", isPresented: $isEditingName) {
+            TextField("姓名", text: $editingName)
+                // Matrix 对姓名长度有限制，太长服务器会拒，这里先截住。
+                // 只截用户新输入的；原来就超长的姓名不动，打开再关掉不会被改掉。
                 .onChange(of: editingName) { _, new in
                     if new != displayName, new.count > Self.maxNameLength {
                         editingName = String(new.prefix(Self.maxNameLength))
@@ -192,6 +191,8 @@ struct MeView: View {
         #endif
         // 进“我”页顺手再问一次管理房间（断网时没问成、刚被设成管理员）。
         .task(id: app.chat == nil) { await app.checkServerConsole() }
+        .task(id: app.session?.userID) { await app.refreshAppleLink() }
+        .task(id: app.session?.userID) { await app.refreshEmail() }
         #if os(iOS)
         .photosPicker(isPresented: $isPickingAvatar, selection: $pickedAvatar, matching: .images)
         .onChange(of: pickedAvatar) { _, item in
@@ -206,10 +207,24 @@ struct MeView: View {
         }
         .navigationDestination(for: MeRoute.self) { route in
             switch route {
+            case .privacyAndSecurity:
+                PrivacyAndSecurityView { isExplainingStoreEncryption = true }
+            case .appLock:
+                PrivacyAndSecurityView(highlightAppLock: true) { isExplainingStoreEncryption = true }
+            case .blockedUsers:
+                BlockedUsersView()
             case .devices:
                 DevicesView()
             case .password:
                 ChangePasswordView()
+            case .email:
+                EmailAccountView()
+            case .apple:
+                #if os(iOS)
+                AppleAccountView()
+                #else
+                EmptyView()
+                #endif
             case .recoveryKey:
                 RecoveryKeyView()
                     .hidesTabBarWithTransition()
@@ -219,7 +234,6 @@ struct MeView: View {
                 DeactivateAccountView()
             }
         }
-        .topNotice(String(localized: "没打开"), message: $appLockProblem)
     }
 
     // MARK: 滚动带动的参数（原项目 ProfileViewModel 的算法）
@@ -369,7 +383,7 @@ struct MeView: View {
                     Clipboard.copy(session.userID.description)
                     copiedAccount += 1
                 } label: {
-                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝账号") : session.userID.description)
+                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝用户名") : app.handle(session.userID.description))
                         .font(.system(size: subtitleFontSize))
                         .foregroundStyle(copiedAccount > 0 && showsCopied ? StatusTone.success.color : .secondary)
                         .lineLimit(1)
@@ -378,12 +392,12 @@ struct MeView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    Button("拷贝账号", systemImage: "doc.on.doc") { Clipboard.copy(session.userID.description) }
-                    ShareLink(item: session.userID.description) { Label("分享账号", systemImage: "square.and.arrow.up") }
+                    Button("拷贝用户名", systemImage: "doc.on.doc") { Clipboard.copy(session.userID.description) }
+                    ShareLink(item: session.userID.description) { Label("分享用户名", systemImage: "square.and.arrow.up") }
                 }
                 .opacity(headerOpacity)
-                .accessibilityLabel("账号 \(session.userID.description)")
-                .accessibilityHint("拷贝账号")
+                .accessibilityLabel("用户名 \(app.handle(session.userID.description))")
+                .accessibilityHint("拷贝用户名")
                 .sensoryFeedback(.success, trigger: copiedAccount)
                 .task(id: copiedAccount) {
                     guard copiedAccount > 0 else { return }
@@ -392,12 +406,12 @@ struct MeView: View {
                     showsCopied = false
                 }
             }
-            // 新昵称没传到服务器：蓝字提醒（进行中的事用蓝色），点了马上重试。
+            // 新姓名没传到服务器：蓝字提醒（进行中的事用蓝色），点了马上重试。
             if app.nameSyncFailed {
                 Button {
                     Task { await app.pushPendingName() }
                 } label: {
-                    Text("新昵称还没同步，点这里重试")
+                    Text("新姓名还没同步，点这里重试")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                 }
@@ -429,29 +443,42 @@ struct MeView: View {
         }
     }
 
-    /// 能搜到的设置：首页上的每一行，加上“高级”里的几项。条件和首页一致（没有的行不列）。
+    /// 能搜到的设置：首页上的每一行，加上“隐私和安全”“高级”里的几项。条件和首页一致（没有的行不列）。
     private var searchItems: [SettingsSearchItem] {
+        let privacy = String(localized: "隐私和安全")
         var items: [SettingsSearchItem] = [
             SettingsSearchItem(id: "avatar", title: String(localized: "更换头像"), systemImage: "camera",
                                keywords: [String(localized: "头像")], target: .row("avatar")),
-            SettingsSearchItem(id: "devices", title: String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone",
-                               keywords: [String(localized: "设备")], target: .route(.devices)),
-            SettingsSearchItem(id: "password", title: String(localized: "登录密码"), systemImage: "lock.rotation",
+            SettingsSearchItem(id: "privacyAndSecurity", title: privacy, systemImage: "lock.shield",
+                               keywords: [String(localized: "安全"), String(localized: "隐私")], target: .route(.privacyAndSecurity)),
+            SettingsSearchItem(id: "blocked", title: String(localized: "已屏蔽的用户"), parent: privacy, systemImage: "nosign",
+                               keywords: [String(localized: "拉黑"), String(localized: "屏蔽")], target: .route(.blockedUsers)),
+            SettingsSearchItem(id: "appLock", title: AppLock.method.lockTitle, parent: privacy, systemImage: AppLock.method.systemImage,
+                               keywords: [String(localized: "锁"), String(localized: "应用锁")], target: .route(.appLock)),
+            SettingsSearchItem(id: "recovery", title: String(localized: "通行密钥"), parent: privacy, systemImage: "key",
+                               keywords: [String(localized: "恢复"), String(localized: "备份"), String(localized: "恢复密码")],
+                               target: .route(.recoveryKey)),
+            SettingsSearchItem(id: "password", title: String(localized: "登录密码"), parent: privacy, systemImage: "lock.rotation",
                                keywords: [String(localized: "密码")], target: .route(.password)),
         ]
+        if app.boundEmail != nil {
+            items.append(SettingsSearchItem(id: "email", title: String(localized: "邮箱登录"), parent: privacy, systemImage: "envelope",
+                                            keywords: [String(localized: "换邮箱"), String(localized: "邮箱"), "Email"], target: .route(.email)))
+        }
+        if showsApple {
+            items.append(SettingsSearchItem(id: "apple", title: String(localized: "Apple 登录"), parent: privacy, systemImage: "apple.logo",
+                                            keywords: [String(localized: "苹果"), "Apple ID"], target: .route(.apple)))
+        }
+        items.append(SettingsSearchItem(id: "devices", title: String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone",
+                                        keywords: [String(localized: "设备")], target: .route(.devices)))
+        items.append(SettingsSearchItem(id: "scan", title: String(localized: "扫一扫"), systemImage: "qrcode.viewfinder",
+                                        keywords: [String(localized: "电脑"), String(localized: "扫码"), String(localized: "加好友")],
+                                        target: .scanToSignIn))
         if PushNotifications.isSupported {
             items.append(SettingsSearchItem(id: "notifications", title: String(localized: "通知"), systemImage: "bell",
                                             keywords: [String(localized: "推送")], target: .row("notifications")))
         }
-        items.append(SettingsSearchItem(id: "appLock", title: AppLock.method.lockTitle, systemImage: AppLock.method.systemImage,
-                                        keywords: [String(localized: "锁"), String(localized: "应用锁")], target: .row("appLock")))
-        items.append(SettingsSearchItem(id: "scan", title: String(localized: "扫一扫"), systemImage: "qrcode.viewfinder",
-                                        keywords: [String(localized: "电脑"), String(localized: "扫码"), String(localized: "加好友")],
-                                        target: .scanToSignIn))
         items += [
-            SettingsSearchItem(id: "recovery", title: String(localized: "聊天恢复密码"), systemImage: "key",
-                               keywords: [String(localized: "恢复"), String(localized: "备份"), String(localized: "通行密钥")],
-                               target: .route(.recoveryKey)),
             SettingsSearchItem(id: "appearance", title: String(localized: "外观"), systemImage: "circle.lefthalf.filled",
                                keywords: [String(localized: "深色"), String(localized: "浅色")], target: .row("appearance")),
             SettingsSearchItem(id: "autoDownload", title: String(localized: "自动下载文件"), systemImage: "arrow.down.circle",
@@ -468,8 +495,6 @@ struct MeView: View {
             SettingsSearchItem(id: "advanced", title: advanced, systemImage: "gearshape", target: .route(.advanced)),
             SettingsSearchItem(id: "receipts", title: String(localized: "发送已读回执"), parent: advanced, systemImage: "checkmark.message",
                                keywords: [String(localized: "已读")], target: .route(.advanced)),
-            SettingsSearchItem(id: "blocked", title: String(localized: "拉黑的人"), parent: advanced, systemImage: "hand.raised",
-                               keywords: [String(localized: "拉黑")], target: .route(.advanced)),
             SettingsSearchItem(id: "privacy", title: String(localized: "隐私政策"), parent: advanced, systemImage: "hand.raised.square",
                                target: .route(.advanced)),
             SettingsSearchItem(id: "terms", title: String(localized: "用户协议"), parent: advanced, systemImage: "doc.text",
@@ -555,8 +580,17 @@ struct MeView: View {
             }
             #endif
 
-            // 按用途分组，要找什么看一眼就知道在哪张卡片：设备和扫码、安全、日常设置、其他。
+            // 按用途分组：隐私和安全、设备与扫码、日常设置、其他（参考 Telegram 设置页层级）。
             MeGroup {
+                NavigationLink(value: MeRoute.privacyAndSecurity) {
+                    MeRow { SettingsRowLabel(String(localized: "隐私和安全"), systemImage: "lock.shield") } trailing: {
+                        privacyAlertBadge
+                        MeChevron()
+                    }
+                }
+                .buttonStyle(MeRowButtonStyle())
+                .accessibilityIdentifier("me-privacy-and-security")
+                MeDivider()
                 NavigationLink(value: MeRoute.devices) {
                     MeRow { SettingsRowLabel(String(localized: "已登录的设备"), systemImage: "laptopcomputer.and.iphone") } trailing: { MeChevron() }
                 }
@@ -570,63 +604,6 @@ struct MeView: View {
                 .buttonStyle(MeRowButtonStyle())
                 .accessibilityIdentifier("me-scan-to-sign-in")
                 #endif
-            }
-
-            MeGroup {
-                NavigationLink(value: MeRoute.recoveryKey) {
-                    MeRow { SettingsRowLabel(String(localized: "聊天恢复密码"), systemImage: "key") } trailing: {
-                        recoveryStatus
-                        MeChevron()
-                    }
-                }
-                .buttonStyle(MeRowButtonStyle())
-                MeDivider()
-                NavigationLink(value: MeRoute.password) {
-                    MeRow { SettingsRowLabel(String(localized: "登录密码"), systemImage: "lock.rotation") } trailing: { MeChevron() }
-                }
-                .buttonStyle(MeRowButtonStyle())
-                .accessibilityIdentifier("me-change-password")
-                MeDivider()
-                MeRow {
-                    SettingsRowLabel(AppLock.method.lockTitle, systemImage: AppLock.method.systemImage)
-                } trailing: {
-                    AppLockToggle(problem: $appLockProblem)
-                }
-                .searchHighlight("appLock", highlightedRow)
-                #if os(macOS)
-                if AppLock.shared.isEnabled {
-                    MeDivider()
-                    // 单选用系统菜单，改了立即生效（硬规则 1、5、10）。
-                    MeRow {
-                        SettingsRowLabel("自动锁定", systemImage: "timer")
-                    } trailing: {
-                        Picker("自动锁定", selection: Binding(
-                            get: { AppLock.shared.macTimeout },
-                            set: { AppLock.shared.macTimeout = $0 }
-                        )) {
-                            ForEach(MacLockTimeout.allCases) { option in
-                                Text(option.title()).tag(option)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .accessibilityIdentifier("me-mac-lock-timeout")
-                    }
-                }
-                #endif
-                // 只有旧版本登录的账号有这一行（#17）：提醒是普通的一行，行尾蓝字，细节点了再说（硬规则 17、21）。
-                if app.storeUnencrypted {
-                    MeDivider()
-                    Button { isExplainingStoreEncryption = true } label: {
-                        MeRow { SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock") } trailing: {
-                            Text("未加密").foregroundStyle(Color.accentColor)
-                            MeChevron()
-                        }
-                    }
-                    .buttonStyle(MeRowButtonStyle())
-                    .disabled(app.isSigningOut || isCheckingSignOut)
-                    .accessibilityIdentifier("me-store-encryption")
-                }
             }
 
             MeGroup {
@@ -771,11 +748,11 @@ struct MeView: View {
 
     static func signOutMessage(_ risk: SignOutRisk) -> String {
         switch risk {
-        case .losesHistory: String(localized: "这是你最后一台登录着的设备，又没开启聊天恢复密码。退出后以前的消息就再也看不到了。")
-        case .noRecovery: String(localized: "你没开启聊天恢复密码。别的设备不一定能解开这台收到的所有消息，退出后有些以前的消息可能就看不到了。先开启恢复密码再退更稳妥。")
-        case .unsavedRecoveryKey: String(localized: "刚给你的聊天恢复密码还没确认存好。退出后它就看不到了，没存的话换设备找不回以前的消息。先去“聊天恢复密码”存好再退出。")
+        case .losesHistory: String(localized: "这是你最后一台登录着的设备，又还没开启通行密钥。退出后以前的消息将无法恢复。")
+        case .noRecovery: String(localized: "你还没用通行密钥保存聊天备份。别的设备不一定有这台的所有消息钥匙，退出后部分历史记录可能看不到了。先去“隐私和安全 → 通行密钥”开启再退更稳妥。")
+        case .unsavedRecoveryKey: String(localized: "通行密钥还没保存完成。退出后换设备将无法恢复以前的消息，先去“隐私和安全 → 通行密钥”完成保存再退出。")
         case .backupNotUploaded: String(localized: "这台设备上还有一些聊天钥匙没传到服务器（可能是没网）。现在退出，最近的一些消息以后可能解不开。连上网等一会儿再退更稳妥。")
-        case .unknown, .none: String(localized: "现在连不上服务器，不确定还有没有别的设备登录着。没开启聊天恢复密码的话，退出后可能看不到以前的消息。")
+        case .unknown, .none: String(localized: "现在连不上服务器，不确定通行密钥和其他设备的状态。没开启通行密钥的话，退出后可能看不到以前的消息。")
         }
     }
 
@@ -793,15 +770,20 @@ struct MeView: View {
         }
     }
 
-    /// “聊天恢复密码”行尾的状态，和系统设置的“值 ›”一样（用户 2026-12-14 嫌顶部的大状态卡片丑）。
-    /// 行尾状态用红、蓝、绿：开着绿字，没开红字，要输入蓝字（不做带底色的卡片）。
-    @ViewBuilder private var recoveryStatus: some View {
-        switch app.recovery {
-        // 开启后钥匙是在后台陆续传上去的，“已开启”不等于全部传完：不说“已备份”。
-        case .enabled: Text("已开启").foregroundStyle(StatusTone.success.color)
-        case .disabled: Text("未开启").foregroundStyle(Color.beamDanger)
-        case .needsRecoveryKey: Text("待输入").foregroundStyle(Color.accentColor)
-        case .unknown: EmptyView()
+    /// 服务器开了苹果登录、这个包签上了才有这一行。
+    private var showsApple: Bool { AppleSignIn.isSupported && app.appleLinked != nil }
+
+    /// 只有在通行密钥未开启、待保存或待恢复时在“隐私和安全”行尾给一句简短提醒；正常时不啰嗦。
+    @ViewBuilder private var privacyAlertBadge: some View {
+        if app.unsavedRecoveryKey != nil {
+            Text("待保存").foregroundStyle(Color.beamDanger)
+        } else if PasskeyService.isSupported && app.recovery == .enabled && app.passkeyState == .outdated {
+            Text("通行密钥已过期").foregroundStyle(Color.beamDanger)
+        } else if app.recovery == .needsRecoveryKey {
+            Text("待恢复").foregroundStyle(StatusTone.progress.color)
+        } else if app.recovery == .disabled
+                    || (PasskeyService.isSupported && app.recovery == .enabled && app.passkeyState == .none) {
+            Text("未设通行密钥").foregroundStyle(StatusTone.progress.color)
         }
     }
 }
@@ -898,7 +880,7 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case devices, password, recoveryKey, advanced, deactivate
+    case privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, deactivate
 }
 
 /// 服务器地址、版本这类懂的人才看的东西。
@@ -952,11 +934,6 @@ private struct AdvancedView: View {
 
             Section {
                 Toggle("发送已读回执", isOn: $sendsReadReceipts)
-                NavigationLink {
-                    BlockedUsersView()
-                } label: {
-                    Text("拉黑的人")
-                }
             } footer: {
                 Text("关掉后，别人不知道你读没读过他的消息；你自己的几台设备照样同步哪些读过了。")
             }
@@ -1002,8 +979,8 @@ private struct AdvancedView: View {
     }
 }
 
-/// 拉黑了的人，可以取消。
-private struct BlockedUsersView: View {
+/// 已屏蔽的用户，可以取消屏蔽。
+struct BlockedUsersView: View {
     @Environment(AppModel.self) private var app
     @State private var users: [String]?
     @State private var error: String?
@@ -1012,19 +989,19 @@ private struct BlockedUsersView: View {
         BeamForm {
             if let users {
                 if users.isEmpty {
-                    Text("没有拉黑任何人").foregroundStyle(.secondary)
+                    Text("没有屏蔽任何用户").foregroundStyle(.secondary)
                 } else {
                     Section {
                         ForEach(users, id: \.self) { user in
                             LabeledContent(user) {
-                                Button("取消拉黑") { unblock(user) }
+                                Button("取消屏蔽") { unblock(user) }
                                     .buttonStyle(.bordered)
                                     .buttonBorderShape(.capsule)
                                     .controlSize(.small)
                             }
                         }
                     } footer: {
-                        Text("取消拉黑后，对方可以再给你发消息和邀请。以前的消息不会回来。")
+                        Text("取消屏蔽后，对方可以再给你发消息和邀请。以前的消息不会回来。")
                     }
                 }
             } else {
@@ -1032,10 +1009,11 @@ private struct BlockedUsersView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("拉黑的人")
+        .navigationTitle("已屏蔽的用户")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .hidesTabBarWithTransition()
         .task { users = await app.chat?.blockedUsers() ?? [] }
         .topNotice(String(localized: "没成功"), message: $error)
     }

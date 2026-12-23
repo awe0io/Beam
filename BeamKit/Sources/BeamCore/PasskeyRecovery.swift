@@ -294,15 +294,15 @@ public enum PasskeyRecoveryError: Error, Sendable, Equatable, UserFacingError {
     public var errorDescription: String? {
         switch self {
         case .invalidInput, .randomFailed, .sealFailed:
-            localized("没能用通行密钥加密恢复密码，请改用拷贝或存成文件。")
+            localized("没能用通行密钥加密聊天备份，请稍后再试。")
         case .unsupportedVersion:
-            localized("这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 或手动输入恢复密码。")
+            localized("这份通行密钥记录是更新版本的 Beam 保存的，请更新 App 后再试。")
         case .recoveryKeyRotated:
-            localized("聊天恢复密码已经换过新的，这把通行密钥里存的是旧的，请手动输入新的恢复密码。")
+            localized("通行密钥已重置过，这把旧通行密钥不能再用了。请改用新的通行密钥或在已登录的其他设备上验证。")
         case .corruptedRecord:
-            localized("解不开这份通行密钥记录，可能已经被改过或与当前账号不匹配，请手动输入恢复密码。")
+            localized("解不开这份通行密钥记录，可能与当前账号不匹配，请用另一把通行密钥或在已登录的其他设备上验证。")
         case .missingSecretStorageKey:
-            localized("还没读到聊天恢复密码的加密标识，稍后再试。")
+            localized("还没读到聊天备份的加密标识，稍后再试。")
         case .saveConflict:
             localized("另一台设备也在改通行密钥记录，这次没存上，请稍后再试。")
         }

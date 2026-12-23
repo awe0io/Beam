@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Beam</title>
+  <style>
+    :root {
+      --bg: #f6f7f8;
+      --surface: #ffffff;
+      --text: #0b0b0b;
+      --secondary: #535353;
+      --accent: #007aff;
+      --accent-soft: #e5f1ff;
+      --success: #34c759;
+      --border: rgba(0, 0, 0, 0.06);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #000000;
+        --surface: #1c1c1e;
+        --text: #e4e4e4;
+        --secondary: #a5a5a5;
+        --accent: #0a84ff;
+        --accent-soft: #0b1d33;
+        --success: #30d158;
+        --border: rgba(255, 255, 255, 0.08);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 32px 24px 28px;
+      text-align: center;
+    }
+    .avatar {
+      width: 68px;
+      height: 68px;
+      margin: 0 auto 14px;
+      border-radius: 50%;
+      background: linear-gradient(145deg, #2b8cff, var(--accent));
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      font-size: 28px;
+      font-weight: 600;
+      user-select: none;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .full-id {
+      margin: 0 0 18px;
+      font-size: 14px;
+      color: var(--secondary);
+      word-break: break-all;
+    }
+    .desc {
+      margin: 0 0 24px;
+      font-size: 15px;
+      line-height: 1.55;
+      color: var(--secondary);
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 220px;
+      height: 44px;
+      padding: 0 20px;
+      border-radius: 999px;
+      border: none;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .btn-secondary {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .btn[data-copied="1"] {
+      background: var(--success);
+      color: #ffffff;
+    }
+    .note {
+      margin: 20px 0 0;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--secondary);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="avatar" id="avatar" aria-hidden="true">B</div>
+    <h1 id="handle">Beam</h1>
+    <p class="full-id" id="full-id"></p>
+    <p class="desc" id="desc">在 Beam 中添加好友，开始端到端加密聊天。已安装 Beam 的 iPhone 用系统相机扫二维码会直接打开。</p>
+    <div class="actions">
+      <button class="btn btn-primary" type="button" id="copy-btn" hidden>拷贝用户名</button>
+      <a class="btn btn-secondary" id="download-btn" href="https://github.com/awe0io/Beam" rel="noopener noreferrer">获取 Beam</a>
+    </div>
+    <p class="note" id="note">Beam 基于开放的 Matrix 协议，消息和文件全程端到端加密。</p>
+  </main>
+  <script>
+    (function () {
+      var isZh = /^zh/i.test(navigator.language || "");
+      var copyText = isZh ? "拷贝用户名" : "Copy Username";
+      var copiedText = isZh ? "已拷贝" : "Copied";
+      if (!isZh) {
+        document.documentElement.lang = "en";
+        document.getElementById("desc").textContent =
+          "Add this person in Beam for end-to-end encrypted chat. On an iPhone with Beam installed, scanning their QR code with Camera opens Beam directly.";
+        document.getElementById("download-btn").textContent = "Get Beam";
+        document.getElementById("note").textContent =
+          "Beam is built on the open Matrix protocol with end-to-end encryption.";
+      }
+      var match = /^\/u\/@?([a-z0-9._=+-]{1,255})\/?$/i.exec(location.pathname);
+      if (!match) return;
+      var localpart = match[1].toLowerCase();
+      if (localpart === "." || localpart === "..") return;
+      var fullID = "@" + localpart + ":beam.awe0.com";
+      document.title = "@" + localpart + " · Beam";
+      document.getElementById("avatar").textContent = localpart.charAt(0).toUpperCase();
+      document.getElementById("handle").textContent = "@" + localpart;
+      document.getElementById("full-id").textContent = fullID;
+      var btn = document.getElementById("copy-btn");
+      btn.textContent = copyText;
+      btn.hidden = false;
+      btn.addEventListener("click", function () {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+        navigator.clipboard.writeText(fullID).then(function () {
+          btn.textContent = copiedText;
+          btn.dataset.copied = "1";
+          setTimeout(function () {
+            btn.textContent = copyText;
+            delete btn.dataset.copied;
+          }, 2000);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

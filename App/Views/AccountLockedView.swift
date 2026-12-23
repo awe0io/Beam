@@ -37,7 +37,7 @@ struct AccountLockedView: View {
         .confirmationDialog("退出登录？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
             Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
         } message: {
-            Text("这台设备上的聊天记录会删掉。开启过聊天恢复密码的话，解锁后重新登录输入它还能找回以前的消息。")
+            Text("这台设备上的聊天记录会删掉。开启过通行密钥的话，解锁后重新登录用通行密钥还能恢复以前的消息。")
         }
     }
 

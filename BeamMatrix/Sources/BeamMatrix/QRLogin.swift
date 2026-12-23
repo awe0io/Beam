@@ -254,7 +254,7 @@ final class MatrixQRGrant: QRGrant {
             QRLoginError(localized("核对码没对上，这次登录已作废。在电脑上重新生成二维码再扫"))
         case .Expired, .NotFound: QRLoginError(localized("二维码过期了，在电脑上重新生成一个再扫"))
         case .MissingSecretsBackup:
-            QRLoginError(localized("这台手机还没拿到聊天记录的钥匙，不能给电脑授权。先在“我 → 聊天恢复密码”里输入恢复密码"))
+            QRLoginError(localized("这台手机还没拿到聊天记录的钥匙，不能给电脑授权。先在“我 → 隐私和安全 → 通行密钥”里恢复聊天记录"))
         case .UnsupportedProtocol: QRLoginError(localized("电脑上的 Beam 版本太旧，先更新"))
         case .DeviceIdAlreadyInUse, .DeviceNotFound: QRLoginError(localized("电脑没登录成功，在电脑上重新开始"))
         case .OtherDeviceAlreadySignedIn, .UnsupportedQrCodeType: QRLoginError(localized("这个二维码不是电脑登录用的"))

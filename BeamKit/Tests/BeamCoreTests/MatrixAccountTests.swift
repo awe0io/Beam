@@ -239,7 +239,7 @@ private func isolatedDefaults() -> UserDefaults {
         let client = makeClient { _ in
             .json(401, #"{"flows":[{"stages":["m.login.registration_token"]}],"session":"S1"}"#)
         }
-        await #expect(throws: MatrixAccountError.registrationTokenRequired) {
+        await #expect(throws: RegistrationPaused(need: .invite, session: "S1")) {
             try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: nil, deviceName: "Beam iPhone")
         }
         #expect(StubServer.shared.log.count == 1)
@@ -256,6 +256,148 @@ private func isolatedDefaults() -> UserDefaults {
             try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: "nope", deviceName: "Beam iPhone")
         }
         #expect(StubServer.shared.log.count == 2)
+    }
+
+    /// 要邮箱的服务器（tuwunel 把邀请码列在前面）：先停下来要邮箱，再要邀请码，最后带着同一个 session 注册好。
+    @Test func registerVerifiesEmailThenAsksForAnInvite() async throws {
+        let client = makeClient { request in
+            let flows = #""flows":[{"stages":["m.login.registration_token","m.login.email.identity"]}],"session":"S1""#
+            if request.path == "/_beam/email" { return .json(200, #"{"code_length":6,"code_lifetime":600}"#) }
+            guard let auth = request.json["auth"] as? [String: Any] else { return .json(401, "{\(flows)}") }
+            guard auth["session"] as? String == "S1" else { return .json(403, #"{"errcode":"M_FORBIDDEN","error":"UIAA session does not exist."}"#) }
+            switch auth["type"] as? String {
+            case "m.login.email.identity":
+                let creds = auth["threepid_creds"] as? [String: String]
+                guard creds == ["sid": "sid1", "client_secret": "secret1"] else {
+                    return .json(401, "{\(flows),\"errcode\":\"M_FORBIDDEN\",\"error\":\"Email address has not been validated.\"}")
+                }
+                return .json(401, "{\(flows),\"completed\":[\"m.login.email.identity\"]}")
+            case "m.login.registration_token":
+                return .json(200, #"{"access_token":"tok","user_id":"@alice:beam.example.com","device_id":"D"}"#)
+            default:
+                return .json(401, "{\(flows),\"completed\":[\"m.login.email.identity\"]}")
+            }
+        }
+        func register(token: String? = nil, email: EmailProof? = nil, session: String? = nil) async throws -> MatrixCredentials {
+            try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: token,
+                                      email: email, session: session, deviceName: "Beam iPhone")
+        }
+        let proof = EmailProof(sid: "sid1", clientSecret: "secret1")
+        await #expect(throws: RegistrationPaused(need: .email(inviteFollows: true), session: "S1")) { try await register() }
+        await #expect(throws: MatrixAccountError.registrationExpired) { try await register(email: EmailProof(sid: "x", clientSecret: "y")) }
+        await #expect(throws: RegistrationPaused(need: .invite, session: "S1")) { try await register(email: proof) }
+        // 邀请码那一步接着同一个 session，不再交一遍邮箱。
+        let before = StubServer.shared.log.count
+        let done = try await register(token: "invite", email: proof, session: "S1")
+        #expect(done.accessToken == "tok")
+        let last = StubServer.shared.log.dropFirst(before).compactMap { ($0.json["auth"] as? [String: Any])?["type"] as? String }
+        #expect(last == ["m.login.registration_token"])
+        await #expect(throws: MatrixAccountError.registrationExpired) { try await register(token: "invite", email: proof, session: "gone") }
+    }
+
+    // MARK: 邮箱登录
+
+    /// 断网、限流、服务器出错都不能当成“不用邮箱”。
+    @Test func emailSupport() async throws {
+        #expect(try await makeClient { _ in .json(200, #"{"code_length":6,"login":true}"#) }.emailSupport(homeserver: base)
+            == EmailSupport(sendsCodes: true, signsIn: true))
+        #expect(try await makeClient { _ in .json(200, #"{"code_length":6}"#) }.emailSupport(homeserver: base)
+            == EmailSupport(sendsCodes: true, signsIn: false))
+        #expect(try await makeClient { _ in .json(404, #"{"errcode":"M_UNRECOGNIZED"}"#) }.emailSupport(homeserver: base) == .none)
+        await #expect(throws: MatrixAccountError.rateLimited) { try await makeClient { _ in .json(429, "{}") }.emailSupport(homeserver: base) }
+        await #expect(throws: MatrixAccountError.cannotConnect) { try await makeClient { _ in .json(502, "{}") }.emailSupport(homeserver: base) }
+        await #expect(throws: (any Error).self) { try await makeClient { _ in .offline }.emailSupport(homeserver: base) }
+    }
+
+    @Test func emailLogin() async throws {
+        let client = makeClient { request in
+            request.path == "/_beam/email/login" && request.json["password"] as? String == "right"
+                ? .json(200, #"{"access_token":"tok","user_id":"@lin:beam.example.com","device_id":"D"}"#)
+                : .json(403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
+        }
+        let done = try await client.login(homeserver: base, email: "a@example.com", password: "right", deviceName: "Beam iPhone")
+        #expect(done.userID == "@lin:beam.example.com")
+        #expect(StubServer.shared.log.last?.json["email"] as? String == "a@example.com")
+        #expect(StubServer.shared.log.last?.json["initial_device_display_name"] as? String == "Beam iPhone")
+        await #expect(throws: MatrixAccountError.wrongEmailOrPassword) {
+            try await client.login(homeserver: base, email: "a@example.com", password: "wrong", deviceName: "Beam iPhone")
+        }
+    }
+
+    @Test func emailPasswordReset() async throws {
+        let client = makeClient { request in
+            switch request.path {
+            case "/_matrix/client/v3/account/password/email/requestToken":
+                request.json["email"] as? String == "a@example.com"
+                    ? .json(200, #"{"sid":"sid1"}"#) : .json(400, #"{"errcode":"M_THREEPID_NOT_FOUND","error":""}"#)
+            case "/_matrix/client/v3/account/password":
+                ((request.json["auth"] as? [String: Any])?["threepid_creds"] as? [String: String])?["sid"] == "sid1"
+                    ? .json(200, "{}") : .json(401, #"{"flows":[],"session":"S","errcode":"M_FORBIDDEN","error":""}"#)
+            default: .json(404, #"{"errcode":"M_UNRECOGNIZED","error":""}"#)
+            }
+        }
+        func send(_ email: String) async throws -> String {
+            try await client.sendEmailCode(homeserver: base, email: email, for: .resetPassword, clientSecret: "secret1", attempt: 1)
+        }
+        #expect(try await send("a@example.com") == "sid1")
+        await #expect(throws: MatrixAccountError.emailNotRegistered) { try await send("b@example.com") }
+        try await client.resetPassword(
+            homeserver: base, proof: EmailProof(sid: "sid1", clientSecret: "secret1"), new: "new-password", signOutOtherDevices: true)
+        let body = StubServer.shared.log.last?.json
+        #expect(body?["new_password"] as? String == "new-password")
+        #expect(body?["logout_devices"] as? Bool == true)
+        await #expect(throws: MatrixAccountError.registrationExpired) {
+            try await client.resetPassword(
+                homeserver: base, proof: EmailProof(sid: "gone", clientSecret: "x"), new: "new-password", signOutOtherDevices: false)
+        }
+    }
+
+    /// 要邮箱、但不会发验证码的服务器（只会发链接）：当场说不支持，不让人白填。
+    @Test func emailRegistrationNeedsTheCodeService() async {
+        let client = makeClient { request in
+            request.path == "/_beam/email"
+                ? .json(404, #"{"errcode":"M_UNRECOGNIZED","error":"Not found"}"#)
+                : .json(401, #"{"flows":[{"stages":["m.login.email.identity"]}],"session":"S1"}"#)
+        }
+        await #expect(throws: MatrixAccountError.unsupportedRegistration) {
+            try await client.register(homeserver: base, localpart: "alice", password: "pw", registrationToken: nil, deviceName: "Beam iPhone")
+        }
+    }
+
+    @Test func emailCodeRequests() async throws {
+        let client = makeClient { request in
+            switch (request.path, request.json["email"] as? String, request.json["code"] as? String) {
+            case ("/_matrix/client/v3/register/email/requestToken", "a@example.com", _):
+                .json(200, #"{"sid":"sid1"}"#)
+            case ("/_matrix/client/v3/register/email/requestToken", "used@example.com", _):
+                .json(400, #"{"errcode":"M_THREEPID_IN_USE","error":"in use"}"#)
+            case ("/_matrix/client/v3/register/email/requestToken", "bad", _):
+                .json(400, #"{"errcode":"M_INVALID_PARAM","error":"malformed"}"#)
+            case ("/_matrix/client/v3/register/email/requestToken", _, _):
+                .json(500, #"{"errcode":"M_UNKNOWN","error":"Failed to send email"}"#)
+            case ("/_beam/email/verify", _, "123456"): .json(200, "{}")
+            case ("/_beam/email/verify", _, "000000"): .json(400, #"{"errcode":"IO.AWE0.BEAM_CODE_WRONG","error":"Wrong code","tries_left":3}"#)
+            default: .json(400, #"{"errcode":"IO.AWE0.BEAM_CODE_EXPIRED","error":"expired"}"#)
+            }
+        }
+        func send(_ email: String) async throws -> String {
+            try await client.sendEmailCode(homeserver: base, email: email, clientSecret: "secret1", attempt: 2)
+        }
+        #expect(try await send("a@example.com") == "sid1")
+        #expect(StubServer.shared.log.last?.json["send_attempt"] as? Int == 2)
+        #expect(StubServer.shared.log.last?.json["client_secret"] as? String == "secret1")
+        await #expect(throws: MatrixAccountError.emailTaken) { try await send("used@example.com") }
+        await #expect(throws: MatrixAccountError.invalidEmail) { try await send("bad") }
+        await #expect(throws: MatrixAccountError.emailNotSent) { try await send("other@example.com") }
+
+        let proof = EmailProof(sid: "sid1", clientSecret: "secret1")
+        try await client.verifyEmailCode(homeserver: base, proof: proof, code: "123456")
+        await #expect(throws: MatrixAccountError.wrongEmailCode(triesLeft: 3)) {
+            try await client.verifyEmailCode(homeserver: base, proof: proof, code: "000000")
+        }
+        await #expect(throws: MatrixAccountError.emailCodeExpired) {
+            try await client.verifyEmailCode(homeserver: base, proof: proof, code: "111111")
+        }
     }
 
     @Test func registerWithTakenOrBadUsername() async {
@@ -1099,8 +1241,11 @@ private final class FailingStore: CredentialStore {
     @Test func picksASupportedFlow() {
         typealias Flow = MatrixAccountClient.Flow
         let flows = [Flow(stages: ["m.login.email.identity"]), Flow(stages: ["m.login.registration_token", "m.login.dummy"])]
-        #expect(MatrixAccountClient.nextStage(flows: flows, completed: []) == "m.login.registration_token")
-        #expect(MatrixAccountClient.nextStage(flows: flows, completed: ["m.login.registration_token"]) == "m.login.dummy")
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: []) == "m.login.email.identity")
+        // 服务器不会发验证码：跳过只要邮箱的那条，走邀请码那条。
+        let noCodes = MatrixAccountClient.supportedStages.subtracting(["m.login.email.identity"])
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: [], supported: noCodes) == "m.login.registration_token")
+        #expect(MatrixAccountClient.nextStage(flows: flows, completed: ["m.login.registration_token"], supported: noCodes) == "m.login.dummy")
         #expect(MatrixAccountClient.nextStage(flows: [Flow(stages: ["m.login.recaptcha"])], completed: []) == nil)
     }
 
@@ -1443,6 +1588,87 @@ extension MatrixAccountClientTests {
         let body = try #require(StubServer.shared.log.first).json
         #expect(body["uses_allowed"] as? Int == 1)
         #expect((body["expiry_time"] as? NSNumber)?.int64Value == 1_798_017_526_000)
+    }
+
+    private final class InviteCodes: Sendable {
+        /// 名字 → 是不是不限次数。
+        private let codes: Mutex<[String: Bool]>
+        init(_ initial: [String: Bool]) { codes = Mutex(initial) }
+        var all: [String: Bool] { codes.withLock { $0 } }
+        func set(_ name: String, _ unlimited: Bool?) { codes.withLock { $0[name] = unlimited } }
+    }
+
+    /// 一台会记账的假服务器：有码就要邀请码，和 tuwunel 一样（server/tests/protocol.py“邀请码开关”）。
+    private func inviteServer(_ initial: [String: Bool], email: Bool = true, fixed: String? = nil) -> (MatrixAccountClient, InviteCodes) {
+        let codes = InviteCodes(initial)
+        let client = makeClient { request in
+            let base = "/_synapse/admin/v1/registration_tokens"
+            switch (request.method, request.path) {
+            case ("GET", "/_beam/email"):
+                return .json(200, #"{"code_length":6,"code_lifetime":600}"#)
+            case ("GET", base):
+                let list = codes.all.map { name, unlimited in
+                    unlimited ? #"{"token":"\#(name)","uses_allowed":null,"expiry_time":null}"# : #"{"token":"\#(name)","uses_allowed":1,"expiry_time":4102444800000}"#
+                }
+                return .json(200, #"{"registration_tokens":[\#(list.joined(separator: ","))]}"#)
+            case ("POST", base + "/new"):
+                let name = request.json["token"] as? String ?? "random"
+                codes.set(name, true)
+                return .json(200, #"{"token":"\#(name)","uses_allowed":null,"expiry_time":null}"#)
+            case ("DELETE", _):
+                let name = String(request.path.split(separator: "/").last ?? "")
+                if name == fixed { return Self.forbidden }
+                codes.set(name, nil)
+                return .json(200, "{}")
+            default:
+                var stages = codes.all.isEmpty ? [] : ["m.login.registration_token"]
+                if email { stages.append("m.login.email.identity") }
+                let list = stages.map { "\"\($0)\"" }.joined(separator: ",")
+                return .json(401, #"{"flows":[{"stages":[\#(list)]}],"session":"S"}"#)
+            }
+        }
+        return (client, codes)
+    }
+
+    @Test func turningInvitesOffRevokesEveryCodeKeeperLast() async throws {
+        let keeper = "beam-invite-required-abc"
+        let (client, codes) = inviteServer([keeper: true, "ONE": false, "TWO": false])
+        let policy = try await client.setInviteRequired(false, credentials: credentials)
+        #expect(policy == RegistrationPolicy(requiresInvite: false, requiresEmail: true))
+        #expect(codes.all.isEmpty)
+        let deleted = StubServer.shared.log.filter { $0.method == "DELETE" }.map(\.path)
+        #expect(deleted.count == 3)
+        #expect(deleted.last?.hasSuffix(keeper) == true)
+    }
+
+    @Test func turningInvitesOnAddsOneKeeper() async throws {
+        let (client, codes) = inviteServer([:])
+        #expect(try await client.setInviteRequired(true, credentials: credentials).requiresInvite)
+        #expect(try await client.setInviteRequired(true, credentials: credentials).requiresInvite)
+        let names = Array(codes.all.keys)
+        #expect(names.count == 1)
+        #expect(names.allSatisfy { RegistrationToken(token: $0, usesAllowed: nil, expiry: nil).isKeeper && $0.count == 64 })
+    }
+
+    /// 没有验证码服务的服务器（自建的可能什么都不要就能注册）：不拿注册接口去试，不会建出账号来，码也不动。
+    @Test func policyNeverRegistersOnOtherServers() async throws {
+        let client = makeClient { request in
+            request.path.hasSuffix("/register") ? .json(200, #"{"user_id":"@probe:beam.example.com"}"#) : notFound
+        }
+        await #expect(throws: MatrixAccountError.inviteSwitchNeedsEmail) { try await client.registrationPolicy(homeserver: base) }
+        await #expect(throws: MatrixAccountError.inviteSwitchNeedsEmail) { try await client.setInviteRequired(true, credentials: credentials) }
+        #expect(StubServer.shared.log.allSatisfy { $0.method == "GET" && $0.path == "/_beam/email" })
+    }
+
+    @Test func invitesStayOnWithoutEmailOrWithAFixedCode() async throws {
+        let (noEmail, kept) = inviteServer(["ONE": false], email: false)
+        await #expect(throws: MatrixAccountError.inviteSwitchNeedsEmail) { try await noEmail.setInviteRequired(false, credentials: credentials) }
+        #expect(kept.all.count == 1)
+
+        let (fixed, codes) = inviteServer(["FIXED": true, "ONE": false], fixed: "FIXED")
+        await #expect(throws: MatrixAccountError.fixedInviteCode) { try await fixed.setInviteRequired(false, credentials: credentials) }
+        // 别的码还没动。
+        #expect(codes.all.count == 2)
     }
 
     @Test func revokeTreatsMissingAsDoneAndForbiddenAsNotAdmin() async throws {
@@ -1804,6 +2030,182 @@ private final class Counter: Sendable {
         value.withLock { value in
             defer { value += 1 }
             return value
+        }
+    }
+}
+
+// MARK: - 苹果登录（响应格式照 server/mailcode/apple.py）
+
+private let apple = AppleIdentity(homeserver: base, session: "S", userID: "@lin:beam.example.com")
+
+extension MatrixAccountClientTests {
+    /// 和服务端 `nonce_for` 算的一样；服务器名用 App 传进来的，不用服务器报的。
+    @Test func appleNonceMatchesTheServer() async throws {
+        let client = makeClient { _ in .json(200, #"{"challenge":"abc","server":"evil.example.com"}"#) }
+        let challenge = try await client.appleChallenge(homeserver: base, server: "beam.example.com")
+        #expect(challenge.nonce == "d91faf37969ad40e27ace2089874d3023b90ed72e12325dc5a5d64933eca3dd4")
+    }
+
+    @Test func appleIsOfferedOnlyByTheExpectedServer() async {
+        let ok = makeClient { _ in .json(200, #"{"client_id":"io.awe0.beam","server":"beam.example.com"}"#) }
+        #expect(await ok.supportsApple(homeserver: base, server: "beam.example.com") == true)
+        #expect(await ok.supportsApple(homeserver: base, server: "other.example.com") == false)
+        let off = makeClient { _ in notFound }
+        #expect(await off.supportsApple(homeserver: base, server: "beam.example.com") == false)
+        let down = makeClient { _ in .offline }
+        #expect(await down.supportsApple(homeserver: base, server: "beam.example.com") == nil, "问不到不能当成没开")
+    }
+
+    /// 先建号、差邀请码停下来；填了再来一次就建好并登录，凭据存下来。
+    @Test func appleRegistrationPausesForTheInviteThenSignsIn() async throws {
+        let store = InMemoryCredentialStore()
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_beam/apple/register":
+                request.json["invite"] == nil
+                    ? .json(400, #"{"errcode":"IO.AWE0.BEAM_INVITE_REQUIRED","error":""}"#)
+                    : .json(200, #"{"user_id":"@lin:beam.example.com"}"#)
+            case "/_beam/apple/login":
+                .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"abc","device_id":"D2"}"#)
+            default: notFound
+            }
+        }
+        let new = AppleIdentity(homeserver: base, session: "S", userID: nil)
+        await #expect(throws: RegistrationPaused(need: .invite, session: "")) {
+            _ = try await session.registerWithApple(new, username: "lin", invite: nil)
+        }
+        let info = try await session.registerWithApple(new, username: "lin", invite: "code")
+        #expect(info.userID.localpart == "lin")
+        #expect(try store.load()?.accessToken == "abc")
+    }
+
+    @Test(arguments: [
+        ("IO.AWE0.BEAM_APPLE_EXPIRED", MatrixAccountError.appleExpired),
+        ("IO.AWE0.BEAM_APPLE_UNLINKED", .appleUnlinked),
+        ("IO.AWE0.BEAM_APPLE_LINKED", .appleLinkedElsewhere),
+        ("IO.AWE0.BEAM_APPLE_NO_EMAIL", .appleNoEmail),
+        ("IO.AWE0.BEAM_INVITE_WRONG", .invalidRegistrationToken),
+        ("M_THREEPID_IN_USE", .appleEmailTaken),
+        ("M_USER_IN_USE", .usernameTaken),
+    ])
+    func appleErrors(errcode: String, expected: MatrixAccountError) async {
+        let client = makeClient { _ in .json(400, "{\"errcode\":\"\(errcode)\",\"error\":\"\"}") }
+        await #expect(throws: expected) { _ = try await client.registerWithApple(apple, username: "lin", invite: nil) }
+    }
+
+    /// 用苹果确认的是别人（或者没关联过）：设密码、注销一概不发出去。
+    @Test(arguments: [
+        ("@mia:beam.example.com", MatrixAccountError.appleOtherAccount),
+        (nil, .appleUnlinked),
+    ] as [(String?, MatrixAccountError)])
+    func appleOfAnotherAccountCannotTouchThisOne(userID: String?, expected: MatrixAccountError) async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { _ in .json(200, "{}") }
+        let other = AppleIdentity(homeserver: base, session: "S", userID: userID)
+        await #expect(throws: expected) { try await session.setPassword("new-password", apple: other) }
+        await #expect(throws: expected) { _ = try await session.deactivate(apple: other) }
+        await #expect(throws: expected) { _ = try await session.reauthenticate(apple: other) }
+        #expect(StubServer.shared.log.isEmpty)
+        #expect(try store.load() == credentials)
+    }
+
+    /// 看绑的邮箱、换邮箱。
+    @Test func boundEmailAndChange() async throws {
+        let session = makeSession(store: InMemoryCredentialStore(credentials)) { request in
+            switch request.path {
+            case "/_matrix/client/v3/account/3pid":
+                .json(200, #"{"threepids":[{"medium":"msisdn","address":"1","added_at":9},{"medium":"email","address":"old@example.com","added_at":1},{"medium":"email","address":"new@example.com","added_at":2}]}"#)
+            case "/_beam/email/change":
+                request.json["password"] as? String == "right"
+                    ? .json(200, #"{"email":"next@example.com"}"#) : .json(403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
+            default: notFound
+            }
+        }
+        #expect(try await session.boundEmail() == "new@example.com")
+        let proof = EmailProof(sid: "sid1", clientSecret: "secret1")
+        #expect(try await session.changeEmail(password: "right", proof: proof) == "next@example.com")
+        #expect(StubServer.shared.log.last?.json["client_secret"] as? String == "secret1")
+        await #expect(throws: MatrixAccountError.wrongCredentials) { try await session.changeEmail(password: "wrong", proof: proof) }
+    }
+
+    /// 还没登录时用邮箱和登录密码关联苹果，关联好接着登录。
+    @Test func appleLinksAnExistingAccountBeforeSigningIn() async throws {
+        let store = InMemoryCredentialStore()
+        let session = makeSession(store: store) { request in
+            switch (request.path, request.json["password"] as? String) {
+            case ("/_beam/apple/link", "right"): .json(200, #"{"user_id":"@lin:beam.example.com"}"#)
+            case ("/_beam/apple/link", _): .json(403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
+            case ("/_beam/apple/login", _): .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"token-2","device_id":"DEV2"}"#)
+            default: notFound
+            }
+        }
+        let new = AppleIdentity(homeserver: base, session: "S", userID: nil, email: "a@example.com", emailTaken: true)
+        await #expect(throws: MatrixAccountError.wrongEmailOrPassword) {
+            _ = try await session.signInByLinkingApple(new, email: "a@example.com", password: "wrong")
+        }
+        #expect(try store.load() == nil)
+        #expect(try await session.signInByLinkingApple(new, email: "a@example.com", password: "right").deviceID == "DEV2")
+        #expect(StubServer.shared.log.contains { $0.path == "/_beam/apple/link" && $0.json["email"] as? String == "a@example.com" })
+    }
+
+    /// 注销：先删钥匙备份，成功后清凭据；苹果那边撤没撤销原样告诉界面。
+    @Test func appleDeactivationDeletesBackupsFirst() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_beam/apple/deactivate" ? .json(200, #"{"revoked":false}"#) : notFound
+        }
+        #expect(try await session.deactivate(apple: apple) == false)
+        let paths = StubServer.shared.log.map(\.path)
+        #expect(paths.last == "/_beam/apple/deactivate")
+        #expect(paths.contains("/_matrix/client/v3/room_keys/version"))
+        #expect(try store.load() == nil)
+    }
+
+    /// 注销的回应丢了：令牌已经不认了就是注销成了，还认就是没成。
+    @Test(arguments: [true, false]) func appleDeactivationWithLostReply(gone: Bool) async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            switch request.path {
+            case "/_beam/apple/deactivate": .offline
+            case "/_matrix/client/v3/account/whoami":
+                gone ? .json(401, #"{"errcode":"M_UNKNOWN_TOKEN","error":""}"#) : .json(200, #"{"user_id":"@lin:beam.example.com"}"#)
+            default: notFound
+            }
+        }
+        if gone {
+            #expect(try await session.deactivate(apple: apple) == false)
+            #expect(try store.load() == nil)
+        } else {
+            await #expect(throws: MatrixAccountError.deactivationIncomplete) { _ = try await session.deactivate(apple: apple) }
+            #expect(try store.load() == credentials)
+        }
+    }
+
+    /// 软退出后用苹果接着用：带上原来的设备 ID。
+    @Test func appleReauthenticationKeepsTheDevice() async throws {
+        let store = InMemoryCredentialStore(credentials)
+        let session = makeSession(store: store) { request in
+            request.path == "/_beam/apple/login" && request.json["device_id"] as? String == "DEV1"
+                ? .json(200, #"{"user_id":"@lin:beam.example.com","access_token":"token-2","device_id":"DEV1"}"#) : notFound
+        }
+        #expect(try await session.reauthenticate(apple: apple).deviceID == "DEV1")
+        #expect(try store.load()?.accessToken == "token-2")
+    }
+
+    /// 关联：已经关联着这个账号就算成，关联着别人的不动。
+    @Test func appleLinking() async throws {
+        let session = makeSession(store: InMemoryCredentialStore(credentials)) { request in
+            guard request.path == "/_beam/apple/link" else { return notFound }
+            return request.json["password"] as? String == "right"
+                ? .json(200, #"{"user_id":"@lin:beam.example.com"}"#) : .json(403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
+        }
+        let new = AppleIdentity(homeserver: base, session: "S", userID: nil)
+        try await session.linkApple(new, password: "right")
+        #expect(StubServer.shared.log.last?.json["username"] as? String == "lin")
+        await #expect(throws: MatrixAccountError.wrongCredentials) { try await session.linkApple(new, password: "wrong") }
+        try await session.linkApple(apple, password: "wrong")
+        await #expect(throws: MatrixAccountError.appleLinkedElsewhere) {
+            try await session.linkApple(AppleIdentity(homeserver: base, session: "S", userID: "@mia:beam.example.com"), password: "right")
         }
     }
 }

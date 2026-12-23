@@ -1427,7 +1427,7 @@ public actor MatrixChatService: ChatService {
         }
     }
 
-    public func finishIdentityReset(password: String?) async throws -> String {
+    public func finishIdentityReset(password: String?, enableRecovery: Bool) async throws -> String? {
         // 没开始过、或者已经取消了：不能直接开新的恢复密码（旧身份还在，开出来的密码对不上）。
         guard !identityResetBusy else { throw ChatServiceError.failed(localized("正在重置，请稍等")) }
         guard let pending = identityReset else { throw ChatServiceError.failed(localized("重置已经取消了，请重新开始")) }
@@ -1457,11 +1457,15 @@ public actor MatrixChatService: ChatService {
         // 等服务器的时候退出了、或者这一次被取消（SDK 取消后 reset 也照样返回成功）：不再往下开。
         try checkAlive()
         guard identityReset?.id == pending.id else { throw ChatServiceError.failed(localized("重置已经取消了，请重新开始")) }
-        // 身份已经换好，只差开新的恢复密码（旧的已经作废）。开失败了（比如断网）留着这一步：
-        // 再提交一次直接重试开恢复密码，不用再走一遍重置。
+        guard enableRecovery else {
+            identityReset = nil
+            return nil
+        }
+        // 身份已经换好，只差开新的备份密钥（旧的已经作废）。开失败了（比如断网）留着这一步：
+        // 再提交一次直接重试开备份，不用再走一遍重置。
         let resetDone = PendingIdentityReset(handle: nil)
         identityReset = resetDone
-        let key = try await enableRecovery()
+        let key = try await self.enableRecovery()
         if identityReset?.id == resetDone.id { identityReset = nil }
         return key
     }

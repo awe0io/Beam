@@ -1,3 +1,4 @@
+import BeamCore
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -219,7 +220,7 @@ struct Avatar: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Text(name.first.map { String($0).uppercased() } ?? "?")
+                Text(AvatarSeed.initial(of: name))
                     .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -231,15 +232,10 @@ struct Avatar: View {
         .accessibilityHidden(true)
     }
 
-    /// 按稳定哈希给没有头像的聊天分配颜色，跨启动保持一致。
+    /// 按稳定哈希给没有头像的聊天分配颜色，跨启动保持一致；通知扩展的 `LetterAvatar` 是同一套颜色，改了一起改。
     static func color(for seed: String) -> Color {
         let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .green, .teal]
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in seed.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1_099_511_628_211
-        }
-        return palette[Int(hash % UInt64(palette.count))]
+        return palette[AvatarSeed.colorIndex(for: seed)]
     }
 
     private static func picture(from data: Data?) -> Image? {

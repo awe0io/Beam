@@ -11,40 +11,60 @@ final class SignInWalkthroughTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// 注册：用户名被占 → 换一个 → 密码太短 → 回去改用户名 → 邀请码错 → 对 → 进主界面。
+    /// 注册：邮箱用过、换一个 → 验证码错、改对 → 密码太短、改对 → 填姓名 → 退回邮箱再走回来 →
+    /// 用户名被占、换一个 → 邀请码错 → 对 → 进主界面。
     @MainActor
     func testRegister() {
         let app = launch("light")
         chooseServer(app, "register")
         app.buttons["signin-mode-register"].tap()
 
-        enter("taken", into: "signin-username", app)
-        capture("register-1-username", app)
+        enter("used@example.com", into: "signin-email", app)
+        capture("register-1-email", app)
         submitWithReturn(app)
-        expectText("已经有人用了", app)
+        expectText("已经注册过了", app)
         settle(app)
-        capture("register-2-taken", app)
+        capture("register-2-email-used", app)
+        replace("signin-email", with: "lin@example.com", app)
+        app.buttons["signin-submit"].tap()
 
-        replace("signin-username", with: "lin", app)
-        submitWithReturn(app)
+        // 填满 6 位自动交，不按按钮。
+        enter("111111", into: "signin-code", app)
+        expectText("还能试 4 次", app)
+        settle(app)
+        capture("register-3-code-wrong", app)
+        replace("signin-code", with: "246810", app)
+
         enter("123", into: "signin-password", app)
-        capture("register-3-password", app)
         submitWithReturn(app)
         expectText("密码至少 8 位", app)
         settle(app)
         capture("register-4-short", app)
+        replace("signin-password", with: "password123", app)
+        app.buttons["signin-submit"].tap()
 
-        // 点自己的气泡回去改用户名，再往下走。
-        app.buttons["用户名：lin"].tap()
-        XCTAssertTrue(field("signin-username", app).waitForExistence(timeout: 5), "did not go back to the username")
+        enter("Lin", into: "signin-name", app)
+        capture("register-5-name", app)
+
+        // 点顶部的邮箱小条回去，没改就直接往下走：不再收码。
+        app.buttons["邮箱：lin@example.com"].tap()
+        XCTAssertTrue(field("signin-email", app).waitForExistence(timeout: 5), "did not go back to the email")
         settle(app)
-        capture("register-5-edit", app)
-        replace("signin-username", with: "lin2", app)
+        submitWithReturn(app)
+        XCTAssertTrue(field("signin-password", app).waitForExistence(timeout: 5), "did not skip the code")
+        settle(app)
+        submitWithReturn(app)
+        XCTAssertTrue(field("signin-name", app).waitForExistence(timeout: 5), "did not get back to the name")
+        settle(app)
         submitWithReturn(app)
 
-        replace("signin-password", with: "password123", app)
-        capture("register-6-password", app)
-        app.buttons["signin-submit"].tap()
+        enter("taken", into: "signin-username", app)
+        submitWithReturn(app)
+        expectText("已经有人用了", app)
+        settle(app)
+        capture("register-6-taken", app)
+        replace("signin-username", with: "lin", app)
+        submitWithReturn(app)
 
         enter("wrong-code", into: "signin-invite", app)
         submitWithReturn(app)
@@ -56,32 +76,53 @@ final class SignInWalkthroughTests: XCTestCase {
         expectMain("register-8-main", app)
     }
 
-    /// 登录：密码错 → 改对 → 进主界面。
+    /// 登录：密码错 → 忘了密码 → 验证码 → 设新密码 → 进主界面。
     @MainActor
     func testSignIn() {
         let app = launch("dark")
         chooseServer(app, "signin")
         app.buttons["signin-mode-signin"].tap()
 
-        enter("alice", into: "signin-username", app)
+        enter("alice@example.com", into: "signin-email", app)
         submitWithReturn(app)
         enter("wrong-password", into: "signin-password", app)
         submitWithReturn(app)
-        expectText("用户名或密码不对", app)
+        expectText("邮箱或密码不对", app)
         settle(app)
         capture("signin-1-wrong", app)
-        replace("signin-password", with: "password123", app)
+        app.buttons["signin-forgot"].tap()
+        enter("246810", into: "signin-code", app)
+        enter("new-password1", into: "signin-new-password", app)
+        capture("signin-2-new-password", app)
         app.buttons["signin-submit"].tap()
-        expectMain("signin-2-main", app)
+        expectMain("signin-3-main", app)
+    }
+
+    /// 首屏带“通过 Apple 继续”的排版（真的苹果登录模拟器上走不了，只看样子）。
+    @MainActor
+    func testAppleButton() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance, apple: true)
+            let welcome = app.buttons["welcome-continue"]
+            XCTAssertTrue(welcome.waitForExistence(timeout: 15), "no welcome page")
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: welcome)
+            XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "welcome button never enabled")
+            welcome.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["apple-continue"].firstMatch.waitForExistence(timeout: 10), "no Apple button")
+            Thread.sleep(forTimeInterval: 1)
+            capture("apple-\(appearance)", app)
+            app.terminate()
+        }
     }
 
     // MARK: 步骤
 
     @MainActor
-    private func launch(_ appearance: String) -> XCUIApplication {
+    private func launch(_ appearance: String, apple: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["BEAM_UITEST_APPEARANCE"] = appearance
+        if apple { app.launchEnvironment["BEAM_UITEST_APPLE"] = "1" }
         app.launch()
         return app
     }
@@ -97,6 +138,7 @@ final class SignInWalkthroughTests: XCTestCase {
         let own = app.buttons["signin-mode-own-server"]
         XCTAssertTrue(own.waitForExistence(timeout: 10), "no sign-in page")
         Thread.sleep(forTimeInterval: 1)
+        capture("\(name)-00-landing", app)
         own.tap()
         enter(Self.server, into: "signin-server", app)
         // 停下来 0.5 秒才去找，找到了出绿勾。
@@ -162,7 +204,7 @@ final class SignInWalkthroughTests: XCTestCase {
 
     @MainActor
     private func expectText(_ text: String, _ app: XCUIApplication) {
-        // 问题气泡合成一个元素读，说明在它的 label 里。
+        // 报错或提示文字在元素的 label 里。
         let match = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         if !match.waitForExistence(timeout: 10) {
             capture("failed-text", app)

@@ -20,6 +20,7 @@ on:
       - "BeamKit/**"
       - "BeamMatrix/**"
       - "NotificationService/**"
+      - "ShareExtension/**"
       - "BeamUITests/**"
       - "BeamMacTests/**"
       - "project.yml"
@@ -92,7 +93,7 @@ jobs:
               # 晚上那轮：App 自上一个正式版以来有改动才发。查正式版时排除预发布。
               latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --limit 100 --json tagName -q '.[].tagName' \
                 | sed -n 's/^v\([0-9][0-9]*\.[0-9]\.[0-9]\)$/\1/p' | sort -V | tail -n 1)
-              if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App BeamKit BeamMatrix NotificationService project.yml VERSION; then
+              if [ -n "$latest" ] && git diff --quiet "v$latest" HEAD -- App BeamKit BeamMatrix NotificationService ShareExtension project.yml VERSION; then
                 echo "v$latest 以来 App 没有改动"
                 release=false
               fi
@@ -266,6 +267,9 @@ jobs:
           test -d "$app/PlugIns/BeamNotificationService.appex" || { echo "::error::通知扩展没打进 App"; exit 1; }
           mkdir -p build/ipa/Payload
           cp -R "$app" build/ipa/Payload/
+          # 免签包重签后没有 App Group，分享菜单存不进来：不带这个扩展，免得菜单里有个用不了的 Beam。
+          test -d "$app/PlugIns/BeamShareExtension.appex" || { echo "::error::分享扩展没打进 App"; exit 1; }
+          rm -rf build/ipa/Payload/Beam.app/PlugIns/BeamShareExtension.appex
           (cd build/ipa && zip -qry "../../Beam-$APP_VERSION-unsigned.ipa" Payload)
       - uses: actions/upload-artifact@v7
         if: needs.plan.outputs.ipa == 'true'
@@ -359,7 +363,7 @@ jobs:
             "${auth[@]}" | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
           # 主程序和通知扩展实际签上的能力（docs/M4.md）：都要有 App Group，主程序还要推送和关联域名。
           apps=build/Beam.xcarchive/Products/Applications
-          for bundle in "$apps/Beam.app" "$apps/Beam.app/PlugIns/BeamNotificationService.appex"; do
+          for bundle in "$apps/Beam.app" "$apps/Beam.app/PlugIns/BeamNotificationService.appex" "$apps/Beam.app/PlugIns/BeamShareExtension.appex"; do
             ent=$(codesign -d --entitlements :- "$bundle" 2>/dev/null)
             echo "== ${bundle##*/}"; plutil -p - <<<"$ent"
             grep -q group.io.awe0.beam <<<"$ent" || { echo "::error::${bundle##*/} 没签上 App Group"; exit 1; }
@@ -367,6 +371,9 @@ jobs:
           ent=$(codesign -d --entitlements :- "$apps/Beam.app" 2>/dev/null)
           grep -q aps-environment <<<"$ent" || { echo "::error::Beam.app 没签上推送"; exit 1; }
           grep -q webcredentials:beam.awe0.com <<<"$ent" || { echo "::error::Beam.app 没签上关联域名"; exit 1; }
+          grep -q applinks:beam.awe0.com <<<"$ent" || { echo "::error::Beam.app 没签上通用链接"; exit 1; }
+          grep -q com.apple.developer.usernotifications.communication <<<"$ent" || { echo "::error::Beam.app 没签上通信通知"; exit 1; }
+          grep -q com.apple.developer.sensitivecontentanalysis.client <<<"$ent" || { echo "::error::Beam.app 没签上敏感图片识别"; exit 1; }
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -428,7 +435,7 @@ jobs:
           if [ "$head" != "$GITHUB_SHA" ]; then
             app_changes() { # 两个提交之间改了几个 App 相关的文件
               gh api "repos/$GITHUB_REPOSITORY/compare/$1...$2" \
-                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix|NotificationService)/|^(project\\.yml|VERSION)$"))] | length'
+                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix|NotificationService|ShareExtension)/|^(project\\.yml|VERSION)$"))] | length'
             }
             notice() {
               echo "::warning title=这一轮没按原样发版::$1"

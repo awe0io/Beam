@@ -23,9 +23,17 @@ address = ["0.0.0.0"]
 port = 8008
 
 [global.registration]
+# 注册要先验证邮箱（下面 [global.smtp]）。要不要邀请码看服务器上还有没有能用的码，App 的“服务器管理”里开关，
+# 所以这里不写固定的 token_file：有它在，邀请码永远关不掉（server/deploy/README.md“邀请码开关”）。
 enable = true
-token_file = "/etc/tuwunel/registration_token"
 displayname_suffix = ""
+
+[global.smtp]
+# 邮箱验证：tuwunel 只会发英文的链接邮件，交给 beam-mailcode 换成 6 位验证码再发（server/mailcode/）。
+# 走只有这两个容器的 Docker 内网，不用密码；真正的邮箱账号只在 beam-mailcode 手里，那边写真正的发件人。
+connection_uri = "smtp://beam-mailcode-smtp:2525"
+sender = "Beam <noreply@beam.awe0.com>"
+require_email_for_registration = true
 
 [global.federation]
 enable = false

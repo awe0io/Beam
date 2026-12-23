@@ -1,15 +1,23 @@
 import Foundation
 
-/// 登录时填的：服务器（发现后的客户端地址）、用户名、密码。
+/// 登录时填的：服务器（发现后的客户端地址）、邮箱（服务器支持时）或用户名、密码。
 public struct SignInRequest: Sendable, Equatable {
+    public enum Account: Sendable, Equatable {
+        case email(String), username(String)
+    }
+
     public var homeserver: URL
-    public var localpart: String
+    public var account: Account
     public var password: String
 
-    public init(homeserver: URL, localpart: String, password: String) {
+    public init(homeserver: URL, account: Account, password: String) {
         self.homeserver = homeserver
-        self.localpart = localpart
+        self.account = account
         self.password = password
+    }
+
+    public init(homeserver: URL, localpart: String, password: String) {
+        self.init(homeserver: homeserver, account: .username(localpart), password: password)
     }
 }
 
@@ -19,12 +27,21 @@ public struct RegisterRequest: Sendable, Equatable {
     public var localpart: String
     public var password: String
     public var registrationToken: String?
+    /// 核对过验证码的邮箱（服务器要的话）。
+    public var email: EmailProof?
+    /// 上次停在半路时服务器给的会话（`RegistrationPaused.session`）。
+    public var session: String?
 
-    public init(homeserver: URL, localpart: String, password: String, registrationToken: String?) {
+    public init(
+        homeserver: URL, localpart: String, password: String, registrationToken: String?,
+        email: EmailProof? = nil, session: String? = nil
+    ) {
         self.homeserver = homeserver
         self.localpart = localpart
         self.password = password
         self.registrationToken = registrationToken
+        self.email = email
+        self.session = session
     }
 }
 
@@ -98,7 +115,26 @@ public protocol MatrixSession: Sendable {
     /// 注册前查用户名有没有被占。
     func checkUsernameAvailable(_ localpart: String, on homeserver: URL) async throws
     func signIn(_ request: SignInRequest) async throws -> SessionInfo
+    /// 还差邮箱或邀请码时抛 `RegistrationPaused`。
     func register(_ request: RegisterRequest) async throws -> SessionInfo
+
+    // 邮箱（EmailAccount.swift）。
+    /// 服务器会不会发验证码、能不能用邮箱登录。问不到抛错，不当成不会。
+    func emailSupport(on homeserver: URL) async throws -> EmailSupport
+    /// 注册要不要邮箱、邀请码。只能问会发验证码的服务器。
+    func registrationPolicy(on homeserver: URL) async throws -> RegistrationPolicy
+    /// 往邮箱发验证码，返回 sid。
+    func sendEmailCode(
+        to email: String, for purpose: EmailCodePurpose, clientSecret: String, attempt: Int, on homeserver: URL) async throws -> String
+    /// 核对邮箱验证码。
+    func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws
+    /// 没登录时用邮箱重置登录密码。
+    func resetPassword(_ new: String, proof: EmailProof, signOutOtherDevices: Bool, on homeserver: URL) async throws
+    /// 现在登录的账号绑的邮箱，没绑是 nil。
+    func boundEmail() async throws -> String?
+    /// 换邮箱（要登录密码），返回换好的。
+    func changeEmail(password: String, proof: EmailProof) async throws -> String
+
     /// 拿存着的令牌问服务器还认不认（whoami）。失效就清掉本机凭据。
     func validate() async -> SessionValidation
     /// 软退出后重新输入密码：用同一个设备 ID 登录，换新令牌，数据库密钥沿用。
@@ -133,12 +169,38 @@ public protocol MatrixSession: Sendable {
     /// 注销账号（要密码确认）。服务器注销成功后清掉本机凭据；没成功（密码不对、断网）什么都不动。
     func deactivate(password: String) async throws
 
+    // 苹果登录（AppleAccount.swift）。
+    /// 服务器开没开苹果登录；问不到是 nil。
+    func supportsApple(server: String, on homeserver: URL) async -> Bool?
+    func appleChallenge(server: String, on homeserver: URL) async throws -> AppleChallenge
+    /// 核对苹果给的身份令牌，换来后面几个方法要的 `AppleIdentity`。
+    func confirmApple(_ challenge: AppleChallenge, identityToken: String, authorizationCode: String?) async throws -> AppleIdentity
+    func signInWithApple(_ identity: AppleIdentity) async throws -> SessionInfo
+    /// 起用户名建号，再登录。还差邀请码时抛 `RegistrationPaused`。
+    func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws -> SessionInfo
+    /// 已有的账号还没关联苹果：用邮箱和登录密码关联上，再登录。
+    func signInByLinkingApple(_ identity: AppleIdentity, email: String, password: String) async throws -> SessionInfo
+    /// 现在登录的账号关联了苹果没有。
+    func hasLinkedApple() async throws -> Bool
+    /// 给现在登录的账号关联苹果（要登录密码）。
+    func linkApple(_ identity: AppleIdentity, password: String) async throws
+    /// 软退出后用苹果接着用，和输密码一样沿用原来的设备。
+    func reauthenticate(apple identity: AppleIdentity) async throws -> SessionInfo
+    /// 设登录密码，不用原来的密码。
+    func setPassword(_ new: String, apple identity: AppleIdentity) async throws
+    /// 用苹果确认来注销。返回苹果那边的授权撤销了没有。
+    func deactivate(apple identity: AppleIdentity) async throws -> Bool
+
     // 服务器管理（只有管理员能用）。
     /// 自己是不是服务器管理员；问不到（断网）抛错。
     func isServerAdmin() async throws -> Bool
     func registrationTokens() async throws -> [RegistrationToken]
     func issueRegistrationToken(_ kind: InviteKind) async throws -> RegistrationToken
     func revokeRegistrationToken(_ token: String) async throws
+    /// 现在注册要不要邮箱、邀请码。
+    func registrationPolicy() async throws -> RegistrationPolicy
+    /// 打开或关掉“注册要邀请码”（关掉会收回所有邀请码），返回改完以后服务器实际的样子。
+    func setInviteRequired(_ required: Bool) async throws -> RegistrationPolicy
     func adminUserStatus(_ userID: String) async throws -> AdminUserStatus?
     func setUserLocked(_ userID: String, locked: Bool) async throws
     func deactivateUser(_ userID: String) async throws
@@ -256,16 +318,50 @@ public actor RESTMatrixSession: MatrixSession {
     }
 
     public func signIn(_ request: SignInRequest) async throws -> SessionInfo {
-        let credentials = try await client.login(
-            homeserver: request.homeserver, localpart: request.localpart, password: request.password, deviceName: deviceName)
+        let credentials = switch request.account {
+        case .email(let email):
+            try await client.login(homeserver: request.homeserver, email: email, password: request.password, deviceName: deviceName)
+        case .username(let name):
+            try await client.login(homeserver: request.homeserver, localpart: name, password: request.password, deviceName: deviceName)
+        }
         return try await adopt(credentials)
     }
 
     public func register(_ request: RegisterRequest) async throws -> SessionInfo {
         let credentials = try await client.register(
             homeserver: request.homeserver, localpart: request.localpart, password: request.password,
-            registrationToken: request.registrationToken, deviceName: deviceName)
+            registrationToken: request.registrationToken, email: request.email, session: request.session, deviceName: deviceName)
         return try await adopt(credentials)
+    }
+
+    public func emailSupport(on homeserver: URL) async throws -> EmailSupport {
+        try await client.emailSupport(homeserver: homeserver)
+    }
+
+    public func registrationPolicy(on homeserver: URL) async throws -> RegistrationPolicy {
+        try await client.registrationPolicy(homeserver: homeserver)
+    }
+
+    public func sendEmailCode(
+        to email: String, for purpose: EmailCodePurpose, clientSecret: String, attempt: Int, on homeserver: URL
+    ) async throws -> String {
+        try await client.sendEmailCode(homeserver: homeserver, email: email, for: purpose, clientSecret: clientSecret, attempt: attempt)
+    }
+
+    public func resetPassword(_ new: String, proof: EmailProof, signOutOtherDevices: Bool, on homeserver: URL) async throws {
+        try await client.resetPassword(homeserver: homeserver, proof: proof, new: new, signOutOtherDevices: signOutOtherDevices)
+    }
+
+    public func boundEmail() async throws -> String? {
+        try await authorized { try await self.client.boundEmail($0) }
+    }
+
+    public func changeEmail(password: String, proof: EmailProof) async throws -> String {
+        try await authorized { try await self.client.changeEmail(password: password, proof: proof, credentials: $0) }
+    }
+
+    public func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws {
+        try await client.verifyEmailCode(homeserver: homeserver, proof: proof, code: code)
     }
 
     public func validate() async -> SessionValidation {
@@ -299,18 +395,33 @@ public actor RESTMatrixSession: MatrixSession {
     /// 多个窗口同时提交时只发一次登录：同一个设备 ID 登录两次，后回来的那次作废令牌会把设备删掉，
     /// 前一次的重新登录也就白做了。后来的直接等前一次的结果。
     public func reauthenticate(password: String) async throws -> SessionInfo {
+        try await reauthenticate { client, old, user, deviceName in
+            try await client.login(
+                homeserver: old.homeserver, localpart: user.localpart, password: password, deviceName: deviceName, deviceID: old.deviceID)
+        }
+    }
+
+    public func reauthenticate(apple identity: AppleIdentity) async throws -> SessionInfo {
+        try requireCurrentAccount(identity)
+        return try await reauthenticate { client, old, _, deviceName in
+            try await client.loginWithApple(identity, deviceName: deviceName, deviceID: old.deviceID)
+        }
+    }
+
+    private typealias Relogin = @Sendable (MatrixAccountClient, MatrixCredentials, MatrixUserID, String) async throws -> MatrixCredentials
+
+    private func reauthenticate(_ login: @escaping Relogin) async throws -> SessionInfo {
         if let pending = reauthenticating { return try await pending.value }
-        let task = Task { try await self.performReauthenticate(password: password) }
+        let task = Task { try await self.performReauthenticate(login) }
         reauthenticating = task
         defer { reauthenticating = nil }
         return try await task.value
     }
 
-    private func performReauthenticate(password: String) async throws -> SessionInfo {
+    private func performReauthenticate(_ login: Relogin) async throws -> SessionInfo {
         // 扫码登录的会话不能用密码换令牌（那会变成另一种会话），只能重新扫码。
         guard let old = current, !old.usesOAuth, let user = MatrixUserID(old.userID) else { throw MatrixAccountError.invalidToken }
-        let fresh = try await client.login(
-            homeserver: old.homeserver, localpart: user.localpart, password: password, deviceName: deviceName, deviceID: old.deviceID)
+        let fresh = try await login(client, old, user, deviceName)
         // 服务器换了设备：原来那台已经被删，本机的钥匙对不上新设备，不能拿旧库接着用。
         guard fresh.deviceID == old.deviceID, fresh.userID == old.userID else {
             try? await client.logout(fresh)
@@ -465,6 +576,80 @@ public actor RESTMatrixSession: MatrixSession {
         forget()
     }
 
+    // MARK: 苹果登录
+
+    public func supportsApple(server: String, on homeserver: URL) async -> Bool? {
+        await client.supportsApple(homeserver: homeserver, server: server)
+    }
+
+    public func appleChallenge(server: String, on homeserver: URL) async throws -> AppleChallenge {
+        try await client.appleChallenge(homeserver: homeserver, server: server)
+    }
+
+    public func confirmApple(_ challenge: AppleChallenge, identityToken: String, authorizationCode: String?) async throws -> AppleIdentity {
+        try await client.confirmApple(challenge, identityToken: identityToken, authorizationCode: authorizationCode)
+    }
+
+    public func signInWithApple(_ identity: AppleIdentity) async throws -> SessionInfo {
+        try await adopt(try await client.loginWithApple(identity, deviceName: deviceName))
+    }
+
+    public func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?) async throws -> SessionInfo {
+        _ = try await client.registerWithApple(identity, username: username, invite: invite)
+        return try await signInWithApple(identity)
+    }
+
+    public func signInByLinkingApple(_ identity: AppleIdentity, email: String, password: String) async throws -> SessionInfo {
+        try await client.linkApple(identity, email: email, password: password)
+        return try await signInWithApple(identity)
+    }
+
+    public func hasLinkedApple() async throws -> Bool {
+        try await authorized { try await self.client.hasLinkedApple($0) }
+    }
+
+    public func linkApple(_ identity: AppleIdentity, password: String) async throws {
+        guard let current, current.homeserver == identity.homeserver, let user = MatrixUserID(current.userID) else {
+            throw MatrixAccountError.invalidToken
+        }
+        if let linked = identity.userID {
+            guard linked == current.userID else { throw MatrixAccountError.appleLinkedElsewhere }
+            return
+        }
+        try await client.linkApple(identity, localpart: user.localpart, password: password)
+    }
+
+    public func setPassword(_ new: String, apple identity: AppleIdentity) async throws {
+        try requireCurrentAccount(identity)
+        try await client.setPassword(new, apple: identity)
+    }
+
+    public func deactivate(apple identity: AppleIdentity) async throws -> Bool {
+        try requireCurrentAccount(identity)
+        signingOut = true
+        defer { signingOut = false }
+        let revoked = try await authorized { credentials in
+            // 和用密码注销一样：先确认不是唯一的管理员、删掉密钥备份，再注销。
+            try await self.client.prepareDeactivation(credentials: credentials)
+            do {
+                return try await self.client.deactivate(apple: identity)
+            } catch {
+                // 回应丢了、服务器半路出错：账号到底还在不在，问一次令牌还认不认。
+                try await self.confirmDeactivated(credentials)
+                return false
+            }
+        }
+        forget()
+        return revoked
+    }
+
+    /// 用苹果确认的必须是现在登录的这个账号，不然会改到、注销掉另一个账号。
+    private func requireCurrentAccount(_ identity: AppleIdentity) throws {
+        guard let current else { throw MatrixAccountError.invalidToken }
+        guard let userID = identity.userID else { throw MatrixAccountError.appleUnlinked }
+        guard userID == current.userID, identity.homeserver == current.homeserver else { throw MatrixAccountError.appleOtherAccount }
+    }
+
     /// 注销到底成了没有：令牌被服务器作废了就是成了（注销会作废所有令牌，刚才它还能用），正常返回。
     /// 令牌还能用是没成；问不到（断网、服务器出错）不知道。
     private func confirmDeactivated(_ credentials: MatrixCredentials) async throws {
@@ -497,6 +682,14 @@ public actor RESTMatrixSession: MatrixSession {
 
     public func revokeRegistrationToken(_ token: String) async throws {
         try await authorized { try await self.client.revokeRegistrationToken(token, credentials: $0) }
+    }
+
+    public func registrationPolicy() async throws -> RegistrationPolicy {
+        try await authorized { try await self.client.registrationPolicy(homeserver: $0.homeserver) }
+    }
+
+    public func setInviteRequired(_ required: Bool) async throws -> RegistrationPolicy {
+        try await authorized { try await self.client.setInviteRequired(required, credentials: $0) }
     }
 
     public func adminUserStatus(_ userID: String) async throws -> AdminUserStatus? {
@@ -581,7 +774,11 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func checkUsernameAvailable(_ localpart: String, on homeserver: URL) async throws {}
 
     public func signIn(_ request: SignInRequest) async throws -> SessionInfo {
-        try accept(homeserver: request.homeserver, localpart: request.localpart, password: request.password)
+        let name = switch request.account {
+        case .email(let email): email.split(separator: "@").first.map(String.init) ?? ""
+        case .username(let name): name
+        }
+        return try accept(homeserver: request.homeserver, localpart: name, password: request.password)
     }
 
     public func register(_ request: RegisterRequest) async throws -> SessionInfo {
@@ -647,6 +844,8 @@ public actor PlaceholderMatrixSession: MatrixSession {
     public func registrationTokens() async throws -> [RegistrationToken] { throw MatrixAccountError.notServerAdmin }
     public func issueRegistrationToken(_ kind: InviteKind) async throws -> RegistrationToken { throw MatrixAccountError.notServerAdmin }
     public func revokeRegistrationToken(_ token: String) async throws { throw MatrixAccountError.notServerAdmin }
+    public func registrationPolicy() async throws -> RegistrationPolicy { throw MatrixAccountError.notServerAdmin }
+    public func setInviteRequired(_ required: Bool) async throws -> RegistrationPolicy { throw MatrixAccountError.notServerAdmin }
     public func adminUserStatus(_ userID: String) async throws -> AdminUserStatus? { throw MatrixAccountError.notServerAdmin }
     public func setUserLocked(_ userID: String, locked: Bool) async throws { throw MatrixAccountError.notServerAdmin }
     public func deactivateUser(_ userID: String) async throws { throw MatrixAccountError.notServerAdmin }

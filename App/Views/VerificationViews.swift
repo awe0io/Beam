@@ -32,9 +32,13 @@ struct VerifyDeviceSheet: View {
     @State private var keyEntryShown = false
     @State private var autoStarted = false
 
+    /// 从恢复页直接点“向手机发送验证请求”进来：跳过选项页直接发起验证并展示表情比对流程（Codex 审查）。
+    private let startImmediately: Bool
+
     /// - Parameter otherDevice: 聊天页提前查好的结果，打开时不用先转圈；这里还会再查一次，以新的为准。
-    init(otherDevice: Bool? = nil) {
+    init(otherDevice: Bool? = nil, startImmediately: Bool = false) {
         _hasOtherDevice = State(initialValue: otherDevice)
+        self.startImmediately = startImmediately
     }
 
     private enum Route: Equatable {
@@ -43,6 +47,7 @@ struct VerifyDeviceSheet: View {
 
     private var route: Route {
         if app.verification != nil, !app.verificationIsIncoming { return .flow }
+        if startImmediately { return .onlyOtherDevice }
         if keyEntryShown { return .keyEntry }
         // 重置好了：新的恢复密码亮着让用户存。
         if app.unsavedRecoveryKey != nil { return .newKey }
@@ -54,7 +59,7 @@ struct VerifyDeviceSheet: View {
         // 恢复密码状态还没同步到：先等，免得按“没开”走错一步。
         if app.recovery == .unknown { return .checking }
         switch (hasOtherDevice, needsKey) {
-        case (true, true): return .choices
+        case (true, true): return PasskeyService.isSupported ? .choices : .onlyOtherDevice
         case (true, false): return .onlyOtherDevice
         case (false, true): return .keyEntry
         case (false, false): return .noWay
@@ -68,8 +73,10 @@ struct VerifyDeviceSheet: View {
                 case .flow:
                     VerificationFlowView(onFinish: { dismiss() })
                 case .keyEntry, .newKey:
-                    RecoveryKeyView(title: String(localized: "验证这台设备"))
-                        .onAppear { if route == .keyEntry { keyEntryShown = true } }
+                    RecoveryKeyView(title: String(localized: "验证这台设备")) {
+                        Task { await app.startVerification() }
+                    }
+                    .onAppear { if route == .keyEntry { keyEntryShown = true } }
                 case .checking, .onlyOtherDevice:
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -85,7 +92,9 @@ struct VerifyDeviceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .navigationDestination(for: VerifyRoute.self) { _ in
-                RecoveryKeyView(title: String(localized: "验证这台设备"))
+                RecoveryKeyView(title: String(localized: "验证这台设备")) {
+                    Task { await app.startVerification() }
+                }
             }
             #if os(macOS)
             .toolbar {
@@ -145,9 +154,9 @@ struct VerifyDeviceSheet: View {
                 .accessibilityIdentifier("verify-with-device")
                 NavigationLink(value: VerifyRoute.recoveryKey) {
                     IconRow(
-                        systemImage: "key.fill",
-                        title: PasskeyService.isSupported ? String(localized: "通行密钥或恢复密码") : String(localized: "输入恢复密码"),
-                        subtitle: PasskeyService.isSupported ? String(localized: "用已保存的通行密钥或恢复密码找回") : String(localized: "开启聊天恢复密码时保存的那串字符")
+                        systemImage: "person.badge.key.fill",
+                        title: String(localized: "用通行密钥恢复"),
+                        subtitle: String(localized: "验证已保存的通行密钥找回聊天记录")
                     )
                 }
             } footer: {
@@ -162,14 +171,14 @@ struct VerifyDeviceSheet: View {
             Label(queryFailed ? String(localized: "没查到能验证的设备") : String(localized: "没有能用来验证的设备"), systemImage: "lock.shield")
         } description: {
             Text(queryFailed
-                 ? String(localized: "可能是网络不好。可以再找一次；确定没有别的设备了，就重置加密身份。")
-                 : String(localized: "这个账号没有别的设备，也没开启聊天恢复密码。重置加密身份后这台设备就验证好了，以后的新消息照常，以前的加密消息看不到了。"))
+                 ? String(localized: "可能是网络不好。可以再找一次；确定没有别的设备了，就重置加密备份。")
+                 : String(localized: "这个账号没有别的设备，也没开启通行密钥。重置后这台设备会验证好，以后的新消息照常，以前的加密消息看不到了。"))
         } actions: {
             VStack(spacing: 12) {
                 IdentityResetButton(
-                    title: String(localized: "重置并开启恢复密码"),
+                    title: String(localized: "重置加密备份"),
                     prominent: true,
-                    message: String(localized: "以前的加密消息在这台设备上看不到了，联系人会看到你的安全身份变了。重置后会给你一个新的聊天恢复密码，记得存好。")
+                    message: String(localized: "以前的加密消息在这台设备上看不到了，联系人会看到你的安全身份变了。重置后可以重新用通行密钥保护新消息。")
                 )
                 Button { Task { await query() } } label: {
                     ButtonLabel(title: String(localized: "再找一次"), isWorking: isQuerying)

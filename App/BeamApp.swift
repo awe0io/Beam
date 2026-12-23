@@ -31,7 +31,7 @@ struct BeamApp: App {
             RootView()
                 .environment(app)
                 #if os(iOS)
-                .overlay { LaunchSplash() }
+                .overlay { LaunchSplash(app: app) }
                 #endif
                 .preferredColorScheme(resolvedColorScheme)
                 .onAppear { AppAppearance.apply(resolvedColorScheme) }
@@ -73,6 +73,9 @@ struct RootView: View {
     /// 这个窗口的标识：多窗口时 AppModel 按前台窗口数决定同步的开停。
     @State private var sceneID = UUID()
     @State private var lock = AppLock.shared
+    /// 启动第一屏是不是直接落在登录页：是的话登录页从开屏正中的标志直接接续动画；
+    /// 只要先经过了欢迎页、主界面或钥匙串恢复页，之后再进登录页都不走开屏位移。
+    @State private var canHandOffFromLaunch = true
     #if os(iOS)
     /// 刚启动或刚从后台回来：开着应用锁就自动弹一次 Face ID。验证弹窗本身也会让窗口
     /// 变成非活跃再回来，只认从后台回来的那次，取消了就等用户点“解锁”，不反复弹。
@@ -98,32 +101,50 @@ struct RootView: View {
         #endif
     }
 
+    private var signInStartsFromLaunch: Bool {
+        #if os(iOS)
+        #if DEBUG
+        if UITestLaunch.isActive { return false }
+        #endif
+        return canHandOffFromLaunch
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         ZStack {
             if app.restoreProblem == .keychainUnreadable {
                 CredentialsUnavailableView()
                     .transition(.opacity)
+                    .onAppear { canHandOffFromLaunch = false }
             } else if app.session != nil, app.accountLocked {
                 AccountLockedView()
                     .transition(.opacity)
+                    .onAppear { canHandOffFromLaunch = false }
             } else if app.session != nil {
                 // 重新输入密码后换了聊天服务：整个主界面重建，旧会话页不再拿着旧连接。
                 MainView()
                     .id(app.sessionGeneration)
                     .transition(.opacity)
+                    .onAppear { canHandOffFromLaunch = false }
             } else if !hasSeenWelcome {
-                // 点“继续”：欢迎页往上退着淡出，登录页淡入接上，几行选项依次升起。
-                WelcomeView { hasSeenWelcome = true }
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -24)))
+                // 点“继续”：欢迎页往上退着淡出，登录页淡入接上。
+                WelcomeView {
+                    canHandOffFromLaunch = false
+                    hasSeenWelcome = true
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -24)))
+                .onAppear { canHandOffFromLaunch = false }
             } else {
-                // 登录成功：整页朝你放大一点、淡出，露出下面的主界面（和开屏退场一样）。退场时盖在主界面上面。
-                SignInView()
+                // 登录成功：键盘当场收起，整页有确定终点地放大一点淡出（不拖弹簧长尾），露出下面的主界面。
+                SignInView(startsFromLaunchScreen: signInStartsFromLaunch)
                     .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.06))))
+                        insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.04))))
                     .zIndex(1)
             }
         }
-        .animation(Motion.standard(reduceMotion), value: app.session)
+        .animation(Motion.launch(reduceMotion), value: app.session)
         .animation(Motion.standard(reduceMotion), value: app.restoreProblem)
         .animation(Motion.standard(reduceMotion), value: app.accountLocked)
         .animation(Motion.standard(reduceMotion), value: hasSeenWelcome)
@@ -134,6 +155,10 @@ struct RootView: View {
         .accessibilityHidden(showsLock)
         #endif
         .task { await app.validateSession() }
+        // 看欢迎页的时候就先问好，进登录页时按钮已经在了。
+        .task { if app.session == nil { await app.refreshAppleOffer() } }
+        // 系统相机扫好友二维码（https://beam.awe0.com/u/<用户名>）：未登录或锁着时先暂存，进主界面解锁后弹确认。
+        .onOpenURL { IncomingContactLinks.shared.handle($0) }
         #if os(macOS)
         .onAppear {
             MacAppLifecycle.shared.attach(app: app) { openWindow(id: "main") }
@@ -143,6 +168,7 @@ struct RootView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active:
+                SensitiveMedia.shared.refreshPolicy()
                 Task { await app.sceneBecameActive(sceneID) }
                 // 钥匙串暂时读不出来（开机后还没解锁过）时 session 也是空的：那不是退出登录，别把锁放掉，
                 // 不然等钥匙串能读、会话回来时就没锁了（第二轮审查）。
@@ -159,6 +185,7 @@ struct RootView: View {
                 }
                 #endif
             case .background:
+                SensitiveMedia.shared.hideAllRevealed()
                 #if os(iOS)
                 shouldPromptUnlock = true
                 if app.markSceneInactive(sceneID) {
@@ -186,6 +213,10 @@ struct RootView: View {
         // 退出登录后不锁；重新登录也不会马上被锁住。
         .onChange(of: app.session == nil) { _, signedOut in
             if signedOut, app.restoreProblem != .keychainUnreadable { lock.release() }
+        }
+        // 上锁时重新盖上之前点开的敏感图片、视频。
+        .onChange(of: lock.isLocked) { _, locked in
+            if locked { SensitiveMedia.shared.hideAllRevealed() }
         }
         #if os(iOS)
         .background { AppLockWindow(isShown: showsLock, lock: lock) }

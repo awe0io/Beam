@@ -53,12 +53,13 @@ final class MemberPickerModel {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         guard let user = MatrixUserID.contact(fromInput: text, defaultServer: app.session?.userID.server ?? "") else {
-            return reject(MatrixAccountError.invalidUsername.message)
+            return reject(MatrixUserID.looksLikeEmail(text)
+                ? String(localized: "填对方的用户名，不是邮箱") : MatrixAccountError.invalidUsername.message)
         }
         if user == app.session?.userID { return reject(String(localized: "这是你自己，建群时会自动带上你")) }
         if members.contains(where: { $0.user == user }) { return reject(String(localized: "已经选过了")) }
         if existing.contains(user.description) { return reject(String(localized: "已经在群里了")) }
-        // 已经是已有好友：直接本地选中，不用再走一次网络查昵称。
+        // 已经是已有好友：直接本地选中，不用再走一次网络查姓名。
         if let known = knownContacts.first(where: { $0.user == user }) {
             members.append(PickedMember(user: known.user, name: known.name))
             input = ""
@@ -260,7 +261,7 @@ private struct MemberPickerBody: View {
                         .font(.body)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    // 完整 ID 别人改不了，昵称谁都能改：拿不准是不是本人看这个。
+                    // 完整 ID 别人改不了，姓名谁都能改：拿不准是不是本人看这个。
                     Text(contact.id)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
