@@ -118,24 +118,17 @@ struct OnboardingButtonLabel: View {
 }
 
 /// 玻璃胶囊按钮的文字：和 `OnboardingButtonLabel` 一样高。几颗并排时传 `width: nil`，放进同一个定宽容器里排。
+/// 只有文字，不收图标：玻璃按钮要么只放字，要么只放图标（docs/DESIGN.md 硬规则 26）。
 struct ButtonLabel: View {
     let title: String
-    var systemImage: String?
     /// nil：撑满外面给的宽度（几颗按钮在同一个定宽容器里排，合起来才严格一样宽）。
     var width: CGFloat? = 220
     var isWorking = false
 
     var body: some View {
         ZStack {
-            Group {
-                if let systemImage {
-                    Label(title, systemImage: systemImage)
-                        .contentTransition(.symbolEffect(.replace))
-                } else {
-                    Text(title)
-                }
-            }
-            .opacity(isWorking ? 0 : 1)
+            Text(title)
+                .opacity(isWorking ? 0 : 1)
             if isWorking { ProgressView() }
         }
         .font(.body.weight(.semibold))

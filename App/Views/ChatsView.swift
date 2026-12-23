@@ -134,15 +134,12 @@ struct ChatsView: View {
                     // 短一点：原来“+ 新建群聊”被折到第二行单独一截（用户 2026-12-17 截图）。
                     Text("加个好友开始聊天，建群点右上角的“+”。")
                 } actions: {
-                    // 在列表行里系统把按钮画成了只有图标的竖长胶囊（用户截图）：写明图标加文字、按内容定大小。
-                    Button { isAddingFriend = true } label: {
-                        Label("添加好友", systemImage: "person.badge.plus")
-                            .labelStyle(.titleAndIcon)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .fixedSize()
-                    .accessibilityIdentifier("chats-empty-add-friend")
+                    // 只放文字（硬规则 26）；在列表行里系统会把按钮压窄（用户截图），按内容定大小。
+                    Button("添加好友") { isAddingFriend = true }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .fixedSize()
+                        .accessibilityIdentifier("chats-empty-add-friend")
                 }
                 .padding(.top, 32)
                 .listRowSeparator(.hidden)

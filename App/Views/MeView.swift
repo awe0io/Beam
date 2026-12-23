@@ -411,7 +411,7 @@ struct MeView: View {
                 Button {
                     Task { await app.pushPendingName() }
                 } label: {
-                    Label("新姓名还没同步，点这里重试", systemImage: "arrow.clockwise")
+                    Text("新姓名还没同步，点这里重试")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                 }

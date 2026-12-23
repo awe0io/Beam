@@ -106,14 +106,12 @@ struct MyQRCodeSheet: View {
                         .padding(.horizontal, 8)
 
                     HStack(spacing: 12) {
-                        ShareLink(item: link) {
-                            Label("分享", systemImage: "square.and.arrow.up")
-                        }
+                        ShareLink(item: link) { Text("分享") }
                         Button {
                             Clipboard.copy(userID.description)
                             copied += 1
                         } label: {
-                            Label(copied > 0 ? "已拷贝" : "拷贝用户名", systemImage: copied > 0 ? "checkmark" : "doc.on.doc")
+                            Text(copied > 0 ? "已拷贝" : "拷贝用户名")
                         }
                     }
                     .buttonStyle(.glass)
