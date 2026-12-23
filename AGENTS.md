@@ -80,7 +80,7 @@
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。
 - `server/mailcode/`：邮箱验证码和邮箱登录（Python，`beam-mailcode` 容器）：收 tuwunel 发的验证邮件，换成 6 位验证码经真正的邮件服务器发出去，用户填对了替他完成验证；`login.py` 按邮箱登录、换邮箱（tuwunel 只认用户名）。App 这边是 BeamCore 的 `EmailAccount.swift`、App 的 `EmailCode` 和 `EmailAccountView`。`apple.py` 是苹果登录的服务端（接口写在文件开头）。发信地址、邮件服务器、密码只写在服务器的 `/opt/beam/mailcode/`，仓库里一律 example.com（用户 2026-12-22 定：代码公开，不带个人信息）。改了在 `server/mailcode` 里跑 `python3 -m unittest` 和 `server/tests/run.sh`。
-- `server/monitor/`：外部巡检 `check.sh`（`server-health.yml` 每 15 分钟跑，日志在公开仓库里，只写状态不写服务器报错原文）；改了它跑一下 `test-check.sh`（不联网，造几种备份出错的健康数据核对告警）。`watch-github.sh`（正式服上 ubuntu 用户的定时器 `beam-watch-github.timer` 每 15 分钟跑）反过来盯 GitHub：巡检 20 分钟没跑就触发，定时工作流因仓库不活跃被停就重新启用；改了跑 `test-watch-github.sh`。
+- `server/monitor/`：外部巡检 `check.sh`（`server-health.yml` 每 15 分钟跑，日志在公开仓库里，只写状态不写服务器报错原文；同一个故障只失败一次，没好之前是绿的，摘要里写“还没好”，所以核对正式服别只看红绿）；改了它跑一下 `test-check.sh`（不联网，造几种备份出错的健康数据核对告警）。`watch-github.sh`（正式服上 ubuntu 用户的定时器 `beam-watch-github.timer` 每 15 分钟跑）反过来盯 GitHub：巡检 20 分钟没跑就触发，定时工作流因仓库不活跃被停就重新启用；改了跑 `test-watch-github.sh`。
 - `server/tests/`：服务器协议测试。`run.sh [版本]` 用 `server/deploy/tuwunel.toml` 和 `docker-compose.yml` 里的版本在 Docker 里起一台全新的 tuwunel，`protocol.py` 逐条核对 App 和运维脚本依赖的服务器行为（注册、邀请码、举报格式、管理接口、注销、上传上限、SIGUSR2 备份）。App 新依赖了服务器的什么行为，顺手在这里加一条。升级 tuwunel 先过这套。`test-backup.sh`（不联网）在临时目录里跑 `beam-backup.sh`、`beam-media-cleanup.sh`，造几种出错的情况；改了这两个脚本跑一下。
 - `scripts/`：开发和 CI 脚本。
   - `dev-tuwunel.sh`：本机临时 tuwunel（`127.0.0.1:18990`，令牌 `beam-dev-token` 注册，不开联邦，数据每次清空）。只用这个端口和自己的数据目录，别碰本机别的服务。
