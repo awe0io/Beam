@@ -26,6 +26,8 @@ struct ChatsView: View {
     @Environment(\.openChat) private var openChat
     @State private var invite: RoomSummary?
     @State private var inviteError: String?
+    /// 点了“看对方主页”的那个邀请。
+    @State private var inviterShown: ContactLinkTarget?
     @State private var isShowingRecovery = false
     @State private var isReconnecting = false
     /// 左滑点了“删除”、等确认的那个聊天。
@@ -59,11 +61,11 @@ struct ChatsView: View {
         // 置顶的排在前面（“我的设备”固定在它们上面）。
         let rooms = RoomSummary.pinnedFirst(app.rooms)
         guard !text.isEmpty else { return rooms }
-        // 姓名、用户名都能搜（用户名不带服务器，不然搜“beam”谁都对得上）。
+        // 姓名、账户 ID 都能搜（不带服务器，不然搜“beam”谁都对得上）。
         let handle = text.hasPrefix("@") ? String(text.dropFirst()) : text
         return rooms.filter { room in
             room.name.localizedStandardContains(text)
-                || room.directUserID.flatMap { MatrixUserID($0) }?.localpart.localizedStandardContains(handle) == true
+                || room.directUserID.map { app.handle($0).prefix { $0 != ":" }.localizedStandardContains(handle) } == true
         }
     }
 
@@ -227,15 +229,19 @@ struct ChatsView: View {
             presenting: invite
         ) { room in
             Button("接受") { respond(to: room, accept: true) }
+            if let inviter = room.inviterID.flatMap({ MatrixUserID($0) }) {
+                Button("看对方主页") { inviterShown = ContactLinkTarget(address: .account(inviter)) }
+            }
             Button("拒绝", role: .destructive) { respond(to: room, accept: false) }
             if let inviter = room.inviterID {
                 Button("拒绝并拉黑", role: .destructive) { respond(to: room, accept: false, blocking: inviter) }
             }
-        } message: { room in
-            // 姓名谁都能改：给人看真正的账号，防冒充熟人。
-            if let inviter = room.inviterID {
-                Text("对方的用户名是 \(inviter)。不认识就拒绝，姓名可以随便改，看用户名。")
-            }
+        } message: { _ in
+            // 姓名谁都能改、能重名：拿不准就去主页看账户 ID，防冒充熟人。
+            Text("不认识就拒绝。姓名可以重复，拿不准是不是本人就看主页上的账户 ID。")
+        }
+        .sheet(item: $inviterShown) { target in
+            PersonSheet(address: target.address, canChat: false, open: openChat)
         }
         .confirmationDialog(
             deleting.map { String(localized: "删除“\($0.name)”？") } ?? "",
@@ -560,7 +566,7 @@ enum ChatTime {
     }
 }
 
-/// 添加好友：填对方的用户名（同一台服务器只填用户名就行），开一个加密私聊。
+/// 添加好友：填对方的账户 ID（同一台服务器的），开一个加密私聊。
 /// 提交按钮贴在底部（键盘升起时紧挨键盘上方，和登录页一样），打完字大拇指顺手就能点。
 private struct AddFriendSheet: View {
     let onOpened: (_ roomID: String, _ name: String) -> Void
@@ -573,7 +579,7 @@ private struct AddFriendSheet: View {
     @State private var error: String?
     @FocusState private var focused: Bool
 
-    private var contact: MatrixUserID? {
+    private var contact: ContactAddress? {
         MatrixUserID.contact(fromInput: input, defaultServer: app.session?.userID.server ?? "")
     }
 
@@ -582,7 +588,7 @@ private struct AddFriendSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
-                        TextField("用户名", text: $input)
+                        TextField("账户 ID", text: $input)
                             .textFieldStyle(.plain)
                             .focused($focused)
                             .autocorrectionDisabled()
@@ -618,7 +624,9 @@ private struct AddFriendSheet: View {
                             .padding(.horizontal, 4)
                             .transition(.opacity)
                     } else if let server = app.session?.userID.server {
-                        Text("填对方在 \(server) 上的用户名。别的服务器上的人填完整 ID（比如 @amy:example.com），两边服务器都开了互通才找得到。")
+                        Text(server == MatrixUserID.beamServer
+                             ? "让对方在“我”页点一下账户 ID 拷贝给你。"
+                             : "填对方在 \(server) 上的账户 ID。别的服务器上的人填完整 ID（比如 @amy:example.com），两边服务器都开了互通才找得到。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
@@ -655,7 +663,7 @@ private struct AddFriendSheet: View {
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: input) {
-                error = MatrixUserID.looksLikeEmail(input) ? String(localized: "加好友填对方的用户名，不是邮箱") : nil
+                error = MatrixUserID.looksLikeEmail(input) ? String(localized: "加好友填对方的账户 ID，不是邮箱") : nil
             }
         }
         // 一打开就弹键盘（2026-12-18 录屏：没弹键盘时半屏里只有一个输入框，“开始聊天”孤零零沉在底下）。
@@ -674,9 +682,10 @@ private struct AddFriendSheet: View {
         Task {
             defer { isWorking = false }
             do {
-                let roomID = try await chat.directChat(with: contact)
+                let user = try await app.accountIDs.find(contact)
+                let roomID = try await chat.directChat(with: user)
                 dismiss()
-                onOpened(roomID, contact.localpart)
+                onOpened(roomID, app.name(of: user, in: roomID))
             } catch {
                 self.error = error.userMessage
             }

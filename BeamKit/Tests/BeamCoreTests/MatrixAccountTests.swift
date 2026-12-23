@@ -303,6 +303,8 @@ private func isolatedDefaults() -> UserDefaults {
             == EmailSupport(sendsCodes: true, signsIn: true))
         #expect(try await makeClient { _ in .json(200, #"{"code_length":6}"#) }.emailSupport(homeserver: base)
             == EmailSupport(sendsCodes: true, signsIn: false))
+        #expect(try await makeClient { _ in .json(200, #"{"code_length":6,"login":true,"usernames":true}"#) }
+            .emailSupport(homeserver: base).usernames)
         #expect(try await makeClient { _ in .json(404, #"{"errcode":"M_UNRECOGNIZED"}"#) }.emailSupport(homeserver: base) == .none)
         await #expect(throws: MatrixAccountError.rateLimited) { try await makeClient { _ in .json(429, "{}") }.emailSupport(homeserver: base) }
         await #expect(throws: MatrixAccountError.cannotConnect) { try await makeClient { _ in .json(502, "{}") }.emailSupport(homeserver: base) }
@@ -2207,5 +2209,76 @@ extension MatrixAccountClientTests {
         await #expect(throws: MatrixAccountError.appleLinkedElsewhere) {
             try await session.linkApple(AppleIdentity(homeserver: base, session: "S", userID: "@mia:beam.example.com"), password: "right")
         }
+    }
+}
+
+/// 账户 ID：响应格式照 server/mailcode/usernames.py。
+extension MatrixAccountClientTests {
+    @Test func changesTheAccountID() async throws {
+        let client = makeClient { request in
+            guard request.path == "/_beam/username" else { return .json(404, #"{"errcode":"M_UNRECOGNIZED"}"#) }
+            guard request.method == "POST" else { return .json(200, #"{"username":"b0000001","next_change":null}"#) }
+            return switch request.json["username"] as? String {
+            case "taken": .json(400, #"{"errcode":"M_USER_IN_USE","error":"Username is taken"}"#)
+            case "admin": .json(400, #"{"errcode":"M_INVALID_USERNAME","error":""}"#)
+            case "again": .json(403, #"{"errcode":"IO.AWE0.BEAM_USERNAME_TOO_SOON","error":"","next_change":1800000000000}"#)
+            default: .json(200, #"{"username":"linlin","next_change":1800000000000}"#)
+            }
+        }
+        #expect(try await client.ownUsername(credentials) == OwnUsername(name: "b0000001"))
+        #expect(try await client.changeUsername(to: "linlin", onlyChecking: true, credentials: credentials)
+            == OwnUsername(name: "linlin", nextChange: Date(timeIntervalSince1970: 1_800_000_000)))
+        #expect(StubServer.shared.log.last?.json["check"] as? Bool == true)
+        await #expect(throws: MatrixAccountError.usernameTaken) {
+            try await client.changeUsername(to: "taken", onlyChecking: true, credentials: credentials)
+        }
+        await #expect(throws: MatrixAccountError.usernameReserved) {
+            try await client.changeUsername(to: "admin", onlyChecking: true, credentials: credentials)
+        }
+        await #expect(throws: MatrixAccountError.usernameChangedRecently) {
+            try await client.changeUsername(to: "again", onlyChecking: false, credentials: credentials)
+        }
+    }
+
+    /// 只有服务器明说没有才算没有；没问成的不能当成没有这个人。
+    @Test func findsPeopleByAccountID() async throws {
+        let client = makeClient { request in
+            switch request.json["username"] as? String {
+            case "linlin": .json(200, #"{"user_id":"@b0000001:beam.example.com"}"#)
+            case "nobody": .json(404, #"{"errcode":"M_NOT_FOUND","error":""}"#)
+            default: .json(502, "{}")
+            }
+        }
+        #expect(try await client.findUser(username: "linlin", credentials: credentials).description == "@b0000001:beam.example.com")
+        await #expect(throws: MatrixAccountError.userNotFound) { try await client.findUser(username: "nobody", credentials: credentials) }
+        await #expect(throws: MatrixAccountError.server(status: 502, errcode: nil)) { try await client.findUser(username: "down", credentials: credentials) }
+    }
+
+    /// 没改过的不在里面；值是 null 的（那一段是别人的账户 ID）要和“不在里面”分得开。
+    @Test func namesKeepNull() async throws {
+        let client = makeClient { _ in .json(200, #"{"names":{"@b0000001:beam.example.com":"linlin","@old:beam.example.com":null}}"#) }
+        let names = try await client.usernames(
+            of: ["@b0000001:beam.example.com", "@old:beam.example.com", "@amy:beam.example.com"], credentials: credentials)
+        #expect(names.count == 2)
+        #expect(names["@b0000001:beam.example.com"] == .some("linlin"))
+        #expect(names["@old:beam.example.com"] == .some(nil))
+        #expect(names["@amy:beam.example.com"] == nil)
+    }
+}
+
+@Suite struct AccountIDFormatTests {
+    @Test func randomOnesAreReservedForRegistration() {
+        for _ in 0..<200 {
+            let id = Username.randomAccountID()
+            #expect(id.wholeMatch(of: /b[0-9]{7}/) != nil)
+            #expect(!Username.isWellFormed(id))
+        }
+    }
+
+    @Test func rules() {
+        for good in ["linlin", "lin_2", "a1234", "b12345678", "a_b_c"] { #expect(Username.isWellFormed(good), "\(good)") }
+        for bad in ["", "lin", "1linlin", "_linlin", "linlin_", "lin__lin", "lin-lin", "Linlin", "林林林林林",
+                    "abcdefghijklmnopqrstu", "b1234567"] { #expect(!Username.isWellFormed(bad), "\(bad)") }
+        #expect(Username.clean(" @LinLin\n") == "linlin")
     }
 }

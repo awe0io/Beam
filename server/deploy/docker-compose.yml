@@ -44,7 +44,7 @@ services:
         max-file: "3"
 
   # 注册用的邮箱验证码（server/mailcode/）：收 tuwunel 的验证邮件，换成 6 位码经邮件服务器发出去。
-  # 反代只把 /_beam/email、/_beam/apple 那几个接口转到 6168；收信口只开在 mailcode 内网里。
+  # 反代只把 /_beam/email、/_beam/apple、/_beam/username 那几个接口转到 6168；收信口只开在 mailcode 内网里。
   mailcode:
     build: /opt/beam/mailcode/src
     image: beam-mailcode:1
@@ -61,7 +61,7 @@ services:
       - /opt/beam/mailcode/mail.env
       - path: /opt/beam/mailcode/apple.env
         required: false
-    # secrets 里是发信密码、查邮箱的管理员令牌和苹果的密钥，data 里是哪个苹果账号绑着哪个用户名；都是 10001 拥有，不进仓库。
+    # secrets 里是发信密码、查邮箱的管理员令牌和苹果的密钥，data 里是哪个苹果账号绑着哪个账号、谁用着哪个账户 ID；都是 10001 拥有，不进仓库。
     volumes:
       - /opt/beam/mailcode/secrets:/run/secrets:ro
       - /opt/beam/mailcode/data:/data

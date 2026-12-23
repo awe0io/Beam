@@ -145,19 +145,38 @@ set -a
 . "$RESTIC_ENV"
 set +a
 # 这个函数在 if 条件里调，set -e 不管用：每一步都要自己判断失败并返回。
-# 返回码表示失败在哪一步：2 连仓库（init），3 推备份，4 清旧的。
+# 返回码表示失败在哪一步：2 连仓库（init），3 推备份，4 清旧的，5 拷验证码服务的数据库。
+COPY_DB='
+import os, sqlite3, sys
+path = sys.argv[1]
+os.umask(0o077)
+if os.path.exists(path + ".tmp"):
+    os.remove(path + ".tmp")
+source, copy = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30), sqlite3.connect(path + ".tmp")
+with copy:
+    source.backup(copy)
+assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+copy.close()
+os.replace(path + ".tmp", path + ".bak")
+'
 run_offsite() {
     # 先记下该清了：今天推备份就失败的话，明天推成功了接着清，不用等下个周日。
     [ "$(date -u +%u)" != 7 ] || : > "$PRUNE_DUE"
     restic cat config >/dev/null 2>&1 || restic init || return 2
     # 邮箱验证码服务（server/mailcode/），没装就跳过：推配置和苹果账号的绑定，不推密钥（secrets/、apple.env）。
+    # data 里的 *.db 正被 beam-mailcode 写着，直接拷可能拷到写了一半的：用 SQLite 自己的在线备份各存一份 *.db.bak，推那份。
     mailcode=
-    [ ! -d "$ROOT/mailcode" ] || mailcode="$ROOT/mailcode"
+    if [ -d "$ROOT/mailcode" ]; then
+        mailcode="$ROOT/mailcode"
+        for db in "$ROOT"/mailcode/data/*.db; do
+            [ ! -e "$db" ] || python3 -I -c "$COPY_DB" "$db" || return 5
+        done
+    fi
     # --ignore-ctime：每天拍快照都会给媒体文件多加一个硬链接，ctime 跟着变；只看 ctime 的话
     # restic 每天都要把所有媒体重读一遍。媒体写完就不再改，大小、修改时间、inode 没变就是没变。
     # shellcheck disable=SC2086  空的时候不能留一个空参数
     restic backup --quiet --tag daily --tag "media-$today" --ignore-ctime \
-        --exclude "$ROOT/tuwunel/registration_token" --exclude "$ROOT/mailcode/secrets" --exclude "$ROOT/mailcode/apple.env" \
+        --exclude "$ROOT/tuwunel/registration_token" --exclude "$ROOT/mailcode/data/*.db" --exclude "$ROOT/mailcode/data/*.db-*" --exclude "$ROOT/mailcode/secrets" --exclude "$ROOT/mailcode/apple.env" \
         "$BACKUP" "$OFFSITE_MEDIA" "$ROOT/tuwunel" "$ROOT/sygnal" "$ROOT/docker-compose.yml" $mailcode || return 3
     # 每周日清一次旧的（prune 要读写不少对象，没必要天天跑）。
     # --group-by host：默认还按路径分组，2026-12 以前的快照推的是 data/media，单独成组就永远不过期。
@@ -181,6 +200,7 @@ else
         2) offsite_error=repository ;;
         3) offsite_error=backup ;;
         4) offsite_error=prune ;;
+        5) offsite_error=mailcode ;;
         *) offsite_error=unknown ;;
     esac
     echo "异地备份失败（$offsite_error）：$out" >&2

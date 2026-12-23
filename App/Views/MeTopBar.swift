@@ -21,7 +21,7 @@ struct MeToolbar: ToolbarContent {
             Button("我的二维码", systemImage: "qrcode", action: onShowQRCode)
                 .accessibilityIdentifier("me-qr-code")
                 .disabled(!isEnabled)
-            Button("编辑姓名", systemImage: "pencil", action: onEdit)
+            Button("编辑资料", systemImage: "pencil", action: onEdit)
                 .accessibilityIdentifier("me-edit")
                 .disabled(!isEnabled)
         }
@@ -57,7 +57,7 @@ enum ScreenInsets {
 // MARK: - 我的二维码
 
 /// 我的二维码：beam.awe0.com 账号是通用链接（系统相机一扫直接进 Beam，没装的看到说明页），
-/// 自托管账号是 matrix.to 链接（别的 Matrix 客户端也认）。下面两个小号玻璃胶囊：分享链接、拷贝用户名（硬规则 19）。
+/// 自托管账号是 matrix.to 链接（别的 Matrix 客户端也认）。下面两个小号玻璃胶囊：分享链接、拷贝账户 ID（硬规则 19）。
 struct MyQRCodeSheet: View {
     let userID: MatrixUserID
     let name: String
@@ -66,7 +66,8 @@ struct MyQRCodeSheet: View {
     @Environment(AppModel.self) private var app
     @State private var copied = 0
 
-    private var link: URL { userID.contactLink }
+    /// 里面是现在的账户 ID：改了以后，以前发出去的就失效。
+    private var link: URL { app.contactLink ?? userID.contactLink(username: nil) }
 
     var body: some View {
         NavigationStack {
@@ -99,7 +100,7 @@ struct MyQRCodeSheet: View {
 
                     Text(userID.isBeamServer
                          ? "别人用手机相机或 Beam 里的“扫一扫”扫它，就能和你开始加密聊天。"
-                         : "别人在 Beam 里点“扫一扫”扫它，或者“添加好友”填你的用户名，就能和你开始加密聊天。")
+                         : "别人在 Beam 里点“扫一扫”扫它，或者“添加好友”填你的账户 ID，就能和你开始加密聊天。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -108,12 +109,12 @@ struct MyQRCodeSheet: View {
                     HStack(spacing: 12) {
                         ShareLink(item: link) { Text("分享") }
                         Button {
-                            Clipboard.copy(userID.description)
+                            Clipboard.copy(app.accountIDs.address(userID.description))
                             copied += 1
                         } label: {
                             Text(copied > 0 ? "已拷贝" : "拷贝")
                         }
-                        .accessibilityLabel(copied > 0 ? "已拷贝" : "拷贝用户名")
+                        .accessibilityLabel(copied > 0 ? "已拷贝" : "拷贝账户 ID")
                     }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
@@ -127,6 +128,8 @@ struct MyQRCodeSheet: View {
             .navigationTitle("我的二维码")
             .navigationBarTitleDisplayMode(.inline)
         }
+        // 可能刚在另一台设备上改过：打开时再问一次，问到了二维码跟着换。
+        .task { try? await app.accountIDs.refreshOwn() }
         .presentationDetents([.large])
     }
 

@@ -26,11 +26,13 @@ class People:
     def __init__(self, homeserver, token_file, log=lambda text: None):
         self.hs, self.token_file, self.log = homeserver, token_file, log
 
+    def admin_token(self):
+        with open(self.token_file, encoding="utf-8") as file:
+            return file.read().strip()
+
     def find(self, email, ip=None):
         """没人用是 None；查不了（令牌失效、tuwunel 不在）抛 OSError，不能当成没人用。"""
-        with open(self.token_file, encoding="utf-8") as file:
-            token = file.read().strip()
-        status, reply = self.hs("GET", LOOKUP + urllib.parse.quote(email.strip(), safe=""), token=token, ip=ip)
+        status, reply = self.hs("GET", LOOKUP + urllib.parse.quote(email.strip(), safe=""), token=self.admin_token(), ip=ip)
         if status == 404:
             return None
         user = reply.get("user_id")

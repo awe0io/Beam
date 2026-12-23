@@ -186,6 +186,7 @@ class Http(Base):
         for bad in (b"", b"[]", b"{}", b'{"sid":1,"client_secret":2,"code":3}', b"x" * 5000):
             self.assertEqual(self.ask("/_beam/email/verify", bad or b" ")[0], 400)
         self.assertEqual(self.ask("/other")[0], 404)
+        self.assertEqual((self.ask("/_beam/username")[0], self.ask("/_beam/username", b"{}")[0]), (404, 404))  # 没开
 
 
 if __name__ == "__main__":

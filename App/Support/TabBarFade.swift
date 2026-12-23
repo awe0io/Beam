@@ -106,7 +106,7 @@ private final class TabBarFadeController: UIViewController {
             let queued = coordinator.animate(alongsideTransition: { context in
                 // 到动画开始时，目标页面的 SwiftUI 内容（和它的探针）已经建好了。
                 let visible = !Self.hidesTabBar(context.viewController(forKey: .to))
-                tabBar.alpha = visible ? 1 : 0
+                TabBarKeeper.shared.set(tabBar, visible: visible)
                 // 要隐藏时一开始就不让点；要出现时等转场真的完成再让点。
                 if !visible { Self.setInteractive(tabBar, false) }
             }, completion: { context in
@@ -123,7 +123,7 @@ private final class TabBarFadeController: UIViewController {
     }
 
     private static func settle(_ tabBar: UITabBar, visible: Bool) {
-        tabBar.alpha = visible ? 1 : 0
+        TabBarKeeper.shared.set(tabBar, visible: visible)
         setInteractive(tabBar, visible)
     }
 
@@ -137,6 +137,34 @@ private final class TabBarFadeController: UIViewController {
     private static func hidesTabBar(_ controller: UIViewController?) -> Bool {
         guard let controller else { return false }
         return controller is TabBarFadeController || controller.children.contains { hidesTabBar($0) }
+    }
+}
+
+/// 该藏着的时候看住底栏的透明度：二级页面弹确认框时系统会把它恢复成 1，底栏就冒出来、关掉也不回去
+/// （2026-12-23 登录走查录屏，iOS 27 模拟器）。别处改了就立刻改回 0。
+@MainActor
+private final class TabBarKeeper {
+    static let shared = TabBarKeeper()
+
+    private weak var tabBar: UITabBar?
+    private var isVisible = true
+    private var observation: NSKeyValueObservation?
+
+    /// 先记下要什么样，再改：在转场的动画块里调也行，透明度照样跟着转场走。
+    func set(_ tabBar: UITabBar, visible: Bool) {
+        isVisible = visible
+        if self.tabBar !== tabBar {
+            self.tabBar = tabBar
+            observation = tabBar.observe(\.alpha) { [weak self] tabBar, _ in
+                MainActor.assumeIsolated { self?.keepHidden(tabBar) }
+            }
+        }
+        tabBar.alpha = visible ? 1 : 0
+    }
+
+    private func keepHidden(_ tabBar: UITabBar) {
+        guard !isVisible, tabBar.alpha != 0 else { return }
+        UIView.performWithoutAnimation { tabBar.alpha = 0 }
     }
 }
 #endif

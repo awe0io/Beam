@@ -88,7 +88,7 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     }
 }
 
-/// 从已加入的私聊里提取出的好友（建群、拉人时直接勾选，不用凭记忆手敲用户名）。
+/// 从已加入的私聊里提取出的好友（建群、拉人时直接勾选，不用凭记忆手敲账户 ID）。
 public struct DirectContact: Identifiable, Hashable, Sendable {
     public let user: MatrixUserID
     public let name: String
@@ -522,7 +522,7 @@ extension ChatServiceError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unavailable: localized("这台设备上暂时不能聊天")
-        case .userNotFound: localized("找不到这个用户，检查一下用户名")
+        case .userNotFound: localized("找不到这个用户，检查一下账户 ID")
         case .cannotChatWithSelf: localized("这是你自己，自己的设备之间用“我的设备”互传")
         case .roomNotFound: localized("找不到这个聊天")
         case .wrongRecoveryKey: localized("没找回来，通行密钥与当前加密备份不匹配，请重试或在已登录的其他设备上验证")

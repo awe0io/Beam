@@ -102,16 +102,11 @@ final class ScanToSignInModel {
     /// 相机扫到一个二维码：好友的二维码开私聊，别的当电脑登录码。
     func scanned(_ code: Data, app: AppModel) {
         guard phase == .scanning, code != rejectedCode else { return }
-        if let text = String(data: code, encoding: .utf8), let user = MatrixUserID.fromQRCode(text) {
-            guard user != app.session?.userID else {
-                rejectedCode = code
-                scanHint = String(localized: "这是你自己的二维码")
-                return
-            }
+        if let text = String(data: code, encoding: .utf8), let address = MatrixUserID.fromQRCode(text) {
             phase = .addingFriend
             scanHint = nil
             runTask = Task { [weak self] in
-                await self?.addFriend(user, app: app)
+                await self?.addFriend(address, code: code, app: app)
             }
             return
         }
@@ -144,17 +139,25 @@ final class ScanToSignInModel {
         phase = .scanning
     }
 
-    private func addFriend(_ user: MatrixUserID, app: AppModel) async {
+    private func addFriend(_ address: ContactAddress, code: Data, app: AppModel) async {
         guard let chat = app.chat else {
             phase = .failed(String(localized: "还没连上服务器，稍后再扫。"))
             return
         }
         do {
+            let user = try await app.accountIDs.find(address)
+            guard !Task.isCancelled else { return }
+            guard user != app.session?.userID else {
+                rejectedCode = code
+                scanHint = String(localized: "这是你自己的二维码")
+                phase = .scanning
+                return
+            }
             let roomID = try await chat.directChat(with: user)
             guard !Task.isCancelled else { return }
             scanner.setScanning(false)
             successes += 1
-            openedChat = (roomID, user.localpart)
+            openedChat = (roomID, app.name(of: user, in: roomID))
         } catch {
             guard !Task.isCancelled else { return }
             phase = .failed(Self.message(error))
