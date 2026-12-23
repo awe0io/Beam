@@ -220,7 +220,7 @@ else
         run_media=$(jq -r '.backup.last_run.media.status // "无"' <<<"$health")
         run_offsite=$(jq -r '.backup.last_run.offsite.status // "无"' <<<"$health")
         run_offsite_step=$(jq -r '.backup.last_run.offsite.error // ""' <<<"$health")
-        case "$run_offsite_step" in ""|repository|backup|prune) ;; *) run_offsite_step=unknown ;; esac
+        case "$run_offsite_step" in ""|repository|backup|prune|mailcode) ;; *) run_offsite_step=unknown ;; esac
         run_summary="数据库 $run_db，媒体 $run_media，异地 $run_offsite${run_offsite_step:+（失败在 $run_offsite_step）}"
 
         # 演练要从异地备份取回：没配异地时演练不会跑（下面异地那条已经报错），这里不重复报。

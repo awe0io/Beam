@@ -545,6 +545,38 @@ class Suite:
         self.expect(self.email_login(new, password), 200, what="新邮箱")
         self.emails["nina"] = new
 
+    def username(self, action, user, body=None):
+        """用户名接口（server/mailcode/usernames.py）。body 是 None 就是 GET。"""
+        return self.codes.request("GET" if body is None else "POST", "/_beam/username" + action, body, token=self.users[user], ip=self.next_ip())
+
+    def t_usernames(self):
+        """用户名：注册时随机的账号 ID，进去后一年改一次（docs/USERNAMES.md）。规矩的细节在 test_usernames.py。"""
+        check(self.expect(self.codes.request("GET", "/_beam/email"), 200, what="认服务器")["usernames"] is True, "没说能改用户名")
+        self.expect(self.codes.request("GET", "/_beam/username", token="stolen", ip=self.next_ip()), 401, "M_UNKNOWN_TOKEN", what="令牌不对")
+        account = "b1234567"
+        self.add_user(account, self.keeper)
+        got = self.expect(self.username("", account), 200, what="刚注册")
+        check(got == {"username": account, "next_change": None}, f"刚注册的用户名：{got}")
+        find = lambda name: self.username("/find", "alice", {"username": name})  # noqa: E731
+        check(self.expect(find("@" + account), 200, what="用随机的找人")["user_id"] == self.uid(account), "找错人")
+        self.expect(self.username("", account, {"username": "alice"}), 400, "M_USER_IN_USE", what="改成别人的账号 ID")
+        self.expect(self.username("", account, {"username": "beam_admin"}), 400, "M_INVALID_USERNAME", what="改成像官方的")
+        self.expect(self.username("", account, {"username": "linda_w", "check": True}), 200, what="先问行不行")
+        got = self.expect(self.username("", account, {"username": "linda_w"}), 200, what="改用户名")
+        check(got["username"] == "linda_w" and got["next_change"] > time.time() * 1000 + 364 * 86400 * 1000, f"{got}")
+        self.expect(self.username("", account, {"username": "linda_x"}), 403, "IO.AWE0.BEAM_USERNAME_TOO_SOON", what="一年里再改")
+        self.expect(self.username("", "alice", {"username": "linda_w"}), 400, "M_USER_IN_USE", what="别人用着的")
+        check(self.expect(find("linda_w"), 200, what="用新的找人")["user_id"] == self.uid(account), "找错人")
+        self.expect(find(account), 404, "M_NOT_FOUND", what="用旧的找人")
+        self.expect(find("nobody_here"), 404, "M_NOT_FOUND", what="没有这个人")
+        names = self.expect(self.username("/names", "alice", {"user_ids": [self.uid(account), self.uid("alice")]}), 200, what="批量问用户名")
+        check(names == {"names": {self.uid(account): "linda_w"}}, f"{names}")
+        # 停用了就找不到，用户名也不放给别人。
+        body = {"erase": False}
+        self.expect(self.call("POST", f"/_synapse/admin/v1/deactivate/{q(self.uid(account))}", body, "adm"), 200, what="停用")
+        self.expect(find("linda_w"), 404, "M_NOT_FOUND", what="停用以后找人")
+        self.expect(self.username("", "alice", {"username": "linda_w"}), 400, "M_USER_IN_USE", what="停用的人的用户名")
+
     def t_admin_check(self):
         """服务器管理入口：问自己是不是管理员（AppModel.checkServerConsole）。"""
         got = self.call("GET", f"/_synapse/admin/v1/users/{q(self.uid('adm'))}/admin", user="adm")
@@ -1246,6 +1278,7 @@ class Suite:
             ("邮箱验证码", self.t_email_code),
             ("密码登录", self.t_login),
             ("邮箱登录、重置密码、换邮箱", self.t_email_login),
+            ("用户名", self.t_usernames),
             ("管理员身份", self.t_admin_check),
             ("上传上限配置", self.t_media_config),
             ("上传上限", self.t_upload_limit),

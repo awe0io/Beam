@@ -104,6 +104,17 @@ offsite_root; run
 check "异地：平时只推不清"           [ "$code $(calls)" = "0 cat backup" ]
 check "异地：记下成功时间"           [ -s "$root/status/offsite-last-ok" ]
 
+# 验证码服务的数据库（谁用着哪个用户名、苹果账号绑着谁）：推的是在线备份出来的那份。
+mailcode_db() { mkdir -p "$root/mailcode/data"; python3 -c "import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.execute('CREATE TABLE names(name)'); d.execute(\"INSERT INTO names VALUES('linda')\"); d.commit()" "$root/mailcode/data/usernames.db"; }
+offsite_root; mailcode_db; run
+check "验证码服务的库：备份成功"     [ "$code $(calls)" = "0 cat backup" ]
+check "验证码服务的库：拷出一份"     [ "$(python3 -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT name FROM names').fetchone()[0])" "$root/mailcode/data/usernames.db.bak")" = linda ]
+check "验证码服务的库：不留半截的"   [ ! -e "$root/mailcode/data/usernames.db.tmp" ]
+
+offsite_root; mailcode_db; echo broken > "$root/mailcode/data/usernames.db"; run
+check "验证码服务的库坏了：不推"     [ "$(calls)" = "cat" ]
+check "验证码服务的库坏了：写明白"   status_is '.offsite.status == "failed" and .offsite.error == "mailcode"'
+
 offsite_root; touch "$root/locked"; run STUB_DOW=7
 check "周日有死锁：先解锁再清"       [ "$code $(calls)" = "0 cat backup unlock forget" ]
 check "周日有死锁：状态 ok"          status_is '.offsite.status == "ok"'

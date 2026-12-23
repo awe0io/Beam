@@ -63,15 +63,9 @@
       user-select: none;
     }
     h1 {
-      margin: 0 0 6px;
+      margin: 0 0 14px;
       font-size: 22px;
       font-weight: 600;
-      word-break: break-all;
-    }
-    .full-id {
-      margin: 0 0 18px;
-      font-size: 14px;
-      color: var(--secondary);
       word-break: break-all;
     }
     .desc {
@@ -125,7 +119,6 @@
   <main>
     <div class="avatar" id="avatar" aria-hidden="true">B</div>
     <h1 id="handle">Beam</h1>
-    <p class="full-id" id="full-id"></p>
     <p class="desc" id="desc">在 Beam 中添加好友，开始端到端加密聊天。已安装 Beam 的 iPhone 用系统相机扫二维码会直接打开。</p>
     <div class="actions">
       <button class="btn btn-primary" type="button" id="copy-btn" hidden>拷贝用户名</button>
@@ -148,19 +141,19 @@
       }
       var match = /^\/u\/@?([a-z0-9._=+-]{1,255})\/?$/i.exec(location.pathname);
       if (!match) return;
-      var localpart = match[1].toLowerCase();
-      if (localpart === "." || localpart === "..") return;
-      var fullID = "@" + localpart + ":beam.awe0.com";
-      document.title = "@" + localpart + " · Beam";
-      document.getElementById("avatar").textContent = localpart.charAt(0).toUpperCase();
-      document.getElementById("handle").textContent = "@" + localpart;
-      document.getElementById("full-id").textContent = fullID;
+      var username = match[1].toLowerCase();
+      if (username === "." || username === "..") return;
+      // 用户名和账号 ID 是两回事（docs/USERNAMES.md），别拼成 @用户名:服务器：那可能是另一个人。
+      var handle = "@" + username;
+      document.title = handle + " · Beam";
+      document.getElementById("avatar").textContent = username.charAt(0).toUpperCase();
+      document.getElementById("handle").textContent = handle;
       var btn = document.getElementById("copy-btn");
       btn.textContent = copyText;
       btn.hidden = false;
       btn.addEventListener("click", function () {
         if (!navigator.clipboard || !navigator.clipboard.writeText) return;
-        navigator.clipboard.writeText(fullID).then(function () {
+        navigator.clipboard.writeText(handle).then(function () {
           btn.textContent = copiedText;
           btn.dataset.copied = "1";
           setTimeout(function () {

@@ -154,7 +154,7 @@ tuwunel 没有这个开关：服务器上只要还有一个能用的邀请码，
 
 ```bash
 sudo mkdir -p /opt/beam/mailcode/{src,secrets,data} && sudo chown 10001:10001 /opt/beam/mailcode/{secrets,data} && sudo chmod 700 /opt/beam/mailcode/{secrets,data}
-sudo cp server/mailcode/{Dockerfile,requirements.txt,mailcode.py,homeserver.py,login.py,apple.py} /opt/beam/mailcode/src/
+sudo cp server/mailcode/{Dockerfile,requirements.txt,mailcode.py,homeserver.py,login.py,apple.py,usernames.py} /opt/beam/mailcode/src/
 # 写好 mail.env、secrets/smtp-password；备份旧的 tuwunel.toml、docker-compose.yml、反代配置
 sudo cp server/deploy/docker-compose.yml /opt/beam/docker-compose.yml
 cd /opt/beam && sudo docker compose build mailcode && sudo docker compose up -d --no-deps mailcode
@@ -194,6 +194,16 @@ sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker
 - **密钥**：`apple.env` 里的 `TUWUNEL_JWT__KEY` 能登录任何人的账号，和管理员令牌一样要紧；`secrets/apple-key.p8` 是开发者后台建的 Sign in with Apple 密钥，注销账号时撤销苹果那边的授权用。两样都不进备份、不进仓库，丢了重新生成就行。
 - **打开**（tuwunel 断十几秒）：照 `server/mailcode/apple.env.example` 写好 `apple.env`（root 600）和 `secrets/apple-key.p8`（10001、400），`sudo docker compose up -d tuwunel mailcode`，看 `https://beam.awe0.com/_beam/apple` 回 200。
 - **关掉 / 怀疑通行证密钥泄漏**：删掉 `apple.env`（或换一个 KEY）再 `sudo docker compose up -d tuwunel mailcode`，旧的马上失效。已经登录的设备不受影响，要看有没有不认识的设备。
+
+## 用户名
+
+注册时 App 随机起账号 ID（`b` 加 7 位数字，以后不变），用户名在 `beam-mailcode` 的 `usernames.py` 里登记，一年能改一次；规矩见 `docs/USERNAMES.md`，接口写在那个文件开头。`mail.env` 里没有 `BEAM_USERNAMES_DATABASE` 就没有这套，App 照旧注册时自己起、不能改。
+
+- **登记存在** `/opt/beam/mailcode/data/usernames.db`，进异地备份（推的是在线备份出来的 `usernames.db.bak`）。丢了的话，改过用户名的人都退回随机的那个，别人按新用户名找不到。
+- **打开**：拷 `src/`、`mail.env` 加那一行、重建 `mailcode`、换反代配置。`https://beam.awe0.com/_beam/email` 里有 `"usernames": true` 就开着。tuwunel 不动，不断线；验证码要重新发（只放内存）。
+- **关掉**：有人改过用户名以后别关，关了 App 会显示、分享旧的。出了问题修好再上；`usernames.db` 别删。
+- **锁上账号 ID**（新版 App 都换上以后做）：`tuwunel.toml` 的 `[global.registration]` 里加 `forbidden_usernames`，见 `docs/USERNAMES.md`“上线顺序”。旧版 App 从那以后不能注册。
+- 帮人找账号：在“服务器管理”里填现在的用户名或者完整 ID 都行。
 
 ## 帮人重置密码
 
@@ -250,6 +260,7 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
    - 注册令牌（还在用 `token_file` 时才要）：`head -c 24 /dev/urandom | base64 | sudo tee /opt/beam/tuwunel/registration_token >/dev/null && sudo chmod 600 /opt/beam/tuwunel/registration_token`。
    - 巡检令牌：新生成一个，写进 `/opt/beam/health-token`、`/opt/1panel/www/sites/beam/health-token.map`（格式见反代配置里 `$beam_health_ok` 那段），再 `gh secret set BEAM_HEALTH_TOKEN`。
    - 维护账号令牌 `/opt/beam/ops-token`：数据库恢复后 `@beam-ops` 还在，验证码服务的 `secrets` 目录建好后跑 `sudo server/deploy/beam-ops-account.sh`，两个令牌一起重写。
+   - 验证码服务的数据库（苹果账号的绑定、用户名）：备份里是 `/opt/beam/mailcode/data/*.db.bak`，去掉 `.bak` 再改属主：`cd /opt/beam/mailcode/data && for f in *.db.bak; do sudo mv "$f" "${f%.bak}"; done; sudo chown 10001:10001 *.db`。要和数据库备份同一天的：配错了，用户名会指到不存在的账号。2026-12-23 以前的备份里直接就是 `apple.db`。
    - 反代配置、systemd 定时任务（含 ubuntu 用户的 `beam-watch-github.timer`，要先 `gh auth login`，令牌要 workflow 权限）从仓库按上面“常用操作”装，证书重新签。
 3. **恢复数据库、清一次性密钥**（清掉是因为备份之后已经被领走的一次性密钥会被再发一遍，用它加密的消息对方解不开，见 tuwunel 文档 `docs/backups.md`）：
 
@@ -272,7 +283,7 @@ tuwunel 2.1.0 停用账号（自己注销用的 `erase: true` 也一样）会删
 
 2026-12-22 用户定：换成邮箱登录时，老账号（只有他自己和测试的）全部删掉，不迁移。新版 App 先发出去，再照下面做；全程公网关着，几分钟。旧数据成套挪开不删，用户试过没问题再删。
 
-**旧的苹果绑定（`mailcode/data/apple.db`）绝不能带进新库**：它记的是用户名，新库里同名的是另一个人，旧的那个 Apple 账号能直接登进去。
+**旧的苹果绑定和用户名（`mailcode/data` 里的 `apple.db`、`usernames.db`）绝不能带进新库**：它们记的是账号 ID，新库里同名的是另一个人，旧的那个 Apple 账号能直接登进去，旧用户名会找到别人。
 
 ```bash
 OLD=/opt/beam/old-$(date +%F); sudo mkdir -m 700 "$OLD"                                     # 不在备份范围里
