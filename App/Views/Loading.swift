@@ -168,7 +168,7 @@ struct ConversationSkeleton: View {
                 Spacer(minLength: 0)
                 ForEach(Self.bubbles.indices, id: \.self) { index in
                     let bubble = Self.bubbles[index]
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle.beamBubble
                         .fill(Color.incomingBubble)
                         .frame(width: bubble.width, height: bubble.height)
                         .frame(maxWidth: .infinity, alignment: bubble.isOwn ? .trailing : .leading)

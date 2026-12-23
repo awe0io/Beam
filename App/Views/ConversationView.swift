@@ -176,7 +176,7 @@ struct ConversationView: View {
             ) { message in
                 Button("拉黑", role: .destructive) { block(message.senderID, name: message.senderName) }
             } message: { message in
-                Text("\(message.senderID) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+                Text("\(message.senderID) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
             }
             .topNotice(String(localized: "已拉黑"), message: $blockedNotice, tone: .success)
             // 消息里的网址在应用内浏览器里打开，看完点“完成”回到聊天。
@@ -695,8 +695,8 @@ struct ConversationView: View {
                 .padding(.leading, 16)
                 .padding(.trailing, 4)
                 .frame(minHeight: 44)
-                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .glassEffect(.regular.interactive(), in: .beamInput)
+                .contentShape(.beamInput)
                 .onTapGesture { inputFocused = true }
             }
         }
@@ -2565,7 +2565,7 @@ struct BubbleBackground: View {
 
     var body: some View {
         let color = isOwn ? Color.ownBubble : Color.incomingBubble
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
+        RoundedRectangle.beamBubble
             .fill(color)
             .overlay(alignment: isOwn ? .bottomTrailing : .bottomLeading) {
                 if hasTail {

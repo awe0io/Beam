@@ -559,16 +559,16 @@ struct ScanToSignInView: View {
         .animation(.easeInOut(duration: 0.2), value: connecting)
     }
 
-    /// 相机上的圆形液态玻璃按钮，像系统相机的。手电筒开着时玻璃带点黄、图标变黄。
+    /// 相机上的圆形液态玻璃按钮，像系统相机的。手电筒开着时玻璃和图标带蓝（选中用蓝色，硬规则 21）。
     private func cameraButton(symbol: String, label: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(highlighted ? Color.yellow : Color.white)
+                .foregroundStyle(highlighted ? Color.accentColor : Color.white)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 48, height: 48)
                 .contentShape(Circle())
-                .glassEffect(highlighted ? .regular.tint(.yellow.opacity(0.28)).interactive() : .regular.interactive(), in: Circle())
+                .glassEffect(highlighted ? .regular.tint(Color.accentColor.opacity(0.28)).interactive() : .regular.interactive(), in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
