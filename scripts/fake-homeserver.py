@@ -8,7 +8,7 @@ mac runner 上跑不了 tuwunel（只有 Linux 二进制，也没有 Docker）�
     scripts/fake-homeserver.py [端口]
 
 - 已有账号 alice（邮箱 alice@example.com）/ password123；用户名 taken 已被占用；邀请码 beam-dev-token。
-- 不真发邮件：邮箱验证码固定是 246810，used@example.com 已经注册过（回应格式照 server/mailcode/）。
+- 不真发邮件：邮箱验证码固定是 246810，used@example.com 已经注册过、别的都没注册过（回应格式照 server/mailcode/）。
 - 每个请求慢 0.6 秒，才看得到“正在输入”（BEAM_FAKE_DELAY 可改，单位秒）。
 - 只监听 127.0.0.1；日志只写方法、路径、状态码，不写请求内容。
 """

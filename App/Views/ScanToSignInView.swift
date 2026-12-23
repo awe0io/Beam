@@ -373,7 +373,8 @@ struct ScanToSignInView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .confirmingOwner:
-            ProgressView()
+            Delayed { WaitingDots(size: 9) }
+                .foregroundStyle(.secondary)
                 .padding(.top, 120)
         case .ownerNotConfirmed:
             ContentUnavailableView {
@@ -531,8 +532,8 @@ struct ScanToSignInView: View {
         return HStack(alignment: .top, spacing: 12) {
             Group {
                 if connecting {
-                    ProgressView()
-                        .tint(.white)
+                    WaitingDots()
+                        .foregroundStyle(.white)
                 } else {
                     Image(systemName: hint == nil ? "qrcode" : "exclamationmark.triangle.fill")
                         .font(.system(size: 22, weight: .semibold))
@@ -552,23 +553,23 @@ struct ScanToSignInView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16)
-        // 长说明不用玻璃（硬规则 27）：相机画面上压一块深色，白字才看得清。
+        // 长说明不用玻璃（硬规则 29）：相机画面上压一块深色，白字才看得清。
         .background(Color.black.opacity(0.62), in: .beamCard)
         .accessibilityElement(children: .combine)
         .animation(.easeInOut(duration: 0.2), value: hint)
         .animation(.easeInOut(duration: 0.2), value: connecting)
     }
 
-    /// 相机上的圆形液态玻璃按钮，像系统相机的。手电筒开着时玻璃带点黄、图标变黄。
+    /// 相机上的圆形液态玻璃按钮，像系统相机的。手电筒开着时玻璃和图标带蓝（选中用蓝色，硬规则 21）。
     private func cameraButton(symbol: String, label: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(highlighted ? Color.yellow : Color.white)
+                .foregroundStyle(highlighted ? Color.accentColor : Color.white)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 48, height: 48)
                 .contentShape(Circle())
-                .glassEffect(highlighted ? .regular.tint(.yellow.opacity(0.28)).interactive() : .regular.interactive(), in: Circle())
+                .glassEffect(highlighted ? .regular.tint(Color.accentColor.opacity(0.28)).interactive() : .regular.interactive(), in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -609,8 +610,8 @@ struct ScanToSignInView: View {
             if model.browserURL == nil {
                 // 浏览器关掉了：还没点允许的话可以再打开；点过了就等电脑。
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    WaitingDots()
+                        .foregroundStyle(.secondary)
                     Text("等电脑登录…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -628,8 +629,9 @@ struct ScanToSignInView: View {
 
     private func progress(title: String, detail: String) -> some View {
         VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.large)
+            WaitingDots(size: 9)
+                .foregroundStyle(Color.accentColor)
+                .frame(height: 36)
             Text(title)
                 .font(.title2.bold())
             Text(detail)

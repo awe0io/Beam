@@ -109,6 +109,8 @@ final class FakeRoom: ChatRoom {
         var downloadsStarted: [String] = []
         /// 下完了的附件来源，和那时任务是不是已经取消了。
         var downloadsFinished: [String: Bool] = [:]
+        /// 往前翻了几次。
+        var olderLoads = 0
     }
 
     let id = "!room:beam.example.com"
@@ -117,15 +119,18 @@ final class FakeRoom: ChatRoom {
     let downloadGate: TestGate
     /// 这些来源马上下载失败，不等闸。
     let failingSources: Set<String>
+    /// 往前翻的结果：到头了没有；nil 是翻失败。
+    let olderResult: Bool?
     private let state = Mutex(State())
     private let stream = AsyncStream.makeStream(of: [ChatMessage].self)
 
     init(limitGate: TestGate = TestGate(isOpen: true), sendGate: TestGate = TestGate(isOpen: true),
-         downloadGate: TestGate = TestGate(isOpen: true), failingSources: Set<String> = []) {
+         downloadGate: TestGate = TestGate(isOpen: true), failingSources: Set<String> = [], olderResult: Bool? = true) {
         self.limitGate = limitGate
         self.sendGate = sendGate
         self.downloadGate = downloadGate
         self.failingSources = failingSources
+        self.olderResult = olderResult
     }
 
     var log: State { state.withLock { $0 } }
@@ -171,7 +176,11 @@ final class FakeRoom: ChatRoom {
     func retrySend(messageID: String) async throws {}
     func discardUnsent(messageID: String) async throws {}
     func imageData(for attachment: BeamCore.Attachment) async throws -> Data { throw ChatServiceError.unavailable }
-    func loadOlder() async throws -> Bool { true }
+    func loadOlder() async throws -> Bool {
+        state.withLock { $0.olderLoads += 1 }
+        guard let olderResult else { throw ChatServiceError.failed("没能加载更早的消息") }
+        return olderResult
+    }
     func markAsRead(publicly: Bool) async -> Bool { true }
     func close() {}
 }
@@ -186,15 +195,24 @@ final class FakeChatService: ChatService {
         var rooms: [FakeRoom] = []
         var opened = 0
         var lastIdentityResetEnableRecovery: Bool?
+        /// 走到服务器的置顶改动，按先后。
+        var pins: [Bool] = []
     }
 
     private let state = Mutex(State())
     private let auth = AsyncStream.makeStream(of: Bool.self)
+    private let roomList = AsyncStream.makeStream(of: [RoomSummary].self)
+    /// 置顶走到服务器时等它；`failsPinning` 时放行后报错。
+    let pinGate: TestGate
+    let failsPinning: Bool
     private let onEvent: (@Sendable (Event) -> Void)?
     /// 第二次开始打开会话时等它（装成退到后台后还没重新连上）。
     let reopenGate: TestGate
 
-    init(rooms: [FakeRoom] = [], reopenGate: TestGate = TestGate(isOpen: true), onEvent: (@Sendable (Event) -> Void)? = nil) {
+    init(rooms: [FakeRoom] = [], reopenGate: TestGate = TestGate(isOpen: true),
+         pinGate: TestGate = TestGate(isOpen: true), failsPinning: Bool = false, onEvent: (@Sendable (Event) -> Void)? = nil) {
+        self.pinGate = pinGate
+        self.failsPinning = failsPinning
         self.reopenGate = reopenGate
         self.onEvent = onEvent
         state.withLock { $0.rooms = rooms }
@@ -204,6 +222,7 @@ final class FakeChatService: ChatService {
     var roomSubscriptions: Int { state.withLock { $0.roomSubscriptions } }
     var opened: Int { state.withLock { $0.opened } }
     var lastIdentityResetEnableRecovery: Bool? { state.withLock { $0.lastIdentityResetEnableRecovery } }
+    var pins: [Bool] { state.withLock { $0.pins } }
 
     func failAuth(soft: Bool = false) { auth.continuation.yield(soft) }
 
@@ -220,8 +239,11 @@ final class FakeChatService: ChatService {
 
     func rooms() -> AsyncStream<[RoomSummary]> {
         state.withLock { $0.roomSubscriptions += 1 }
-        return AsyncStream { $0.yield([]) }
+        return roomList.stream
     }
+
+    /// 服务推来一份聊天列表。
+    func pushRooms(_ rooms: [RoomSummary]) { roomList.continuation.yield(rooms) }
 
     func open(roomID: String) async throws -> any ChatRoom {
         let (index, room) = state.withLock { state -> (Int, FakeRoom?) in
@@ -258,7 +280,11 @@ final class FakeChatService: ChatService {
     func roomDetails(roomID: String) async throws -> RoomDetails { throw ChatServiceError.unavailable }
     func renameRoom(roomID: String, to name: String) async throws {}
     func leave(roomID: String) async throws {}
-    func setPinned(roomID: String, _ pinned: Bool) async throws {}
+    func setPinned(roomID: String, _ pinned: Bool) async throws {
+        state.withLock { $0.pins.append(pinned) }
+        await pinGate.wait()
+        if failsPinning { throw ChatServiceError.failed("没能置顶") }
+    }
     func setMuted(roomID: String, _ muted: Bool) async throws {}
     func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws {}
     func block(userID: String) async throws {}

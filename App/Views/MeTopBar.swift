@@ -196,19 +196,12 @@ struct SettingsSearchSheet: View {
                                 dismiss()
                                 onSelect(item.target)
                             } label: {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.title).foregroundStyle(.primary)
-                                        if let parent = item.parent {
-                                            Text(parent).font(.footnote).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                } icon: {
-                                    Image(systemName: item.systemImage).foregroundStyle(.secondary)
-                                }
-                                .contentShape(Rectangle())
+                                SettingsRowLabel(item.title, detail: item.parent, systemImage: item.systemImage)
+                                    .foregroundStyle(Color.primary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            // 不用 .plain：系统的行按下会变灰，和首页一样。
                         }
                     }
                 }

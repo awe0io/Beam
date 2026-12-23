@@ -12,35 +12,35 @@ struct AppleAccountView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        BeamForm {
+        MePage(String(localized: "Apple 登录")) {
             if app.appleLinked == true {
-                Section {
-                    StatusCard(
-                        tone: .success,
-                        title: String(localized: "已关联 Apple 账号"),
-                        detail: String(localized: "登录时可以点“通过 Apple 继续”，也能用它设登录密码、确认注销账号。")
-                    )
+                MeSection {
+                    MeRow {
+                        StatusCard(
+                            tone: .success,
+                            title: String(localized: "已关联 Apple 账号"),
+                            detail: String(localized: "登录时可以点“通过 Apple 继续”，也能用它设登录密码、确认注销账号。")
+                        )
+                    } trailing: { EmptyView() }
                 }
             } else {
                 linkSections
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("Apple 登录")
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesTabBarWithTransition()
         .animation(Motion.snappy(reduceMotion), value: app.appleLinked)
         .task { await app.refreshAppleLink() }
     }
 
     @ViewBuilder private var linkSections: some View {
-        Section {
-            SecureField("登录密码", text: $password)
-                .textContentType(.password)
-                .focused($focused)
-                .submitLabel(.done)
-                .onChange(of: password) { error = nil }
-                .accessibilityIdentifier("apple-link-password")
+        MeSection {
+            MeFieldRow { focused = true } field: {
+                SecureField("登录密码", text: $password)
+                    .textContentType(.password)
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onChange(of: password) { error = nil }
+                    .accessibilityIdentifier("apple-link-password")
+            }
         } footer: {
             if let error {
                 Text(error).foregroundStyle(Color.beamDanger)
@@ -48,14 +48,10 @@ struct AppleAccountView: View {
                 Text("关联后，登录时点“通过 Apple 继续”就行。先输登录密码，确认这个账号是你的。")
             }
         }
-        Section {
-            AppleContinueButton(action: link)
-                .overlay { if isWorking { ProgressView().offset(x: 134) } }
-                .disabled(isWorking || password.isEmpty)
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-        }
+        AppleContinueButton(action: link)
+            .overlay { if isWorking { WaitingDots().foregroundStyle(.secondary).offset(x: 134) } }
+            .disabled(isWorking || password.isEmpty)
+            .frame(maxWidth: .infinity)
     }
 
     private func link() {

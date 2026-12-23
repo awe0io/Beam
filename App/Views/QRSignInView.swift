@@ -174,10 +174,8 @@ struct QRSignInView: View {
 
     @ViewBuilder private var content: some View {
         switch model.phase {
-        case .preparing:
-            ProgressView("正在生成二维码…")
-                .padding(.top, 120)
-        case .scan:
+        // 还在生成时先放同样大小的白底占位，出来时原地换上，下面的步骤先看着。
+        case .preparing, .scan:
             scan
         case .checkCode:
             checkCode
@@ -185,8 +183,9 @@ struct QRSignInView: View {
             approval(userCode)
         case .syncing:
             VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.large)
+                WaitingDots(size: 9)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(height: 36)
                 title(String(localized: "手机已同意"))
                 detail(String(localized: "正在取回聊天记录的钥匙，马上就好…"))
             }
@@ -216,6 +215,13 @@ struct QRSignInView: View {
                     .frame(width: 220, height: 220)
                     .padding(14)
                     .background(.white, in: .beamMedium)
+            } else {
+                RoundedRectangle.beamMedium
+                    .fill(.white)
+                    .frame(width: 248, height: 248)
+                    .overlay { WaitingDots(size: 9).foregroundStyle(.black.opacity(0.35)) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("正在生成二维码…")
             }
             VStack(alignment: .leading, spacing: 6) {
                 step(1, String(localized: "在 iPhone 上打开 Beam"))
@@ -297,8 +303,9 @@ struct QRSignInView: View {
 
     private func approval(_ userCode: String) -> some View {
         VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.large)
+            WaitingDots(size: 9)
+                .foregroundStyle(Color.accentColor)
+                .frame(height: 36)
             title(String(localized: "在手机上点“允许”"))
             detail(String(localized: "手机会打开一个审批页，核对上面的设备码和这里一样："))
             Text(userCode)

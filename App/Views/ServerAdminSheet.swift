@@ -91,7 +91,7 @@ struct ServerAdminSheet: View {
                 HStack {
                     Text("注册要邀请码")
                     Spacer(minLength: 8)
-                    if switchingTo != nil { ProgressView() }
+                    if switchingTo != nil { WaitingDots().foregroundStyle(.secondary) }
                 }
             }
             .disabled(switchingTo != nil || issuing != nil || (invitesOn && policy?.requiresEmail == false))
@@ -148,7 +148,7 @@ struct ServerAdminSheet: View {
                             Text(detail(of: kind)).font(.footnote).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        if issuing == kind { ProgressView() }
+                        if issuing == kind { WaitingDots().foregroundStyle(.secondary) }
                     }
                     .contentShape(Rectangle())
                 }
@@ -200,11 +200,8 @@ struct ServerAdminSheet: View {
                 if loadFailed {
                     RetryNote(message: String(localized: "没读到邀请码")) { Task { await load() } }
                 } else {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                        Spacer()
-                    }
+                    SkeletonRows(count: 2)
+                        .padding(.vertical, 6)
                 }
             } else if activeTokens.isEmpty {
                 Text("没有还能用的邀请码")
@@ -331,7 +328,9 @@ private struct TokenRow: View {
             }
             Spacer(minLength: 8)
             if isRevoking {
-                ProgressView()
+                WaitingDots()
+                    .foregroundStyle(.secondary)
+                    .frame(height: 44)
             } else {
                 ShareLink(item: shareText) {
                     Image(systemName: "square.and.arrow.up")
@@ -423,7 +422,7 @@ private struct ResetPasswordSection: View {
                 HStack {
                     Text("重置密码")
                     Spacer()
-                    if isWorking { ProgressView() }
+                    if isWorking { WaitingDots().foregroundStyle(.secondary) }
                 }
                 .contentShape(Rectangle())
             }

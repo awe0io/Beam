@@ -320,7 +320,10 @@ class Suite:
         self.expect(self.register_step("erin", password, "gone", {}), 403, "M_FORBIDDEN", what="没有的 session")
         done = self.expect(self.register_step("erin", password, session, {"type": INVITE, "token": self.keeper}), 200, what="注册 erin")
         self.users["erin"], self.passwords["erin"] = done["access_token"], password
-        self.expect(self.request_code("ERIN@example.com")[:2], 400, "M_THREEPID_IN_USE", what="用过的邮箱")
+        # App 的“登录或注册”靠它认出老用户：先查再限流、不发信，同一个地址一直问也是这个回应。
+        same = self.next_ip()
+        for _ in range(8):
+            self.expect(self.request_code("ERIN@example.com", ip=same)[:2], 400, "M_THREEPID_IN_USE", what="用过的邮箱")
         # 试满五次作废。
         status, body, secret = self.request_code("frank@example.com")
         creds = {"sid": self.expect((status, body), 200, what="发验证码")["sid"], "client_secret": secret}

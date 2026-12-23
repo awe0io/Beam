@@ -41,16 +41,18 @@
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
   - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，看过记 `hasSeenWelcome`），没登录走分步登录（`SignInView` + `SignInBrandViews`，25.6° 折射光束品牌动效与底部光束导轨分步填写，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
-  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要时）邀请码；不会用邮箱登录的自建服务器照旧用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
+  - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）；登录和注册共用一个入口（用户 2026-12-23 定），填了邮箱由服务器说注册过没有（`decidesByEmail`，靠注册发码接口的 `M_THREEPID_IN_USE`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要时）邀请码；不会用邮箱登录的自建服务器照旧分登录、注册两个按钮，用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））。
   - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`，2026-12-18 起照 Luma：顶上正中头像 + 名字玻璃胶囊，点了推进聊天详情 `RoomDetailsView`；消息气泡、日期分隔、自己最后一条下面“已读 / 已发送”、悬浮玻璃输入栏；左边相册按钮弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开；iPhone 上左滑气泡回复（`SwipeToReply`，只认往左横着拖，不抢列表滚动和返回手势））、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填用户名开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，列名字和完整 ID），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝；已加入的聊天左右滑：已读 / 未读、置顶、静音、删除（`RoomSwipeActions`）。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组，右上角菜单筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页默认放“我的设备”的，点标题换别的聊天。
   - `Views/RootHeader.swift`：聊天、文件两个一级页面的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
-  - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页、“隐私和安全”页和聊天详情共用。
+  - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页和聊天详情共用；“我”的二级页面用 `MePage` + `MeSection`，和首页一个样（docs/DESIGN.md 硬规则 28）。
   - `Views/PrivacyAndSecurityView.swift`：“隐私和安全”页（分组参考 Telegram 隐私和安全页，图标和“我”首页一样是单色线稿）：集中放已屏蔽的用户、面容 ID / 触控 ID 锁、通行密钥、登录密码、邮箱登录和 Apple 登录。
   - `Views/RecoveryKeyView.swift` / `Views/RecoveryKeyEntry.swift`：纯通行密钥保护与恢复（不再展示、拷贝、导出或手输 48 位恢复密码，Mac / Windows 通过已恢复的 iPhone 扫一扫或设备验证同步；方案见 `docs/PASSKEY_AND_PRIVACY.md`）。
   - `Views/ScanToSignInView.swift`：“扫一扫”（聊天页“＋”菜单和“我”页都能进）：扫好友的“我的二维码”（`https://beam.awe0.com/u/<用户名>` 通用链接或 matrix.to 链接，`MatrixUserID.fromQRCode`）直接开私聊；扫电脑上 Beam 的登录码（以 `MATRIX` 开头）先验证机主再让电脑登录。
   - `Views/MeTopBar.swift`：“我”页顶栏 `MeToolbar`（参考 WhatsApp，放在系统导航栏里，不藏导航栏）：左上搜设置（`SettingsSearchSheet`），右上胶囊里“我的二维码”（`MyQRCodeSheet`，`beam.awe0.com` 账号用 `https://beam.awe0.com/u/<用户名>` 通用链接、自托管账号用 matrix.to 链接）和编辑姓名。
   - `Support/ContactLink.swift`：系统相机扫好友二维码（`https://beam.awe0.com/u/<用户名>` 通用链接）的接住和确认页（`IncomingContactLinks` / `ContactLinkPrompt`）：锁屏、未登录时先暂存，解锁进入主界面后弹加好友确认，不静默建房间；退出登录清空。
   - `Support/SensitiveMedia.swift`：本机敏感图片 / 视频识别（`SensitiveMedia`、`SensitiveContentAnalysis`）：只在系统“敏感内容警告”开启且签名带能力时对别人发来的图片和视频运行，结果只放内存；判断完前只显示占位，敏感和检查失败分开遮盖，退后台、上锁重新盖上，退出登录清空。
+  - `Views/Loading.swift`：全 App 等待的样子（骨架、三个小点、上传下载进度圈、0.3 秒后才出现的 `Delayed`），不用转圈的 `ProgressView()`（docs/DESIGN.md 硬规则 27）。
+  - `Support/ThumbnailCache.swift`：气泡和“照片和文件”的小图，所有会话共用的内存缓存，退出登录清空。
   - `Support/AvatarCache.swift`：聊天列表头像（`RoomAvatar`）的内存缓存，退出登录清空；下载和本机存储交给 SDK（`ChatService.avatarThumbnail`）。
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。
   - `Support/AppLock.swift`：应用锁（“我”页的“Face ID 锁”）。开着时退到后台就锁，回来自动弹一次 Face ID（不行用锁屏密码）；iPhone 上不在前台就盖住界面，多任务界面看不到聊天；锁屏放在单独的高层级窗口里，盖得住弹着的面板和全屏看图。

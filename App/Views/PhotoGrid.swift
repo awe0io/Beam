@@ -24,8 +24,8 @@ struct PhotoGrid: View {
         Group {
             switch model.access {
             case .unknown:
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 系统正弹着授权框，后面不放动画。
+                Color.clear
             case .denied:
                 denied
             case .full, .limited:

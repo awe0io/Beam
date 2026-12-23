@@ -150,6 +150,19 @@ import Testing
         #expect(RoomSummary(id: "!1", name: "A", isMarkedUnread: true).hasUnread)
     }
 
+    /// 标已读：点的时候那条消息还是最后一条才清零；等服务器时来了新消息，未读数留着。
+    @Test func markReadKeepsNewerUnread() {
+        let swiped = Date(timeIntervalSince1970: 100)
+        var room = RoomSummary(id: "!1", name: "A", lastActivity: swiped, unreadCount: 3, isMarkedUnread: true)
+        room.markRead(upTo: swiped)
+        #expect(!room.hasUnread)
+
+        var newer = RoomSummary(id: "!1", name: "A", lastActivity: swiped.addingTimeInterval(1), unreadCount: 1, isMarkedUnread: true)
+        newer.markRead(upTo: swiped)
+        #expect(newer.unreadCount == 1)
+        #expect(!newer.isMarkedUnread)
+    }
+
     /// 别的客户端分享的位置：从 geo URI 读坐标（2026-12-18 录屏里原样显示成了 “Location was shared at geo:…”）。
     @Test func sharedLocation() throws {
         let location = try #require(SharedLocation(geoURI: "geo:30.7228122674785,111.3055133573;u=9.14682017077289"))

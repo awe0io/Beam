@@ -155,7 +155,7 @@ struct ReportCard: View {
         if canRedact || status != nil || isLoading || loadFailed {
             HStack(spacing: 8) {
                 if isLoading {
-                    ProgressView().controlSize(.small)
+                    WaitingDots().foregroundStyle(.secondary)
                 } else if loadFailed {
                     // 断网等临时问题：按钮全靠问服务器的结果，问不到就给个重试，不然这张卡片没法处理（Codex 审查）。
                     Text("没问到服务器")
@@ -194,7 +194,7 @@ struct ReportCard: View {
         }
     }
 
-    /// 只看这张卡片真要问的：举报聊天的没有被举报的人，不问账号（Codex 审查：不然一直转圈）。
+    /// 只看这张卡片真要问的：举报聊天的没有被举报的人，不问账号（Codex 审查：不然一直停在等待）。
     private var isLoading: Bool {
         (report.targetUser != nil && target == .loading) || (report.isMessageReport && event == .loading)
     }
@@ -209,7 +209,7 @@ struct ReportCard: View {
             if action == .unlock { perform(action) } else { confirming = action }
         } label: {
             if busy == action {
-                ProgressView().controlSize(.mini)
+                WaitingDots(size: 4.5)
             } else {
                 Text(title)
             }

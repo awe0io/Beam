@@ -230,6 +230,8 @@ struct MeView: View {
                     .hidesTabBarWithTransition()
             case .advanced:
                 AdvancedView()
+            case .acknowledgements:
+                AcknowledgementsView()
             case .deactivate:
                 DeactivateAccountView()
             }
@@ -489,7 +491,7 @@ struct MeView: View {
             SettingsSearchItem(id: "terms", title: String(localized: "用户协议"), parent: advanced, systemImage: "doc.text",
                                target: .route(.advanced)),
             SettingsSearchItem(id: "acknowledgements", title: String(localized: "开源致谢"), parent: advanced, systemImage: "heart",
-                               target: .route(.advanced)),
+                               target: .route(.acknowledgements)),
             SettingsSearchItem(id: "signOut", title: String(localized: "退出登录"), systemImage: "rectangle.portrait.and.arrow.right",
                                target: .row("signOut")),
             SettingsSearchItem(id: "deactivate", title: String(localized: "注销账号"), systemImage: "person.crop.circle.badge.xmark",
@@ -553,7 +555,7 @@ struct MeView: View {
                             }
                             .foregroundStyle(.tint)
                         } trailing: {
-                            if isUploadingAvatar { ProgressView() }
+                            if isUploadingAvatar { WaitingDots().foregroundStyle(.secondary) }
                         }
                     }
                     .buttonStyle(MeRowButtonStyle())
@@ -681,7 +683,7 @@ struct MeView: View {
             }
 
             MeGroup {
-                // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时就地转圈。
+                // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时行尾三个小点。
                 // 先看退出会不会丢聊天记录（最后一台设备又没开恢复密码），会丢就红字确认。
                 Button(role: .destructive) {
                     checkSignOut()
@@ -689,7 +691,7 @@ struct MeView: View {
                     MeRow {
                         Text("退出登录").foregroundStyle(Color.beamDanger)
                     } trailing: {
-                        if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { ProgressView() }
+                        if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { WaitingDots().foregroundStyle(.secondary) }
                     }
                 }
                 .buttonStyle(MeRowButtonStyle())
@@ -869,10 +871,9 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, deactivate
+    case privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, acknowledgements, deactivate
 }
 
-/// 服务器地址、版本这类懂的人才看的东西。
 /// “开源致谢”列的项目，和仓库里的 THIRD_PARTY_NOTICES.md 对应（有的许可要求注明作者并附链接）。
 private struct Acknowledgement: Identifiable {
     let what: String
@@ -897,6 +898,7 @@ private struct Acknowledgement: Identifiable {
     ]
 }
 
+/// 服务器地址、版本这类懂的人才看的东西。
 private struct AdvancedView: View {
     @Environment(AppModel.self) private var app
     @AppStorage(ReadReceipts.key) private var sendsReadReceipts = true
@@ -909,62 +911,91 @@ private struct AdvancedView: View {
     }
 
     var body: some View {
-        BeamForm {
-            Section {
-                if let session = app.session {
-                    LabeledContent("服务器", value: session.homeserver.absoluteString)
-                        .textSelection(.enabled)
+        MePage(String(localized: "高级")) {
+            MeSection {
+                MeRow { SettingsRowLabel(String(localized: "发送已读回执"), systemImage: "checkmark.message") } trailing: {
+                    Toggle("发送已读回执", isOn: $sendsReadReceipts).labelsHidden()
                 }
-                LabeledContent("版本", value: appVersion)
-                    .monospacedDigit()
-                LabeledContent("Matrix SDK", value: String(MatrixSDKInfo.gitSHA.prefix(7)))
-                    .monospaced()
-            }
-
-            Section {
-                Toggle("发送已读回执", isOn: $sendsReadReceipts)
             } footer: {
                 Text("关掉后，别人不知道你读没读过他的消息；你自己的几台设备照样同步哪些读过了。")
             }
 
-            Section {
+            MeSection {
                 NavigationLink {
                     LegalDocumentView(document: .privacy)
                         .hidesTabBarWithTransition()
                 } label: {
-                    Text("隐私政策")
+                    MeRow { SettingsRowLabel(String(localized: "隐私政策"), systemImage: "hand.raised.square") } trailing: { MeChevron() }
                 }
+                .buttonStyle(MeRowButtonStyle())
+                MeDivider()
                 NavigationLink {
                     LegalDocumentView(document: .terms)
                         .hidesTabBarWithTransition()
                 } label: {
-                    Text("用户协议")
+                    MeRow { SettingsRowLabel(String(localized: "用户协议"), systemImage: "doc.text") } trailing: { MeChevron() }
                 }
+                .buttonStyle(MeRowButtonStyle())
+                MeDivider()
+                NavigationLink(value: MeRoute.acknowledgements) {
+                    MeRow { SettingsRowLabel(String(localized: "开源致谢"), systemImage: "heart") } trailing: { MeChevron() }
+                }
+                .buttonStyle(MeRowButtonStyle())
             }
 
-            Section {
+            MeSection {
+                if let session = app.session {
+                    valueRow(String(localized: "服务器"), session.homeserver.absoluteString, systemImage: "server.rack")
+                    MeDivider()
+                }
+                valueRow(String(localized: "版本"), appVersion, systemImage: "info.circle")
+                MeDivider()
+                valueRow("Matrix SDK", String(MatrixSDKInfo.gitSHA.prefix(7)), systemImage: "shippingbox")
+            }
+        }
+    }
+
+    /// 行尾只是一个值、点不了的行，值能长按选中拷贝。
+    private func valueRow(_ title: String, _ value: String, systemImage: String) -> some View {
+        MeRow { SettingsRowLabel(title, systemImage: systemImage) } trailing: {
+            Text(value)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// “高级 → 开源致谢”：用到、参考过的开源项目，点一行打开它的仓库。
+private struct AcknowledgementsView: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        MePage(String(localized: "开源致谢")) {
+            MeSection {
                 ForEach(Acknowledgement.all) { item in
-                    Link(destination: item.url) {
-                        LabeledContent(item.what) {
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(item.who)
-                                Text(item.license).font(.caption).foregroundStyle(.tertiary)
+                    if item.id != Acknowledgement.all.first?.id { MeDivider(inset: 20) }
+                    Button { openURL(item.url) } label: {
+                        MeRow {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.what)
+                                Text(verbatim: "\(item.who) · \(item.license)")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
                             }
+                        } trailing: {
+                            MeChevron()
                         }
                     }
+                    .buttonStyle(MeRowButtonStyle())
+                    .accessibilityAddTraits(.isLink)
                 }
-            } header: {
-                Text("开源致谢")
             } footer: {
                 Text("Beam 以 GPL-3.0 开源。完整声明见仓库里的 THIRD_PARTY_NOTICES.md。")
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("高级")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
     }
 }
 
@@ -972,44 +1003,65 @@ private struct AdvancedView: View {
 struct BlockedUsersView: View {
     @Environment(AppModel.self) private var app
     @State private var users: [String]?
+    /// 正在取消屏蔽的人：等服务器确认了才从列表里去掉。
+    @State private var unblocking: Set<String> = []
     @State private var error: String?
 
     var body: some View {
-        BeamForm {
-            if let users {
-                if users.isEmpty {
-                    Text("没有屏蔽任何用户").foregroundStyle(.secondary)
-                } else {
-                    Section {
-                        ForEach(users, id: \.self) { user in
-                            LabeledContent(user) {
-                                Button("取消屏蔽") { unblock(user) }
-                                    .buttonStyle(.bordered)
-                                    .buttonBorderShape(.capsule)
-                                    .controlSize(.small)
-                            }
-                        }
-                    } footer: {
-                        Text("取消屏蔽后，对方可以再给你发消息和邀请。以前的消息不会回来。")
-                    }
-                }
+        MePage(String(localized: "已屏蔽的用户")) {
+            if let users, users.isEmpty {
+                ContentUnavailableView(
+                    String(localized: "没有屏蔽任何用户"), systemImage: "nosign",
+                    description: Text("在聊天详情里能拉黑对方，之后收不到这个人的消息和邀请。"))
+                    .padding(.top, 48)
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                list
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("已屏蔽的用户")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
         .task { users = await app.chat?.blockedUsers() ?? [] }
         .topNotice(String(localized: "没成功"), message: $error)
     }
 
+    @ViewBuilder private var list: some View {
+        if let users {
+            MeSection {
+                ForEach(users, id: \.self) { user in
+                    if user != users.first { MeDivider(inset: 20) }
+                    MeRow {
+                        Text(user)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } trailing: {
+                        Button { unblock(user) } label: {
+                            ZStack {
+                                Text("取消屏蔽").opacity(unblocking.contains(user) ? 0 : 1)
+                                if unblocking.contains(user) { WaitingDots(size: 4.5) }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .disabled(unblocking.contains(user))
+                        .accessibilityLabel("取消屏蔽 \(user)")
+                    }
+                }
+            } footer: {
+                Text("取消屏蔽后，对方可以再给你发消息和邀请。以前的消息不会回来。")
+            }
+        } else {
+            MeSection {
+                SkeletonRows(count: 2)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+            }
+        }
+    }
+
     private func unblock(_ user: String) {
-        guard let chat = app.chat else { return }
+        guard let chat = app.chat, !unblocking.contains(user) else { return }
+        unblocking.insert(user)
         Task {
+            defer { unblocking.remove(user) }
             do {
                 try await chat.unblock(userID: user)
                 users = await chat.blockedUsers()

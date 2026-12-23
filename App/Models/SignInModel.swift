@@ -6,7 +6,8 @@ import Observation
 ///
 /// 邮箱用来登录，用户名只用来找人，姓名是别人看到的（用户 2026-12-22 定）。走哪几步看 `flow`：
 /// 登录是邮箱 → 密码（忘了密码：验证码 → 新密码）；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要才有）邀请码。
-/// 不会用邮箱登录的服务器（自己搭的标准 Matrix）照旧用户名 → 密码，注册也不问邮箱。
+/// 登录和注册共用一个入口（用户 2026-12-23 定）：填了邮箱，服务器说注册过就输密码，没注册过就发验证码建新账号（`decidesByEmail`）。
+/// 不会用邮箱登录的服务器（自己搭的标准 Matrix）照旧分登录、注册两个入口：用户名 → 密码，注册也不问邮箱。
 /// 默认用 Beam 的服务器 beam.awe0.com，不提服务器；选“用自己的服务器”才多一步填域名：输入停下来就在后台找
 /// （`.well-known` + versions），找到了出绿勾并填满光束导轨，回车即过。
 @MainActor
@@ -82,7 +83,7 @@ final class SignInModel {
         }
     }
 
-    /// 首屏就是“登录还是注册”，默认用 Beam 的服务器（#39）；自己搭的从“用自己的服务器”进服务器一步。
+    /// 首屏默认用 Beam 的服务器（#39）；自己搭的从“用自己的服务器”进服务器一步。
     var step: Step = .mode {
         didSet { if step != oldValue { movedBack = position(step) < position(oldValue) } }
     }
@@ -100,6 +101,13 @@ final class SignInModel {
     var inviteCode = ""
 
     private(set) var mode: Mode?
+    /// 从“登录或注册”进来的：是登录还是注册，交出邮箱才知道；退回来换个邮箱就重新判断。
+    private(set) var decidesByEmail = false
+    /// 首屏把登录和注册合成一个按钮：服务器用邮箱登录、会发验证码才行。Beam 的服务器还没问到就当它会。
+    var mergesEntries: Bool {
+        guard let server, let known = supports[server] else { return !usesOwnServer }
+        return known.signsIn && known.sendsCodes
+    }
     /// 忘了密码是从登录还是从关联苹果岔出来的：设好新密码、或者退回来，接着原来的做。
     private var modeBeforeReset: Mode = .signIn
     /// 正在起新的用户名（用密码或用苹果注册），不是登录。
@@ -114,7 +122,7 @@ final class SignInModel {
     private(set) var signsInByEmail = false
     private(set) var verifiesEmail = false
     /// 问过的服务器，不重复问。
-    @ObservationIgnored private var supports: [URL: EmailSupport] = [:]
+    private var supports: [URL: EmailSupport] = [:]
     private(set) var server: URL? = SignInModel.defaultServerURL
     /// 选了“用自己的服务器”：多一步填域名，对话里多一条“服务器”。默认（Beam 的服务器）都不提。
     private(set) var usesOwnServer = false
@@ -127,7 +135,7 @@ final class SignInModel {
     private(set) var inviteServer: String?
     /// 从邀请文字里拆出来的邀请码和它的服务器：换到那台服务器时这个码留着，不用再粘一遍。
     @ObservationIgnored private var parsedInvite: (token: String, host: String?)?
-    /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮就地转圈。
+    /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮变淡。
     private(set) var isWorking = false
     /// 每次校验没过加一，界面跟着晃一下、给警告触感。
     private(set) var rejections = 0
@@ -190,12 +198,17 @@ final class SignInModel {
         case .name: String(localized: "别人在聊天里看到的名字，以后随时能改；空着就先显示用户名")
         case .email:
             switch mode {
+            case _ where decidesByEmail: String(localized: "注册过就直接登录，没注册过就建新账号")
             case .appleLink: String(localized: "注册 Beam 时用的邮箱")
             case .register: inviteFollows
                 ? String(localized: "登录和找回密码都用它，别的用户看不到；后面还要填邀请码")
                 : String(localized: "登录和找回密码都用它，别的用户看不到")
             default: String(localized: "注册时用的邮箱")
             }
+        // 先说清是在建新账号：老用户多半是邮箱打错了，看得到填的是哪个。
+        case .code where decidesByEmail && mode == .register: inviteFollows
+            ? String(localized: "\(emailCode.sent?.email ?? "") 还没注册过，验证码已发过去，10 分钟内有效；后面还要填邀请码")
+            : String(localized: "\(emailCode.sent?.email ?? "") 还没注册过，验证码已发过去，10 分钟内有效；没收到就看看垃圾邮件")
         case .code: String(localized: "已发到 \(emailCode.sent?.email ?? "")，10 分钟内有效；没收到就看看垃圾邮件")
         case .invite: String(localized: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行")
         }
@@ -502,30 +515,39 @@ final class SignInModel {
         step = .server
     }
 
-    /// 选登录还是注册。先问服务器用不用邮箱、要不要邀请码，才知道走哪几步。
-    func choose(_ mode: Mode, with app: AppModel) async {
+    /// “登录或注册”：先问邮箱，注册过没有由服务器说。
+    func continueWithEmail(with app: AppModel) async {
         guard step == .mode, !isWorking else { return }
-        await begin(mode, app)
+        await begin(.signIn, byEmail: true, app)
     }
 
-    private func begin(_ mode: Mode, _ app: AppModel) async {
+    /// 登录、注册分开的服务器：选一个。先问服务器用不用邮箱、要不要邀请码，才知道走哪几步。
+    func choose(_ mode: Mode, with app: AppModel) async {
+        guard step == .mode, !isWorking else { return }
+        await begin(mode, byEmail: false, app)
+    }
+
+    private func begin(_ mode: Mode, byEmail: Bool, _ app: AppModel) async {
         guard let server else { return edit(.server) }
         error = nil
         await working {
             let support = try await self.support(of: server, app)
+            let decides = byEmail && support.signsIn && support.sendsCodes
             // 没有验证码服务的服务器不能这样问（可能一问就建了号）：要不要邀请码到注册时才知道。
             var policy: RegistrationPolicy?
-            if mode == .register, support.sendsCodes { policy = try await app.matrix.registrationPolicy(on: server) }
+            if mode == .register, !decides, support.sendsCodes { policy = try await app.matrix.registrationPolicy(on: server) }
             signsInByEmail = support.signsIn
             verifiesEmail = policy?.requiresEmail ?? false
             inviteFollows = policy?.requiresInvite ?? false
             isFixing = false
-            start(mode)
+            // 换了服务器，注册过没有要重新问。
+            start(decides ? .signIn : mode, decidesByEmail: decides)
         } onError: { self.fail($0) }
     }
 
-    private func start(_ mode: Mode) {
+    private func start(_ mode: Mode, decidesByEmail: Bool = false) {
         self.mode = mode
+        self.decidesByEmail = decidesByEmail
         advance(to: flow[position(.mode) + 1])
     }
 
@@ -623,8 +645,12 @@ final class SignInModel {
 
     /// 填到一半回来换服务器的，按新服务器的要求重新开始；从首屏来的回首屏。
     private func leaveServer(_ app: AppModel) async {
-        guard let mode, stepBeforeServer != .mode else { return advance(to: .mode) }
-        await begin(mode == .register ? .register : .signIn, app)
+        guard let mode, stepBeforeServer != .mode else {
+            // 先问好它用不用邮箱，回到首屏时按钮就是对的；没问到（断网）就分两个按钮，点的时候再问。
+            if let server { await working { _ = try await support(of: server, app) } onError: { _ in } }
+            return advance(to: .mode)
+        }
+        await begin(mode == .register ? .register : .signIn, byEmail: decidesByEmail, app)
     }
 
     /// 换了一台服务器：上一台的密码和邀请码不带过去（用户名留着，多半是同一个）。
@@ -788,13 +814,23 @@ final class SignInModel {
         guard let email = EmailCode.email(from: emailText) else {
             return reject(emailText.isEmpty ? String(localized: "先填邮箱") : MatrixAccountError.invalidEmail.message)
         }
-        guard mode == .register else { return advance(to: .password) }
+        guard decidesByEmail || mode == .register else { return advance(to: .password) }
         if emailCode.isSent(to: email, for: .register) {
+            if decidesByEmail { decide(.register) }
             // 没换邮箱：验证过的直接往下走；刚发过的不再发一封。
             if emailCode.proof != nil { return await emailVerified(app) }
             if emailCode.wait(at: .now) > 0 { return advance(to: .code) }
         }
         await sendCode(to: email, for: .register, app)
+    }
+
+    /// 服务器说了这个邮箱注册过没有。换了一头，上一头填的密码不带过去。
+    private func decide(_ mode: Mode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+        password = ""
+        isFixing = false
+        if mode == .register { verifiesEmail = true }
     }
 
     /// 验证码那一步的“重新发送”。
@@ -810,9 +846,22 @@ final class SignInModel {
             codeText = ""
             triedCode = nil
             registrationSession = nil
-            if purpose == .resetPassword { startReset() }
+            if purpose == .resetPassword {
+                startReset()
+            } else if decidesByEmail {
+                decide(.register)
+                // 要不要邀请码只是提前说一声，没问到就到时候再说。
+                inviteFollows = (try? await app.matrix.registrationPolicy(on: server))?.requiresInvite ?? false
+            }
             advance(to: .code)
-        } onError: { self.fail($0) }
+        } onError: { error in
+            // 注册过的：服务器不发信，直接输密码。
+            if purpose == .register, self.decidesByEmail, error as? MatrixAccountError == .emailTaken {
+                self.decide(.signIn)
+                return self.advance(to: .password)
+            }
+            self.fail(error)
+        }
     }
 
     private func submitCode(_ app: AppModel) async {

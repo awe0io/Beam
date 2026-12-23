@@ -21,46 +21,49 @@ private struct EmailCodeSection: View {
     private var isSent: Bool { EmailCode.email(from: email).map { emailCode.isSent(to: $0, for: purpose) } ?? false }
 
     var body: some View {
-        Section {
-            TextField(emailLabel, text: $email, prompt: Text(verbatim: "name@example.com"))
-                .textContentType(purpose == .changeEmail ? .emailAddress : .username)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.emailAddress)
-                #endif
-                .focused($focused, equals: .email)
-                .submitLabel(.send)
-                .onSubmit(send)
-                .onChange(of: email) { error = nil }
-                .accessibilityIdentifier("email-address")
-            if isSent {
-                TextField("6 位验证码", text: $code)
-                    .monospacedDigit()
+        MeSection {
+            MeFieldRow { focused = .email } field: {
+                TextField(emailLabel, text: $email, prompt: Text(verbatim: "name@example.com"))
+                    .textContentType(purpose == .changeEmail ? .emailAddress : .username)
+                    .autocorrectionDisabled()
                     #if os(iOS)
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.emailAddress)
                     #endif
-                    .focused($focused, equals: .code)
-                    .onChange(of: code) { _, new in
-                        let digits = EmailCode.code(from: new)
-                        if digits != new { code = digits }
-                        error = nil
-                    }
-                    .accessibilityIdentifier("email-code")
+                    .focused($focused, equals: .email)
+                    .submitLabel(.send)
+                    .onSubmit(send)
+                    .onChange(of: email) { error = nil }
+                    .accessibilityIdentifier("email-address")
+            }
+            MeDivider(inset: 20)
+            if isSent {
+                MeFieldRow { focused = .code } field: {
+                    TextField("6 位验证码", text: $code)
+                        .monospacedDigit()
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                        #endif
+                        .focused($focused, equals: .code)
+                        .onChange(of: code) { _, new in
+                            let digits = EmailCode.code(from: new)
+                            if digits != new { code = digits }
+                            error = nil
+                        }
+                        .accessibilityIdentifier("email-code")
+                }
+                MeDivider(inset: 20)
             }
             // 只在等重发时走秒。
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let wait = isSent ? emailCode.wait(at: context.date) : 0
-                Button(action: send) {
-                    HStack {
-                        Text(wait > 0 ? String(localized: "\(wait) 秒后可以重新发送")
-                             : isSent ? String(localized: "重新发送") : String(localized: "发送验证码"))
-                            .monospacedDigit()
-                        if isSending { ProgressView().controlSize(.small) }
-                    }
-                }
-                .disabled(wait > 0 || isSending || EmailCode.email(from: email) == nil)
+                MeActionRow(
+                    title: wait > 0 ? String(localized: "\(wait) 秒后可以重新发送")
+                        : isSent ? String(localized: "重新发送") : String(localized: "发送验证码"),
+                    isWorking: isSending, action: send)
+                    .monospacedDigit()
+                    .disabled(wait > 0 || isSending || EmailCode.email(from: email) == nil)
             }
             .accessibilityIdentifier("email-send")
         } footer: {
@@ -109,18 +112,21 @@ struct EmailAccountView: View {
     @State private var error: String?
     @State private var passwordError: String?
     @State private var isDone = false
+    @FocusState private var passwordFocused: Bool
 
     private var bound: String? { app.boundEmail?.address }
 
     var body: some View {
-        BeamForm {
+        MePage(String(localized: "邮箱")) {
             if let bound {
-                Section {
-                    StatusCard(tone: .success, title: bound, detail: detail(of: bound))
+                MeSection {
+                    MeRow { StatusCard(tone: .success, title: bound, detail: detail(of: bound)) } trailing: { EmptyView() }
                 }
             }
             if isDone {
-                Section { Text("邮箱换好了，下次用新邮箱登录。").foregroundStyle(StatusTone.success.color) }
+                MeSection {
+                    MeRow { Text("邮箱换好了，下次用新邮箱登录。").foregroundStyle(StatusTone.success.color) } trailing: { EmptyView() }
+                }
             } else {
                 EmailCodeSection(
                     emailCode: emailCode, purpose: .changeEmail,
@@ -128,13 +134,16 @@ struct EmailAccountView: View {
                     note: bound == nil ? String(localized: "绑定后用它登录，忘了密码也靠它找回。别的用户看不到。")
                         : String(localized: "换好后用新邮箱登录，原来的就不能登录了。"),
                     email: $email, code: $code, error: $error, isLocked: isWorking)
-                Section {
-                    SecureField("登录密码", text: $password)
-                        .textContentType(.password)
-                        .submitLabel(.done)
-                        .onSubmit(submit)
-                        .onChange(of: password) { passwordError = nil }
-                        .accessibilityIdentifier("email-password")
+                MeSection {
+                    MeFieldRow { passwordFocused = true } field: {
+                        SecureField("登录密码", text: $password)
+                            .textContentType(.password)
+                            .focused($passwordFocused)
+                            .submitLabel(.done)
+                            .onSubmit(submit)
+                            .onChange(of: password) { passwordError = nil }
+                            .accessibilityIdentifier("email-password")
+                    }
                 } footer: {
                     if let passwordError {
                         Text(passwordError).foregroundStyle(Color.beamDanger)
@@ -144,25 +153,10 @@ struct EmailAccountView: View {
                         Text("确认是你本人。")
                     }
                 }
-                Section {
-                    Button(action: submit) {
-                        OnboardingButtonLabel(title: bound == nil ? String(localized: "绑定邮箱") : String(localized: "换邮箱"), isWorking: isWorking)
-                    }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                MeSubmitButton(title: bound == nil ? String(localized: "绑定邮箱") : String(localized: "换邮箱"), isWorking: isWorking, action: submit)
                     .disabled(isWorking || password.isEmpty || code.count != EmailCode.length)
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("邮箱")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
         .animation(Motion.snappy(reduceMotion), value: isDone)
         .task { await app.refreshEmail() }
     }
@@ -220,21 +214,26 @@ struct ResetPasswordSheet: View {
     @State private var isWorking = false
     @State private var error: String?
     @State private var passwordError: String?
+    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         NavigationStack {
-            BeamForm {
+            // 换邮箱页和这个面板共用 `EmailCodeSection`，一起用“我”那套卡片。
+            MePage(String(localized: "重置登录密码"), hidesTabBar: false) {
                 EmailCodeSection(
                     emailCode: emailCode, purpose: .resetPassword,
                     emailLabel: String(localized: "邮箱"), note: String(localized: "填这个账号的邮箱。"),
                     email: $email, code: $code, error: $error, isLocked: isWorking)
-                Section {
-                    SecureField("新密码", text: $new)
-                        .textContentType(.newPassword)
-                        .submitLabel(.done)
-                        .onSubmit(submit)
-                        .onChange(of: new) { passwordError = nil }
-                        .accessibilityIdentifier("reset-new-password")
+                MeSection {
+                    MeFieldRow { passwordFocused = true } field: {
+                        SecureField("新密码", text: $new)
+                            .textContentType(.newPassword)
+                            .focused($passwordFocused)
+                            .submitLabel(.done)
+                            .onSubmit(submit)
+                            .onChange(of: new) { passwordError = nil }
+                            .accessibilityIdentifier("reset-new-password")
+                    }
                 } footer: {
                     if let passwordError {
                         Text(passwordError).foregroundStyle(Color.beamDanger)
@@ -242,23 +241,10 @@ struct ResetPasswordSheet: View {
                         Text("至少 8 位。通行密钥和加密聊天不受影响。")
                     }
                 }
-                Section {
-                    Button(action: submit) {
-                        OnboardingButtonLabel(title: String(localized: "重置密码"), isWorking: isWorking)
-                    }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                MeSubmitButton(title: String(localized: "重置密码"), isWorking: isWorking, action: submit)
                     .disabled(isWorking || new.isEmpty || code.count != EmailCode.length)
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
             }
-            .formStyle(.grouped)
-            .navigationTitle("重置登录密码")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #else
+            #if os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }

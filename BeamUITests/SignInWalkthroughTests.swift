@@ -11,22 +11,24 @@ final class SignInWalkthroughTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// 注册：邮箱用过、换一个 → 验证码错、改对 → 密码太短、改对 → 填姓名 → 退回邮箱再走回来 →
+    /// 注册：邮箱注册过、直接到密码，回去换一个 → 验证码错、改对 → 密码太短、改对 → 填姓名 → 退回邮箱再走回来 →
     /// 用户名被占、换一个 → 邀请码错 → 对 → 进主界面。
     @MainActor
     func testRegister() {
         let app = launch("light")
         chooseServer(app, "register")
-        app.buttons["signin-mode-register"].tap()
+        app.buttons["signin-mode-email"].tap()
 
         enter("used@example.com", into: "signin-email", app)
         capture("register-1-email", app)
         submitWithReturn(app)
-        expectText("已经注册过了", app)
+        XCTAssertTrue(field("signin-password", app).waitForExistence(timeout: 10), "a registered email did not go to the password")
         settle(app)
         capture("register-2-email-used", app)
+        app.buttons["邮箱：used@example.com"].tap()
         replace("signin-email", with: "lin@example.com", app)
         app.buttons["signin-submit"].tap()
+        expectText("还没注册过", app)
 
         // 填满 6 位自动交，不按按钮。
         enter("111111", into: "signin-code", app)
@@ -81,7 +83,7 @@ final class SignInWalkthroughTests: XCTestCase {
     func testSignIn() {
         let app = launch("dark")
         chooseServer(app, "signin")
-        app.buttons["signin-mode-signin"].tap()
+        app.buttons["signin-mode-email"].tap()
 
         enter("alice@example.com", into: "signin-email", app)
         submitWithReturn(app)
@@ -127,7 +129,7 @@ final class SignInWalkthroughTests: XCTestCase {
         return app
     }
 
-    /// 欢迎页 → 继续 → 用自己的服务器，填假服务器的地址，停在“登录还是注册”。
+    /// 欢迎页 → 继续 → 用自己的服务器，填假服务器的地址，回到首屏。
     @MainActor
     private func chooseServer(_ app: XCUIApplication, _ name: String) {
         let welcome = app.buttons["welcome-continue"]
@@ -145,7 +147,7 @@ final class SignInWalkthroughTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.5)
         capture("\(name)-0-server", app)
         submitWithReturn(app, keepsKeyboard: false)
-        XCTAssertTrue(app.buttons["signin-mode-register"].waitForExistence(timeout: 10), "the server was not found")
+        XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 10), "the server was not found")
         Thread.sleep(forTimeInterval: 1)
     }
 

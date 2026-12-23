@@ -57,7 +57,7 @@ struct FailedState: View {
     }
 }
 
-/// 列表里没加载出来的一段：灰字说清楚，后面一颗小“重试”。长的说明不塞进玻璃按钮里（硬规则 27）。
+/// 列表里没加载出来的一段：灰字说清楚，后面一颗小“重试”。长的说明不塞进玻璃按钮里（硬规则 29）。
 struct RetryNote: View {
     let message: String
     let retry: () -> Void
@@ -87,7 +87,7 @@ extension View {
     }
 
     /// 浮在内容上面、写着一句话以上说明的提示条：纯色卡片、一圈细边、淡淡的影子。
-    /// 不用玻璃（用户 2026-12-23：长字说明不要用液态玻璃，硬规则 27）。
+    /// 不用玻璃（用户 2026-12-23：长字说明不要用液态玻璃，硬规则 29）。
     func noticeCard() -> some View {
         background {
             RoundedRectangle.beamCard
@@ -114,7 +114,7 @@ struct HairlineDivider: View {
 }
 
 /// 要提醒的异常（出错、要用户处理）：普通白底的一行，彩色圆点 + 红 / 蓝标题，下面一句说明。
-/// 不加状态色底（用户 2026-12-14 否掉空大的彩色卡片）；平常的状态用 `StatusValueRow`。
+/// 不加状态色底（用户 2026-12-14 否掉空大的彩色卡片）；平常的状态用 `MeStatusRow`。
 struct StatusCard: View {
     let tone: StatusTone
     let title: String
@@ -140,21 +140,6 @@ struct StatusCard: View {
     }
 }
 
-/// 分组里显示状态的一行：左边名称，行尾状态文字用状态色（红、蓝、绿，未知灰）；说明放分组脚注。
-/// 不做带底色的大卡片（用户 2026-12-14：绿字可以，空大的彩色卡片不要）。
-struct StatusValueRow: View {
-    let title: String
-    let value: String
-    let tone: StatusTone
-
-    var body: some View {
-        LabeledContent(title) {
-            Text(value)
-                .foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
-        }
-    }
-}
-
 /// 引导流程（欢迎页、登录注册）唯一的提交按钮：玻璃胶囊，居中，宽 220、高约 44。
 /// 不做整宽，用户嫌整宽 50 高的按钮太大（2026-12-13）。
 struct OnboardingButtonLabel: View {
@@ -165,15 +150,14 @@ struct OnboardingButtonLabel: View {
         ZStack {
             Text(title)
                 .opacity(isWorking ? 0 : 1)
-            if isWorking {
-                ProgressView()
-            }
+            if isWorking { WaitingDots() }
         }
         .font(.body.weight(.semibold))
         .multilineTextAlignment(.center)
         .padding(.horizontal, 16)
         .frame(minWidth: 220)
         .padding(.vertical, 5)
+        .modifier(BusyLabel(title: title, isWorking: isWorking))
     }
 }
 
@@ -189,7 +173,7 @@ struct ButtonLabel: View {
         ZStack {
             Text(title)
                 .opacity(isWorking ? 0 : 1)
-            if isWorking { ProgressView() }
+            if isWorking { WaitingDots() }
         }
         .font(.body.weight(.semibold))
         .lineLimit(1)
@@ -198,6 +182,20 @@ struct ButtonLabel: View {
         .frame(minWidth: width)
         .frame(maxWidth: width == nil ? .infinity : nil)
         .padding(.vertical, 5)
+        .modifier(BusyLabel(title: title, isWorking: isWorking))
+    }
+}
+
+/// 按钮在等服务器时文字换成了三个点：旁白照样读按钮的名字，加一句“正在处理”。
+private struct BusyLabel: ViewModifier {
+    let title: String
+    let isWorking: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(isWorking ? String(localized: "正在处理") : "")
     }
 }
 
@@ -406,7 +404,7 @@ extension View {
     }
 }
 
-/// 设置这类分组表单：底色、卡片色和别的页面用同一套（`beamBackground` / `beamSurface`，docs/DESIGN.md 硬规则 16），
+/// 弹出面板里的分组表单（“我”的二级页面用 `MePage`，见 CardList.swift）：底色、卡片色和别的页面用同一套（`beamBackground` / `beamSurface`，docs/DESIGN.md 硬规则 16），
 /// 以后再调颜色只改 Theme 一处，表单跟着变。
 /// 某一行自己写了 `.listRowBackground(...)`（比如透明的按钮行）照旧以它自己的为准。
 struct BeamForm<Content: View>: View {
@@ -420,10 +418,10 @@ struct BeamForm<Content: View>: View {
                 .listRowSeparatorTint(Color.beamSeparator)
         }
         .formStyle(.grouped)
-        // 照 Luma：很浅的灰底、白卡片，卡片之间空 20，一行 52 高（用户 2026-12-18 定）。
+        // 照 Luma：很浅的灰底、白卡片（用户 2026-12-18 定）；卡片之间空 24、一行 53 高，和“我”页一样（硬规则 28）。
         // 保留系统 Form（键盘避让、菜单、输入框焦点、左右滑都照系统的），只改样子。
-        .listSectionSpacing(20)
-        .environment(\.defaultMinListRowHeight, 52)
+        .listSectionSpacing(24)
+        .environment(\.defaultMinListRowHeight, 53)
         .scrollContentBackground(.hidden)
         .background(Color.beamBackground)
         #else

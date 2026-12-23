@@ -46,16 +46,13 @@ struct MediaBrowserView: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch model.phase {
-        case .loading:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .failed(let message):
+        if case .failed(let message) = model.phase {
             FailedState(title: String(localized: "没打开"), systemImage: "photo.on.rectangle.angled", message: message) {
                 model.prepareRetry()
                 openAttempt += 1
             }
-        case .ready:
+        } else {
+            // 打开、取第一页是同一次等待：都由 `footer` 里的骨架顶着。
             library
         }
     }
@@ -72,6 +69,12 @@ struct MediaBrowserView: View {
             }
             .padding(.bottom, 24)
             .animation(Motion.standard(reduceMotion), value: filter)
+        }
+        // 离底还有一屏就先翻下一页，一般滑到时已经在了。
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height < geometry.containerSize.height
+        } action: { _, isNearEnd in
+            if isNearEnd { model.loadOlder(automatic: true) }
         }
     }
 
@@ -129,7 +132,6 @@ struct MediaBrowserView: View {
 
     // MARK: 底部
 
-    /// 还没翻到头：转圈，出现在屏幕上就接着往前翻（一页没有附件也接着翻，靠 `olderPages` 重新触发）。
     private var emptyTitle: String {
         switch filter {
         case .all: String(localized: "还没有照片和文件")
@@ -139,6 +141,8 @@ struct MediaBrowserView: View {
         }
     }
 
+    /// 还没翻到头：出现在屏幕上就接着往前翻（一页没有附件也接着翻，靠 `olderPages` 重新触发）。
+    /// 一张都还没有时放骨架，已经有了的放三个小点。
     @ViewBuilder private func footer(isEmpty: Bool) -> some View {
         if !model.reachedStart {
             if model.olderFailed {
@@ -146,10 +150,17 @@ struct MediaBrowserView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
             } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                    .task(id: model.olderPages) { model.loadOlder() }
+                ZStack {
+                    if isEmpty {
+                        MediaSkeleton()
+                    } else {
+                        Delayed { WaitingDots() }
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 24)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .task(id: model.olderPages) { model.loadOlder(automatic: true) }
             }
         } else if isEmpty {
             EmptyState(
@@ -184,7 +195,9 @@ private struct MediaCell: View {
     private var coverVerdict: SensitiveVerdict? {
         sensitive.coverVerdict(source: item.attachment.source, kind: item.attachment.kind, isOwn: item.isOwn)
     }
-    private var canShowPixels: Bool { image != nil && (!needsCheck || verdict != nil) }
+    private var canShowPixels: Bool { shown != nil && (!needsCheck || verdict != nil) }
+    /// 解码过的直接从内存里拿，第一帧就有图，不先闪一下灰块。露不露出来照样要过 `canShowPixels`。
+    private var shown: CGImage? { image ?? ThumbnailCache.image(for: item.attachment) }
 
     var body: some View {
         Button {
@@ -197,13 +210,14 @@ private struct MediaCell: View {
             Color.incomingBubble
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let image, canShowPixels {
-                        Image(decorative: image, scale: 1)
+                    if let shown, canShowPixels {
+                        Image(decorative: shown, scale: 1)
                             .resizable()
                             .scaledToFill()
                             .blur(radius: coverVerdict == nil ? 0 : 22)
-                    } else if needsCheck, image != nil, verdict == nil {
-                        ProgressView()
+                    } else if needsCheck, shown != nil, verdict == nil {
+                        Delayed { WaitingDots() }
+                            .foregroundStyle(.secondary)
                     } else if !item.attachment.hasImagePreview {
                         // 没有预览小图的视频：不下原视频，点开再下。
                         Image(systemName: "video.fill")
@@ -242,14 +256,7 @@ private struct MediaCell: View {
                     if model.downloading.contains(item.messageID) {
                         ZStack {
                             Color.black.opacity(0.3)
-                            if let progress = model.downloadProgress[item.messageID] {
-                                Text("\(Int(progress * 100))%")
-                                    .font(.caption.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                            } else {
-                                ProgressView().tint(.white)
-                            }
+                            TransferRing(value: model.downloadProgress[item.messageID], size: 40, showsPercent: false)
                         }
                     }
                 }
@@ -286,7 +293,7 @@ private struct MediaCell: View {
     }
 }
 
-/// 列表里的一个文档或语音：图标、文件名、“大小 · 谁发的 · 时间”；下载时行尾转圈。
+/// 列表里的一个文档或语音：图标、文件名、“大小 · 谁发的 · 时间”；下载时行尾一个进度圈，再点一下取消。
 private struct FileRow: View {
     let item: MediaLibrary.Item
     let model: ConversationModel
@@ -313,14 +320,7 @@ private struct FileRow: View {
                 }
                 Spacer(minLength: 8)
                 if model.downloading.contains(item.messageID) {
-                    if let progress = model.downloadProgress[item.messageID] {
-                        Text("\(Int(progress * 100))%")
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(StatusTone.progress.color)
-                    } else {
-                        ProgressView()
-                    }
+                    TransferRing(value: model.downloadProgress[item.messageID], color: .accentColor, size: 26, showsPercent: false)
                 }
             }
             .padding(.horizontal, 20)

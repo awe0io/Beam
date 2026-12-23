@@ -70,8 +70,9 @@ struct RecoveryKeyEntry: View {
     @ViewBuilder private var passkeyBlock: some View {
         switch passkeyState {
         case .checking:
-            HStack(spacing: 10) {
-                ProgressView()
+            HStack(spacing: 8) {
+                WaitingDots()
+                    .foregroundStyle(.secondary)
                 Text("正在检查通行密钥…")
                     .foregroundStyle(.secondary)
             }
@@ -277,7 +278,7 @@ struct RecoveryKeyEntry: View {
 /// 随后直接由通行密钥重新封存保护（不展示 48 位恢复密码）。
 struct IdentityResetButton: View {
     var title = String(localized: "重置备份")
-    /// 按钮上面的一句话（长的字不塞进玻璃按钮，硬规则 27）。
+    /// 按钮上面的一句话（长的字不塞进玻璃按钮，硬规则 29）。
     var question: String? = nil
     /// 页面上唯一的出路时用蓝色主按钮，否则普通玻璃。
     var prominent = false

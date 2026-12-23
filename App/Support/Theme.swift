@@ -184,14 +184,20 @@ enum Radius {
     static let small: CGFloat = 10
     /// 中等：聊天气泡、气泡里的图片、二维码底
     static let medium: CGFloat = 16
+    /// 文字气泡：单行 36 高时正好是胶囊
+    static let bubble: CGFloat = 18
+    /// 会话、登录页的输入框
+    static let input: CGFloat = 22
     /// 数据块
     static let block: CGFloat = 24
-    /// 卡片、输入框、扫码框
+    /// 卡片、扫码框
     static let card: CGFloat = 26
 }
 
 extension Shape where Self == RoundedRectangle {
     static var beamCard: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
+    static var beamBubble: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.bubble, style: .continuous) }
+    static var beamInput: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.input, style: .continuous) }
     static var beamMedium: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.medium, style: .continuous) }
 }
 

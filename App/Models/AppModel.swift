@@ -424,7 +424,8 @@ final class AppModel {
                     // 能不能当管理房间打开（“我 → 高级 → 服务器管理”）要服务器确认过（checkServerConsole）。
                     guard let self else { return }
                     if !rooms.isEmpty { self.roomsSettled = true }
-                    self.rooms = rooms.filter { !($0.isServerConsole && $0.membership == .joined) }
+                    self.listedRooms = rooms.filter { !($0.isServerConsole && $0.membership == .joined) }
+                    self.applyRoomChanges()
                     self.allRooms = rooms
                     self.updateBadge()
                     #if os(macOS)
@@ -510,12 +511,12 @@ final class AppModel {
         }
     }
 
-    /// 点聊天列表顶上的“没连上服务器”：马上重连，连上了（或者等了 8 秒还没连上）才收起转圈。已经连着就直接收起。
+    /// 点聊天列表顶上的“没连上服务器”：马上重连，连上了（或者等了 8 秒还没连上）才收起等待的小点。已经连着就直接收起。
     func reconnectNow() async {
         guard session != nil else { return }
         let deadline = ContinuousClock.now + .seconds(8)
         let current = chat
-        // 重连本身（还没建好聊天服务时是整个启动）可能一直等到网络超时：放到旁边做，转圈只等 8 秒。
+        // 重连本身（还没建好聊天服务时是整个启动）可能一直等到网络超时：放到旁边做，小点只等 8 秒。
         Task {
             if let current { await current.reconnect() } else { await startChat() }
         }
@@ -644,6 +645,48 @@ final class AppModel {
         }
     }
 
+    /// 已读、置顶、静音：先在列表里生效，再告诉服务器；没成就退回去、把错误抛给界面说。
+    /// 同一个聊天的几次改动按先后一个个发：连着点开再点关，前一次回话晚到也盖不掉后一次。
+    /// 只用在做错了也没关系、能退回去的操作上；拉黑、退群、踢设备这类要等服务器确认，不先假装成功。
+    func changeRoom(
+        _ roomID: String, _ change: @escaping (inout RoomSummary) -> Void,
+        send: @escaping @MainActor (any ChatService) async throws -> Void
+    ) async throws {
+        guard let chat else { throw ChatServiceError.unavailable }
+        let id = UUID()
+        roomChanges.append((id, roomID, change))
+        applyRoomChanges()
+        updateBadge()
+        defer {
+            roomChanges.removeAll { $0.id == id }
+            applyRoomChanges()
+            updateBadge()
+        }
+        let previous = roomSends[roomID]
+        let sending = Task {
+            _ = await previous?.result
+            // 排队时退出登录了：不发了。
+            guard self.roomChanges.contains(where: { $0.id == id }) else { return }
+            try await send(chat)
+        }
+        roomSends[roomID] = sending
+        defer { if roomSends[roomID] == sending { roomSends[roomID] = nil } }
+        try await sending.value
+        // 成了：记进列表本身，不等服务推新的一份（晚几毫秒到，中间会闪回旧样子）。期间退出登录了就不记。
+        if roomChanges.contains(where: { $0.id == id }), let index = listedRooms.firstIndex(where: { $0.id == roomID }) {
+            change(&listedRooms[index])
+        }
+    }
+
+    /// 服务推来的列表，加上还没等到服务器回话的几处改动，就是界面看到的。
+    private func applyRoomChanges() {
+        var shown = listedRooms
+        for change in roomChanges {
+            if let index = shown.firstIndex(where: { $0.id == change.roomID }) { change.apply(&shown[index]) }
+        }
+        rooms = shown
+    }
+
     /// 角标跟聊天列表的未读走：在这台设备或别的设备上读了，推送不一定会来改角标。
     private func updateBadge() {
         guard roomsSettled else { return }
@@ -708,6 +751,12 @@ final class AppModel {
 
     /// 聊天服务给的全部会话（含管理房间），挑管理房间用。
     private var allRooms: [RoomSummary] = []
+    /// 服务推来的聊天列表原样（界面看的 `rooms` 是它加上 `roomChanges`）。
+    @ObservationIgnored private var listedRooms: [RoomSummary] = []
+    /// 已经在界面上生效、还在等服务器的改动，按先后（见 `changeRoom`）。
+    @ObservationIgnored private var roomChanges: [(id: UUID, roomID: String, apply: (inout RoomSummary) -> Void)] = []
+    /// 每个聊天最后排上的那次发送，后面的等它发完。
+    @ObservationIgnored private var roomSends: [String: Task<Void, any Error>] = [:]
 
     private func updateServerConsole() {
         guard let id = verifiedConsoleID else {
@@ -1159,6 +1208,7 @@ final class AppModel {
         accountLocked = false
         lockCheckFailed = 0
         AvatarCache.clear()
+        ThumbnailCache.clear()
         storeUnencrypted = false
         roomsSettled = false
         needsPassword = false
@@ -1179,6 +1229,9 @@ final class AppModel {
         let chat = self.chat
         self.chat = nil
         rooms = []
+        listedRooms = []
+        roomChanges = []
+        roomSends = [:]
         allRooms = []
         serverConsole = nil
         verifiedConsoleID = nil
