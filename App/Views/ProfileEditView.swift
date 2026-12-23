@@ -137,7 +137,7 @@ struct AccountIDView: View {
                     let handle = app.handle(session.userID.description)
                     LabeledContent("现在的") {
                         Button {
-                            Clipboard.copy(handle)
+                            Clipboard.copy(app.accountIDs.address(session.userID.description))
                             copied = true
                         } label: {
                             Text(copied ? String(localized: "已拷贝") : handle)

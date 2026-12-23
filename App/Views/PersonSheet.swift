@@ -79,7 +79,7 @@ struct PersonSheet: View {
                             }
                         }
                         Button {
-                            Clipboard.copy(handle)
+                            Clipboard.copy(user.map { app.accountIDs.address($0.description) } ?? handle)
                             copied += 1
                         } label: {
                             Text(copied > 0 ? String(localized: "已拷贝") : handle)

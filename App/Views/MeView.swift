@@ -367,7 +367,7 @@ struct MeView: View {
             if let session = app.session {
                 // 点一下拷贝账号（加好友时发给对方）；长按还能分享。
                 Button {
-                    Clipboard.copy(app.handle(session.userID.description))
+                    Clipboard.copy(app.accountIDs.address(session.userID.description))
                     copiedAccount += 1
                 } label: {
                     Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝账户 ID") : app.handle(session.userID.description))
@@ -379,8 +379,8 @@ struct MeView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    Button("拷贝账户 ID", systemImage: "doc.on.doc") { Clipboard.copy(app.handle(session.userID.description)) }
-                    ShareLink(item: app.handle(session.userID.description)) { Label("分享账户 ID", systemImage: "square.and.arrow.up") }
+                    Button("拷贝账户 ID", systemImage: "doc.on.doc") { Clipboard.copy(app.accountIDs.address(session.userID.description)) }
+                    ShareLink(item: app.accountIDs.address(session.userID.description)) { Label("分享账户 ID", systemImage: "square.and.arrow.up") }
                     Button("修改账户 ID", systemImage: "pencil") { openMeRoute(.accountID) }
                 }
                 .opacity(headerOpacity)

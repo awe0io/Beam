@@ -51,6 +51,8 @@ extension AppTests {
             let people = ["@b0000002:beam.awe0.com", "@old:beam.awe0.com", "@same:beam.awe0.com", "@amy:example.com"]
             await ids.load(people)
             #expect(ids.handle(people[0]) == "@amyamy")
+            #expect(ids.address(people[0]) == "@amyamy")
+            #expect(ids.address(people[3]) == people[3])
             // 那一段现在是别人的账户 ID：写完整 ID，不冒充。
             #expect(ids.handle(people[1]) == people[1])
             #expect(ids.handle(people[2]) == "@same")

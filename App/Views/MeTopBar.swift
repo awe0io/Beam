@@ -109,7 +109,7 @@ struct MyQRCodeSheet: View {
                     HStack(spacing: 12) {
                         ShareLink(item: link) { Text("分享") }
                         Button {
-                            Clipboard.copy(app.handle(userID.description))
+                            Clipboard.copy(app.accountIDs.address(userID.description))
                             copied += 1
                         } label: {
                             Text(copied > 0 ? "已拷贝" : "拷贝账户 ID")

@@ -43,12 +43,17 @@ final class AccountIDs {
 
     // MARK: 显示
 
-    /// 给人看、拷贝、分享的写法：同一台服务器的写 `@账户 ID`，别的服务器上的写完整 ID。
+    /// 给人看的写法（拷贝、分享用 `address`）：同一台服务器的写 `@账户 ID`，别的服务器上的写完整 ID。
     func handle(_ userID: String) -> String {
         guard let id = MatrixUserID(userID), id.server == session?.userID.server else { return userID }
         if id == session?.userID, let own { return own.name.map { "@\($0)" } ?? userID }
         if let known = names[userID] { return known.map { "@\($0)" } ?? userID }
         return "@\(id.localpart)"
+    }
+
+    /// 拷贝、分享出去的写法。自己搭的服务器上的写完整 ID：别的服务器上的人只拿到 `@amy`，会按他自己的服务器去找。
+    func address(_ userID: String) -> String {
+        MatrixUserID(userID)?.isBeamServer == true ? handle(userID) : userID
     }
 
     /// 二维码里放的：没有账户 ID（只有完整 ID）时是 nil。

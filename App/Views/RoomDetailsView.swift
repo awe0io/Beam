@@ -149,7 +149,7 @@ struct RoomDetailsView: View {
                 if let other = details.otherUser {
                     // 姓名谁都能改、能重名，账户 ID 只有一个人有：点一下拷贝。只在对方主页（这里和 `PersonSheet`）上写。
                     Button {
-                        Clipboard.copy(app.handle(other.id))
+                        Clipboard.copy(app.accountIDs.address(other.id))
                         copied = true
                     } label: {
                         Text(copied ? String(localized: "已拷贝") : app.handle(other.id))
