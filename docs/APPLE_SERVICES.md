@@ -70,8 +70,8 @@
 
 ## 8. 系统相机扫好友二维码
 
-- “我的二维码”现在是 matrix.to 链接，用系统相机一扫会跳网页。改成 `https://beam.awe0.com/u/<用户名>`，关联域名加 `applinks:beam.awe0.com`，装了 Beam 的直接进加好友确认，没装的看到一页说明。
-- 只给 beam.awe0.com 的账号用；自托管的账号照旧 matrix.to。扫码页两种都认。落地页不查账号存不存在，免得被人拿来试用户名。
+- “我的二维码”现在是 matrix.to 链接，用系统相机一扫会跳网页。改成 `https://beam.awe0.com/u/<账户 ID>`，关联域名加 `applinks:beam.awe0.com`，装了 Beam 的直接进加好友确认，没装的看到一页说明。
+- 只给 beam.awe0.com 的账号用；自托管的账号照旧 matrix.to。扫码页两种都认。落地页不查账号存不存在，免得被人拿来试账户 ID。
 
 ## 记着，现在不做
 

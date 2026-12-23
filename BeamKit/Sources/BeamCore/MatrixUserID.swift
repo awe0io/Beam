@@ -35,17 +35,17 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         }
     }
 
-    /// Beam 官方服务器域名：这个服务器上的账号用 `https://beam.awe0.com/u/<用户名>` 当二维码和个人链接。
+    /// Beam 官方服务器域名：这个服务器上的账号用 `https://beam.awe0.com/u/<账户 ID>` 当二维码和个人链接。
     public static let beamServer = "beam.awe0.com" // l10n: 不翻
 
     public var isBeamServer: Bool { server.lowercased() == Self.beamServer }
 
-    /// 分享和“我的二维码”用的链接：beam.awe0.com 账号用通用链接（iPhone 系统相机一扫直接进 Beam），
-    /// 自托管账号（或用户名含 `/`）照旧用 `matrix.to`。
-    public var contactLink: URL {
-        if isBeamServer, !localpart.contains("/"), localpart != ".", localpart != "..",
+    /// 分享和“我的二维码”用的链接：beam.awe0.com 账号用通用链接（iPhone 系统相机一扫直接进 Beam），里面是现在的账户 ID，
+    /// 不是 Matrix ID；自托管账号（或没有账户 ID、含 `/`）用 `matrix.to`。
+    public func contactLink(username: String?) -> URL {
+        if isBeamServer, let username, !username.contains("/"), username != ".", username != "..",
            var components = URLComponents(string: "https://\(Self.beamServer)") { // l10n: 不翻
-            components.path = "/u/\(localpart)"
+            components.path = "/u/\(username)"
             if let url = components.url { return url }
         }
         var components = URLComponents(string: "https://matrix.to/")! // l10n: 不翻
@@ -53,9 +53,9 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         return components.url!
     }
 
-    /// 系统相机扫到的 Beam 通用链接：`https://beam.awe0.com/u/<用户名>`（容错去掉开头的 `@` 和末尾的 `/`）。
-    /// 只认 https、默认端口、beam.awe0.com 和单段合法用户名。
-    public static func fromUniversalLink(_ url: URL) -> MatrixUserID? {
+    /// 系统相机扫到的 Beam 通用链接：`https://beam.awe0.com/u/<账户 ID>`（容错去掉开头的 `@` 和末尾的 `/`）。
+    /// 只认 https、默认端口、beam.awe0.com 和单段合法账户 ID。
+    public static func fromUniversalLink(_ url: URL) -> ContactAddress? {
         guard url.scheme?.lowercased() == "https",
               url.host?.lowercased() == beamServer,
               url.port == nil,
@@ -70,12 +70,12 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         let raw = rest.hasPrefix("@") ? String(rest.dropFirst()) : rest
         let localpart = raw.lowercased()
         guard localpart != ".", localpart != "..", isValidLocalpart(localpart) else { return nil }
-        return MatrixUserID(localpart: localpart, server: beamServer)
+        return .username(localpart, server: beamServer)
     }
 
-    /// “扫一扫”扫到的好友二维码：`https://beam.awe0.com/u/<用户名>`、`https://matrix.to/#/@amy:example.com`
+    /// “扫一扫”扫到的好友二维码：`https://beam.awe0.com/u/<账户 ID>`、`https://matrix.to/#/@amy:example.com`
     /// （别的 Matrix 客户端也用）、`matrix:u/amy:example.com` 和直接写的 `@amy:example.com`。后面带的 `?via=` 之类不管。不是用户的返回 nil。
-    public static func fromQRCode(_ text: String) -> MatrixUserID? {
+    public static func fromQRCode(_ text: String) -> ContactAddress? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: trimmed), let user = fromUniversalLink(url) {
             return user
@@ -91,17 +91,17 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
         } else if trimmed.hasPrefix("@") {
             candidate = trimmed
         }
-        return candidate.flatMap { MatrixUserID($0.lowercased()) }
+        return candidate.flatMap { MatrixUserID($0.lowercased()) }.map(ContactAddress.account)
     }
 
-    /// “添加好友”里填的人：只填用户名就当作和自己同一台服务器（`lin` → `@lin:beam.awe0.com`），
+    /// “添加好友”里填的人：只填账户 ID 就是和自己同一台服务器的，
     /// 填完整 ID（`@lin:example.com`，`@` 可省）就照填的。去掉空白、转小写；不合规返回 nil。
-    public static func contact(fromInput input: String, defaultServer: String) -> MatrixUserID? {
+    public static func contact(fromInput input: String, defaultServer: String) -> ContactAddress? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text.hasPrefix("@") { text.removeFirst() }
-        if text.contains(":") { return MatrixUserID("@" + text) }
+        if text.contains(":") { return MatrixUserID("@" + text).map(ContactAddress.account) }
         guard isValidLocalpart(text), !defaultServer.isEmpty else { return nil }
-        return MatrixUserID(localpart: text, server: defaultServer)
+        return .username(text, server: defaultServer)
     }
 
     /// 该填用户名的地方填了邮箱（`lin@example.com`）：用户名里没有 `@`，开头那个除外。

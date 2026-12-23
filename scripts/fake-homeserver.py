@@ -7,7 +7,7 @@ mac runner 上跑不了 tuwunel（只有 Linux 二进制，也没有 Docker）�
 
     scripts/fake-homeserver.py [端口]
 
-- 已有账号 alice（邮箱 alice@example.com）/ password123；用户名 taken 已被占用；邀请码 beam-dev-token。
+- 已有账号 alice（邮箱 alice@example.com）/ password123；账户 ID taken 已被占用；邀请码 beam-dev-token。
 - 不真发邮件：邮箱验证码固定是 246810，used@example.com 已经注册过、别的都没注册过（回应格式照 server/mailcode/）。
 - 每个请求慢 0.6 秒，才看得到“正在输入”（BEAM_FAKE_DELAY 可改，单位秒）。
 - 只监听 127.0.0.1；日志只写方法、路径、状态码，不写请求内容。
@@ -31,6 +31,7 @@ users = {"alice": "password123", "taken": secrets.token_hex(16)}
 emails = {"alice@example.com": "alice", "used@example.com": "taken"}
 tokens = {}
 sessions = {}  # 会话 -> 做完的步骤
+account_ids = {}  # 改过的：账号 -> 账户 ID
 mails = {}  # sid -> {"email", "secret", "tries", "ok"}
 CODE = "246810"
 INVITE_STAGE, EMAIL_STAGE = "m.login.registration_token", "m.login.email.identity"
@@ -142,6 +143,21 @@ def login(body):
     return 200, {**grant(name), "home_server": SERVER_NAME}
 
 
+def account_id(method, name, body):
+    """自己的账户 ID（server/mailcode/usernames.py）：看、问行不行、改。"""
+    if method == "POST":
+        wanted = body.get("username", "")
+        if name in account_ids:
+            return 403, {"errcode": "IO.AWE0.BEAM_USERNAME_TOO_SOON", "error": "Username was changed less than a year ago",
+                         "next_change": account_ids[name][1]}
+        if wanted in users or any(wanted == taken for taken, _ in account_ids.values()):
+            return error(400, "M_USER_IN_USE", "Username is taken")
+        if not body.get("check"):
+            account_ids[name] = wanted, int((time.time() + 365 * 86400) * 1000)
+    now, next_change = account_ids.get(name, (name, None))
+    return 200, {"username": now, "next_change": next_change}
+
+
 def answer(method, path, query, token, body):
     if path == "/.well-known/matrix/client":
         return error(404, "M_NOT_FOUND", "Not found.")
@@ -160,9 +176,11 @@ def answer(method, path, query, token, body):
     if method == "POST" and path == "/_beam/email/login":
         return email_login(body)
     if method == "GET" and path == "/_beam/email":
-        return 200, {"code_length": 6, "code_lifetime": 600, "login": True}
+        return 200, {"code_length": 6, "code_lifetime": 600, "login": True, "usernames": True}
     if method == "POST" and path == "/_beam/email/verify":
         return verify_code(body)
+    if path == "/_beam/username":
+        return account_id(method, tokens[token][0], body) if token in tokens else error(401, "M_UNKNOWN_TOKEN", "Unknown access token.")
     if method == "POST" and path == "/_matrix/client/v3/login":
         return login(body)
     if path in ("/_matrix/client/v3/account/whoami", "/_matrix/client/v3/logout"):

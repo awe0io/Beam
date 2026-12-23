@@ -44,6 +44,10 @@ struct ReportCard: View {
             }
             if let targetID = report.targetUser {
                 field(report.isMessageReport ? String(localized: "发消息的人") : String(localized: "被举报的人"), value: name(of: targetID))
+                // 改过账户 ID 的：完整 ID 里看不出来，另写一行。
+                if let user = MatrixUserID(targetID), user.server == server, app.handle(targetID) != "@\(user.localpart)" {
+                    field(String(localized: "账户 ID"), value: app.handle(targetID))
+                }
             }
             if case .room(_, let roomID, _) = report {
                 field(String(localized: "聊天"), value: roomID)
@@ -225,7 +229,7 @@ struct ReportCard: View {
     private var targetName: String {
         guard let targetID = report.targetUser else { return "" }
         if case .loaded(let status?) = target, let display = status.displayName, !display.isEmpty { return display }
-        return MatrixUserID(targetID)?.localpart ?? targetID
+        return app.handle(targetID)
     }
 
     private var confirmTitle: String {
@@ -260,6 +264,7 @@ struct ReportCard: View {
 
     private func refresh() async {
         if let targetID = report.targetUser {
+            await app.accountIDs.load([targetID])
             if target == .failed { target = .loading }
             do {
                 target = .loaded(try await app.adminUserStatus(targetID))

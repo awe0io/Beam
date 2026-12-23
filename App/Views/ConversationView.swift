@@ -176,7 +176,7 @@ struct ConversationView: View {
             ) { message in
                 Button("拉黑", role: .destructive) { block(message.senderID, name: message.senderName) }
             } message: { message in
-                Text("\(message.senderID) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
+                Text("对方的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
             }
             .topNotice(String(localized: "已拉黑"), message: $blockedNotice, tone: .success)
             // 消息里的网址在应用内浏览器里打开，看完点“完成”回到聊天。
@@ -3029,7 +3029,7 @@ private struct FloatingStatus: View {
 
 /// 会话顶上：有人的加密身份变了（docs/M2.md §2.3）。浮在消息上面，纯色卡片托底；
 /// 左边红字标题 + 一句说明（没成功时换成红字原因），右边一个小按钮确认。几个人一起变了就一起确认。
-/// 好几个人的加密身份变了：每人一行（名字 + 账号），分别确认。都确认完自己收起。
+/// 好几个人的加密身份变了：每人一行，分别确认。都确认完自己收起。
 private struct IdentityChangesSheet: View {
     let model: ConversationModel
     @Environment(\.dismiss) private var dismiss
@@ -3040,15 +3040,9 @@ private struct IdentityChangesSheet: View {
                 Section {
                     ForEach(model.identityChanges) { change in
                         HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(change.name).font(.body.weight(.medium))
-                                Text(change.userID)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityElement(children: .combine)
+                            Text(change.name)
+                                .font(.body.weight(.medium))
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             Button("确认") { model.acceptIdentityChanges([change]) }
                                 .buttonStyle(.glass)
                                 .buttonBorderShape(.capsule)

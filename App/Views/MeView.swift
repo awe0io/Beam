@@ -33,7 +33,7 @@ enum AutoDownload: String, CaseIterable, Identifiable {
 }
 
 /// “我”：顶部大头像、姓名和账号（像 Telegram 的设置页，用户 2026-12-13 要的），
-/// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”改姓名。
+/// 下面是“设置头像”、聊天记录备份状态卡片和分组列表。右上角“编辑”进编辑资料（姓名、账户 ID）。
 ///
 /// 头像往上滚时被吸进灵动岛的动效移植自 Innei/Yohaku（它照 Telegram 的遮罩动画做的，见 `IslandAvatarView`）：
 /// 不画假的灵动岛，头像本身被裁成吸进岛下沿的形状、变黑变糊，最后藏到真岛下面（用户 2026-12-13 定的）。
@@ -45,8 +45,6 @@ struct MeView: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage("autoDownload") private var autoDownload: AutoDownload = .wifi
-    @State private var isEditingName = false
-    @State private var editingName = ""
     @State private var isPickingAvatar = false
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var isUploadingAvatar = false
@@ -166,21 +164,6 @@ struct MeView: View {
         } message: {
             Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用通行密钥恢复。")
         }
-        .alert("修改姓名", isPresented: $isEditingName) {
-            TextField("姓名", text: $editingName)
-                // Matrix 对姓名长度有限制，太长服务器会拒，这里先截住。
-                // 只截用户新输入的；原来就超长的姓名不动，打开再关掉不会被改掉。
-                .onChange(of: editingName) { _, new in
-                    if new != displayName, new.count > Self.maxNameLength {
-                        editingName = String(new.prefix(Self.maxNameLength))
-                    }
-                }
-            Button("取消", role: .cancel) {}
-            Button("保存", action: saveEditedName)
-                .disabled(editingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: {
-            Text("别人在聊天里看到的名字。")
-        }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
             ScanToSignInView { roomID, name in
@@ -207,6 +190,10 @@ struct MeView: View {
         }
         .navigationDestination(for: MeRoute.self) { route in
             switch route {
+            case .profile:
+                ProfileEditView()
+            case .accountID:
+                AccountIDView()
             case .privacyAndSecurity:
                 PrivacyAndSecurityView { isExplainingStoreEncryption = true }
             case .appLock:
@@ -382,10 +369,10 @@ struct MeView: View {
             if let session = app.session {
                 // 点一下拷贝账号（加好友时发给对方）；长按还能分享。
                 Button {
-                    Clipboard.copy(session.userID.description)
+                    Clipboard.copy(app.accountIDs.address(session.userID.description))
                     copiedAccount += 1
                 } label: {
-                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝用户名") : app.handle(session.userID.description))
+                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝账户 ID") : app.handle(session.userID.description))
                         .font(.system(size: subtitleFontSize))
                         .foregroundStyle(copiedAccount > 0 && showsCopied ? StatusTone.success.color : .secondary)
                         .lineLimit(1)
@@ -394,12 +381,13 @@ struct MeView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    Button("拷贝用户名", systemImage: "doc.on.doc") { Clipboard.copy(session.userID.description) }
-                    ShareLink(item: session.userID.description) { Label("分享用户名", systemImage: "square.and.arrow.up") }
+                    Button("拷贝账户 ID", systemImage: "doc.on.doc") { Clipboard.copy(app.accountIDs.address(session.userID.description)) }
+                    ShareLink(item: app.accountIDs.address(session.userID.description)) { Label("分享账户 ID", systemImage: "square.and.arrow.up") }
+                    Button("修改账户 ID", systemImage: "pencil") { openMeRoute(.accountID) }
                 }
                 .opacity(headerOpacity)
-                .accessibilityLabel("用户名 \(app.handle(session.userID.description))")
-                .accessibilityHint("拷贝用户名")
+                .accessibilityLabel("账户 ID \(app.handle(session.userID.description))")
+                .accessibilityHint("拷贝账户 ID")
                 .sensoryFeedback(.success, trigger: copiedAccount)
                 .task(id: copiedAccount) {
                     guard copiedAccount > 0 else { return }
@@ -429,8 +417,7 @@ struct MeView: View {
         } onShowQRCode: {
             isShowingQRCode = true
         } onEdit: {
-            editingName = displayName
-            isEditingName = true
+            openMeRoute(.profile)
         }
     }
 
@@ -440,6 +427,11 @@ struct MeView: View {
         var items: [SettingsSearchItem] = [
             SettingsSearchItem(id: "avatar", title: String(localized: "更换头像"), systemImage: "camera",
                                keywords: [String(localized: "头像")], target: .row("avatar")),
+            SettingsSearchItem(id: "name", title: String(localized: "姓名"), parent: String(localized: "编辑资料"), systemImage: "person",
+                               keywords: [String(localized: "改名"), String(localized: "昵称"), String(localized: "用户名")],
+                               target: .route(.profile)),
+            SettingsSearchItem(id: "accountID", title: String(localized: "账户 ID"), parent: String(localized: "编辑资料"), systemImage: "at",
+                               keywords: [String(localized: "用户名"), String(localized: "改名")], target: .route(.accountID)),
             SettingsSearchItem(id: "privacyAndSecurity", title: privacy, systemImage: "lock.shield",
                                keywords: [String(localized: "安全"), String(localized: "隐私")], target: .route(.privacyAndSecurity)),
             SettingsSearchItem(id: "blocked", title: String(localized: "已屏蔽的用户"), parent: privacy, systemImage: "nosign",
@@ -514,24 +506,13 @@ struct MeView: View {
     }
     #endif
 
-    private static let maxNameLength = 64
-
     private var editButton: some View {
-        Button("编辑") {
-            editingName = displayName
-            isEditingName = true
-        }
+        Button("编辑") { openMeRoute(.profile) }
             #if os(iOS)
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
             #endif
             .disabled(app.chat == nil)
-    }
-
-    private func saveEditedName() {
-        let trimmed = editingName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != displayName, app.chat != nil else { return }
-        Task { await app.rename(trimmed) }
     }
 
     private var attachmentCacheLabel: some View {
@@ -871,7 +852,7 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, acknowledgements, deactivate
+    case profile, accountID, privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, acknowledgements, deactivate
 }
 
 /// “开源致谢”列的项目，和仓库里的 THIRD_PARTY_NOTICES.md 对应（有的许可要求注明作者并附链接）。
@@ -1005,6 +986,10 @@ struct BlockedUsersView: View {
     @State private var users: [String]?
     /// 正在取消屏蔽的人：等服务器确认了才从列表里去掉。
     @State private var unblocking: Set<String> = []
+    /// 姓名（问不到的先写账户 ID）。
+    @State private var names: [String: String] = [:]
+    /// 点了名字，看他的主页。
+    @State private var shown: ContactLinkTarget?
     @State private var error: String?
 
     var body: some View {
@@ -1018,7 +1003,17 @@ struct BlockedUsersView: View {
                 list
             }
         }
-        .task { users = await app.chat?.blockedUsers() ?? [] }
+        .task {
+            let blocked = await app.chat?.blockedUsers() ?? []
+            users = blocked
+            for id in blocked {
+                guard !Task.isCancelled, let user = MatrixUserID(id) else { continue }
+                if let name = try? await app.chat?.displayName(of: user) { names[id] = name }
+            }
+        }
+        .sheet(item: $shown) { target in
+            PersonSheet(address: target.address, canChat: false, open: { _ in })
+        }
         .topNotice(String(localized: "没成功"), message: $error)
     }
 
@@ -1028,9 +1023,16 @@ struct BlockedUsersView: View {
                 ForEach(users, id: \.self) { user in
                     if user != users.first { MeDivider(inset: 20) }
                     MeRow {
-                        Text(user)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        Button {
+                            shown = MatrixUserID(user).map { ContactLinkTarget(address: .account($0)) }
+                        } label: {
+                            Text(names[user] ?? app.handle(user))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .verticalHitPadding(12)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("看对方主页")
                     } trailing: {
                         Button { unblock(user) } label: {
                             ZStack {
@@ -1042,7 +1044,7 @@ struct BlockedUsersView: View {
                         .buttonBorderShape(.capsule)
                         .controlSize(.small)
                         .disabled(unblocking.contains(user))
-                        .accessibilityLabel("取消屏蔽 \(user)")
+                        .accessibilityLabel("取消屏蔽 \(names[user] ?? app.handle(user))")
                     }
                 }
             } footer: {

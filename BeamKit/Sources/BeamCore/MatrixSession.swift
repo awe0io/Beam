@@ -135,6 +135,15 @@ public protocol MatrixSession: Sendable {
     /// 换邮箱（要登录密码），返回换好的。
     func changeEmail(password: String, proof: EmailProof) async throws -> String
 
+    // 账户 ID（Username.swift）。服务器有没有这套看 `EmailSupport.usernames`。
+    func ownUsername() async throws -> OwnUsername
+    /// 改账户 ID，一年一次。`onlyChecking` 只问行不行。
+    func changeUsername(to name: String, onlyChecking: Bool) async throws -> OwnUsername
+    /// 这个账户 ID 现在是谁的，没有抛 `userNotFound`。
+    func findUser(username: String) async throws -> MatrixUserID
+    /// 这些账号的账户 ID（一次最多 50 个），没改过的不在结果里，值是 nil 的显示完整 ID。
+    func usernames(of userIDs: [String]) async throws -> [String: String?]
+
     /// 拿存着的令牌问服务器还认不认（whoami）。失效就清掉本机凭据。
     func validate() async -> SessionValidation
     /// 软退出后重新输入密码：用同一个设备 ID 登录，换新令牌，数据库密钥沿用。
@@ -358,6 +367,22 @@ public actor RESTMatrixSession: MatrixSession {
 
     public func changeEmail(password: String, proof: EmailProof) async throws -> String {
         try await authorized { try await self.client.changeEmail(password: password, proof: proof, credentials: $0) }
+    }
+
+    public func ownUsername() async throws -> OwnUsername {
+        try await authorized { try await self.client.ownUsername($0) }
+    }
+
+    public func changeUsername(to name: String, onlyChecking: Bool) async throws -> OwnUsername {
+        try await authorized { try await self.client.changeUsername(to: name, onlyChecking: onlyChecking, credentials: $0) }
+    }
+
+    public func findUser(username: String) async throws -> MatrixUserID {
+        try await authorized { try await self.client.findUser(username: username, credentials: $0) }
+    }
+
+    public func usernames(of userIDs: [String]) async throws -> [String: String?] {
+        try await authorized { try await self.client.usernames(of: userIDs, credentials: $0) }
     }
 
     public func verifyEmailCode(_ code: String, proof: EmailProof, on homeserver: URL) async throws {

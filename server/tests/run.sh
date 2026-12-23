@@ -73,6 +73,7 @@ $DOCKER create --name "$NAME-code" --network "$NAME-out" -p "127.0.0.1:$CODE_POR
   -e BEAM_SMTP_LISTEN=beam-mailcode-smtp -e BEAM_MAIL_HOST=mail.test -e BEAM_MAIL_PORT=2526 -e BEAM_MAIL_SECURITY=none \
   --env-file "$WORK/apple.env" -e BEAM_APPLE_URL=http://apple.test:8081 -v "$WORK/apple:/data" -v "$WORK/secrets:/run/secrets:ro" \
   -e BEAM_APPLE_KEY_FILE=/run/apple-key.p8 -v "$WORK/apple/key.p8:/run/apple-key.p8:ro" -e BEAM_LOOKUP_TOKEN_FILE=/run/secrets/lookup-token \
+  -e BEAM_USERNAMES_DATABASE=/data/usernames.db \
   -e "BEAM_MAIL_FROM=Beam <noreply@beam.test>" "$CODE_IMAGE" >/dev/null
 $DOCKER network connect --alias beam-mailcode-smtp "$NAME-in" "$NAME-code"
 $DOCKER start "$NAME-code" >/dev/null

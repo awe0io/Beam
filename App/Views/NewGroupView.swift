@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 // 新建群聊（聊天页右上角“+”→“新建群聊”）和群聊详情里的“邀请成员”。
-// 优先列出已有私聊好友直接勾选，顶部搜索框既可筛选好友，也可输入非好友的用户名按服务器核对后补加；
+// 优先列出已有私聊好友直接勾选，顶部搜索框既可筛选好友，也可输入非好友的账户 ID，问过服务器后补加；
 // 主操作按钮贴在底部（键盘升起时紧挨键盘上方），打完字大拇指顺手就能点。
 
 /// 选中的一个人。
@@ -13,7 +13,7 @@ struct PickedMember: Identifiable, Hashable {
     var id: String { user.description }
 }
 
-/// 勾选好友或输用户名核对，攒成名单。
+/// 勾选好友或输账户 ID 核对，攒成名单。
 @MainActor
 @Observable
 final class MemberPickerModel {
@@ -25,7 +25,7 @@ final class MemberPickerModel {
     private(set) var error: String?
     /// 每次没加上加一（输入框晃一下、警告触感）。
     private(set) var rejections = 0
-    /// 每通过用户名加上一个加一（成功触感）。
+    /// 每通过账户 ID 加上一个加一（成功触感）。
     private(set) var additions = 0
     /// 每次勾选/取消勾选好友加一（选择触感）。
     private(set) var selections = 0
@@ -52,9 +52,17 @@ final class MemberPickerModel {
         guard !isChecking, let chat = app.chat else { return }
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        guard let user = MatrixUserID.contact(fromInput: text, defaultServer: app.session?.userID.server ?? "") else {
+        guard let address = MatrixUserID.contact(fromInput: text, defaultServer: app.session?.userID.server ?? "") else {
             return reject(MatrixUserID.looksLikeEmail(text)
-                ? String(localized: "填对方的用户名，不是邮箱") : MatrixAccountError.invalidUsername.message)
+                ? String(localized: "填对方的账户 ID，不是邮箱") : String(localized: "账户 ID 里只有小写字母、数字和下划线"))
+        }
+        isChecking = true
+        defer { isChecking = false }
+        let user: MatrixUserID
+        do {
+            user = try await app.accountIDs.find(address)
+        } catch {
+            return reject(error.userMessage)
         }
         if user == app.session?.userID { return reject(String(localized: "这是你自己，建群时会自动带上你")) }
         if members.contains(where: { $0.user == user }) { return reject(String(localized: "已经选过了")) }
@@ -66,8 +74,6 @@ final class MemberPickerModel {
             additions += 1
             return
         }
-        isChecking = true
-        defer { isChecking = false }
         do {
             let name = try await chat.displayName(of: user)
             // 等服务器期间输入框又改了：这个结果照样加上（核对的是当时输的那个人），只是不清掉新输的。
@@ -90,7 +96,7 @@ final class MemberPickerModel {
     }
 }
 
-/// 选人主体：顶部搜索 / 输用户名框、已选成员胶囊条、已有好友勾选列表。
+/// 选人主体：顶部搜索 / 输账户 ID 的框、已选成员胶囊条、已有好友勾选列表。
 private struct MemberPickerBody: View {
     @Bindable var model: MemberPickerModel
     var isLocked = false
@@ -112,8 +118,7 @@ private struct MemberPickerBody: View {
         let needle = trimmedInput.lowercased()
         return availableContacts.filter {
             $0.name.lowercased().contains(needle)
-                || $0.user.localpart.lowercased().contains(needle)
-                || $0.id.lowercased().contains(needle)
+                || app.handle($0.id).contains(needle)
         }
     }
 
@@ -155,7 +160,7 @@ private struct MemberPickerBody: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索好友或输入用户名", text: $model.input)
+            TextField("搜索好友或输入账户 ID", text: $model.input)
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .autocorrectionDisabled()
@@ -164,13 +169,13 @@ private struct MemberPickerBody: View {
                 .keyboardType(.asciiCapable)
                 #endif
                 .submitLabel(.done)
-                .onSubmit(addByUsername)
+                .onSubmit(addByID)
                 .accessibilityIdentifier("member-username")
             if model.isChecking {
                 WaitingDots()
                     .foregroundStyle(.secondary)
             } else if !trimmedInput.isEmpty {
-                Button("添加", action: addByUsername)
+                Button("添加", action: addByID)
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
                     .controlSize(.small)
@@ -241,8 +246,8 @@ private struct MemberPickerBody: View {
             }
         } else if let server = app.session?.userID.server {
             Text(availableContacts.isEmpty
-                ? String(localized: "还没有聊过天的好友。在上面输入对方在 \(server) 上的用户名（别的服务器填完整 ID，比如 @amy:example.com），点“添加”即可拉人。")
-                : String(localized: "没有匹配的好友。如果对方还不是好友，点上面“添加”按用户名查找。"))
+                ? String(localized: "还没有聊过天的好友。在上面输入对方在 \(server) 上的账户 ID，点“添加”即可拉人。")
+                : String(localized: "没有匹配的好友。如果对方还不是好友，点上面“添加”按账户 ID 查找。"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
@@ -256,18 +261,10 @@ private struct MemberPickerBody: View {
         } label: {
             HStack(spacing: 12) {
                 Avatar(name: contact.name, size: 36, colorSeed: contact.id)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(contact.name)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    // 完整 ID 别人改不了，姓名谁都能改：拿不准是不是本人看这个。
-                    Text(contact.id)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                Text(contact.name)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
                 Spacer(minLength: 8)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
@@ -284,14 +281,14 @@ private struct MemberPickerBody: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func addByUsername() {
+    private func addByID() {
         Task {
             await model.add(using: app, knownContacts: availableContacts)
         }
     }
 }
 
-/// 新建群聊：第一步选好友（或按用户名补加），第二步填可选群名并建群；主按钮贴在底部 / 键盘上方。
+/// 新建群聊：第一步选好友（或按账户 ID 补加），第二步填可选群名并建群；主按钮贴在底部 / 键盘上方。
 struct NewGroupSheet: View {
     let onCreated: (_ roomID: String, _ name: String) -> Void
 
@@ -381,16 +378,9 @@ struct NewGroupSheet: View {
                             }
                             HStack(spacing: 12) {
                                 Avatar(name: member.name, size: 36, colorSeed: member.id)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(member.name)
-                                        .font(.body)
-                                        .lineLimit(1)
-                                    Text(member.id)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
+                                Text(member.name)
+                                    .font(.body)
+                                    .lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 20)
@@ -445,7 +435,7 @@ struct NewGroupSheet: View {
     }
 }
 
-/// 群聊详情里的“邀请成员”：共用同一套好友勾选 + 用户名补加组件，按钮贴在底部。
+/// 群聊详情里的“邀请成员”：共用同一套好友勾选 + 账户 ID 补加组件，按钮贴在底部。
 struct InviteMembersSheet: View {
     let roomID: String
     /// 已经在群里的人的完整 ID。

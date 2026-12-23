@@ -17,7 +17,8 @@ tuwunel 注册时能要求验证邮箱，但只会发一封英文的链接邮件
    M_LIMIT_EXCEEDED           429  tuwunel 那边按 IP 限流，等一下再试（不算一次）
    M_UNKNOWN                  502  连不上 tuwunel（不算一次）
 
-邮箱登录、换邮箱（配了 BEAM_LOOKUP_TOKEN_FILE 才开）在 login.py；苹果登录（配了 BEAM_APPLE_CLIENT_ID 才开）在 apple.py，接口是 /_beam/apple 开头的那几个。
+邮箱登录、换邮箱（配了 BEAM_LOOKUP_TOKEN_FILE 才开）在 login.py；苹果登录（配了 BEAM_APPLE_CLIENT_ID 才开）在 apple.py，接口是 /_beam/apple 开头的那几个；
+账户 ID（配了 BEAM_USERNAMES_DATABASE 才开）在 usernames.py，接口是 /_beam/username 开头的那几个。
 
 验证码只放内存，重启就要重新发。日志不写邮箱、验证码、token。
 """
@@ -270,7 +271,7 @@ class Relay:
         return "250 OK"
 
 
-def http_handler(codes, apple=None, login=None):
+def http_handler(codes, apple=None, login=None, usernames=None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
 
@@ -305,8 +306,11 @@ def http_handler(codes, apple=None, login=None):
         def do_GET(self):
             if apple and self.path.startswith("/_beam/apple"):
                 return self.reply(*apple.get(self.path, self.bearer(), self.ip()))
+            if usernames and self.path.startswith("/_beam/username"):
+                return self.reply(*usernames.get(self.path, self.bearer(), self.ip()))
             if self.path == "/_beam/email":
-                self.reply(200, {"code_length": 6, "code_lifetime": LIFETIME, **({"login": True} if login else {})})
+                self.reply(200, {"code_length": 6, "code_lifetime": LIFETIME, **({"login": True} if login else {}),
+                                 **({"usernames": True} if usernames else {})})
             elif self.path == "/_beam/email/health":  # 只给本机的 beam-health.sh，反代不转
                 ready = login is None or login.ready()
                 self.reply(200 if ready else 503, {})
@@ -324,6 +328,11 @@ def http_handler(codes, apple=None, login=None):
                 if body is None:
                     return self.reply(400, {"errcode": "M_NOT_JSON", "error": "Expected a JSON object"})
                 return self.reply(*login.post(self.path, body, self.bearer(), self.ip()))
+            if usernames and self.path.startswith("/_beam/username"):
+                body = self.body(16384)
+                if body is None:
+                    return self.reply(400, {"errcode": "M_NOT_JSON", "error": "Expected a JSON object"})
+                return self.reply(*usernames.post(self.path, body, self.bearer(), self.ip()))
             if self.path != "/_beam/email/verify":
                 return self.reply(404, {"errcode": "M_UNRECOGNIZED", "error": "Not found"})
             body = self.body(4096)
@@ -384,6 +393,14 @@ def main():
         people = People(hs, env["BEAM_LOOKUP_TOKEN_FILE"], log)
         log("开着邮箱登录")
     apple = apple_service(env, hs, vouched, people)
+    usernames = None
+    if env.get("BEAM_USERNAMES_DATABASE"):
+        if people is None:
+            sys.exit("账户 ID 要查账号在不在，先配好 BEAM_LOOKUP_TOKEN_FILE")
+        from usernames import Names, Usernames
+        usernames = Usernames(hs, people, Names(env["BEAM_USERNAMES_DATABASE"]), log)
+        threading.Thread(target=usernames.sweep_forever, daemon=True).start()
+        log("开着账户 ID")
     relay = Relay(env["BEAM_TUWUNEL_SENDER"], env["BEAM_MAIL_FROM"], codes, mailer, limits, vouched)
 
     class Receiver(Controller):
@@ -393,7 +410,7 @@ def main():
     # 只监听和 tuwunel 共用的那个内网的地址（BEAM_SMTP_LISTEN），别的网络连不到收信口。
     Receiver(relay, hostname=env.get("BEAM_SMTP_LISTEN", "127.0.0.1"), port=2525).start()
     log("开始收信")
-    server = ThreadingHTTPServer(("0.0.0.0", 8080), http_handler(codes, apple, people and EmailLogin(hs, people, log)))
+    server = ThreadingHTTPServer(("0.0.0.0", 8080), http_handler(codes, apple, people and EmailLogin(hs, people, log), usernames))
     server.daemon_threads = True
     server.serve_forever()
 

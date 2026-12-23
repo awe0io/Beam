@@ -12,7 +12,7 @@ final class SignInWalkthroughTests: XCTestCase {
     }
 
     /// 注册：邮箱注册过、直接到密码，回去换一个 → 验证码错、改对 → 密码太短、改对 → 填姓名 → 退回邮箱再走回来 →
-    /// 用户名被占、换一个 → 邀请码错 → 对 → 进主界面。
+    /// 邀请码错 → 对 → 进主界面 → 编辑资料里改账户 ID（注册时随机给的）。
     @MainActor
     func testRegister() {
         let app = launch("light")
@@ -60,22 +60,52 @@ final class SignInWalkthroughTests: XCTestCase {
         settle(app)
         submitWithReturn(app)
 
-        enter("taken", into: "signin-username", app)
-        submitWithReturn(app)
-        expectText("已经有人用了", app)
-        settle(app)
-        capture("register-6-taken", app)
-        replace("signin-username", with: "lin", app)
-        submitWithReturn(app)
-
         enter("wrong-code", into: "signin-invite", app)
         submitWithReturn(app)
         expectText("邀请码不对", app)
         settle(app)
-        capture("register-7-invite", app)
+        capture("register-6-invite", app)
         replace("signin-invite", with: "beam-dev-token", app)
         app.buttons["signin-submit"].tap()
-        expectMain("register-8-main", app)
+        expectMain("register-7-main", app, keepsRunning: true)
+        changeAccountID(app)
+    }
+
+    /// 我 → 编辑资料 → 账户 ID：有人用的说一声，换一个改成。
+    @MainActor
+    private func changeAccountID(_ app: XCUIApplication) {
+        app.tabBars.buttons["我"].firstMatch.tap()
+        let edit = app.buttons["me-edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "no edit button")
+        Thread.sleep(forTimeInterval: 1)
+        capture("account-1-me", app)
+        edit.tap()
+        let row = app.descendants(matching: .any).matching(identifier: "profile-account-id").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no account ID row")
+        Thread.sleep(forTimeInterval: 1)
+        capture("account-2-profile", app)
+        row.tap()
+        let input = field("account-id-new", app)
+        if !input.waitForExistence(timeout: 10) {
+            capture("failed-account-id", app)
+            XCTFail("the account ID can't be changed")
+        }
+        input.tap()
+        enter("taken", into: "account-id-new", app)
+        expectText("已经有人用了", app)
+        capture("account-3-taken", app)
+        replace("account-id-new", with: "linlin", app)
+        Thread.sleep(forTimeInterval: 2)
+        capture("account-4-available", app)
+        app.buttons["account-id-submit"].tap()
+        expectText("才能再改", app)
+        Thread.sleep(forTimeInterval: 1)
+        capture("account-5-confirm", app)
+        app.buttons["确认修改"].firstMatch.tap()
+        expectText("下次能改是", app)
+        Thread.sleep(forTimeInterval: 1)
+        capture("account-6-changed", app)
+        app.terminate()
     }
 
     /// 登录：密码错 → 忘了密码 → 验证码 → 设新密码 → 进主界面。
@@ -215,14 +245,14 @@ final class SignInWalkthroughTests: XCTestCase {
     }
 
     @MainActor
-    private func expectMain(_ name: String, _ app: XCUIApplication) {
+    private func expectMain(_ name: String, _ app: XCUIApplication, keepsRunning: Bool = false) {
         if !app.tabBars.buttons["聊天"].firstMatch.waitForExistence(timeout: 20) {
             capture("failed-main", app)
             XCTFail("did not get to the main screen")
         }
         Thread.sleep(forTimeInterval: 2)
         capture(name, app)
-        app.terminate()
+        if !keepsRunning { app.terminate() }
     }
 
     @MainActor
