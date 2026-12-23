@@ -35,7 +35,7 @@ struct VerifyDeviceSheet: View {
     /// 从恢复页直接点“向手机发送验证请求”进来：跳过选项页直接发起验证并展示表情比对流程（Codex 审查）。
     private let startImmediately: Bool
 
-    /// - Parameter otherDevice: 聊天页提前查好的结果，打开时不用先转圈；这里还会再查一次，以新的为准。
+    /// - Parameter otherDevice: 聊天页提前查好的结果，打开时不用先等；这里还会再查一次，以新的为准。
     init(otherDevice: Bool? = nil, startImmediately: Bool = false) {
         _hasOtherDevice = State(initialValue: otherDevice)
         self.startImmediately = startImmediately
@@ -78,7 +78,8 @@ struct VerifyDeviceSheet: View {
                     }
                     .onAppear { if route == .keyEntry { keyEntryShown = true } }
                 case .checking, .onlyOtherDevice:
-                    ProgressView()
+                    Delayed { WaitingDots(size: 9) }
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.beamBackground)
                 case .choices:
@@ -284,8 +285,9 @@ struct VerificationFlowView: View {
 
     private func progress(_ title: String, detail: String) -> some View {
         VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.large)
+            WaitingDots(size: 9)
+                .foregroundStyle(Color.accentColor)
+                .frame(height: 36)
             Text(title)
                 .font(.title2.bold())
             Text(detail)

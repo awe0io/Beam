@@ -84,11 +84,8 @@ struct DevicesView: View {
 
     private var loading: some View {
         Section {
-            HStack(spacing: 10) {
-                ProgressView()
-                Text("正在读取…")
-                    .foregroundStyle(.secondary)
-            }
+            SkeletonRows(count: 3)
+                .padding(.vertical, 6)
         }
     }
 
@@ -231,7 +228,8 @@ struct DevicesView: View {
             }
             Spacer(minLength: 8)
             if removingID == device.id {
-                ProgressView()
+                WaitingDots()
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
@@ -271,21 +269,29 @@ struct DevicesView: View {
         let trimmed = renamedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != device.name else { return }
         isSavingName = true
+        // 名字先换上，没改成再换回去。
+        let listed = setName(trimmed, of: device.id)
         Task {
             defer { isSavingName = false }
             do {
                 try await app.renameDevice(device.id, to: trimmed)
-                if let index = devices?.firstIndex(where: { $0.id == device.id }) {
-                    devices?[index].name = trimmed
-                } else {
-                    await load(explicit: false)
-                }
+                // 改的时候刷新过列表（读到的还是旧名字）：再换一次。
+                if !listed || !setName(trimmed, of: device.id) { await load(explicit: false) }
             } catch let failure as MatrixAccountError {
+                setName(device.name, of: device.id)
                 error = failure.message
             } catch {
+                setName(device.name, of: device.id)
                 self.error = String(localized: "没改成设备名，稍后再试")
             }
         }
+    }
+
+    /// - Returns: 列表里有这台设备。
+    @discardableResult private func setName(_ name: String?, of deviceID: String) -> Bool {
+        guard let index = devices?.firstIndex(where: { $0.id == deviceID }) else { return false }
+        devices?[index].name = name
+        return true
     }
 
     private func remove(_ device: AccountDevice) {

@@ -245,5 +245,38 @@ extension AppTests {
             #expect(page.model.error == "下载失败：\(failing)")
             page.close()
         }
+
+        // MARK: 往前翻
+
+        /// 退到后台放开了 SDK、回来重新打开：要再触发一次翻页，不然顶上（“照片和文件”的底部）一直停在等待。
+        @Test func reopeningTriggersPagingAgain() async throws {
+            let first = FakeRoom(olderResult: false), second = FakeRoom(olderResult: true)
+            let page = await open(FakeChatService(rooms: [first, second]))
+            let pages = page.model.olderPages
+            page.model.loadOlder(automatic: true)
+            #expect(await eventually { page.model.olderPages == pages + 1 })
+            #expect(!page.model.reachedStart)
+            first.endMessages()
+            // 页面靠 `olderPages` 变了再翻：重新打开这一下也要加一。
+            #expect(await eventually { page.model.olderPages == pages + 2 })
+            page.model.loadOlder(automatic: true)
+            #expect(await eventually { page.model.reachedStart })
+            #expect(second.log.olderLoads == 1)
+            page.close()
+        }
+
+        /// 翻失败了停在“重试”：滚动触发的不再自己试，点了才试。
+        @Test func failedPagingWaitsForTheUser() async throws {
+            let room = FakeRoom(olderResult: nil)
+            let page = await open(FakeChatService(rooms: [room]))
+            page.model.loadOlder(automatic: true)
+            #expect(await eventually { page.model.olderFailed })
+            page.model.loadOlder(automatic: true)
+            await settle()
+            #expect(room.log.olderLoads == 1)
+            page.model.loadOlder()
+            #expect(await eventually { room.log.olderLoads == 2 })
+            page.close()
+        }
     }
 }

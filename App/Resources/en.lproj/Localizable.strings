@@ -86,6 +86,7 @@
 "登录已失效，请重新扫码登录" = "Your session has expired. Please sign in with your phone again.";
 "正在退出登录，没有换" = "Signing out, so nothing was changed.";
 "正在处理，请稍等" = "Working on it. Please wait.";
+"正在处理" = "Working on it";
 "已退出。没能通知服务器移除这台设备，可以在其他设备的“已登录的设备”里删掉它" = "Signed out. Couldn't tell the server to remove this device. You can remove it in Signed-In Devices on another device.";
 "正在换恢复密码，等它完成再注销" = "Changing your recovery key. Wait for it to finish before deleting your account.";
 "账号已注销" = "Account deleted";
@@ -203,7 +204,7 @@
 
 // 聊天列表
 "没连上服务器" = "Can't Reach the Server";
-"正在载入聊天…" = "Loading chats…";
+"正在加载" = "Loading";
 "还没有聊天" = "No Chats Yet";
 "加个好友开始聊天，建群点右上角的“+”。" = "Add a contact to start chatting. To create a group, tap “+” at the top right.";
 "添加好友" = "Add Contact";
@@ -311,6 +312,7 @@
 "正在发送，%@" = "Sending, %@";
 "正在下载，%@" = "Downloading, %@";
 "正在下载" = "Downloading";
+"正在发送" = "Sending";
 "视频 %@%@" = "Video %1$@%2$@";
 "实况照片 %@" = "Live Photo %@";
 "图片 %@" = "Image %@";
@@ -399,7 +401,6 @@
 "设备名" = "Device Name";
 "保存" = "Save";
 "方便在设备列表和互传里认出是哪一台。" = "Helps you tell your devices apart in this list and in My Devices.";
-"正在读取…" = "Loading…";
 "没读到设备列表" = "Couldn't Load Devices";
 "这台设备" = "This Device";
 "设备 ID：%@" = "Device ID: %@";

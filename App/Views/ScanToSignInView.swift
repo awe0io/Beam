@@ -373,7 +373,8 @@ struct ScanToSignInView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .confirmingOwner:
-            ProgressView()
+            Delayed { WaitingDots(size: 9) }
+                .foregroundStyle(.secondary)
                 .padding(.top, 120)
         case .ownerNotConfirmed:
             ContentUnavailableView {
@@ -531,8 +532,8 @@ struct ScanToSignInView: View {
         return HStack(alignment: .top, spacing: 12) {
             Group {
                 if connecting {
-                    ProgressView()
-                        .tint(.white)
+                    WaitingDots()
+                        .foregroundStyle(.white)
                 } else {
                     Image(systemName: hint == nil ? "qrcode" : "exclamationmark.triangle.fill")
                         .font(.system(size: 22, weight: .semibold))
@@ -608,8 +609,8 @@ struct ScanToSignInView: View {
             if model.browserURL == nil {
                 // 浏览器关掉了：还没点允许的话可以再打开；点过了就等电脑。
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
+                    WaitingDots()
+                        .foregroundStyle(.secondary)
                     Text("等电脑登录…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -627,8 +628,9 @@ struct ScanToSignInView: View {
 
     private func progress(title: String, detail: String) -> some View {
         VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.large)
+            WaitingDots(size: 9)
+                .foregroundStyle(Color.accentColor)
+                .frame(height: 36)
             Text(title)
                 .font(.title2.bold())
             Text(detail)

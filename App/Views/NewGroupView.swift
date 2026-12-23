@@ -167,8 +167,8 @@ private struct MemberPickerBody: View {
                 .onSubmit(addByUsername)
                 .accessibilityIdentifier("member-username")
             if model.isChecking {
-                ProgressView()
-                    .controlSize(.small)
+                WaitingDots()
+                    .foregroundStyle(.secondary)
             } else if !trimmedInput.isEmpty {
                 Button("添加", action: addByUsername)
                     .buttonStyle(.glass)
