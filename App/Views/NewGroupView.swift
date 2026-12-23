@@ -322,7 +322,7 @@ struct NewGroupSheet: View {
                         isNamingGroup = true
                     } label: {
                         OnboardingButtonLabel(
-                            title: picker.members.isEmpty ? String(localized: "下一步") : String(localized: "下一步（已选 \(picker.members.count) 人）")
+                            title: String(localized: "下一步")
                         )
                     }
                     .buttonStyle(.glassProminent)
@@ -475,7 +475,7 @@ struct InviteMembersSheet: View {
                 .safeAreaInset(edge: .bottom) {
                     Button(action: invite) {
                         OnboardingButtonLabel(
-                            title: picker.members.isEmpty ? String(localized: "邀请") : String(localized: "邀请（\(picker.members.count) 人）"),
+                            title: String(localized: "邀请"),
                             isWorking: isWorking
                         )
                     }

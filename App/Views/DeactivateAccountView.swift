@@ -85,7 +85,7 @@ struct DeactivateAccountView: View {
     /// 服务器不收密码确认：到服务器的账号管理网页上注销（网页上会再确认一次）。
     @ViewBuilder private var browserSection: some View {
         VStack(spacing: 12) {
-            MeSubmitButton(title: String(localized: "到账号管理网页注销"), isWorking: isOpeningBrowser,
+            MeSubmitButton(title: String(localized: "打开网页"), isWorking: isOpeningBrowser,
                            tint: StatusTone.danger.color, action: openAccountPage)
                 .disabled(isOpeningBrowser || app.isChangingRecovery)
             Group {

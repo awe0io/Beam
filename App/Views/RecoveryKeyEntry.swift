@@ -27,7 +27,7 @@ struct RecoveryKeyEntry: View {
                 }
 
                 if !succeeded {
-                    IdentityResetButton()
+                    IdentityResetButton(question: String(localized: "通行密钥丢了或用不了？"))
                         .disabled(isUsingPasskey)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 8)
@@ -95,7 +95,7 @@ struct RecoveryKeyEntry: View {
                 Button {
                     recoverWithPasskey(records)
                 } label: {
-                    OnboardingButtonLabel(title: String(localized: "用通行密钥恢复"), isWorking: isUsingPasskey)
+                    OnboardingButtonLabel(title: String(localized: "开始恢复"), isWorking: isUsingPasskey)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
@@ -121,7 +121,7 @@ struct RecoveryKeyEntry: View {
                 tint: Color.accentColor,
                 title: String(localized: "还没有保存通行密钥"),
                 detail: String(localized: "这个账号还没保存通行密钥。如果还有其他已登录设备，先在那边验证或开启通行密钥；否则只能重置加密备份。"),
-                primaryTitle: String(localized: "用另一台设备验证"),
+                primaryTitle: String(localized: "开始验证"),
                 primaryAction: triggerDeviceVerification,
                 secondaryTitle: String(localized: "重新检查"),
                 secondaryAction: { Task { await checkPasskey() } }
@@ -133,7 +133,7 @@ struct RecoveryKeyEntry: View {
                 tint: Color.beamDanger,
                 title: String(localized: "通行密钥已过期"),
                 detail: String(localized: "这个账号的备份钥匙已经更换，旧通行密钥不能再用了。请在已登录的其他设备上重新保存通行密钥或验证这台设备。"),
-                primaryTitle: String(localized: "用另一台设备验证"),
+                primaryTitle: String(localized: "开始验证"),
                 primaryAction: triggerDeviceVerification,
                 secondaryTitle: String(localized: "重新检查"),
                 secondaryAction: { Task { await checkPasskey() } }
@@ -181,7 +181,7 @@ struct RecoveryKeyEntry: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button(action: triggerDeviceVerification) {
-                OnboardingButtonLabel(title: String(localized: "向手机发送验证请求"))
+                OnboardingButtonLabel(title: String(localized: "发送请求"))
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
@@ -277,7 +277,9 @@ struct RecoveryKeyEntry: View {
 /// “通行密钥丢了或用不了？”：确认 → 输登录密码或去浏览器批准 → 重置加密身份，
 /// 随后直接由通行密钥重新封存保护（不展示 48 位恢复密码）。
 struct IdentityResetButton: View {
-    var title = String(localized: "通行密钥丢了或用不了？")
+    var title = String(localized: "重置备份")
+    /// 按钮上面的一句话（长的字不塞进玻璃按钮，硬规则 29）。
+    var question: String? = nil
     /// 页面上唯一的出路时用蓝色主按钮，否则普通玻璃。
     var prominent = false
     var message = String(localized: "以前的加密消息在这台设备上就再也看不到了（还登录着的其他设备上能看的不受影响），联系人会看到你的安全身份变了。重置后可以重新保存通行密钥，以后的新消息照常。")
@@ -293,13 +295,20 @@ struct IdentityResetButton: View {
     @State private var retryable = false
 
     var body: some View {
-        styled(Button { isConfirming = true } label: {
-            ButtonLabel(title: title, isWorking: isWorking)
-        })
-        .buttonBorderShape(.capsule)
-        .disabled(isWorking || app.chat == nil || app.isChangingRecovery)
-        .accessibilityIdentifier("recovery-key-forgot")
-        .confirmationDialog(title, isPresented: $isConfirming, titleVisibility: .visible) {
+        VStack(spacing: 8) {
+            if let question {
+                Text(question)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            styled(Button { isConfirming = true } label: {
+                ButtonLabel(title: title, isWorking: isWorking)
+            })
+            .buttonBorderShape(.capsule)
+            .disabled(isWorking || app.chat == nil || app.isChangingRecovery)
+            .accessibilityIdentifier("recovery-key-forgot")
+        }
+        .confirmationDialog(question ?? String(localized: "重置加密备份"), isPresented: $isConfirming, titleVisibility: .visible) {
             Button("重置加密备份", role: .destructive, action: start)
         } message: {
             Text(message)

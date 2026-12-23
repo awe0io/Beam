@@ -55,10 +55,6 @@ final class AppLock {
         var lockTitle: String {
             biometry.map { String(localized: "\($0) 锁") } ?? String(localized: "密码锁")
         }
-
-        var unlockTitle: String {
-            biometry.map { String(localized: "用 \($0) 解锁") } ?? String(localized: "用密码解锁")
-        }
     }
 
     static var method: Method {
@@ -177,7 +173,7 @@ struct AppLockScreen: View {
             Button {
                 Task { await lock.unlock() }
             } label: {
-                Text(method.unlockTitle)
+                Text("解锁")
                     .padding(.horizontal, 8)
             }
             .buttonStyle(.glassProminent)

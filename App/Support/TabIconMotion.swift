@@ -4,7 +4,7 @@ import UIKit
 /// 底栏“聊天”“文件”被选中时，图标的几个部件各自动一下（矢量逐帧，不是整个图标跳一下）。
 ///
 /// 移植自用户自己的 Tempo（`apps/apple/iOS/TempoTabBarMotion.swift`）：线稿和动作写在
-/// `BeamTab-<图标>.json` 里（24×24 画板，只描边），每帧画成模板图（颜色跟底栏走），
+/// `BeamTab-<图标>.json` 里（24×24 画板，只描边，解析见 `LineClip`），每帧画成模板图（颜色跟底栏走），
 /// 直接塞进底栏里显示这个图标的 UIImageView。
 ///
 /// 和 Tempo 不同，Beam 的底栏是 SwiftUI `TabView`（要它的随滚动收放），拿不到 `UITabBarItem`：
@@ -26,8 +26,8 @@ final class TabIconMotion {
         format.scale = 3
         return UIGraphicsImageRenderer(size: artboard.size, format: format)
     }()
-    private static let clips: [Icon: Clip] = Dictionary(uniqueKeysWithValues: Icon.allCases.compactMap { icon in
-        Clip.load(icon).map { (icon, $0) }
+    private static let clips: [Icon: LineClip] = Dictionary(uniqueKeysWithValues: Icon.allCases.compactMap { icon in
+        LineClip.load("BeamTab-\(icon.rawValue)").map { (icon, $0) }
     })
     private static var restImages: [Icon: UIImage] = [:]
     private static var frameCache: [Icon: [Int: UIImage]] = [:]
@@ -173,7 +173,7 @@ final class TabIconMotion {
         return nil
     }
 
-    private static func render(_ clip: Clip, at progress: Double) -> UIImage {
+    private static func render(_ clip: LineClip, at progress: Double) -> UIImage {
         renderer.image { canvas in
             let context = canvas.cgContext
             context.translateBy(x: artboard.midX, y: artboard.midY)
@@ -182,282 +182,12 @@ final class TabIconMotion {
             context.setStrokeColor(UIColor.black.cgColor)
             context.setLineCap(.round)
             context.setLineJoin(.round)
-            let whole = clip.motion?.transform(at: progress) ?? .identity
             for part in clip.parts {
-                // 变换路径而不是画布：部件放大缩小、转动时线宽不变。
-                var transform = (part.motion?.transform(at: progress) ?? .identity).concatenating(whole)
-                let path = part.path(at: progress)
                 context.setLineWidth(part.stroke)
-                context.addPath(path.copy(using: &transform) ?? path)
+                context.addPath(clip.path(of: part, at: progress))
                 context.strokePath()
             }
         }.withRenderingMode(.alwaysTemplate)
-    }
-
-    private struct Clip {
-        private struct Source: Decodable {
-            let duration: Double
-            let motion: Motion.Source?
-            let parts: [Part.Source]
-        }
-
-        let duration: Double
-        let motion: Motion?
-        let parts: [Part]
-
-        @MainActor
-        static func load(_ icon: Icon) -> Clip? {
-            guard let url = Bundle.main.url(forResource: "BeamTab-\(icon.rawValue)", withExtension: "json"),
-                  let data = try? Data(contentsOf: url),
-                  let source = try? JSONDecoder().decode(Source.self, from: data),
-                  (0.2...0.8).contains(source.duration), !source.parts.isEmpty else { return nil }
-            let parts = source.parts.compactMap(Part.init)
-            guard parts.count == source.parts.count else { return nil }
-            var motion: Motion?
-            if let wholeMotion = source.motion {
-                guard let parsed = Motion(wholeMotion) else { return nil }
-                motion = parsed
-            }
-            return Clip(duration: source.duration, motion: motion, parts: parts)
-        }
-    }
-
-    private struct Part {
-        struct Source: Decodable {
-            struct Pose: Decodable {
-                let at: Double
-                let path: String
-            }
-
-            let stroke: CGFloat
-            let rest: String
-            let poses: [Pose]?
-            let motion: Motion.Source?
-        }
-
-        let rest: VectorPath
-        let stroke: CGFloat
-        let motion: Motion?
-        private let keyframes: [(time: Double, path: VectorPath)]
-
-        init?(_ source: Source) {
-            guard let rest = VectorPath(source.rest) else { return nil }
-            var motion: Motion?
-            if let partMotion = source.motion {
-                guard let parsed = Motion(partMotion) else { return nil }
-                motion = parsed
-            }
-            self.rest = rest
-            self.motion = motion
-            stroke = source.stroke
-            var keyframes = [(time: 0.0, path: rest)]
-            for pose in source.poses ?? [] {
-                guard let previous = keyframes.last, pose.at > previous.time, pose.at < 1,
-                            let path = VectorPath(pose.path), rest.verbs == path.verbs else { return nil }
-                keyframes.append((pose.at, path))
-            }
-            keyframes.append((1, rest))
-            self.keyframes = keyframes
-        }
-
-        func path(at progress: Double) -> CGPath {
-            guard progress > 0, progress < 1,
-                        let next = keyframes.firstIndex(where: { $0.time > progress }), next > 0 else {
-                return rest.cgPath()
-            }
-            let from = keyframes[next - 1]
-            let to = keyframes[next]
-            let t = CGFloat((progress - from.time) / (to.time - from.time))
-            let eased = t * t * (3 - 2 * t)
-            return from.path.cgPath(toward: to.path, fraction: eased)
-        }
-    }
-
-    /// Turning, scaling and moving a whole shape about an origin. Each channel
-    /// has its own keys and runs through them on a monotone cubic, so the
-    /// velocity is continuous through every key and never overshoots one; an
-    /// overshoot is drawn as a key of its own. Every channel starts at rest and
-    /// ends at rest unless its last key sits at 1 (a gear may end whole teeth
-    /// further on, which looks the same as where it started).
-    private struct Motion {
-        struct Source: Decodable {
-            struct Key: Decodable {
-                let at: Double
-                let rotate: Double?
-                let scale: Double?
-                let scaleX: Double?
-                let scaleY: Double?
-                let x: Double?
-                let y: Double?
-            }
-
-            let origin: [Double]
-            let keys: [Key]
-        }
-
-        private let origin: CGPoint
-        private let rotate: Track
-        private let scale: Track
-        private let scaleX: Track
-        private let scaleY: Track
-        private let x: Track
-        private let y: Track
-
-        init?(_ source: Source) {
-            guard source.origin.count == 2, !source.keys.isEmpty else { return nil }
-            var previous = 0.0
-            for key in source.keys {
-                guard key.at > previous, key.at <= 1 else { return nil }
-                previous = key.at
-            }
-            func track(rest: Double, _ value: (Source.Key) -> Double?) -> Track {
-                Track(rest: rest, keys: source.keys.compactMap { key in value(key).map { (key.at, $0) } })
-            }
-            origin = CGPoint(x: source.origin[0], y: source.origin[1])
-            rotate = track(rest: 0) { $0.rotate }
-            scale = track(rest: 1) { $0.scale }
-            scaleX = track(rest: 1) { $0.scaleX }
-            scaleY = track(rest: 1) { $0.scaleY }
-            x = track(rest: 0) { $0.x }
-            y = track(rest: 0) { $0.y }
-        }
-
-        func transform(at progress: Double) -> CGAffineTransform {
-            let uniform = scale.value(at: progress)
-            return CGAffineTransform(translationX: -origin.x, y: -origin.y)
-                .concatenating(CGAffineTransform(
-                    scaleX: CGFloat(uniform * scaleX.value(at: progress)),
-                    y: CGFloat(uniform * scaleY.value(at: progress))
-                ))
-                .concatenating(CGAffineTransform(rotationAngle: CGFloat(rotate.value(at: progress) * .pi / 180)))
-                .concatenating(CGAffineTransform(
-                    translationX: origin.x + CGFloat(x.value(at: progress)),
-                    y: origin.y + CGFloat(y.value(at: progress))
-                ))
-        }
-
-        /// Monotone cubic Hermite (Fritsch–Carlson) with zero slope at both ends.
-        private struct Track {
-            private let times: [Double]
-            private let values: [Double]
-            private let slopes: [Double]
-
-            init(rest: Double, keys: [(Double, Double)]) {
-                var points = [(0.0, rest)] + keys
-                if let last = points.last, last.0 < 1 { points.append((1, rest)) }
-                let times = points.map { $0.0 }
-                let values = points.map { $0.1 }
-                let count = points.count
-                var secants: [Double] = []
-                for index in 0..<(count - 1) {
-                    secants.append((values[index + 1] - values[index]) / (times[index + 1] - times[index]))
-                }
-                var slopes = [Double](repeating: 0, count: count)
-                if count > 2 {
-                    for index in 1..<(count - 1) {
-                        let before = secants[index - 1]
-                        let after = secants[index]
-                        slopes[index] = before * after <= 0 ? 0 : (before + after) / 2
-                    }
-                }
-                for index in 0..<(count - 1) {
-                    let secant = secants[index]
-                    guard secant != 0 else {
-                        slopes[index] = 0
-                        slopes[index + 1] = 0
-                        continue
-                    }
-                    let a = slopes[index] / secant
-                    let b = slopes[index + 1] / secant
-                    let length = a * a + b * b
-                    if length > 9 {
-                        let tau = 3 / length.squareRoot()
-                        slopes[index] = tau * a * secant
-                        slopes[index + 1] = tau * b * secant
-                    }
-                }
-                self.times = times
-                self.values = values
-                self.slopes = slopes
-            }
-
-            func value(at progress: Double) -> Double {
-                guard let lastTime = times.last, let lastValue = values.last else { return 0 }
-                if progress <= times[0] { return values[0] }
-                if progress >= lastTime { return lastValue }
-                var index = 0
-                while progress > times[index + 1] { index += 1 }
-                let span = times[index + 1] - times[index]
-                let t = (progress - times[index]) / span
-                let t2 = t * t
-                let t3 = t2 * t
-                return (2 * t3 - 3 * t2 + 1) * values[index]
-                    + (t3 - 2 * t2 + t) * span * slopes[index]
-                    + (-2 * t3 + 3 * t2) * values[index + 1]
-                    + (t3 - t2) * span * slopes[index + 1]
-            }
-        }
-    }
-
-    /// Restricted absolute SVG path syntax. Matching verb sequences let each
-    /// track interpolate its own endpoints and Bézier handles continuously.
-    private struct VectorPath {
-        enum Verb: String {
-            case move = "M", line = "L", quad = "Q", cubic = "C", close = "Z"
-
-            var count: Int {
-                switch self {
-                case .move, .line: return 2
-                case .quad: return 4
-                case .cubic: return 6
-                case .close: return 0
-                }
-            }
-        }
-
-        let verbs: [Verb]
-        private let coordinates: [CGFloat]
-
-        init?(_ value: String) {
-            var verbs: [Verb] = []
-            var coordinates: [CGFloat] = []
-            var tokens = value.split(whereSeparator: { $0.isWhitespace }).makeIterator()
-            while let token = tokens.next() {
-                guard let verb = Verb(rawValue: String(token)) else { return nil }
-                verbs.append(verb)
-                for _ in 0..<verb.count {
-                    guard let token = tokens.next(), let number = Double(token), number.isFinite else { return nil }
-                    coordinates.append(CGFloat(number))
-                }
-            }
-            guard verbs.first == .move else { return nil }
-            self.verbs = verbs
-            self.coordinates = coordinates
-        }
-
-        func cgPath(toward other: VectorPath? = nil, fraction: CGFloat = 0) -> CGPath {
-            let result = CGMutablePath()
-            var index = 0
-            func coordinate(_ position: Int) -> CGFloat {
-                let a = coordinates[position]
-                guard let other else { return a }
-                return a + (other.coordinates[position] - a) * fraction
-            }
-            func point(_ offset: Int = 0) -> CGPoint {
-                CGPoint(x: coordinate(index + offset), y: coordinate(index + offset + 1))
-            }
-            for verb in verbs {
-                switch verb {
-                case .move: result.move(to: point())
-                case .line: result.addLine(to: point())
-                case .quad: result.addQuadCurve(to: point(2), control: point())
-                case .cubic: result.addCurve(to: point(4), control1: point(), control2: point(2))
-                case .close: result.closeSubpath()
-                }
-                index += verb.count
-            }
-            return result
-        }
     }
 }
 

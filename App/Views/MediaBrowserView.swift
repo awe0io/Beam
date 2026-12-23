@@ -47,7 +47,7 @@ struct MediaBrowserView: View {
 
     @ViewBuilder private var content: some View {
         if case .failed(let message) = model.phase {
-            EmptyState(title: String(localized: "没打开"), systemImage: "photo.on.rectangle.angled", message: message) {
+            FailedState(title: String(localized: "没打开"), systemImage: "photo.on.rectangle.angled", message: message) {
                 model.prepareRetry()
                 openAttempt += 1
             }
@@ -146,10 +146,7 @@ struct MediaBrowserView: View {
     @ViewBuilder private func footer(isEmpty: Bool) -> some View {
         if !model.reachedStart {
             if model.olderFailed {
-                Button("没加载出更早的，点一下重试") { model.loadOlder() }
-                    .font(.footnote)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                RetryNote(message: String(localized: "没加载出更早的")) { model.loadOlder() }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
             } else {
@@ -166,15 +163,15 @@ struct MediaBrowserView: View {
                 .task(id: model.olderPages) { model.loadOlder(automatic: true) }
             }
         } else if isEmpty {
-            ContentUnavailableView(
-                emptyTitle,
-                systemImage: "photo.on.rectangle",
+            EmptyState(
+                title: emptyTitle,
                 // 文件页只看“我的设备”：别说成“聊天里”的都在这儿。
-                description: Text(roomID == nil
-                                  ? String(localized: "在“我的设备”里收发的照片、视频和文件会按日期收在这里。")
-                                  : String(localized: "这个聊天里收发的照片、视频和文件会按日期收在这里。"))
+                message: roomID == nil
+                    ? String(localized: "在“我的设备”里收发的照片、视频和文件会按日期收在这里。")
+                    : String(localized: "这个聊天里收发的照片、视频和文件会按日期收在这里。"),
+                art: .media
             )
-            .padding(.top, 48)
+            .padding(.top, 72)
         }
     }
 }

@@ -553,7 +553,8 @@ struct ScanToSignInView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16)
-        .glassEffect(.regular, in: .beamCard)
+        // 长说明不用玻璃（硬规则 29）：相机画面上压一块深色，白字才看得清。
+        .background(Color.black.opacity(0.62), in: .beamCard)
         .accessibilityElement(children: .combine)
         .animation(.easeInOut(duration: 0.2), value: hint)
         .animation(.easeInOut(duration: 0.2), value: connecting)
@@ -616,7 +617,7 @@ struct ScanToSignInView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.top, 8)
-                Button("再打开审批页") { model.reopenBrowser() }
+                Button("重新打开") { model.reopenBrowser() }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
             }

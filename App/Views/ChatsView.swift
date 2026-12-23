@@ -121,21 +121,12 @@ struct ChatsView: View {
                     .chatListRow()
                     .listRowSeparator(.hidden)
             } else if app.rooms.isEmpty {
-                // 第一次进来最该做的就是加好友：直接给按钮，不让人去找右上角（硬规则 11：小号系统胶囊）。
-                ContentUnavailableView {
-                    Label("还没有聊天", systemImage: "bubble.left.and.bubble.right")
-                } description: {
-                    // 短一点：原来“+ 新建群聊”被折到第二行单独一截（用户 2026-12-17 截图）。
-                    Text("加个好友开始聊天，建群点右上角的“+”。")
-                } actions: {
-                    // 只放文字（硬规则 26）；在列表行里系统会把按钮压窄（用户截图），按内容定大小。
-                    Button("添加好友") { isAddingFriend = true }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .fixedSize()
-                        .accessibilityIdentifier("chats-empty-add-friend")
-                }
-                .padding(.top, 32)
+                EmptyState(
+                    title: String(localized: "还没有聊天"),
+                    message: String(localized: "点右上角的“+”，加个好友或建个群。"),
+                    art: .chats
+                )
+                .padding(.top, 56)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             } else {
