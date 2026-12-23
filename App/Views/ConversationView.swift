@@ -327,7 +327,7 @@ struct ConversationView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             // 多半是还没连上服务器、网络断了：给个重试，不用退出去再进来（#39）。
-            EmptyState(title: String(localized: "打不开这个聊天"), systemImage: "exclamationmark.bubble", message: message) {
+            FailedState(title: String(localized: "打不开这个聊天"), systemImage: "exclamationmark.bubble", message: message) {
                 model.prepareRetry()
                 openAttempt += 1
             }
@@ -372,11 +372,7 @@ struct ConversationView: View {
                 if !model.reachedStart {
                     if model.olderFailed {
                         // 没网等情况加载失败时不当作到头了，留一个重试入口。
-                        // 按钮要有边界（规范第 2 条）：胶囊底色，不做光秃秃的文字。
-                        Button("没加载出更早的消息，点一下重试") { model.loadOlder() }
-                            .font(.footnote)
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.capsule)
+                        RetryNote(message: String(localized: "没加载出更早的消息")) { model.loadOlder() }
                             .padding(.vertical, 12)
                     } else {
                         ProgressView()
@@ -404,16 +400,10 @@ struct ConversationView: View {
         // 空会话的说明放在上三分之一（硬规则 11）：放进滚动内容会跟着底部锚点沉到输入栏上面。
         .overlay {
             if model.messages.isEmpty, model.reachedStart {
-                GeometryReader { proxy in
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0).frame(height: proxy.size.height * 0.12)
-                        emptyHint.fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .allowsHitTesting(false)
-                .transition(.opacity)
+                emptyHint
+                    .upperThird()
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
             }
         }
     }
@@ -432,24 +422,24 @@ struct ConversationView: View {
         return (status.messageID, text)
     }
 
-    @ViewBuilder private var emptyHint: some View {
+    private var emptyHint: EmptyState {
         if case .myDevices = route {
-            ContentUnavailableView(
-                String(localized: "还没有互传过"),
-                systemImage: "arrow.left.arrow.right",
-                description: Text("发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。")
+            EmptyState(
+                title: String(localized: "还没有互传过"),
+                message: String(localized: "发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。"),
+                art: .devices
             )
         } else if isServerConsole {
-            ContentUnavailableView(
-                String(localized: "还没有通知"),
-                systemImage: "server.rack",
-                description: Text("新用户注册、举报这类服务器通知会发到这里。发邀请码点输入栏左边的按钮。")
+            EmptyState(
+                title: String(localized: "还没有通知"),
+                message: String(localized: "新用户注册、举报这类服务器通知会发到这里。发邀请码点输入栏左边的按钮。"),
+                art: .notices
             )
         } else {
-            ContentUnavailableView(
-                String(localized: "还没有消息"),
-                systemImage: "lock.fill",
-                description: Text("消息端到端加密，只有你们能看到。")
+            EmptyState(
+                title: String(localized: "还没有消息"),
+                message: String(localized: "消息端到端加密，只有你们能看到。"),
+                art: .message
             )
         }
     }
@@ -486,7 +476,7 @@ struct ConversationView: View {
                 }
                 .padding(.leading, 14)
                 .frame(minHeight: 44)
-                .glassEffect(.regular, in: .beamCard)
+                .noticeCard()
                 .padding(.horizontal, 12)
                 .accessibilityElement(children: .contain)
                 .transition(.opacity)
@@ -543,7 +533,7 @@ struct ConversationView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                // 提示条本身是玻璃，里面的按钮不再用玻璃（规范硬规则 3）。
+                // 卡片里的按钮用普通样式，不另起一块玻璃。
                 Button("去掉位置再发") { model.answerLocation(removing: true, only: question.id) }
                     .buttonStyle(.borderedProminent)
                 Button("照原样发") { model.answerLocation(removing: false, only: question.id) }
@@ -555,7 +545,7 @@ struct ConversationView: View {
         .padding(.horizontal, 14)
         .padding(.top, 8)
         .padding(.bottom, 12)
-        .glassEffect(.regular, in: .beamCard)
+        .noticeCard()
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("location-strip")
@@ -592,7 +582,7 @@ struct ConversationView: View {
         }
         .frame(minHeight: 44)
         .padding(.leading, 14)
-        .glassEffect(.regular, in: .beamCard)
+        .noticeCard()
         .padding(.horizontal, 12)
         .transition(.opacity)
     }
@@ -3018,7 +3008,7 @@ private struct AttachmentSheet: View {
     }
 }
 
-/// 会话顶上浮在消息上面的状态：玻璃托底（硬规则 3：悬浮在滚动内容上的才用玻璃），不然字和气泡叠在一起。
+/// 会话顶上浮在消息上面的状态：纯色卡片托底（硬规则 27：长说明不用玻璃），不然字和气泡叠在一起。
 private struct FloatingStatus: View {
     let tone: StatusTone
     let title: String
@@ -3029,13 +3019,13 @@ private struct FloatingStatus: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .glassEffect(.regular, in: .beamCard)
+            .noticeCard()
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
     }
 }
 
-/// 会话顶上：有人的加密身份变了（docs/M2.md §2.3）。浮在消息上面，玻璃托底；
+/// 会话顶上：有人的加密身份变了（docs/M2.md §2.3）。浮在消息上面，纯色卡片托底；
 /// 左边红字标题 + 一句说明（没成功时换成红字原因），右边一个小按钮确认。几个人一起变了就一起确认。
 /// 好几个人的加密身份变了：每人一行（名字 + 账号），分别确认。都确认完自己收起。
 private struct IdentityChangesSheet: View {
@@ -3124,7 +3114,7 @@ private struct IdentityChangeBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            // 不用玻璃按钮：外面已经是玻璃了，不叠两层（硬规则 3）。
+            // 卡片里的按钮用普通样式，不另起一块玻璃。
             Button(action: confirm) {
                 ZStack {
                     Text(changes.count > 1 ? String(localized: "逐个确认") : error == nil ? String(localized: "确认继续") : String(localized: "重试")).opacity(isWorking ? 0 : 1)
@@ -3140,7 +3130,7 @@ private struct IdentityChangeBanner: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .glassEffect(.regular, in: .beamCard)
+        .noticeCard()
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }

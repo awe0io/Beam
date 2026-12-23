@@ -156,6 +156,15 @@ extension Color {
         #endif
     }
 
+    /// 浮在内容上面的提示条（`noticeCard()`）：白 / 比卡片亮一档的 #2C2C2E，和底下的气泡分得开。
+    static var beamNotice: Color {
+        #if os(iOS)
+        dynamic(light: 0xFFFFFF, dark: 0x2C2C2E)
+        #else
+        Color(nsColor: .controlBackgroundColor)
+        #endif
+    }
+
     /// 分隔线：很淡的 #EFEFF0 / #2C2C2E（照 Luma）。
     static var beamSeparator: Color {
         #if os(iOS)

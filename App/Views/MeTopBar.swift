@@ -111,8 +111,9 @@ struct MyQRCodeSheet: View {
                             Clipboard.copy(userID.description)
                             copied += 1
                         } label: {
-                            Text(copied > 0 ? "已拷贝" : "拷贝用户名")
+                            Text(copied > 0 ? "已拷贝" : "拷贝")
                         }
+                        .accessibilityLabel(copied > 0 ? "已拷贝" : "拷贝用户名")
                     }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)

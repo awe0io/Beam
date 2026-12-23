@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 账号被服务器管理员锁定了（M_USER_LOCKED）：不弹“输入密码”（输了也登不进），整页说清楚。
-/// 本机的聊天记录都留着，管理员解锁后点“再检查一次”接着用；不想等就退出。
+/// 本机的聊天记录都留着，管理员解锁后点“重新检查”接着用；不想等就退出。
 struct AccountLockedView: View {
     @Environment(AppModel.self) private var app
     @State private var isChecking = false
@@ -17,7 +17,7 @@ struct AccountLockedView: View {
         } actions: {
             VStack(spacing: 12) {
                 Button(action: recheck) {
-                    OnboardingButtonLabel(title: String(localized: "再检查一次"), isWorking: isChecking)
+                    OnboardingButtonLabel(title: String(localized: "重新检查"), isWorking: isChecking)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)

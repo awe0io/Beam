@@ -75,9 +75,10 @@ struct PhotoGrid: View {
             if let assets = model.assets, assets.count == 0 {
                 EmptyState(
                     title: model.access == .limited ? String(localized: "还没有选照片") : String(localized: "相册是空的"),
-                    systemImage: "photo.on.rectangle",
-                    message: model.access == .limited ? String(localized: "点上面的“选更多照片”，选几张给 Beam。") : String(localized: "拍了照片、录了视频后会出现在这里。")
+                    message: model.access == .limited ? String(localized: "点上面的“选照片”，选几张给 Beam。") : String(localized: "拍了照片、录了视频后会出现在这里。"),
+                    art: .media
                 )
+                .upperThird()
             }
         }
         .ignoresSafeArea(edges: .bottom)
@@ -108,7 +109,7 @@ struct PhotoGrid: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("选更多照片") { model.manageLimitedSelection() }
+            Button("选照片") { model.manageLimitedSelection() }
                 .font(.footnote.weight(.semibold))
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
@@ -131,7 +132,7 @@ struct PhotoGrid: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
                 .buttonStyle(.glass)
-                Button("用系统选择器", action: useSystemPicker)
+                Button("系统相册", action: useSystemPicker)
                     .buttonStyle(.glassProminent)
             }
             .buttonBorderShape(.capsule)

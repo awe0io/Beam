@@ -97,7 +97,7 @@ struct DeactivateAccountView: View {
     @ViewBuilder private var browserSection: some View {
         Section {
             Button(action: openAccountPage) {
-                OnboardingButtonLabel(title: String(localized: "到账号管理网页注销"), isWorking: isOpeningBrowser)
+                OnboardingButtonLabel(title: String(localized: "打开网页"), isWorking: isOpeningBrowser)
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)

@@ -6,35 +6,95 @@ import UIKit
 import AppKit
 #endif
 
-/// 空状态：系统的 ContentUnavailableView，放在可用空间的上三分之一处，不放正中（硬规则 11）。
+/// 空白页：自己画的线稿（出现时动一次）、一句标题、一句说明。**不放按钮**（用户 2026-12-23 定，硬规则 11）：
+/// 要做的事说明里指给用户看，按钮在右上角或输入栏。整页用时加 `.upperThird()`。
 struct EmptyState: View {
+    let title: String
+    let message: String
+    let art: LineArtView.Art
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LineArtView(art: art)
+                .padding(.bottom, 14)
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        // 说明窄一点，两行差不多长，不拖满整屏。
+        .frame(maxWidth: 280)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 没打开、出错了：系统的 ContentUnavailableView 加“重试”。不是空白页，不给重试就没有出路，所以留按钮。
+struct FailedState: View {
     let title: String
     let systemImage: String
     let message: String
-    /// 有就在说明下面放一个小号玻璃胶囊“重试”（规范第 11 条：小一号的系统按钮）。
-    var retry: (() -> Void)? = nil
+    let retry: () -> Void
 
     var body: some View {
-        GeometryReader { proxy in
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                    .frame(height: proxy.size.height * 0.12)
-                ContentUnavailableView {
-                    Label(title, systemImage: systemImage)
-                } description: {
-                    Text(message)
-                } actions: {
-                    if let retry {
-                        Button("重试", action: retry)
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.capsule)
-                    }
-                }
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity)
+        ContentUnavailableView {
+            Label(title, systemImage: systemImage)
+        } description: {
+            Text(message)
+        } actions: {
+            Button("重试", action: retry)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .upperThird()
+    }
+}
+
+/// 列表里没加载出来的一段：灰字说清楚，后面一颗小“重试”。长的说明不塞进玻璃按钮里（硬规则 27）。
+struct RetryNote: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button("重试", action: retry)
+                .font(.footnote.weight(.medium))
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+        }
+    }
+}
+
+extension View {
+    /// 放在可用空间的上三分之一处，不放正中（硬规则 11）。
+    func upperThird() -> some View {
+        GeometryReader { proxy in
+            self
+                .frame(maxWidth: .infinity)
+                .padding(.top, proxy.size.height * 0.12)
+        }
+    }
+
+    /// 浮在内容上面、写着一句话以上说明的提示条：纯色卡片、一圈细边、淡淡的影子。
+    /// 不用玻璃（用户 2026-12-23：长字说明不要用液态玻璃，硬规则 27）。
+    func noticeCard() -> some View {
+        background {
+            RoundedRectangle.beamCard
+                .fill(Color.beamNotice)
+                .shadow(color: .black.opacity(0.10), radius: 12, y: 3)
+        }
+        .overlay { RoundedRectangle.beamCard.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
     }
 }
 
@@ -329,7 +389,7 @@ private struct TopNoticeModifier: ViewModifier {
             .contentShape(.beamCard)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .beamCard)
+        .noticeCard()
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .frame(maxWidth: 520)

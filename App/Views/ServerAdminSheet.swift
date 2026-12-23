@@ -198,10 +198,7 @@ struct ServerAdminSheet: View {
         Section {
             if tokens == nil {
                 if loadFailed {
-                    Button("没读到邀请码，点一下重试") { Task { await load() } }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
+                    RetryNote(message: String(localized: "没读到邀请码")) { Task { await load() } }
                 } else {
                     HStack {
                         Spacer()

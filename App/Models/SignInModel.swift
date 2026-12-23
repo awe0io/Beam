@@ -211,9 +211,9 @@ final class SignInModel {
 
     var submitTitle: String {
         switch step {
-        case .password where mode == .appleLink: String(localized: "关联并登录")
+        case .password where mode == .appleLink: String(localized: "关联账号")
         case .password where mode == .signIn: String(localized: "登录")
-        case .newPassword: String(localized: "重置并登录")
+        case .newPassword: String(localized: "重置密码")
         case .name where trimmedName.isEmpty: String(localized: "跳过")
         case .username where isNamingAccount && !inviteFollows: String(localized: "注册")
         case .invite: String(localized: "注册")

@@ -156,8 +156,6 @@
 "解锁后才能看聊天。" = "Unlock to see your chats.";
 "%@ 锁" = "%@ Lock";
 "密码锁" = "Passcode Lock";
-"用 %@ 解锁" = "Unlock with %@";
-"用密码解锁" = "Unlock with Passcode";
 "密码" = "Password";
 
 // 举报理由
@@ -205,7 +203,7 @@
 "没连上服务器" = "Can't Reach the Server";
 "正在载入聊天…" = "Loading chats…";
 "还没有聊天" = "No Chats Yet";
-"加个好友开始聊天，建群点右上角的“+”。" = "Add a contact to start chatting. To create a group, tap “+” at the top right.";
+"点右上角的“+”，加个好友或建个群。" = "Tap “+” at the top right to add a contact or create a group.";
 "添加好友" = "Add Contact";
 "聊天" = "Chats";
 "搜索聊天" = "Search Chats";
@@ -250,7 +248,7 @@
 "先别发" = "Hold Off Sending";
 "这里不加密" = "Not Encrypted";
 "这里的对方就是服务器自己的管理程序，加了密它就读不懂命令，所以不加密。别在这里聊别的；发邀请码点输入栏左边的按钮。" = "The other side here is the server's own admin program. It can't read encrypted commands, so this chat isn't encrypted. Don't chat about anything else here. To create invite codes, tap the button left of the message field.";
-"没加载出更早的消息，点一下重试" = "Couldn't load earlier messages. Tap to retry.";
+"没加载出更早的消息" = "Couldn't load earlier messages";
 "还没有互传过" = "Nothing Sent Yet";
 "发到这里的照片、文件和消息，自己的每台设备都能收到，原文件不压缩。" = "Photos, files and messages sent here reach all your devices, with original files uncompressed.";
 "还没有通知" = "No Notifications Yet";
@@ -346,7 +344,6 @@
 "账号被锁定了" = "Account Locked";
 "还是锁着的。服务器管理员解锁后再试。" = "Still locked. Try again after the server admin unlocks it.";
 "服务器管理员锁定了这个账号，暂时不能收发消息。这台设备上的聊天记录都还在，解锁后就能接着用。" = "The server admin locked this account, so you can't send or receive messages for now. Your chats on this device are still here and you can pick up where you left off once it's unlocked.";
-"再检查一次" = "Check Again";
 "退出登录" = "Sign Out";
 "退出登录？" = "Sign Out?";
 "退出并删除本机记录" = "Sign Out and Delete Local Data";
@@ -427,7 +424,7 @@
 "原图原样存进去了" = "The original was saved as is.";
 "存成了实况照片" = "Saved as a Live Photo.";
 "动图和这种格式在这里看不了" = "Animated images and this format can't be shown here";
-"用快速查看打开" = "Open in Quick Look";
+"快速查看" = "Quick Look";
 "打不开这张图片" = "Can't Open This Image";
 
 // “我”页
@@ -492,7 +489,7 @@
 "还没有照片" = "No Photos Yet";
 "还没有视频" = "No Videos Yet";
 "还没有文档" = "No Documents Yet";
-"没加载出更早的，点一下重试" = "Couldn't load earlier items. Tap to retry.";
+"没加载出更早的" = "Couldn't load earlier items";
 "在“我的设备”里收发的照片、视频和文件会按日期收在这里。" = "Photos, videos and files sent in My Devices appear here by date.";
 "这个聊天里收发的照片、视频和文件会按日期收在这里。" = "Photos, videos and files sent in this chat appear here by date.";
 "视频，自己发的，%@" = "Video, sent by you, %@";
@@ -513,7 +510,6 @@
 "还没有聊过天的好友。在上面输入对方在 %@ 上的用户名（别的服务器填完整 ID，比如 @amy:example.com），点“添加”即可拉人。" = "No contacts yet. Enter someone's username on %@ above (or a full ID like @amy:example.com for other servers) and tap “Add”.";
 "没有匹配的好友。如果对方还不是好友，点上面“添加”按用户名查找。" = "No matching contacts. If they're not a contact yet, tap “Add” above to look them up by username.";
 "下一步" = "Next";
-"下一步（已选 %lld 人）" = "Next (%lld Selected)";
 "没建成" = "Couldn't Create Group";
 "群名（可以不填）" = "Group Name (Optional)";
 "不填就按成员的名字显示。群里的消息和文件都端到端加密，被拉的人接受邀请后才能看到。" = "If left blank, members' names are shown. Messages and files in the group are end-to-end encrypted. Invited people see them after they accept.";
@@ -522,20 +518,19 @@
 "建群" = "Create Group";
 "邀请成员" = "Invite Members";
 "邀请" = "Invite";
-"邀请（%lld 人）" = "Invite (%lld)";
 "没邀请成" = "Couldn't Invite";
 
 // 相册
 "还没有选照片" = "No Photos Selected";
 "相册是空的" = "No Photos";
-"点上面的“选更多照片”，选几张给 Beam。" = "Tap “Select More Photos” above to give Beam access to some.";
+"点上面的“选照片”，选几张给 Beam。" = "Tap “Select Photos” above to give Beam access to some.";
 "拍了照片、录了视频后会出现在这里。" = "Photos and videos you take will appear here.";
 "Beam 只能看到你选的部分照片" = "Beam can only see the photos you selected";
-"选更多照片" = "Select More Photos";
+"选照片" = "Select Photos";
 "没有相册权限" = "No Access to Photos";
 "在“设置 → Beam → 照片”里打开，就能在这里直接选。也可以先用系统的照片选择器。" = "Allow access in Settings → Beam → Photos to pick photos here, or use the system photo picker.";
 "去设置" = "Open Settings";
-"用系统选择器" = "Use System Picker";
+"系统相册" = "Photo Picker";
 "已选，第 %lld 个" = "Selected, number %lld";
 "照片" = "Photo";
 "%@，%@" = "%1$@, %2$@";
@@ -694,14 +689,14 @@
 "关闭手电筒" = "Turn Off Flashlight";
 "打开手电筒" = "Turn On Flashlight";
 "正在连接电脑…" = "Connecting to your computer…";
-"在电脑上打开 Beam，选“用手机扫码登录”" = "Open Beam on your computer and choose “Sign In with Your Phone”";
+"在电脑上打开 Beam，选“扫码登录”" = "Open Beam on your computer and choose “Scan to Sign In”";
 "在电脑上输入这两位数" = "Enter These Two Digits on Your Computer";
 "核对码 %@" = "Check code %@";
 "两边对上了，说明连的是你自己的电脑。" = "If they match, you're connected to your own computer.";
 "在浏览器里点“允许”" = "Tap “Allow” in the Browser";
 "先核对页面上的账号是你的、设备码和电脑上显示的一样，再点允许。" = "Check that the account on the page is yours and the device code matches your computer, then tap Allow.";
 "等电脑登录…" = "Waiting for the computer to sign in…";
-"再打开审批页" = "Open Approval Page Again";
+"重新打开" = "Open Again";
 "电脑已登录" = "Computer Signed In";
 "电脑上能看到全部聊天记录了。" = "Your computer can now see all your chats.";
 
@@ -713,7 +708,7 @@
 "给一群人" = "For a Group";
 "只能用一次，%lld 天内有效" = "Single use, valid for %lld days";
 "最多 %lld 个人用，%lld 天内有效" = "Up to %1$lld people, valid for %2$lld days";
-"没读到邀请码，点一下重试" = "Couldn't load invite codes. Tap to retry.";
+"没读到邀请码" = "Couldn't load invite codes";
 "没有还能用的邀请码" = "No Active Invite Codes";
 "还能用的邀请码" = "Active Invite Codes";
 "左滑收回，收回后马上不能再用。用完和过期的不显示。" = "Swipe left to revoke. Revoked codes stop working immediately. Used-up and expired codes aren't shown.";
@@ -1006,7 +1001,7 @@
 "已拷贝用户名" = "Username copied";
 "分享用户名" = "Share Username";
 "用户名 %@" = "Username %@";
-"新姓名还没同步，点这里重试" = "Your new name hasn't synced. Tap to retry.";
+"新姓名还没同步" = "Your new name hasn't synced yet";
 "未绑定" = "Not added";
 "填对方的用户名，不是邮箱" = "Enter their username, not their email";
 "忘了密码" = "Forgot password";
@@ -1030,8 +1025,7 @@
 "登录和找回密码都用它，别的用户看不到；后面还要填邀请码" = "For signing in and resetting your password. Other users can't see it. You'll also need an invite code";
 "登录和找回密码都用它，别的用户看不到" = "For signing in and resetting your password. Other users can't see it";
 "注册时用的邮箱" = "The email you signed up with";
-"关联并登录" = "Link and Sign In";
-"重置并登录" = "Reset and Sign In";
+"关联账号" = "Link Account";
 "跳过" = "Skip";
 "只填用户名，不用带服务器" = "Just the username, without the server";
 "邮箱验证过期了，再点一次“忘了密码”" = "The email verification expired. Tap “Forgot password” again";
@@ -1101,6 +1095,7 @@
 "用通行密钥恢复聊天记录" = "Restore Chats with Passkey";
 "验证已保存的通行密钥后，这台设备就能解开以前的加密消息。" = "Verify your saved passkey to unlock your past encrypted messages on this device.";
 "用通行密钥恢复" = "Restore with Passkey";
+"开始恢复" = "Restore";
 "还没有保存通行密钥" = "No Passkey Saved";
 "这个账号还没保存通行密钥。如果还有其他已登录设备，先在那边验证或开启通行密钥；否则只能重置加密备份。" = "No passkey is saved for this account yet. Verify or set up a passkey on another signed-in device, or reset your encrypted backup.";
 "重新检查" = "Check Again";
@@ -1112,7 +1107,7 @@
 "没连上服务器，检查网络后再试一次。" = "Couldn't reach the server. Check your connection and try again.";
 "用已登录的手机恢复" = "Restore with Signed-In iPhone";
 "当前设备不支持直接调用通行密钥。请先在 iPhone 上用通行密钥恢复聊天记录，然后通过设备验证或在登录时用手机“扫一扫”同步历史消息。" = "This device can't use passkeys directly. Restore your chats with a passkey on your iPhone first, then verify this device or use Scan on iPhone when signing in to sync your history.";
-"向手机发送验证请求" = "Send Verification Request";
+"发送请求" = "Send Request";
 "通行密钥丢了或用不了？" = "Lost Your Passkey?";
 "以前的加密消息在这台设备上就再也看不到了（还登录着的其他设备上能看的不受影响），联系人会看到你的安全身份变了。重置后可以重新保存通行密钥，以后的新消息照常。" = "Past encrypted messages won't be readable on this device (other signed-in devices aren't affected), and contacts will see your security identity changed. You can save a new passkey after resetting; new messages will work normally.";
 "重置加密备份" = "Reset Encrypted Backup";
@@ -1154,8 +1149,6 @@
 "第二步：创建新通行密钥" = "Step 2: Create New Passkey";
 "先用已保存的通行密钥验证身份，再添加新的一把。" = "Verify with an existing passkey first before adding another.";
 "已验证通过。现在可以存到另一个密码管理器或硬件钥匙作为备用。" = "Verified. You can now save a backup passkey in another password manager or security key.";
-"验证现有通行密钥" = "Verify Current Passkey";
-"创建新通行密钥" = "Create New Passkey";
 "还没保存，换设备会丢聊天记录" = "Not saved yet—switching devices will lose history";
 "恢复聊天记录" = "Restore Chat History";
 "用通行密钥恢复以前的消息" = "Restore past messages with your passkey";
@@ -1172,3 +1165,11 @@
 "以前的加密消息在这台设备上看不到了，联系人会看到你的安全身份变了。重置后可以重新用通行密钥保护新消息。" = "Past encrypted messages won't be readable on this device and contacts will see your security identity changed. You can protect new messages with a passkey after resetting.";
 "正在退出登录，没有操作" = "Signing out—action skipped";
 "正在保存通行密钥，等它完成再注销" = "Saving your passkey—wait until it finishes before deleting your account";
+
+// 玻璃按钮上的短字（硬规则 27：不超过四个字）
+"确认退出" = "Sign It Out";
+"扫码登录" = "Scan to Sign In";
+"打开网页" = "Open Web Page";
+"开始验证" = "Verify";
+"开始创建" = "Create";
+"重置备份" = "Reset Backup";

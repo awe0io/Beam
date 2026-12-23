@@ -406,21 +406,10 @@ struct MeView: View {
                     showsCopied = false
                 }
             }
-            // 新姓名没传到服务器：蓝字提醒（进行中的事用蓝色），点了马上重试。
+            // 新姓名没传到服务器：连上网后会自动重试，点“重试”马上再来一次。
             if app.nameSyncFailed {
-                Button {
-                    Task { await app.pushPendingName() }
-                } label: {
-                    Text("新姓名还没同步，点这里重试")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                }
-                // 按钮要有边界（规范第 2 条）：玻璃胶囊、蓝字（进行中的事用蓝色）。连上网后也会自动重试。
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .tint(.accentColor)
-                .opacity(headerOpacity)
-                .accessibilityIdentifier("name-retry")
+                RetryNote(message: String(localized: "新姓名还没同步")) { Task { await app.pushPendingName() } }
+                    .opacity(headerOpacity)
             }
         }
         .padding(.bottom, headerBottomPadding)

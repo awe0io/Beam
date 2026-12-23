@@ -200,7 +200,7 @@ struct ClipboardImageBanner: View {
                         isAvailable = false
                         onSend()
                     }
-                    // 卡片本身是玻璃，里面的按钮不再用玻璃（规范硬规则 3：不要玻璃套玻璃）。
+                    // 卡片里的按钮用普通样式，不另起一块玻璃。
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .controlSize(.small)
@@ -220,7 +220,7 @@ struct ClipboardImageBanner: View {
                 }
                 .padding(.leading, 14)
                 .frame(minHeight: 44)
-                .glassEffect(.regular, in: .beamCard)
+                .noticeCard()
                 .padding(.horizontal, 12)
                 .transition(.opacity)
             }

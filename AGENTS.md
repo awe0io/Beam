@@ -60,6 +60,7 @@
   - `Support/AppleSignIn.swift`：苹果登录（只有签了的 iOS 包、只在 Beam 自己的服务器上有）。弹系统的苹果登录拿身份令牌，核对和登录走 `AppModel.confirmWithApple` 等几个方法（网络那层在 BeamCore 的 `AppleAccount.swift`）；登录页的“通过 Apple 继续”、“我 → Apple 登录”（`AppleAccountView`）、用 Apple 确认来设密码和注销都用它。
   - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
+  - `Support/LineArt.swift`：自己画的线稿和动作（`LineClip` 解析 `Resources/TabIcons`、`Resources/EmptyArt` 里的 JSON），底栏图标和空白页大图标（`LineArtView`）共用。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
   - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，标志及登录动效用的 `BrandBody`、`BrandBeam` 两层由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；进主界面或欢迎页时画同一帧停 0.5 秒、气泡放大一点淡出，直接进登录页时交由 `SignInView` 原位接手点亮并上移。

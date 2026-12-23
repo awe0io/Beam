@@ -292,7 +292,7 @@ extension SignInView {
         VStack(spacing: 12) {
             #if os(macOS)
             primaryLandingButton(
-                title: String(localized: "用手机扫码登录"),
+                title: String(localized: "扫码登录"),
                 identifier: "signin-mode-qr"
             ) {
                 isShowingQRSignIn = true
