@@ -104,7 +104,7 @@ offsite_root; run
 check "异地：平时只推不清"           [ "$code $(calls)" = "0 cat backup" ]
 check "异地：记下成功时间"           [ -s "$root/status/offsite-last-ok" ]
 
-# 验证码服务的数据库（谁用着哪个用户名、苹果账号绑着谁）：推的是在线备份出来的那份。
+# 验证码服务的数据库（谁用着哪个账户 ID、苹果账号绑着谁）：推的是在线备份出来的那份。
 mailcode_db() { mkdir -p "$root/mailcode/data"; python3 -c "import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.execute('CREATE TABLE names(name)'); d.execute(\"INSERT INTO names VALUES('linda')\"); d.commit()" "$root/mailcode/data/usernames.db"; }
 offsite_root; mailcode_db; run
 check "验证码服务的库：备份成功"     [ "$code $(calls)" = "0 cat backup" ]

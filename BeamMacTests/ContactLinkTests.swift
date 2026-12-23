@@ -14,7 +14,7 @@ import Testing
         #expect(links.token == 1)
 
         links.consumeIfReady()
-        #expect(links.asking?.user == MatrixUserID(localpart: "amy", server: "beam.awe0.com"))
+        #expect(links.asking?.address == .username("amy", server: "beam.awe0.com"))
 
         // 消费过一次就不再重复弹。
         let firstID = links.asking?.id

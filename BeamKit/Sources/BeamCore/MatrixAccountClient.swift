@@ -84,6 +84,10 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
     case invalidUsername
     /// 用户名在保留的范围里（M_EXCLUSIVE）。
     case usernameReserved
+    /// 账户 ID 一年只能改一次，还没到时间。
+    case usernameChangedRecently
+    /// 二维码是 Beam 服务器上的账户 ID，自己的账号在别的服务器：查不了是谁。
+    case userOnBeamServer
     case weakPassword
     /// 注册令牌（邀请码）不对。
     case invalidRegistrationToken
@@ -168,6 +172,8 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .usernameTaken: localized("这个用户名已经有人用了，换一个", locale: locale)
         case .invalidUsername: localized("用户名只能有小写字母、数字和 . _ = - / +", locale: locale)
         case .usernameReserved: localized("这个用户名不能用，换一个", locale: locale)
+        case .usernameChangedRecently: localized("账户 ID 一年只能改一次，还没到时间", locale: locale)
+        case .userOnBeamServer: localized("对方用的是 Beam 的服务器，你的账号在别的服务器上，加不了", locale: locale)
         case .weakPassword: localized("密码太简单了，换个长一点的", locale: locale)
         case .invalidRegistrationToken: localized("邀请码不对，或者已经用完、过期了；找邀请你的人要一个新的", locale: locale)
         case .invalidEmail: localized("这个邮箱不能用，检查一下有没有写错", locale: locale)
@@ -195,7 +201,7 @@ public enum MatrixAccountError: Error, Sendable, Equatable {
         case .notServerAdmin: localized("这个账号不是服务器管理员", locale: locale)
         case .inviteSwitchNeedsEmail: localized("这台服务器注册不验证邮箱，邀请码不能关", locale: locale)
         case .fixedInviteCode: localized("服务器配置里写着固定的邀请码，要先去掉它才能关", locale: locale)
-        case .userNotFound: localized("服务器上没有这个用户名，核对一下", locale: locale)
+        case .userNotFound: localized("没有这个账户 ID，核对一下", locale: locale)
         case .appleRejected: localized("Apple 登录没通过，再试一次", locale: locale)
         case .appleExpired: localized("确认过期了，再用 Apple 确认一次", locale: locale)
         case .appleUnlinked: localized("这个 Apple 账号还没关联 Beam 账号", locale: locale)

@@ -191,7 +191,7 @@ class Shown(Base):
 
     def test_account_id_that_is_someone_elses_username(self):
         self.change(LIN, "marie")
-        self.hs.accounts["marie"] = False  # 锁上注册之前，别的客户端还能自己起账号 ID
+        self.hs.accounts["marie"] = False  # 锁上注册之前，别的客户端还能自己起 Matrix ID
         self.assertEqual(self.find("marie"), uid(LIN))
         self.assertEqual(self.names_of("marie"), {uid("marie"): None})
         self.assertEqual(self.get("marie"), (200, {"username": None, "next_change": None}))

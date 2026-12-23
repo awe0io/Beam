@@ -1,14 +1,14 @@
-"""用户名（beam-mailcode 的一部分，配了 BEAM_USERNAMES_DATABASE 才开）。
+"""账户 ID（beam-mailcode 的一部分，配了 BEAM_USERNAMES_DATABASE 才开）。
 
-Matrix 的账号 ID 建好就不能改，所以注册时由 App 随机起（b 加 7 位数字），别人找人用的“用户名”在这里登记：用户名 → 账号。
-没登记过的人，用户名就是账号 ID 里那一段。规矩和原因见 docs/USERNAMES.md。
+Matrix 自己的 ID 建好就不能改，所以注册时由 App 随机起（b 加 7 位数字），别人找人用的“账户 ID”在这里登记：账户 ID → 账号。
+没登记过的人，账户 ID 就是 Matrix ID 里那一段。规矩和原因见 docs/ACCOUNT_ID.md。
 
 接口都要带 Matrix 令牌（开着时 GET /_beam/email 多一个 "usernames": true，App 据此决定走不走这套）：
    GET  /_beam/username         → {"username", "next_change"}：next_change 是下次能改的时间（毫秒），现在就能改是 null
-   POST /_beam/username         {username, check?} → 同上：改用户名；check 为 true 只问行不行，不真改
-   POST /_beam/username/find    {username} → {"user_id"}，没有是 404。只认现在的用户名，改掉的旧名字找不到人
-   POST /_beam/username/names   {user_ids}（最多 50 个）→ {"names": {账号 ID: 用户名}}：只回登记过的；
-                                值是 null 表示这个账号 ID 里那一段是别人的用户名，App 显示完整 ID
+   POST /_beam/username         {username, check?} → 同上：改账户 ID；check 为 true 只问行不行，不真改
+   POST /_beam/username/find    {username} → {"user_id"}，没有是 404。只认现在的账户 ID，改掉的旧名字找不到人
+   POST /_beam/username/names   {user_ids}（最多 50 个）→ {"names": {Matrix ID: 账户 ID}}：只回登记过的；
+                                值是 null 表示这个 Matrix ID 里那一段是别人的账户 ID，App 显示完整 ID
 
 出错的 errcode：M_USER_IN_USE（有人用着、用过）、M_INVALID_USERNAME（不合规矩、保留的）、
 IO.AWE0.BEAM_USERNAME_TOO_SOON（一年一次，带 next_change）。查不了账号（管理员令牌失效、tuwunel 不在）是 502，不说成没有这个人。
@@ -24,7 +24,7 @@ from homeserver import Refused, answer, ask, text
 ACCOUNTS = "/_synapse/admin/v2/users/"
 YEAR = 365 * 86400 * 1000
 MAX_IDS = 50
-# App 注册时起的账号 ID。用户名不能长这样，账号 ID 又只能长这样（tuwunel 的 forbidden_usernames），两边就撞不上。
+# App 注册时起的 Matrix ID。账户 ID 不能长这样，Matrix ID 又只能长这样（tuwunel 的 forbidden_usernames），两边就撞不上。
 ACCOUNT_ID = re.compile(r"b[0-9]{7}")
 SHAPE = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 # 会被当成官方的：整个是，或者下划线隔开的一段是。
@@ -44,7 +44,7 @@ def allowed(name):
 
 
 class Names:
-    """谁登记过哪些用户名：一个名字一行，只加不删，别人就拿不到旧名字。每个账号最新的一行是现在的。
+    """谁登记过哪些账户 ID：一个名字一行，只加不删，别人就拿不到旧名字。每个账号最新的一行是现在的。
     注销了的账号 localpart 清成 NULL：名字还占着，但不再记着是谁的。"""
 
     def __init__(self, path):
@@ -57,7 +57,7 @@ class Names:
         return self.db.execute("SELECT name, since FROM names WHERE localpart = ? ORDER BY since DESC LIMIT 1", (localpart,)).fetchone()
 
     def current(self, localpart):
-        """(现在的用户名, 什么时候改的)，没登记过是 None。"""
+        """(现在的账户 ID, 什么时候改的)，没登记过是 None。"""
         with self.lock:
             return self._current(localpart)
 
@@ -124,7 +124,7 @@ class Usernames:
         now = self._now()
         check_time(self.names.current(localpart), now)
         taken, owner = self.names.owner(name)
-        # 换回自己用过的（包括账号 ID 里那一段）不看规矩：老用户的 lin 只有 3 位。
+        # 换回自己用过的（包括 Matrix ID 里那一段）不看规矩：老用户的 lin 只有 3 位。
         mine = owner == localpart if taken else name == localpart
         if not mine:
             if not allowed(name):
@@ -133,7 +133,7 @@ class Usernames:
                 raise in_use()
         if body.get("check") is not True:
             self.names.take(name, localpart, now)
-            self.log("有人改了用户名")
+            self.log("有人改了账户 ID")
         return self._state(localpart)
 
     def _find(self, body, localpart, server, ip):
@@ -169,7 +169,7 @@ class Usernames:
         return {"names": names}
 
     def _shown(self, localpart):
-        """没登记过的人的用户名：账号 ID 里那一段；被别人登记走了就没有。"""
+        """没登记过的人的账户 ID：Matrix ID 里那一段；被别人登记走了就没有。"""
         return None if self.names.owner(localpart)[0] else localpart
 
     def _whoami(self, token, ip):
@@ -197,14 +197,14 @@ class Usernames:
         for localpart in self.names.accounts():
             if self._account(localpart, server) is False:
                 self.names.forget(localpart)
-                self.log("清掉一个已注销账号的用户名记录")
+                self.log("清掉一个已注销账号的账户 ID 记录")
 
     def sweep_forever(self, every=86400):
         while True:
             try:
                 self.sweep()
             except (OSError, Refused) as err:
-                self.log(f"清理用户名记录没做完：{type(err).__name__}")
+                self.log(f"清理账户 ID 记录没做完：{type(err).__name__}")
             time.sleep(every)
 
 

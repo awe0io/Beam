@@ -61,7 +61,7 @@ services:
       - /opt/beam/mailcode/mail.env
       - path: /opt/beam/mailcode/apple.env
         required: false
-    # secrets 里是发信密码、查邮箱的管理员令牌和苹果的密钥，data 里是哪个苹果账号绑着哪个账号、谁用着哪个用户名；都是 10001 拥有，不进仓库。
+    # secrets 里是发信密码、查邮箱的管理员令牌和苹果的密钥，data 里是哪个苹果账号绑着哪个账号、谁用着哪个账户 ID；都是 10001 拥有，不进仓库。
     volumes:
       - /opt/beam/mailcode/secrets:/run/secrets:ro
       - /opt/beam/mailcode/data:/data

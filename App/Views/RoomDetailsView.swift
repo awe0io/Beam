@@ -14,6 +14,7 @@ struct RoomDetailsView: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.popToRoot) private var popToRoot
+    @Environment(\.openChat) private var openChat
     @State private var details: RoomDetails?
     @State private var loadError: String?
     @State private var error: String?
@@ -21,6 +22,9 @@ struct RoomDetailsView: View {
     @State private var isWorking = false
     @State private var isConfirmingLeave = false
     @State private var isConfirmingBlock = false
+    /// 点开主页的那个成员；在主页里点了“拉黑”的先记着，等主页收起。
+    @State private var shownMember: RoomDetails.Member?
+    @State private var memberToBlock: RoomDetails.Member?
     /// 群聊成员里点了“拉黑”的那个人，等确认。
     @State private var blockingMember: RoomDetails.Member?
     @State private var isChoosingReportReason = false
@@ -116,7 +120,7 @@ struct RoomDetailsView: View {
 
     // MARK: 顶上
 
-    /// 大头像（80pt）、名字（22pt 粗体；能改群名的带“›”，点了改名）、下面一行小字（私聊是对方的完整账号，点了拷贝；
+    /// 大头像（80pt）、名字（22pt 粗体；能改群名的带“›”，点了改名）、下面一行小字（私聊是对方的账户 ID，点了拷贝；
     /// 群是人数）。照 Luma，不放卡片。
     private var header: some View {
         VStack(spacing: 4) {
@@ -143,9 +147,9 @@ struct RoomDetailsView: View {
             }
             if let details {
                 if let other = details.otherUser {
-                    // 账号（@ 开头的完整 ID）别人改不了，姓名谁都能改：给人看账号，点一下拷贝。
+                    // 姓名谁都能改、能重名，账户 ID 只有一个人有：点一下拷贝。只在对方主页（这里和 `PersonSheet`）上写。
                     Button {
-                        Clipboard.copy(other.id)
+                        Clipboard.copy(app.handle(other.id))
                         copied = true
                     } label: {
                         Text(copied ? String(localized: "已拷贝") : app.handle(other.id))
@@ -156,7 +160,7 @@ struct RoomDetailsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(app.handle(other.id))
-                    .accessibilityHint("拷贝用户名")
+                    .accessibilityHint("拷贝账户 ID")
                 } else {
                     Text("\(details.members.count) 位成员")
                         .font(.subheadline)
@@ -228,7 +232,7 @@ struct RoomDetailsView: View {
                 .confirmationDialog("拉黑 \(other.name)？", isPresented: $isConfirmingBlock, titleVisibility: .visible) {
                     Button("拉黑并删除聊天", role: .destructive) { block(other.id) }
                 } message: {
-                    Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+                    Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
                 }
                 MeDivider()
             }
@@ -264,8 +268,8 @@ struct RoomDetailsView: View {
         }
     }
 
-    /// 群成员：卡片顶上一行小字“成员（n）”（照 Luma 卡片里的“关于”），每人一行头像、名字、完整账号。
-    /// 点别人那一行：拷贝账号、拉黑（审核要求聊天里能拉黑，群聊没有私聊那样的详情页）。
+    /// 群成员：卡片顶上一行小字“成员（n）”（照 Luma 卡片里的“关于”），每人一行头像、名字。
+    /// 点别人那一行进他的主页：看账户 ID、开始聊天、拉黑（审核要求聊天里能拉黑，群聊没有私聊那样的详情页）。
     private func members(_ details: RoomDetails) -> some View {
         MeGroup {
             cardCaption(String(localized: "成员（\(details.members.count)）"))
@@ -274,17 +278,19 @@ struct RoomDetailsView: View {
                 if member.id == app.session?.userID.description {
                     memberRow(member, isMe: true)
                 } else {
-                    Menu {
-                        Button("拷贝用户名", systemImage: "doc.on.doc") { Clipboard.copy(member.id) }
-                        Button("拉黑 \(member.name)", systemImage: "hand.raised", role: .destructive) {
-                            blockingMember = member
-                        }
-                    } label: {
-                        memberRow(member, isMe: false)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("拷贝用户名或拉黑")
+                    Button { shownMember = member } label: { memberRow(member, isMe: false) }
+                        .buttonStyle(MeRowButtonStyle())
+                        .accessibilityHint("看对方主页")
                 }
+            }
+        }
+        .sheet(item: $shownMember, onDismiss: {
+            // 主页收起来了再问，不和它的收起动画抢。
+            blockingMember = memberToBlock
+            memberToBlock = nil
+        }) { member in
+            if let user = MatrixUserID(member.id) {
+                PersonSheet(address: .account(user), knownName: member.name, onBlock: { memberToBlock = member }, open: openChat)
             }
         }
         .confirmationDialog(
@@ -294,8 +300,8 @@ struct RoomDetailsView: View {
             presenting: blockingMember
         ) { member in
             Button("拉黑", role: .destructive) { blockInGroup(member) }
-        } message: { member in
-            Text("\(member.id) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+        } message: { _ in
+            Text("对方的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
         }
     }
 
@@ -303,20 +309,10 @@ struct RoomDetailsView: View {
         MeRow {
             HStack(spacing: 12) {
                 Avatar(name: member.name, size: 32, colorSeed: member.id)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(member.name).lineLimit(1)
-                    Text(member.id)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                Text(member.name).lineLimit(1)
             }
         } trailing: {
-            if !isMe {
-                Image(systemName: "ellipsis")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
+            if !isMe { MeChevron() }
         }
         .accessibilityElement(children: .combine)
     }
@@ -415,6 +411,7 @@ struct RoomDetailsView: View {
         guard let chat = app.chat else { return }
         do {
             details = try await chat.roomDetails(roomID: roomID)
+            if let other = details?.otherUser { await app.accountIDs.load([other.id]) }
         } catch {
             loadError = error.userMessage
         }

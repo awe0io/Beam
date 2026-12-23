@@ -190,14 +190,14 @@ import Testing
 
 @Suite struct ContactInputTests {
     @Test(arguments: [
-        ("lin", "@lin:beam.awe0.com"),
-        ("  Lin ", "@lin:beam.awe0.com"),
-        ("@lin", "@lin:beam.awe0.com"),
-        ("@amy:example.com", "@amy:example.com"),
-        ("amy:example.com", "@amy:example.com"),
+        ("lin", ContactAddress.username("lin", server: "beam.awe0.com")),
+        ("  Lin ", .username("lin", server: "beam.awe0.com")),
+        ("@lin", .username("lin", server: "beam.awe0.com")),
+        ("@amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
+        ("amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
     ])
-    func parses(input: String, expected: String) {
-        #expect(MatrixUserID.contact(fromInput: input, defaultServer: "beam.awe0.com")?.description == expected)
+    func parses(input: String, expected: ContactAddress) {
+        #expect(MatrixUserID.contact(fromInput: input, defaultServer: "beam.awe0.com") == expected)
     }
 
     @Test(arguments: ["", "@", "林", "a b", "@amy:", "amy:exa mple.com"])
@@ -360,18 +360,18 @@ import Testing
 
 @Suite struct UserQRCodeTests {
     @Test(arguments: [
-        ("https://beam.awe0.com/u/amy", "@amy:beam.awe0.com"),
-        ("https://beam.awe0.com/u/Amy/", "@amy:beam.awe0.com"),
-        ("https://beam.awe0.com/u/@amy?ref=qr", "@amy:beam.awe0.com"),
-        ("https://BEAM.AWE0.COM/u/lin.2_a-b=c+d", "@lin.2_a-b=c+d:beam.awe0.com"),
-        ("https://matrix.to/#/@amy:example.com", "@amy:example.com"),
-        ("https://matrix.to/#/%40amy%3Aexample.com", "@amy:example.com"),
-        ("https://matrix.to/#/@amy:example.com?via=example.com", "@amy:example.com"),
-        ("matrix:u/amy:example.com", "@amy:example.com"),
-        (" @Amy:example.com ", "@amy:example.com"),
+        ("https://beam.awe0.com/u/amy", ContactAddress.username("amy", server: "beam.awe0.com")),
+        ("https://beam.awe0.com/u/Amy/", .username("amy", server: "beam.awe0.com")),
+        ("https://beam.awe0.com/u/@amy?ref=qr", .username("amy", server: "beam.awe0.com")),
+        ("https://BEAM.AWE0.COM/u/lin.2_a-b=c+d", .username("lin.2_a-b=c+d", server: "beam.awe0.com")),
+        ("https://matrix.to/#/@amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
+        ("https://matrix.to/#/%40amy%3Aexample.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
+        ("https://matrix.to/#/@amy:example.com?via=example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
+        ("matrix:u/amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
+        (" @Amy:example.com ", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
     ])
-    func parses(code: String, expected: String) {
-        #expect(MatrixUserID.fromQRCode(code)?.description == expected)
+    func parses(code: String, expected: ContactAddress) {
+        #expect(MatrixUserID.fromQRCode(code) == expected)
     }
 
     @Test(arguments: ["https://matrix.to/#/!room:example.com", "https://example.com/#/@amy:example.com",
@@ -386,17 +386,18 @@ import Testing
     }
 
     @Test func contactLinkMatchesServer() {
-        #expect(MatrixUserID(localpart: "amy", server: "beam.awe0.com").contactLink.absoluteString
-            == "https://beam.awe0.com/u/amy")
-        #expect(MatrixUserID(localpart: "amy", server: "example.com").contactLink.absoluteString
+        let amy = MatrixUserID(localpart: "b1234567", server: "beam.awe0.com")
+        #expect(amy.contactLink(username: "amy").absoluteString == "https://beam.awe0.com/u/amy")
+        // 没有账户 ID 的写完整 ID：不能拿 Matrix ID 里那一段凑，那可能是别人的账户 ID。
+        #expect(amy.contactLink(username: nil).absoluteString == "https://matrix.to/#/@b1234567:beam.awe0.com")
+        #expect(amy.contactLink(username: "a/b").absoluteString == "https://matrix.to/#/@b1234567:beam.awe0.com")
+        #expect(MatrixUserID(localpart: "amy", server: "example.com").contactLink(username: "amy").absoluteString
             == "https://matrix.to/#/@amy:example.com")
-        #expect(MatrixUserID(localpart: "a/b", server: "beam.awe0.com").contactLink.absoluteString
-            == "https://matrix.to/#/@a/b:beam.awe0.com")
     }
 
     @Test func universalLinkParsing() throws {
         let valid = try #require(URL(string: "https://beam.awe0.com/u/Amy/?from=cam#top"))
-        #expect(MatrixUserID.fromUniversalLink(valid) == MatrixUserID(localpart: "amy", server: "beam.awe0.com"))
+        #expect(MatrixUserID.fromUniversalLink(valid) == .username("amy", server: "beam.awe0.com"))
 
         for bad in [
             "http://beam.awe0.com/u/amy",

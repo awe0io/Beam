@@ -55,7 +55,7 @@ struct DeactivateAccountView: View {
         .confirmationDialog("确定注销账号？", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("注销", role: .destructive, action: submit)
         } message: {
-            Text("注销后不能恢复，这个用户名也不能再注册。")
+            Text("注销后不能恢复，账户 ID 也不会再给别人用。")
         }
     }
 
@@ -161,7 +161,7 @@ struct DeactivateAccountView: View {
     }
 
     private static let consequences = [
-        String(localized: "账号停用，不能再登录，用户名不能再注册。"),
+        String(localized: "账号停用，不能再登录，账户 ID 不会再给别人用。"),
         String(localized: "所有登录着的设备都会退出，这台设备上的聊天记录会删掉。"),
         String(localized: "服务器上的钥匙备份马上删掉，你的资料清空；你传过的照片和文件随后从服务器删掉，别人那边也打不开了。"),
         String(localized: "已经发到别人设备上的消息不受影响。"),

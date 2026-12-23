@@ -412,7 +412,7 @@ private struct ResetPasswordSection: View {
                     .accessibilityLabel("分享新密码")
                 }
             }
-            TextField("忘了密码的人的用户名", text: $username)
+            TextField("忘了密码的人的账户 ID", text: $username)
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.asciiCapable)
@@ -451,20 +451,21 @@ private struct ResetPasswordSection: View {
     /// 先问服务器有没有这个人、能不能重置，再让选怎么重置。
     private func check() {
         guard !isWorking, let me = app.session?.userID else { return }
-        guard let user = MatrixUserID.contact(fromInput: username, defaultServer: me.server) else {
-            return onError(String(localized: "用户名不对，只能有小写字母、数字和 . _ = - / +"))
+        guard let address = MatrixUserID.contact(fromInput: username, defaultServer: me.server) else {
+            return onError(String(localized: "账户 ID 不对，里面只有小写字母、数字和下划线"))
         }
-        guard user != me else { return onError(String(localized: "自己的密码在“我 → 登录密码”里改")) }
-        guard user.server == me.server else { return onError(String(localized: "只能重置这台服务器上的账号")) }
+        guard address.server == me.server else { return onError(String(localized: "只能重置这台服务器上的账号")) }
         isWorking = true
         Task {
             defer { isWorking = false }
             do {
+                let user = try await app.accountIDs.find(address)
+                guard user != me else { return onError(String(localized: "自己的密码在“我 → 登录密码”里改")) }
                 guard let status = try await app.adminUserStatus(user.description) else {
                     return onError(MatrixAccountError.userNotFound.message)
                 }
                 guard !status.deactivated else { return onError(String(localized: "这个账号已经停用了，重置不了")) }
-                let name = status.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? user.localpart
+                let name = status.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? app.handle(user.description)
                 confirming = Target(userID: user.description, name: name)
             } catch {
                 onError(error.userMessage)

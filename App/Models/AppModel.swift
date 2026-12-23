@@ -65,7 +65,11 @@ enum PasskeyRecoveryAvailability: Equatable {
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var session: SessionInfo?
+    private(set) var session: SessionInfo? {
+        didSet { accountIDs.use(session) }
+    }
+    /// 自己和别人的账户 ID。
+    let accountIDs: AccountIDs
     /// 聊天备份（Matrix 4S）的状态：隐私和安全页、聊天页顶部提醒都看它。
     private(set) var recovery: RecoveryStatus = .unknown
     /// 服务器上通行密钥备份的状态（只存内存，用于提醒和退出风险检查）。
@@ -195,6 +199,7 @@ final class AppModel {
     init(matrix: any MatrixSession, makeChat: @escaping ChatFactory = AppModel.makeChatService) {
         self.matrix = matrix
         self.makeChat = makeChat
+        accountIDs = AccountIDs(matrix: matrix)
         // 上次没发完的副本、旧版本的下载目录：这时还没有在发的东西，整个清掉。
         OutgoingFiles.sweep()
         Self.cleanLegacyRecoveryKeyExports()
@@ -202,6 +207,8 @@ final class AppModel {
         // 正在用的那个不在名单里（`RESTMatrixSession` 读到凭据时已经从名单里拿掉了）。
         Self.removeAbandonedStores()
         session = matrix.restoredSession
+        // 构造里赋值不走 didSet。
+        accountIDs.use(session)
         switch matrix.restoreProblem {
         case .keychainUnreadable:
             restoreProblem = .keychainUnreadable
@@ -257,7 +264,22 @@ final class AppModel {
 
     /// `name` 是别人看到的姓名，可以是空的；和改姓名一样先记下来，连上了再传。
     func register(_ request: RegisterRequest, name: String) async throws {
-        let info = try await matrix.register(request)
+        finishRegistration(try await matrix.register(request), name: name)
+    }
+
+    /// 上次其实注册成了、只是回应丢了（断网）：再注册会说账户 ID 被占。拿刚填的邮箱和密码登一下，登得上就是自己的，
+    /// 照新账号接着设。登不上返回 false。
+    func finishLostRegistration(email: String, password: String, on homeserver: URL, name: String) async throws -> Bool {
+        do {
+            finishRegistration(
+                try await matrix.signIn(SignInRequest(homeserver: homeserver, account: .email(email), password: password)), name: name)
+            return true
+        } catch MatrixAccountError.wrongEmailOrPassword {
+            return false
+        }
+    }
+
+    private func finishRegistration(_ info: SessionInfo, name: String) {
         // 新账号：等加密准备好就自动开恢复密码（见 continueRecoverySetup）。记在磁盘上，断网、被杀掉下次接着设。
         UserDefaults.standard.set(true, forKey: Self.recoverySetupKey(info))
         if !name.isEmpty { UserDefaults.standard.set(name, forKey: Self.pendingNameKey(info)) }
@@ -324,11 +346,16 @@ final class AppModel {
         boundEmail = BoundEmail(address: address)
     }
 
-    /// 用户名显示给人看的写法：和我同一台服务器的只写 `@lin`，别的服务器上的写全。
-    func handle(_ userID: String) -> String {
-        guard let id = MatrixUserID(userID), id.server == session?.userID.server else { return userID }
-        return "@\(id.localpart)"
+    /// 账户 ID 显示给人看的写法：和我同一台服务器的只写 `@lin`，别的服务器上的写全。
+    func handle(_ userID: String) -> String { accountIDs.handle(userID) }
+
+    /// 刚打开的私聊标题先写什么：列表里有就用那个姓名，没有先写账户 ID，会话加载好会换掉。
+    func name(of user: MatrixUserID, in roomID: String) -> String {
+        rooms.first { $0.id == roomID }?.name ?? handle(user.description)
     }
+
+    /// 自己的二维码、分享链接。
+    var contactLink: URL? { session.map { $0.userID.contactLink(username: accountIDs.ownForLink) } }
 
     /// 弹苹果登录，让服务器核对。用户取消抛 `CancellationError`。
     func confirmWithApple() async throws -> AppleIdentity {
@@ -336,15 +363,23 @@ final class AppModel {
         let challenge = try await matrix.appleChallenge(server: SignInModel.defaultServer, on: url)
         let grant = try await AppleSignIn.shared.authorize(nonce: challenge.nonce)
         // 姓名只给这一次：先存着，中途退出 App 再来注册还用得上，登录后就删。
-        if session == nil, let name = grant.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            UserDefaults.standard.set(String(name.prefix(SignInModel.maxNameLength)), forKey: Self.appleNameKey)
+        // 连同是哪个 Apple 账号给的一起记：换了一个 Apple 账号再来，不能拿上一个人的名字注册。
+        if session == nil {
+            if let name = grant.name.flatMap(SignInModel.usableName) {
+                UserDefaults.standard.set([grant.user, name], forKey: Self.appleNameKey)
+            } else if UserDefaults.standard.stringArray(forKey: Self.appleNameKey)?.first != grant.user {
+                UserDefaults.standard.removeObject(forKey: Self.appleNameKey)
+            }
         }
         return try await matrix.confirmApple(
             challenge, identityToken: grant.identityToken, authorizationCode: grant.authorizationCode)
     }
 
     /// 苹果第一次授权时给的姓名，注册时直接用。
-    var appleName: String? { UserDefaults.standard.string(forKey: Self.appleNameKey) }
+    var appleName: String? {
+        guard let kept = UserDefaults.standard.stringArray(forKey: Self.appleNameKey), kept.count == 2 else { return nil }
+        return kept[1]
+    }
 
     /// 已有的账号关联上苹果，顺便登录。
     func signInByLinkingApple(_ identity: AppleIdentity, email: String, password: String) async throws {
@@ -356,10 +391,7 @@ final class AppModel {
     }
 
     func registerWithApple(_ identity: AppleIdentity, username: String, invite: String?, name: String) async throws {
-        let info = try await matrix.registerWithApple(identity, username: username, invite: invite)
-        UserDefaults.standard.set(true, forKey: Self.recoverySetupKey(info))
-        if !name.isEmpty { UserDefaults.standard.set(name, forKey: Self.pendingNameKey(info)) }
-        adopt(info)
+        finishRegistration(try await matrix.registerWithApple(identity, username: username, invite: invite), name: name)
     }
 
     func linkApple(password: String) async throws {
@@ -431,6 +463,7 @@ final class AppModel {
                     self.handleMacNotifications(for: self.rooms)
                     #endif
                     self.updateServerConsole()
+                    Task { await self.accountIDs.load(rooms.flatMap { [$0.directUserID, $0.inviterID].compactMap(\.self) }) }
                     if rooms.contains(where: { $0.isServerConsole && $0.membership == .joined }), self.verifiedConsoleID == nil {
                         Task { await self.checkServerConsole() }
                     }
@@ -464,6 +497,7 @@ final class AppModel {
                         self.scheduleArmMacNotifications(for: service)
                         #endif
                         Task { await self.continueRecoverySetup() }
+                        Task { try? await self.accountIDs.refreshOwn() }
                         await self.pushPendingName()
                     case .offline:
                         self.roomsSettled = true
@@ -929,7 +963,7 @@ final class AppModel {
         if request.isOwnDevice {
             verificationTarget = .ownDevice
         } else {
-            let fallback = MatrixUserID(request.senderID)?.localpart ?? request.senderID
+            let fallback = handle(request.senderID)
             verificationTarget = .peer(userID: request.senderID, name: request.senderName ?? fallback)
         }
         verificationIsIncoming = true

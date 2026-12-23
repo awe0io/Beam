@@ -4,8 +4,9 @@ import Observation
 
 /// 分步登录 / 注册：一次只问一项，过了校验才进下一步，做完的项收成顶部的小条，点了能回去改（硬规则 18）。
 ///
-/// 邮箱用来登录，用户名只用来找人，姓名是别人看到的（用户 2026-12-22 定）。走哪几步看 `flow`：
-/// 登录是邮箱 → 密码（忘了密码：验证码 → 新密码）；注册是邮箱 → 验证码 → 密码 → 姓名 → 用户名 →（服务器要才有）邀请码。
+/// 邮箱用来登录，账户 ID 用来找人，姓名是别人看到的（用户 2026-12-22 定）。走哪几步看 `flow`：
+/// 登录是邮箱 → 密码（忘了密码：验证码 → 新密码）；注册是邮箱 → 验证码 → 密码 → 姓名 →（服务器要才有）邀请码。
+/// 账户 ID 不问，随机给一个，进去后能改（用户 2026-12-23 定，`assignsID`）；没有这套的服务器才多一步自己起用户名。
 /// 登录和注册共用一个入口（用户 2026-12-23 定）：填了邮箱，服务器说注册过就输密码，没注册过就发验证码建新账号（`decidesByEmail`）。
 /// 不会用邮箱登录的服务器（自己搭的标准 Matrix）照旧分登录、注册两个入口：用户名 → 密码，注册也不问邮箱。
 /// 默认用 Beam 的服务器 beam.awe0.com，不提服务器；选“用自己的服务器”才多一步填域名：输入停下来就在后台找
@@ -57,11 +58,13 @@ final class SignInModel {
         switch mode {
         case .signIn: signsInByEmail ? [.email, .password] : [.username, .password]
         case .reset: steps(for: modeBeforeReset) + [.code, .newPassword]
-        case .register: (verifiesEmail ? [.email, .code] : []) + [.password, .name, .username, .invite]
-        case .apple: (asksName ? [.name] : []) + [.username, .invite]
+        case .register: (verifiesEmail ? [.email, .code] : []) + [.password, .name] + ownNaming + [.invite]
+        case .apple: (asksName ? [.name] : []) + ownNaming + [.invite]
         case .appleLink: appleIdentity?.emailTaken == true ? [.password] : [.email, .password]
         }
     }
+
+    private var ownNaming: [Step] { assignsID ? [] : [.username] }
 
     private func position(_ step: Step) -> Int { flow.firstIndex(of: step) ?? 0 }
 
@@ -121,6 +124,10 @@ final class SignInModel {
     /// 现在这台服务器用邮箱登录、注册时要验证邮箱。选登录还是注册时问好的。
     private(set) var signsInByEmail = false
     private(set) var verifiesEmail = false
+    /// 注册时账户 ID 随机给，不用自己起用户名。
+    private(set) var assignsID = false
+    /// 这次注册用的随机 ID：没成就接着用它再试，不每次换一个（上次可能其实成了，只是回应丢了）。
+    @ObservationIgnored private var assignedID: String?
     /// 问过的服务器，不重复问。
     private var supports: [URL: EmailSupport] = [:]
     private(set) var server: URL? = SignInModel.defaultServerURL
@@ -195,6 +202,7 @@ final class SignInModel {
             default: String(localized: "密码只发给你的服务器")
             }
         case .newPassword: String(localized: "至少 8 位。通行密钥和加密聊天不受影响")
+        case .name where assignsID: String(localized: "别人在聊天里看到的名字，以后随时能改。找人用的账户 ID 先随机给一个，进去后能改")
         case .name: String(localized: "别人在聊天里看到的名字，以后随时能改；空着就先显示用户名")
         case .email:
             switch mode {
@@ -227,6 +235,7 @@ final class SignInModel {
         case .password where mode == .appleLink: String(localized: "关联并登录")
         case .password where mode == .signIn: String(localized: "登录")
         case .newPassword: String(localized: "重置并登录")
+        case .name where assignsID: inviteFollows ? String(localized: "继续") : String(localized: "注册")
         case .name where trimmedName.isEmpty: String(localized: "跳过")
         case .username where isNamingAccount && !inviteFollows: String(localized: "注册")
         case .invite: String(localized: "注册")
@@ -239,6 +248,7 @@ final class SignInModel {
         switch step {
         case .password: mode != .register
         case .username: isNamingAccount
+        case .name: assignsID
         case .newPassword, .invite, .code: true
         default: false
         }
@@ -252,7 +262,7 @@ final class SignInModel {
         case .username: MatrixUserID.signInName(fromInput: usernameText) != nil
         case .password: mode == .register ? password.count >= Self.minPasswordLength : !password.isEmpty
         case .newPassword: newPassword.count >= Self.minPasswordLength
-        case .name: true
+        case .name: !assignsID || Self.usableName(nameText) != nil
         case .email: EmailCode.email(from: emailText) != nil
         case .code: codeText.count == EmailCode.length
         case .invite: !inviteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -275,6 +285,16 @@ final class SignInModel {
     static let maxNameLength = 64
     private var trimmedName: String {
         String(nameText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxNameLength))
+    }
+
+    /// 去掉两头的空白、截到服务器收得下；看不见的（只有空格、零宽字符）是 nil。
+    static func usableName(_ text: String) -> String? {
+        let name = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxNameLength))
+        let isVisible = name.unicodeScalars.contains {
+            !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
+                && $0.properties.generalCategory != .control && $0.properties.generalCategory != .format && $0 != "\u{2800}"
+        }
+        return isVisible ? name : nil
     }
 
     private var isNameAvailable: Bool {
@@ -537,6 +557,7 @@ final class SignInModel {
             var policy: RegistrationPolicy?
             if mode == .register, !decides, support.sendsCodes { policy = try await app.matrix.registrationPolicy(on: server) }
             signsInByEmail = support.signsIn
+            assignsID = support.usernames
             verifiesEmail = policy?.requiresEmail ?? false
             inviteFollows = policy?.requiresInvite ?? false
             isFixing = false
@@ -569,6 +590,7 @@ final class SignInModel {
                     try await app.signInWithApple(identity)
                     confirmations += 1
                 } else {
+                    if let server { assignsID = try await support(of: server, app).usernames }
                     appleIdentity = identity
                 }
             } onError: { self.fail($0) }
@@ -581,16 +603,22 @@ final class SignInModel {
         } else if identity.hidesEmail {
             asksAppleAccount = true
         } else {
-            createWithApple(app)
+            await createWithApple(app)
         }
     }
 
-    /// 没有 Beam 账号：用苹果建一个。
-    func createWithApple(_ app: AppModel) {
+    /// 没有 Beam 账号：用苹果建一个。苹果给了姓名、账户 ID 又是随机的，就没什么要问的，当场注册。
+    func createWithApple(_ app: AppModel) async {
         guard appleIdentity != nil, step == .mode, !isWorking else { return }
         if let name = app.appleName { nameText = name }
         asksName = app.appleName == nil
         inviteFollows = false
+        if assignsID, !asksName {
+            error = nil
+            mode = .apple
+            decidesByEmail = false
+            return await registerWithApple(app, invite: nil)
+        }
         start(.apple)
     }
 
@@ -609,7 +637,7 @@ final class SignInModel {
         switch step {
         case .server: await submitServer(app)
         case .mode: break
-        case .name: advance(to: .username)
+        case .name: await submitName(app)
         case .username: await submitUsername(app)
         case .password: await submitPassword(app)
         case .newPassword: await submitNewPassword(app)
@@ -666,6 +694,14 @@ final class SignInModel {
             if parsedInvite?.host != host || parsedInvite?.token != inviteCode { inviteCode = "" }
         }
         server = url
+    }
+
+    private func submitName(_ app: AppModel) async {
+        guard assignsID else { return advance(to: .username) }
+        guard Self.usableName(nameText) != nil else { return reject(String(localized: "先填姓名，别人靠它认出你")) }
+        // 先不带邀请码注册，要的才进下一步。
+        if mode == .apple { return await registerWithApple(app, invite: nil) }
+        await register(app, token: nil)
     }
 
     private func submitUsername(_ app: AppModel) async {
@@ -908,25 +944,53 @@ final class SignInModel {
     }
 
     private func register(_ app: AppModel, token: String?) async {
-        guard let server, let localpart else { return edit(.server) }
+        guard let server, assignsID || localpart != nil else { return edit(.server) }
         await working {
-            try await app.register(RegisterRequest(
-                homeserver: server, localpart: localpart, password: password, registrationToken: token,
-                email: emailCode.proof, session: registrationSession), name: trimmedName)
+            try await withAccountID { id in
+                do {
+                    try await app.register(RegisterRequest(
+                        homeserver: server, localpart: id, password: password, registrationToken: token,
+                        email: emailCode.proof, session: registrationSession), name: trimmedName)
+                } catch MatrixAccountError.usernameTaken where assignsID && signsInByEmail {
+                    // 占着的多半就是自己：上次注册成了、回应丢了。
+                    guard let email = emailCode.sent?.email, try await app.finishLostRegistration(
+                        email: email, password: password, on: server, name: trimmedName) else { throw MatrixAccountError.usernameTaken }
+                }
+            }
             confirmations += 1
         } onError: { self.registrationFailed($0) }
     }
 
-    private func registerWithApple(_ app: AppModel, invite: String?) async {
-        guard let localpart, let identity = appleIdentity else { return edit(.mode) }
-        await working {
+    /// 拿这次的 Matrix ID 去注册。随机的撞上了别人的就换一个再来，最多三次；自己起的撞上了由他自己换。
+    private func withAccountID(_ register: @MainActor (String) async throws -> Void) async throws {
+        guard assignsID else { return try await register(localpart ?? "") }
+        for attempt in 1...3 {
+            let id = assignedID ?? Username.randomAccountID()
+            assignedID = id
             do {
-                try await app.registerWithApple(identity, username: localpart, invite: invite, name: trimmedName)
-            } catch MatrixAccountError.appleExpired {
-                // 填得太久，服务器那边过期了：再用苹果确认一次，接着注册。
-                let renewed = try await app.confirmWithApple()
-                appleIdentity = renewed
-                try await app.registerWithApple(renewed, username: localpart, invite: invite, name: trimmedName)
+                try await register(id)
+                assignedID = nil
+                return
+            } catch MatrixAccountError.usernameTaken {
+                assignedID = nil
+                if attempt == 3 { throw MatrixAccountError.usernameTaken }
+            }
+        }
+    }
+
+    private func registerWithApple(_ app: AppModel, invite: String?) async {
+        guard assignsID || localpart != nil, appleIdentity != nil else { return edit(.mode) }
+        await working {
+            try await withAccountID { id in
+                guard let identity = appleIdentity else { return }
+                do {
+                    try await app.registerWithApple(identity, username: id, invite: invite, name: trimmedName)
+                } catch MatrixAccountError.appleExpired {
+                    // 填得太久，服务器那边过期了：再用苹果确认一次，接着注册。
+                    let renewed = try await app.confirmWithApple()
+                    appleIdentity = renewed
+                    try await app.registerWithApple(renewed, username: id, invite: invite, name: trimmedName)
+                }
             }
             appleIdentity = nil
             confirmations += 1
@@ -951,7 +1015,9 @@ final class SignInModel {
         // 用户名、密码的问题退回那一步说，邀请码不对就留在这一步。
         self.nameCheck = .idle
         switch error as? MatrixAccountError {
-        case .usernameTaken, .invalidUsername, .usernameReserved, .appleEmailTaken, .appleNoEmail: self.step = .username
+        case .usernameTaken, .invalidUsername, .usernameReserved, .appleEmailTaken, .appleNoEmail:
+            // 不自己起名字的没有这一步：留在原地说。
+            if !self.assignsID { self.step = .username }
         case .weakPassword:
             self.isFixing = true
             self.step = .password

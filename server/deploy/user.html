@@ -121,7 +121,7 @@
     <h1 id="handle">Beam</h1>
     <p class="desc" id="desc">在 Beam 中添加好友，开始端到端加密聊天。已安装 Beam 的 iPhone 用系统相机扫二维码会直接打开。</p>
     <div class="actions">
-      <button class="btn btn-primary" type="button" id="copy-btn" hidden>拷贝用户名</button>
+      <button class="btn btn-primary" type="button" id="copy-btn" hidden>拷贝账户 ID</button>
       <a class="btn btn-secondary" id="download-btn" href="https://github.com/awe0io/Beam" rel="noopener noreferrer">获取 Beam</a>
     </div>
     <p class="note" id="note">Beam 基于开放的 Matrix 协议，消息和文件全程端到端加密。</p>
@@ -129,7 +129,7 @@
   <script>
     (function () {
       var isZh = /^zh/i.test(navigator.language || "");
-      var copyText = isZh ? "拷贝用户名" : "Copy Username";
+      var copyText = isZh ? "拷贝账户 ID" : "Copy Account ID";
       var copiedText = isZh ? "已拷贝" : "Copied";
       if (!isZh) {
         document.documentElement.lang = "en";
@@ -143,7 +143,7 @@
       if (!match) return;
       var username = match[1].toLowerCase();
       if (username === "." || username === "..") return;
-      // 用户名和账号 ID 是两回事（docs/USERNAMES.md），别拼成 @用户名:服务器：那可能是另一个人。
+      // 账户 ID 和 Matrix ID 是两回事（docs/ACCOUNT_ID.md），别拼成 @账户 ID:服务器：那可能是另一个人。
       var handle = "@" + username;
       document.title = handle + " · Beam";
       document.getElementById("avatar").textContent = username.charAt(0).toUpperCase();

@@ -8,10 +8,13 @@ public struct EmailSupport: Sendable, Equatable {
     public var sendsCodes: Bool
     /// 用邮箱登录；没有就照标准 Matrix 用用户名。
     public var signsIn: Bool
+    /// 有账户 ID 登记：注册时随机起，进去后能改（Username.swift）。
+    public var usernames: Bool
 
-    public init(sendsCodes: Bool, signsIn: Bool) {
+    public init(sendsCodes: Bool, signsIn: Bool, usernames: Bool = false) {
         self.sendsCodes = sendsCodes
         self.signsIn = signsIn
+        self.usernames = usernames
     }
 
     public static let none = EmailSupport(sendsCodes: false, signsIn: false)
@@ -37,7 +40,7 @@ extension MatrixAccountClient {
         if response.statusCode == 429 { throw MatrixAccountError.rateLimited }
         if response.statusCode >= 500 { throw MatrixAccountError.cannotConnect }
         guard response.statusCode == 200, let info = try? JSONDecoder().decode(EmailInfo.self, from: data) else { return .none }
-        return EmailSupport(sendsCodes: info.codeLength == 6, signsIn: info.login == true)
+        return EmailSupport(sendsCodes: info.codeLength == 6, signsIn: info.login == true, usernames: info.usernames == true)
     }
 
     /// `POST /_beam/email/login`，回应和 Matrix 的 `/login` 一样。
@@ -93,7 +96,8 @@ extension MatrixAccountClient {
     private struct EmailInfo: Decodable {
         var codeLength: Int?
         var login: Bool?
-        enum CodingKeys: String, CodingKey { case codeLength = "code_length", login }
+        var usernames: Bool?
+        enum CodingKeys: String, CodingKey { case codeLength = "code_length", login, usernames }
     }
 
     private struct EmailLoginBody: Encodable {

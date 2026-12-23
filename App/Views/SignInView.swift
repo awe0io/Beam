@@ -97,7 +97,7 @@ struct SignInView: View {
             #endif
             // 苹果给的是转发地址，看不出以前注册过没有。
             .alert(String(localized: "你有 Beam 账号了吗？"), isPresented: $model.asksAppleAccount) {
-                Button("创建新账号") { model.createWithApple(app) }
+                Button("创建新账号") { perform { await model.createWithApple(app) } }
                 Button("关联已有账号") { model.linkWithApple() }
                 Button("取消", role: .cancel) {}
             } message: {
@@ -204,7 +204,7 @@ extension SignInView {
         let noticeAllowance: CGFloat = app.signInNotice == nil ? 0 : 60
         let buttons = CGFloat(landingButtonCount)
         // 标志、名字、定位语、服务器入口，加上中间的间距，再加几颗按钮。
-        let estimatedHeight: CGFloat = markSize + 205 + noticeAllowance
+        let estimatedHeight: CGFloat = markSize + 235 + noticeAllowance
             + buttons * Self.landingButtonSize.height + (buttons - 1) * Self.landingButtonSpacing
         // 按 0.38 : 0.62 落在视觉稳态中心：既不顶天立地扯出大空白，也不下坠。
         let heroTop = max(24, (proxy.size.height - estimatedHeight) * 0.38)
@@ -267,6 +267,11 @@ extension SignInView {
                         .transition(.opacity)
                         .accessibilityIdentifier("signin-error")
                 }
+
+                // 点一下苹果登录可能就注册好了，条款要在这儿就看得到。
+                LegalLinksText(prefix: String(localized: "继续即表示同意"), alignment: .center)
+                    .padding(.top, 14)
+                    .opacity(landingRevealed ? 1 : 0)
 
                 // 3. 第三层级入口（再松 20pt，13pt 细边小胶囊，视觉权重明显弱一级）
                 serverEntryFooter
@@ -758,7 +763,7 @@ extension SignInView {
     @ViewBuilder
     private var stepFootnote: some View {
         switch model.step {
-        case .username where model.isNamingAccount, .invite:
+        case .username where model.isNamingAccount, .name where model.assignsID, .invite:
             LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
         case .password where model.mode == .signIn && !model.canResetPassword:
             Text("忘了密码：这台服务器不能自己找回，请它的管理员帮你重置。")

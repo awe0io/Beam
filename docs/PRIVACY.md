@@ -26,7 +26,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 
 | 数据 | 用来做什么 |
 |---|---|
-| 账号：用户名、姓名、头像、密码的哈希值 | 登录，让好友找到你 |
+| 账号：姓名、头像、账户 ID（和你以前用过的，免得给了别人）、密码的哈希值 | 登录，让好友找到你 |
 | 设备：设备名、设备 ID、最近一次使用的时间和 IP 地址 | 在“已登录的设备”里给你看，发现陌生设备 |
 | 加密后的消息、文件和加密钥匙备份 | 送达到你和对方的各台设备 |
 | 通行密钥找回记录（开启通行密钥保护后才有）：凭据 ID、随机盐、加密后的聊天备份密钥密文 | 换设备时用通行密钥解开备份、找回以前的消息。服务器只见密文，解不开；可随时在“隐私和安全 → 通行密钥”里管理或重置 |
@@ -66,7 +66,7 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 数据保存到你注销账号为止。在 App 的“我 → 注销账号”里输入登录密码（或者用 Apple 确认）就能注销，也可以通过下面的方式联系我们删除。注销时：
 
 - 在 App 里注销的，服务器上的加密钥匙备份马上删除。通过联系我们删除的，我们没有办法删这份备份，它会留在服务器上；它用你的备份密钥加密，我们解不开。
-- 账号停用，登录凭据、设备、个人资料（名字、头像）和账号设置删除，你退出所有聊天，用户名不能再注册。
+- 账号停用，登录凭据、设备、个人资料（名字、头像）和账号设置删除，你退出所有聊天。用过的账户 ID 只留下名字本身，不再记着是谁的，也不会再给别人用。
 - 你上传过的文件（加密的照片、视频、附件，以及头像）随后从服务器删除，一般在一天之内；删除后聊天里的对方也打不开了。
 - 你发过的加密消息仍在聊天记录里（服务器只有密文，读不了），对方设备上已经收到的副本不受影响。
 - 服务器的备份里还有注销前的数据：本机备份 7 天、异地加密备份最多 5 周后自动删除。备份只在整台服务器出故障时用来恢复。
@@ -103,7 +103,7 @@ To make messaging work, the server has to store the following (as required by th
 
 | Data | Purpose |
 |---|---|
-| Account: username, display name, avatar, password hash | Signing in, letting friends find you |
+| Account: display name, avatar, account ID (and ones you used before, so nobody else gets them), password hash | Signing in, letting friends find you |
 | Devices: device name, device ID, last-seen time and IP address | Showing you your signed-in devices so you can spot unknown ones |
 | Encrypted messages, files and encrypted key backups | Delivering them to your and your contacts' devices |
 | Passkey recovery records (once passkey protection is enabled): credential ID, random salt and encrypted chat-backup key ciphertext | Recovering your past messages on another device with your passkey. The server stores only ciphertext it cannot decrypt; you can manage or reset it anytime under Privacy & Security → Passkey |
@@ -143,7 +143,7 @@ We do not sell or rent your data or share it with advertisers or data brokers. W
 Data is kept until you delete your account. You can delete it in the app under "Me → Delete account" by entering your password (or confirming with Apple), or contact us to have it deleted. When you delete your account:
 
 - If you delete your account in the app, your encrypted key backup on the server is deleted immediately. If you ask us to delete it instead, we have no way to remove that backup and it stays on the server; it is encrypted with your backup key, which we cannot decrypt.
-- The account is deactivated, your credentials, devices, profile (name and avatar) and account settings are removed, you leave all chats, and the username cannot be registered again.
+- The account is deactivated, your credentials, devices, profile (name and avatar) and account settings are removed, and you leave all chats. Account IDs you used are kept only as names, no longer linked to you, and are never given to anyone else.
 - Files you uploaded (encrypted photos, videos and attachments, plus your avatar) are then deleted from the server, usually within a day; after that the people you chatted with can no longer open them.
 - Encrypted messages you sent stay in the chat history (the server only holds ciphertext it cannot read), and copies already delivered to other people's devices are not affected.
 - Server backups still contain data from before the deletion: local backups are deleted after 7 days and encrypted off-site backups after at most 5 weeks. Backups are used only to restore the whole server after a failure.

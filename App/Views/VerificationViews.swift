@@ -422,7 +422,7 @@ struct IncomingVerificationPrompt: ViewModifier {
                 Button(isOwnDeviceRequest ? String(localized: "不是我") : String(localized: "拒绝"), role: .cancel) { app.declineIncomingVerification() }
             } message: {
                 if let request = app.incomingVerification, !request.isOwnDevice {
-                    Text("对方账号：\(request.senderID)。接受后两边会显示同一组 7 个表情，当面或语音核对一致就能确认是本人。")
+                    Text("接受后两边会显示同一组 7 个表情，当面或语音核对一致就能确认是本人。")
                 } else {
                     // 设备 ID 一起给：两台同名（“Beam iPhone”）时，可以到那台的“我 → 已登录的设备”里核对是哪一台（#39）。
                     let deviceID = app.incomingVerification.map { String(localized: "设备 ID：\($0.deviceID)。") } ?? ""
@@ -463,7 +463,7 @@ struct IncomingVerificationPrompt: ViewModifier {
 
     private var title: String {
         if let request = app.incomingVerification, !request.isOwnDevice {
-            let fallback = MatrixUserID(request.senderID)?.localpart ?? request.senderID
+            let fallback = app.handle(request.senderID)
             return String(localized: "“\(request.senderName ?? fallback)”想和你核对身份")
         }
         let name = app.incomingVerification?.deviceName ?? String(localized: "你的另一台设备")

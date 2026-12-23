@@ -25,8 +25,11 @@ struct ReauthenticateSheet: View {
                     )
                 }
                 Section {
-                    if let session = app.session {
-                        LabeledContent("用户名", value: app.handle(session.userID.description))
+                    // 登录认邮箱；不知道邮箱（没绑、这次没问到）才写账户 ID。
+                    if let email = app.boundEmail?.address {
+                        LabeledContent("邮箱", value: email)
+                    } else if let session = app.session {
+                        LabeledContent("账户 ID", value: app.handle(session.userID.description))
                     }
                     SecureField("密码", text: $password)
                         .textContentType(.password)

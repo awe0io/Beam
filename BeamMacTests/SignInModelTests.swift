@@ -15,8 +15,15 @@ extension AppTests {
             let hasEmail: Bool
             /// 登录都连不上。
             let isLoginDown = Mutex(false)
+            /// 账户 ID 随机给（服务器有登记）。
+            let assignsID: Bool
+            /// 接下来几次注册说名字被占了。
+            let takenReplies = Mutex(0)
 
-            init(hasEmail: Bool) { self.hasEmail = hasEmail }
+            init(hasEmail: Bool, assignsID: Bool) {
+                self.hasEmail = hasEmail
+                self.assignsID = assignsID
+            }
 
             func bodies(_ route: String) -> [String] {
                 requests.withLock { $0.filter { $0.route == route }.map(\.body) }
@@ -30,7 +37,7 @@ extension AppTests {
                 case "GET /_matrix/client/v3/register/available":
                     return (200, #"{"available":true}"#)
                 case Route.info:
-                    return hasEmail ? (200, #"{"code_length":6,"code_lifetime":600,"login":true}"#) : notFound
+                    return hasEmail ? (200, #"{"code_length":6,"code_lifetime":600,"login":true,"usernames":\#(assignsID)}"#) : notFound
                 case Route.send:
                     if body.contains("down@example.com") { return (500, #"{"errcode":"M_UNKNOWN"}"#) }
                     return body.contains("used@example.com") ? (400, #"{"errcode":"M_THREEPID_IN_USE"}"#) : (200, #"{"sid":"sid1"}"#)
@@ -45,6 +52,12 @@ extension AppTests {
                     return body.contains("password123") || body.contains("new-password")
                         ? (200, Self.account) : (403, #"{"errcode":"M_FORBIDDEN","error":""}"#)
                 case Route.register:
+                    let isTaken = takenReplies.withLock { left in
+                        guard left > 0, body.contains(#""username""#) else { return false }
+                        left -= 1
+                        return true
+                    }
+                    if isTaken { return (400, #"{"errcode":"M_USER_IN_USE"}"#) }
                     if body.contains("abc123") { return (200, Self.account) }
                     if body.contains("m.login.registration_token") {
                         return (401, "{\(flows),\"completed\":[\"m.login.email.identity\"],\"errcode\":\"M_FORBIDDEN\"}")
@@ -67,8 +80,8 @@ extension AppTests {
             static let login = "POST /_beam/email/login"
         }
 
-        private func start(hasEmail: Bool = true) throws -> (Server, AppModel, SignInModel) {
-            let server = Server(hasEmail: hasEmail)
+        private func start(hasEmail: Bool = true, assignsID: Bool = false) throws -> (Server, AppModel, SignInModel) {
+            let server = Server(hasEmail: hasEmail, assignsID: assignsID)
             // UserDefaults 本身线程安全，只是没标 Sendable。
             nonisolated(unsafe) let defaults = try #require(UserDefaults(suiteName: "BeamMacTests-\(UUID().uuidString)"))
             let session = RESTMatrixSession(
@@ -306,6 +319,69 @@ extension AppTests {
             // 姓名去掉空格记着，连上了就传。
             #expect(app.pendingName == "林" || app.chat != nil)
             UserDefaults.standard.removeObject(forKey: "pendingDisplayName.\(session.userID)")
+        }
+
+        /// 账户 ID 随机给：不问用户名，填完姓名（不能空着）就去注册。
+        @Test func theAccountIDIsAssigned() async throws {
+            let (server, app, model) = try start(assignsID: true)
+            await verifyEmail(model, app)
+            model.password = "password123"
+            await model.submit(with: app)
+            #expect(model.step == .name)
+            for blank in ["", "  ", "\u{200B}"] {
+                model.nameText = blank
+                #expect(!model.currentInputIsValid)
+                await model.submit(with: app)
+                #expect(model.step == .name)
+                #expect(model.error != nil)
+            }
+            #expect(!server.bodies(Route.register).contains { $0.contains(#""username""#) })
+
+            model.nameText = "林"
+            await model.submit(with: app)
+            #expect(model.step == .invite)
+            let first = try #require(Self.username(in: server.bodies(Route.register).last))
+            #expect(first.wholeMatch(of: /b[0-9]{7}/) != nil)
+            model.inviteCode = "abc123"
+            await model.submit(with: app)
+            let session = try #require(app.session)
+            // 前后是同一个：上一次没成就接着用它。
+            #expect(Self.username(in: server.bodies(Route.register).last) == first)
+            UserDefaults.standard.removeObject(forKey: "pendingDisplayName.\(session.userID)")
+        }
+
+        /// 随机的撞上了别人的：换一个再来，不用人管。
+        @Test func aTakenRandomIDIsReplaced() async throws {
+            let (server, app, model) = try start(assignsID: true)
+            await verifyEmail(model, app)
+            model.password = "not-registered"
+            await model.submit(with: app)
+            model.nameText = "林"
+            server.takenReplies.withLock { $0 = 1 }
+            await model.submit(with: app)
+            #expect(model.step == .invite)
+            #expect(model.error == nil)
+            let tried = Set(server.bodies(Route.register).compactMap { Self.username(in: $0) })
+            #expect(tried.count == 2)
+        }
+
+        /// 上次其实注册成了、回应丢了：再来一次说被占，拿刚填的邮箱和密码登上去。
+        @Test func aLostRegistrationIsPickedUp() async throws {
+            let (server, app, model) = try start(assignsID: true)
+            await verifyEmail(model, app)
+            model.password = "password123"
+            await model.submit(with: app)
+            model.nameText = "林"
+            server.takenReplies.withLock { $0 = 1 }
+            await model.submit(with: app)
+            let session = try #require(app.session)
+            #expect(server.bodies(Route.login).count == 1)
+            UserDefaults.standard.removeObject(forKey: "pendingDisplayName.\(session.userID)")
+        }
+
+        private static func username(in body: String?) -> String? {
+            guard let body, let json = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else { return nil }
+            return json["username"] as? String
         }
 
         /// 退回邮箱没改就不再发一封，核对过的连码都不用再填；换了邮箱才发，而且是新的一次验证。

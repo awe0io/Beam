@@ -18,7 +18,7 @@ tuwunel 注册时能要求验证邮箱，但只会发一封英文的链接邮件
    M_UNKNOWN                  502  连不上 tuwunel（不算一次）
 
 邮箱登录、换邮箱（配了 BEAM_LOOKUP_TOKEN_FILE 才开）在 login.py；苹果登录（配了 BEAM_APPLE_CLIENT_ID 才开）在 apple.py，接口是 /_beam/apple 开头的那几个；
-用户名（配了 BEAM_USERNAMES_DATABASE 才开）在 usernames.py，接口是 /_beam/username 开头的那几个。
+账户 ID（配了 BEAM_USERNAMES_DATABASE 才开）在 usernames.py，接口是 /_beam/username 开头的那几个。
 
 验证码只放内存，重启就要重新发。日志不写邮箱、验证码、token。
 """
@@ -396,11 +396,11 @@ def main():
     usernames = None
     if env.get("BEAM_USERNAMES_DATABASE"):
         if people is None:
-            sys.exit("用户名要查账号在不在，先配好 BEAM_LOOKUP_TOKEN_FILE")
+            sys.exit("账户 ID 要查账号在不在，先配好 BEAM_LOOKUP_TOKEN_FILE")
         from usernames import Names, Usernames
         usernames = Usernames(hs, people, Names(env["BEAM_USERNAMES_DATABASE"]), log)
         threading.Thread(target=usernames.sweep_forever, daemon=True).start()
-        log("开着用户名")
+        log("开着账户 ID")
     relay = Relay(env["BEAM_TUWUNEL_SENDER"], env["BEAM_MAIL_FROM"], codes, mailer, limits, vouched)
 
     class Receiver(Controller):

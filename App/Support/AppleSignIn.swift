@@ -10,6 +10,8 @@ final class AppleSignIn: NSObject {
     struct Grant: Sendable {
         var identityToken: String
         var authorizationCode: String?
+        /// 是哪个 Apple 账号（苹果给每个开发者的编号，不是邮箱）。
+        var user: String
         /// 苹果只在第一次授权时给姓名。
         var name: String?
     }
@@ -63,6 +65,7 @@ final class AppleSignIn: NSObject {
         return .success(Grant(
             identityToken: String(decoding: token, as: UTF8.self),
             authorizationCode: credential.authorizationCode.map { String(decoding: $0, as: UTF8.self) },
+            user: credential.user,
             name: credential.fullName.map { PersonNameComponentsFormatter.localizedString(from: $0, style: .default) }))
     }
 
