@@ -82,6 +82,9 @@ public actor MatrixChatService: ChatService {
     private var sending = Set<String>()
     /// 打开着的会话：放开 Client 时结束它们的消息流，界面回到前台重新打开。
     private var openChats: [WeakChat] = []
+    /// 最近看过的几个会话不关：时间线留在内存里接着收更新，再进去马上就是最新的（消息 ID 不变，撤回也照样生效），
+    /// 不用等加密库重新打开。放开 Client、退出登录、拉黑、退群时放手。
+    private var warmRooms = RecentlyUsed<MatrixChatRoom>(limit: 5)
     /// 放开 Client 以后、新的聊天列表来之前：界面上留着旧列表，不推空的过去（不然回到前台列表闪一下空）。
     private var awaitingRoomList = false
 
@@ -157,6 +160,7 @@ public actor MatrixChatService: ChatService {
             gate.stopAll()
             roomUpdatesTask?.cancel()
             roomUpdatesTask = nil
+            warmRooms.removeAll()
             roomListEntries = nil
             syncService = nil
             client = nil
@@ -481,6 +485,7 @@ public actor MatrixChatService: ChatService {
         verificationRelay.send(.cancelled(.byUs))
         for chat in openChats { chat.value?.detach() }
         openChats = []
+        warmRooms.removeAll()
         suspended = true
     }
 
@@ -542,6 +547,8 @@ public actor MatrixChatService: ChatService {
         for handle in handles { handle.cancel() }
         handles = []
         gate.stopAll()
+        // 留着的会话拿着 Client，不放手数据库就关不掉、删不干净。
+        warmRooms.removeAll()
         roomUpdatesTask?.cancel()
         roomUpdatesTask = nil
         roomListEntries = nil
@@ -791,12 +798,18 @@ public actor MatrixChatService: ChatService {
                 await room.prepareSendQueue()
                 let limit = await memberLimit(of: room)
                 guard try await isCurrentClient(client) else { continue }
-                let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
-                guard try await isCurrentClient(client) else {
-                    chat.detach()
-                    continue
+                let chat: MatrixChatRoom
+                if let warm = warmRooms.value(for: roomID), warm.belongs(to: client) {
+                    chat = warm
+                } else {
+                    chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
+                    guard try await isCurrentClient(client) else {
+                        chat.detach()
+                        continue
+                    }
+                    remember(chat)
+                    warmRooms.insert(chat, for: roomID)
                 }
-                remember(chat)
                 if let limit {
                     gate.watch(room, limit: limit, me: credentials.userID, client: client)
                 } else {
@@ -1175,6 +1188,7 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do { try await room.leave() } catch { throw ChatServiceError.failed(localized("没能退出，请稍后再试")) }
+        warmRooms.remove(roomID)
         // 退出后再“忘掉”，列表里就不再有它；失败了也只是还留着一条已退出的记录。
         try? await room.forget()
     }
@@ -1226,11 +1240,14 @@ public actor MatrixChatService: ChatService {
     public func block(userID: String) async throws {
         let client = try await readyClient()
         do { try await client.ignoreUser(userId: userID) } catch { throw ChatServiceError.failed(localized("没能拉黑，请稍后再试")) }
+        // 留着的会话里还有这个人的消息：都重新打开，按新的名单来。
+        warmRooms.removeAll()
     }
 
     public func unblock(userID: String) async throws {
         let client = try await readyClient()
         do { try await client.unignoreUser(userId: userID) } catch { throw ChatServiceError.failed(localized("没能取消拉黑，请稍后再试")) }
+        warmRooms.removeAll()
     }
 
     public func blockedUsers() async -> [String] {
@@ -1759,6 +1776,9 @@ final class MatrixChatRoom: ChatRoom {
         self.files = files
         state = TimelineState(ownUserID: (try? client.userId()) ?? "")
     }
+
+    /// 是不是用现在这个 Client 打开的（退到后台放开过、重建了的就不能再用）。
+    func belongs(to client: Client) -> Bool { self.client === client }
 
     func membershipWarning() -> AsyncStream<String?> {
         gate.warnings(for: id)
@@ -3279,7 +3299,7 @@ private final class RecoveryListener: RecoveryStateListener {
     }
 }
 
-/// 开启恢复密码时的进度。上游 total 有 bug，界面只转圈，这里不用。
+/// 开启恢复密码时的进度。上游 total 有 bug，界面只说在等，这里不用。
 private final class RecoveryProgress: EnableRecoveryProgressListener {
     func onUpdate(status: EnableRecoveryProgress) {}
 }

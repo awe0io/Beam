@@ -120,7 +120,7 @@ struct RecoveryKeyView: View {
     private var checking: some View {
         Section {
             HStack(spacing: 10) {
-                ProgressView()
+                WaitingDots().foregroundStyle(.secondary)
                 Text("正在和服务器核对…")
                     .foregroundStyle(.secondary)
             }
@@ -203,7 +203,7 @@ struct RecoveryKeyView: View {
             switch app.passkeyState {
             case .checking:
                 HStack(spacing: 10) {
-                    ProgressView()
+                    WaitingDots().foregroundStyle(.secondary)
                     Text("正在检查通行密钥…")
                         .foregroundStyle(.secondary)
                 }
@@ -247,7 +247,7 @@ struct RecoveryKeyView: View {
                     HStack {
                         Text("移除已保存的通行密钥")
                         Spacer()
-                        if isRemovingPasskeys { ProgressView() }
+                        if isRemovingPasskeys { WaitingDots().foregroundStyle(.secondary) }
                     }
                     .contentShape(.rect)
                 }
@@ -299,7 +299,7 @@ struct RecoveryKeyView: View {
         HStack {
             Text(title)
             Spacer()
-            if isBusy { ProgressView() }
+            if isBusy { WaitingDots().foregroundStyle(.secondary) }
         }
         .contentShape(.rect)
     }

@@ -57,7 +57,7 @@ private struct EmailCodeSection: View {
                         Text(wait > 0 ? String(localized: "\(wait) 秒后可以重新发送")
                              : isSent ? String(localized: "重新发送") : String(localized: "发送验证码"))
                             .monospacedDigit()
-                        if isSending { ProgressView().controlSize(.small) }
+                        if isSending { WaitingDots() }
                     }
                 }
                 .disabled(wait > 0 || isSending || EmailCode.email(from: email) == nil)

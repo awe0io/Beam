@@ -29,30 +29,50 @@ struct RoomDetailsView: View {
     @State private var noticeTitle = String(localized: "已举报")
     @State private var isRenaming = false
     @State private var newName = ""
+    /// 改了还没等到服务器回话的群名：先显示它。`details` 里只放服务器确认过的，没改成就露出原来那个。
+    @State private var pendingName: String?
+    /// 最后排上的那次改名，后面的等它发完再发。
+    @State private var renaming: Task<Void, Never>?
+    @State private var renameCount = 0
     @State private var verifyingPeer: RoomDetails.Member?
     /// 名字滚出去了：导航栏正中显示名字（照 Luma）。
     @State private var showsTitle = false
-    /// 刚点的静音、置顶开关（聊天列表跟上之前先按点的显示，不让开关跳回去）。
-    @State private var mutedOverride: Bool?
-    @State private var pinnedOverride: Bool?
 
     private var summary: RoomSummary? { app.rooms.first { $0.id == roomID } }
-    private var name: String { details?.name ?? summary?.name ?? "" }
+    private var name: String { pendingName ?? details?.name ?? summary?.name ?? "" }
 
     var body: some View {
         ScrollView {
             // 卡片之间空 20、左右 20（照 Luma 实测）。
             VStack(spacing: 20) {
                 header
+                // 已经知道的先画出来（照片和文件、静音、置顶），成员和加密状态读到了再填；
+                // 安全状态不拿旧的充数，读到之前只放灰块。
+                mediaCard
                 if let details {
-                    content(details)
+                    if !details.isDirect { members(details) }
+                    encryption(details)
                 } else if let loadError {
-                    Text(loadError)
-                        .foregroundStyle(Color.beamDanger)
-                        .frame(maxWidth: .infinity)
+                    VStack(spacing: 12) {
+                        Text(loadError)
+                            .foregroundStyle(Color.beamDanger)
+                        Button("重试") {
+                            self.loadError = nil
+                            Task { await load() }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                    }
+                    .frame(maxWidth: .infinity)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity)
+                    MeGroup {
+                        SkeletonRows(count: 2, iconSize: 28)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 14)
+                    }
                 }
+                toggles
+                if let details { actions(details) }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
@@ -124,7 +144,7 @@ struct RoomDetailsView: View {
                 .padding(.bottom, 8)
             if let details, details.canRename {
                 Button {
-                    newName = details.name
+                    newName = name
                     isRenaming = true
                 } label: {
                     HStack(spacing: 4) {
@@ -177,8 +197,8 @@ struct RoomDetailsView: View {
 
     // MARK: 卡片
 
-    @ViewBuilder private func content(_ details: RoomDetails) -> some View {
-        // 这个聊天里收发过的照片、视频、文件，按日期排（#39 文件页轻量版）。
+    /// 这个聊天里收发过的照片、视频、文件，按日期排（#39 文件页轻量版）。
+    private var mediaCard: some View {
         MeGroup {
             NavigationLink {
                 MediaBrowserView(roomID: roomID)
@@ -194,30 +214,27 @@ struct RoomDetailsView: View {
             .buttonStyle(MeRowButtonStyle())
             .accessibilityIdentifier("room-media")
         }
+    }
 
-        if !details.isDirect {
-            members(details)
-        }
-
-        encryption(details)
-
+    /// 静音、置顶：点了马上变，没成再变回去（`AppModel.changeRoom`）。
+    @ViewBuilder private var toggles: some View {
         if let summary {
             MeGroup {
                 toggleRow(String(localized: "静音"), systemImage: "bell.slash",
-                          isOn: mutedOverride ?? summary.isMuted) { muted in
-                    mutedOverride = muted
-                    run(revert: { mutedOverride = nil }) { try await $0.setMuted(roomID: roomID, muted) }
+                          isOn: summary.isMuted) { muted in
+                    run { $0.isMuted = muted } send: { try await $0.setMuted(roomID: roomID, muted) }
                 }
             }
             MeGroup {
                 toggleRow(String(localized: "置顶"), systemImage: "pin",
-                          isOn: pinnedOverride ?? summary.isPinned) { pinned in
-                    pinnedOverride = pinned
-                    run(revert: { pinnedOverride = nil }) { try await $0.setPinned(roomID: roomID, pinned) }
+                          isOn: summary.isPinned) { pinned in
+                    run { $0.isPinned = pinned } send: { try await $0.setPinned(roomID: roomID, pinned) }
                 }
             }
         }
+    }
 
+    @ViewBuilder private func actions(_ details: RoomDetails) -> some View {
         MeGroup {
             if let other = details.otherUser {
                 Button { isConfirmingBlock = true } label: {
@@ -396,16 +413,13 @@ struct RoomDetailsView: View {
     }
 
     /// 静音、置顶：失败了开关退回去，说一句。
-    private func run(revert: @escaping () -> Void, _ action: @escaping (any ChatService) async throws -> Void) {
-        guard let chat = app.chat else {
-            revert()
-            return
-        }
+    private func run(
+        _ change: @escaping (inout RoomSummary) -> Void, send: @escaping @MainActor (any ChatService) async throws -> Void
+    ) {
         Task {
             do {
-                try await action(chat)
+                try await app.changeRoom(roomID, change, send: send)
             } catch {
-                revert()
                 self.error = error.userMessage
             }
         }
@@ -422,17 +436,29 @@ struct RoomDetailsView: View {
 
     private func rename(_ details: RoomDetails) {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let chat = app.chat, !name.isEmpty, name != details.name else { return }
-        isWorking = true
-        Task {
-            defer { isWorking = false }
+        guard let chat = app.chat, !name.isEmpty, name != self.name else { return }
+        // 名字先换上，不冻住整页等服务器。连着改几次就按先后一个个发。
+        pendingName = name
+        renameCount += 1
+        let turn = renameCount
+        let previous = renaming
+        renaming = Task {
+            await previous?.value
+            var failure: String?
             do {
                 try await chat.renameRoom(roomID: details.id, to: name)
                 self.details?.name = name
+            } catch {
+                failure = error.userMessage
+            }
+            // 等的时候又改了一次：还显示更新的那个，成没成由它来说。
+            guard turn == renameCount else { return }
+            pendingName = nil
+            if let failure {
+                self.error = failure
+            } else {
                 noticeTitle = String(localized: "已改名")
                 notice = String(localized: "群里的人会看到新名字“\(name)”。")
-            } catch {
-                self.error = error.userMessage
             }
         }
     }

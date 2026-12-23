@@ -698,8 +698,8 @@ extension SignInView {
     @ViewBuilder
     private var trailingValidationIcon: some View {
         if model.isCheckingInput {
-            ProgressView()
-                .controlSize(.small)
+            WaitingDots()
+                .foregroundStyle(.secondary)
                 .padding(.trailing, 4)
                 .transition(.opacity)
                 .accessibilityLabel(model.step == .server ? String(localized: "正在找服务器") : String(localized: "正在查用户名"))

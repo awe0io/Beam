@@ -70,8 +70,9 @@ struct RecoveryKeyEntry: View {
     @ViewBuilder private var passkeyBlock: some View {
         switch passkeyState {
         case .checking:
-            HStack(spacing: 10) {
-                ProgressView()
+            HStack(spacing: 8) {
+                WaitingDots()
+                    .foregroundStyle(.secondary)
                 Text("正在检查通行密钥…")
                     .foregroundStyle(.secondary)
             }

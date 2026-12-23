@@ -105,15 +105,14 @@ struct OnboardingButtonLabel: View {
         ZStack {
             Text(title)
                 .opacity(isWorking ? 0 : 1)
-            if isWorking {
-                ProgressView()
-            }
+            if isWorking { WaitingDots() }
         }
         .font(.body.weight(.semibold))
         .multilineTextAlignment(.center)
         .padding(.horizontal, 16)
         .frame(minWidth: 220)
         .padding(.vertical, 5)
+        .modifier(BusyLabel(title: title, isWorking: isWorking))
     }
 }
 
@@ -129,7 +128,7 @@ struct ButtonLabel: View {
         ZStack {
             Text(title)
                 .opacity(isWorking ? 0 : 1)
-            if isWorking { ProgressView() }
+            if isWorking { WaitingDots() }
         }
         .font(.body.weight(.semibold))
         .lineLimit(1)
@@ -138,6 +137,20 @@ struct ButtonLabel: View {
         .frame(minWidth: width)
         .frame(maxWidth: width == nil ? .infinity : nil)
         .padding(.vertical, 5)
+        .modifier(BusyLabel(title: title, isWorking: isWorking))
+    }
+}
+
+/// 按钮在等服务器时文字换成了三个点：旁白照样读按钮的名字，加一句“正在处理”。
+private struct BusyLabel: ViewModifier {
+    let title: String
+    let isWorking: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(isWorking ? String(localized: "正在处理") : "")
     }
 }
 

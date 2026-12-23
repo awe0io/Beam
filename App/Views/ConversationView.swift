@@ -321,49 +321,68 @@ struct ConversationView: View {
     #endif
 
     @ViewBuilder private var content: some View {
-        switch model.phase {
-        case .loading:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .failed(let message):
+        if case .failed(let message) = model.phase {
             // 多半是还没连上服务器、网络断了：给个重试，不用退出去再进来（#39）。
             EmptyState(title: String(localized: "打不开这个聊天"), systemImage: "exclamationmark.bubble", message: message) {
                 model.prepareRetry()
                 openAttempt += 1
             }
-        case .ready:
-            messages
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
-                        if let warning = model.membershipWarning {
-                            FloatingStatus(tone: .danger, title: String(localized: "先别发"), detail: warning)
-                        } else if case .serverConsole = route {
-                            FloatingStatus(tone: .progress, title: String(localized: "这里不加密"), detail: String(localized: "这里的对方就是服务器自己的管理程序，加了密它就读不懂命令，所以不加密。别在这里聊别的；发邀请码点输入栏左边的按钮。"))
-                        }
-                        // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
-                        if model.membershipWarning == nil, !model.identityChanges.isEmpty {
-                            // 确认的是横条画出来的这一份（#118 第二轮）：点的时候再读 model 的话，
-                            // 期间对方又换了一次，认下的就是用户没看到的那次（服务里还有 round 核对兜底）。
-                            let shown = model.identityChanges
-                            IdentityChangeBanner(
-                                changes: shown, isWorking: model.isAcceptingIdentity,
-                                error: model.identityError,
-                                confirm: {
-                                    if shown.count > 1 {
-                                        isListingIdentityChanges = true
-                                    } else {
-                                        model.acceptIdentityChanges(shown)
-                                    }
-                                })
-                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
-                        }
-                    }
-                    .animation(Motion.standard(reduceMotion), value: model.identityChanges)
-                    .sensoryFeedback(.success, trigger: model.identityAccepted)
+        } else {
+            // 输入栏在阶段切换的外面：会话还在打开就能先打字，打开后键盘和光标都不动。
+            ZStack {
+                if model.phase == .ready {
+                    messages
+                        .safeAreaInset(edge: .top, spacing: 0) { notices }
+                } else {
+                    Color.clear
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // 打开、取第一页消息是同一次等待，骨架从头到尾是同一个，不闪两次。
+            .overlay {
+                if isWaitingForMessages { ConversationSkeleton().transition(.opacity) }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // 服务器管理不加密，要先看到顶上那条说明才给输入。
+                if model.phase == .ready || !isServerConsole { inputBar }
+            }
         }
+    }
+
+    /// 一条消息都还没有，也还不知道是不是真的没有。
+    private var isWaitingForMessages: Bool {
+        model.phase == .loading || (model.messages.isEmpty && !model.reachedStart && !model.olderFailed)
+    }
+
+    /// 顶上的几条说明：先别发、这里不加密、加密身份变了。
+    private var notices: some View {
+        VStack(spacing: 0) {
+            // 有了不该有的人：顶上红字说明，输入栏照常显示但发不出去（见 model.blockedReason）。
+            if let warning = model.membershipWarning {
+                FloatingStatus(tone: .danger, title: String(localized: "先别发"), detail: warning)
+            } else if case .serverConsole = route {
+                FloatingStatus(tone: .progress, title: String(localized: "这里不加密"), detail: String(localized: "这里的对方就是服务器自己的管理程序，加了密它就读不懂命令，所以不加密。别在这里聊别的；发邀请码点输入栏左边的按钮。"))
+            }
+            // 人数不对时本来就发不了：先只说那个，处理完再说身份的事。
+            if model.membershipWarning == nil, !model.identityChanges.isEmpty {
+                // 确认的是横条画出来的这一份（#118 第二轮）：点的时候再读 model 的话，
+                // 期间对方又换了一次，认下的就是用户没看到的那次（服务里还有 round 核对兜底）。
+                let shown = model.identityChanges
+                IdentityChangeBanner(
+                    changes: shown, isWorking: model.isAcceptingIdentity,
+                    error: model.identityError,
+                    confirm: {
+                        if shown.count > 1 {
+                            isListingIdentityChanges = true
+                        } else {
+                            model.acceptIdentityChanges(shown)
+                        }
+                    })
+                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.standard(reduceMotion), value: model.identityChanges)
+        .sensoryFeedback(.success, trigger: model.identityAccepted)
     }
 
     private var messages: some View {
@@ -379,9 +398,14 @@ struct ConversationView: View {
                             .buttonBorderShape(.capsule)
                             .padding(.vertical, 12)
                     } else {
-                        ProgressView()
-                            .padding(.vertical, 12)
-                            .onAppear { model.loadOlder() }
+                        // 露出来就接着往前翻，翻完一页还露着就再翻（靠 `olderPages` 重新触发）；
+                        // 平时在离顶还有一屏半时就翻好了（下面的 onScrollGeometryChange），看不到它。
+                        Delayed { WaitingDots() }
+                            .foregroundStyle(.secondary)
+                            .opacity(model.messages.isEmpty ? 0 : 1)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .task(id: model.olderPages) { model.loadOlder(automatic: true) }
                     }
                 }
                 let receipt = receiptText
@@ -398,6 +422,12 @@ struct ConversationView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
+        // 离最早的一条还有一屏半就先翻下一页，一般翻到时已经在了。
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top < geometry.containerSize.height * 1.5
+        } action: { _, isNearStart in
+            if isNearStart { model.loadOlder(automatic: true) }
+        }
         // 只有末尾的变化（新消息、发送状态、表情回应）带动画；第一次填进来和往前翻到的旧消息直接到位，
         // 不然一进会话整页内容跟着动画往上跑（2026-12-18 录屏）。
         .animation(model.animatesMessageChanges ? Motion.snappy(reduceMotion) : nil, value: model.messages)
@@ -461,8 +491,8 @@ struct ConversationView: View {
             // 正在取原文件（iCloud 上的要先下载、大视频要拷）：不然选完面板一收，好一会儿什么都没有（#39）。
             if model.preparingCount > 0 {
                 HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
+                    WaitingDots()
+                        .foregroundStyle(.secondary)
                     Text("正在准备 \(model.preparingCount) 项")
                         .font(.footnote.weight(.medium))
                         .monospacedDigit()
@@ -617,6 +647,8 @@ struct ConversationView: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: Circle())
+                    // 会话还没打开时附件没处可发；字可以先打着。
+                    .disabled(model.phase != .ready)
                     .accessibilityLabel("发送照片或文件")
                     .accessibilityIdentifier("conversation-attach")
                 } else {
@@ -862,12 +894,6 @@ final class ConversationModel {
     @ObservationIgnored private var isOnScreen = false
     @ObservationIgnored private var isAppLocked = AppLock.shared.isLocked
     @ObservationIgnored private var isMarkingRead = false
-    /// 解码好的缩略图，最多留 60 张（图多的聊天往上翻不会一直涨内存），内存紧时系统也会清。
-    @ObservationIgnored private let thumbnails: NSCache<NSString, CGImage> = {
-        let cache = NSCache<NSString, CGImage>()
-        cache.countLimit = 60
-        return cache
-    }()
 
     /// “我的设备”或私聊里有了不该有的人时的说明；有它就不让发。
     private(set) var membershipWarning: String?
@@ -952,6 +978,8 @@ final class ConversationModel {
                     if !mediaOnly { openedRoomID = roomID }
                     updateVisibility()
                     phase = .ready
+                    // 重新打开时，等着的翻页在 room 还是 nil 时触发过、没翻成：再触发一次，不然顶上（底部）一直等着。
+                    olderPages += 1
                 } catch {
                     // 页面离开时等着重新打开的那次被取消，不算失败。
                     guard !Task.isCancelled else { return }
@@ -1024,7 +1052,7 @@ final class ConversationModel {
     var undecryptableTapped = false
     func explainUndecryptable() { undecryptableTapped = true }
 
-    /// 打开失败后点“重试”：回到转圈，页面重新跑一遍 `run`。
+    /// 打开失败后点“重试”：回到载入中，页面重新跑一遍 `run`。
     func prepareRetry() {
         if case .failed = phase { phase = .loading }
     }
@@ -1517,7 +1545,7 @@ final class ConversationModel {
     /// 气泡里的图片要不要现在下载：自己正在发的、点过的、已经下过的直接显示；
     /// 其他的看“我 → 自动下载文件”（从不 / 仅无线局域网 / 总是）。
     func shouldLoadImage(_ attachment: Attachment, isSending: Bool) -> Bool {
-        if isSending || allowedImages.contains(attachment.source) || thumbnails.object(forKey: attachment.source as NSString) != nil { return true }
+        if isSending || allowedImages.contains(attachment.source) || ThumbnailCache.image(for: attachment) != nil { return true }
         // 有预览小图的只下几十 KB，总是显示；“自动下载”管的是原图。
         if attachment.thumbnailSource != nil { return true }
         let raw = UserDefaults.standard.string(forKey: "autoDownload") ?? AutoDownload.wifi.rawValue
@@ -1682,7 +1710,7 @@ final class ConversationModel {
                 // 没有预览小图的旧图片：拿“小图”就是下整张原图，接着又要下一遍原图（Codex 审查）。
                 // 只用已经在内存里的；原图下好后 showDownloadedImage 会顺手做一张。
                 guard attachment.thumbnailSource != nil else {
-                    return self.thumbnails.object(forKey: attachment.source as NSString)
+                    return ThumbnailCache.image(for: attachment)
                 }
                 return await self.thumbnail(for: attachment)
             })
@@ -1692,10 +1720,11 @@ final class ConversationModel {
     /// 点开下好了的图片（含实况照片的照片）：气泡里从此显示它。没有预览小图的旧图片，
     /// 小图直接拿下好的原文件做，不再另外拉一遍原图（#66）。
     private func showDownloadedImage(_ attachment: Attachment, at url: URL) async {
+        let generation = ThumbnailCache.generation
         if attachment.thumbnailSource == nil,
-           thumbnails.object(forKey: attachment.source as NSString) == nil,
+           ThumbnailCache.image(for: attachment) == nil,
            let image = await Self.downsample(url: url) {
-            thumbnails.setObject(image.image, forKey: attachment.source as NSString)
+            ThumbnailCache.store(image.image, for: attachment, generation: generation)
         }
         allowedImages.insert(attachment.source)
     }
@@ -1783,7 +1812,8 @@ final class ConversationModel {
 
     /// 气泡里显示的图片：有预览小图下小图，没有（旧消息、别的客户端发的）下原图；缩到最长边 900 像素，按方向转好，记在内存里。
     func thumbnail(for attachment: Attachment) async -> CGImage? {
-        if let cached = thumbnails.object(forKey: attachment.source as NSString) { return cached }
+        if let cached = ThumbnailCache.image(for: attachment) { return cached }
+        let generation = ThumbnailCache.generation
         // 没有预览小图的视频不能当图片下：那样会把整个原视频拉下来（Codex 优化审查）。
         guard attachment.hasImagePreview, let room else { return nil }
         let image: DecodedImage?
@@ -1797,7 +1827,7 @@ final class ConversationModel {
             image = await Self.downsample(data: data)
         }
         guard let image else { return nil }
-        thumbnails.setObject(image.image, forKey: attachment.source as NSString)
+        ThumbnailCache.store(image.image, for: attachment, generation: generation)
         return image.image
     }
 
@@ -1843,8 +1873,9 @@ final class ConversationModel {
 
     @ObservationIgnored private var roomGeneration = 0
 
-    func loadOlder() {
-        guard let room, !isLoadingOlder, !reachedStart else { return }
+    /// - Parameter automatic: 滚到附近自己翻的：上次失败了就不再自动试，等用户点“重试”。
+    func loadOlder(automatic: Bool = false) {
+        guard let room, !isLoadingOlder, !reachedStart, !(automatic && olderFailed) else { return }
         isLoadingOlder = true
         olderFailed = false
         let generation = roomGeneration
@@ -1861,7 +1892,7 @@ final class ConversationModel {
                 reachedStart = reached
             } catch {
                 guard roomGeneration == generation else { return }
-                // 先停在这里不反复转圈，但不当作到头了：显示重试。
+                // 先停在这里不反复试，但不当作到头了：显示重试。
                 olderFailed = true
             }
         }
@@ -2165,7 +2196,7 @@ private struct MessageRowView: View {
     }
 }
 
-/// 气泡：自己的靠右、强调色底白字；别人的靠左、纯色表面。发送中半透明，失败旁边一个红色感叹号。
+/// 气泡：自己的靠右、强调色底白字；别人的靠左、纯色表面。文字半天没发出去才变淡，照片和文件压一圈进度；失败旁边一个红色感叹号。
 /// 照片直接显示在气泡里，视频和文件是一张小卡片；点了下载原文件用快速查看打开。
 private struct MessageBubble: View {
     let message: ChatMessage
@@ -2190,13 +2221,18 @@ private struct MessageBubble: View {
         return nil
     }
 
+    private var isAttachment: Bool {
+        if case .attachment = message.kind { return true }
+        return false
+    }
+
     @State private var isShowingFailure = false
     @State private var isConfirmingCancel = false
 
     /// 点附件：自己正在传的问要不要取消；盖着敏感遮罩的先揭开；其他的下载打开（原文件展示前也会做敏感检查，
     /// 缩略图加载失败时不会卡死点不开，Codex 审查）。
     private func tapAttachment(_ attachment: Attachment) {
-        if message.isOwn, uploadProgress != nil {
+        if message.isOwn, isSending {
             isConfirmingCancel = true
             return
         }
@@ -2242,7 +2278,7 @@ private struct MessageBubble: View {
                         .padding(.horizontal, 12)
                 }
                 bubble
-                    .opacity(isSending && uploadProgress == nil ? 0.6 : 1)
+                    .modifier(SlowSendDimming(isSending: isSending && !isAttachment))
                     .confirmationDialog("取消发送？", isPresented: $isConfirmingCancel, titleVisibility: .visible) {
                         Button("取消这一项", role: .destructive) {
                             model.cancelSending(message.id, includingQueued: false)
@@ -2335,7 +2371,7 @@ private struct MessageBubble: View {
             Button {
                 tapAttachment(attachment)
             } label: {
-                ImageAttachmentView(attachment: attachment, isOwn: message.isOwn, model: model, progress: uploadProgress,
+                ImageAttachmentView(attachment: attachment, isOwn: message.isOwn, model: model, isSending: isSending, progress: uploadProgress,
                                     isDownloading: model.downloading.contains(message.id),
                                     downloadProgress: model.downloadProgress[message.id],
                                     shouldLoad: model.shouldLoadImage(attachment, isSending: isSending))
@@ -2353,7 +2389,7 @@ private struct MessageBubble: View {
             Button {
                 tapAttachment(attachment)
             } label: {
-                FileAttachmentView(attachment: attachment, isOwn: message.isOwn, progress: uploadProgress,
+                FileAttachmentView(attachment: attachment, isOwn: message.isOwn, isSending: isSending, progress: uploadProgress,
                                    isDownloading: model.downloading.contains(message.id),
                                    downloadProgress: model.downloadProgress[message.id])
                     .padding(.horizontal, 12)
@@ -2421,6 +2457,7 @@ private struct MessageBubble: View {
     private func transferValue(_ upload: Double?) -> String {
         let percent = { (value: Double) in value.formatted(.percent.precision(.fractionLength(0))) }
         if let upload { return String(localized: "正在发送，\(percent(upload))") }
+        if isSending { return String(localized: "正在发送") }
         guard model.downloading.contains(message.id) else { return "" }
         if let download = model.downloadProgress[message.id] { return String(localized: "正在下载，\(percent(download))") }
         return String(localized: "正在下载")
@@ -2598,6 +2635,8 @@ private struct ImageAttachmentView: View {
     let attachment: Attachment
     let isOwn: Bool
     let model: ConversationModel
+    /// 正在上传；`progress` 还不知道时是 nil。
+    let isSending: Bool
     let progress: Double?
     let isDownloading: Bool
     /// 点了在等的下载进度（0…1），还不知道是 nil。
@@ -2617,7 +2656,9 @@ private struct ImageAttachmentView: View {
     private var verdict: SensitiveVerdict? { sensitive.effectiveVerdict(for: attachment.source) }
     private var coverVerdict: SensitiveVerdict? { sensitive.coverVerdict(source: attachment.source, kind: attachment.kind, isOwn: isOwn) }
     /// 判断完之前只显示占位，不先闪原图（docs/APPLE_SERVICES.md 第 3 项）。
-    private var canShowPixels: Bool { image != nil && (!needsCheck || verdict != nil) }
+    private var canShowPixels: Bool { shown != nil && (!needsCheck || verdict != nil) }
+    /// 解码过的直接从内存里拿，第一帧就有图，不先闪一下灰块。露不露出来照样要过 `canShowPixels`。
+    private var shown: CGImage? { image ?? ThumbnailCache.image(for: attachment) }
 
     var body: some View {
         let shape = RoundedRectangle.beamMedium
@@ -2625,8 +2666,8 @@ private struct ImageAttachmentView: View {
         Color.incomingBubble
             .frame(width: 240, height: 240 * min(attachment.aspectRatio, 4.0 / 3))
             .overlay {
-                if let image, canShowPixels {
-                    Image(decorative: image, scale: 1)
+                if let shown, canShowPixels {
+                    Image(decorative: shown, scale: 1)
                         .resizable()
                         .scaledToFill()
                         .blur(radius: coverVerdict == nil ? 0 : 28)
@@ -2635,26 +2676,19 @@ private struct ImageAttachmentView: View {
             .overlay {
                 if let coverVerdict {
                     SensitiveMediaCover(verdict: coverVerdict, compact: false, showsRevealHint: true)
-                } else if let progress {
+                } else if isSending {
                     ZStack {
                         Color.black.opacity(0.3)
-                        ProgressView(value: progress)
-                            .progressViewStyle(.circular)
-                            .tint(.white)
-                        CancelMark()
+                        TransferRing(value: progress, kind: .upload)
                     }
                 } else if isDownloading {
                     ZStack {
                         Color.black.opacity(0.2)
-                        if let downloadProgress {
-                            DownloadRing(value: downloadProgress, color: .white)
-                        } else {
-                            ProgressView().tint(.white)
-                            CancelMark()
-                        }
+                        TransferRing(value: downloadProgress)
                     }
-                } else if needsCheck, image != nil, verdict == nil {
-                    ProgressView()
+                } else if needsCheck, shown != nil, verdict == nil {
+                    Delayed { WaitingDots(size: 7) }
+                        .foregroundStyle(.secondary)
                 } else if attachment.kind == .video {
                     // 视频：中间一个播放标记，右下角时长。
                     ZStack(alignment: .bottomTrailing) {
@@ -2691,7 +2725,7 @@ private struct ImageAttachmentView: View {
             // 右上角原画质规格（“HEIC · 2.4 MB”“MOV · 4K · 1.2 GB”）：一眼看出发的是原文件（#39）。
             // 传输中盖着进度或敏感遮罩时不放，免得挤；左上角留给实况照片标记。
             .overlay(alignment: .topTrailing) {
-                if coverVerdict == nil, progress == nil, !isDownloading, let spec = attachment.specLabel {
+                if coverVerdict == nil, !isSending, !isDownloading, let spec = attachment.specLabel {
                     Text(spec)
                         .font(.caption2.weight(.medium).monospaced())
                         .foregroundStyle(.white)
@@ -2725,56 +2759,30 @@ private struct ImageAttachmentView: View {
     }
 }
 
-/// 下载进度圈：一圈进度，中间百分比（小的只放取消的小叉）；再点一下能取消。
-private struct DownloadRing: View {
-    let value: Double
-    var color: Color = .white
-    var size: CGFloat = 48
-    var showsPercent = true
+/// 文字发送中：0.4 秒内发出去的不变样，还没出去才变淡一点，不然每发一条都闪一下。
+private struct SlowSendDimming: ViewModifier {
+    let isSending: Bool
+    @State private var isSlow = false
 
-    var body: some View {
-        ZStack {
-            Circle().stroke(color.opacity(0.3), lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: max(value, 0.02))
-                .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 0.2), value: value)
-            if showsPercent {
-                VStack(spacing: 1) {
-                    Text(value.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                    CancelMark(color: color)
-                }
-                .foregroundStyle(color)
-            } else {
-                CancelMark(color: color)
+    func body(content: Content) -> some View {
+        content
+            .opacity(isSending && isSlow ? 0.65 : 1)
+            .animation(.easeOut(duration: 0.2), value: isSending && isSlow)
+            .task(id: isSending) {
+                isSlow = false
+                guard isSending else { return }
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                isSlow = true
             }
-        }
-        .frame(width: size, height: size)
-        .accessibilityElement()
-        .accessibilityLabel("正在下载")
-        .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))
     }
 }
 
-/// 进度圈中间的小叉：提示再点一下能取消。
-private struct CancelMark: View {
-    var color: Color = .white
-
-    var body: some View {
-        Image(systemName: "xmark")
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(color)
-            .accessibilityHidden(true)
-    }
-}
-
-/// 视频、文件、语音的小卡片：图标（下载时转圈）、文件名、大小；上传中下面一条进度。
+/// 视频、文件、语音的小卡片：图标（上传、下载时换成进度圈）、文件名、大小。
 private struct FileAttachmentView: View {
     let attachment: Attachment
     let isOwn: Bool
+    /// 正在上传；`progress` 还不知道时是 nil。
+    let isSending: Bool
     let progress: Double?
     let isDownloading: Bool
     let downloadProgress: Double?
@@ -2793,11 +2801,9 @@ private struct FileAttachmentView: View {
             ZStack {
                 Circle()
                     .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
-                if isDownloading, let downloadProgress {
-                    DownloadRing(value: downloadProgress, color: isOwn ? .white : .accentColor, size: 34, showsPercent: false)
-                } else if isDownloading {
-                    ProgressView().tint(isOwn ? .white : .accentColor)
-                        .overlay { CancelMark(color: isOwn ? .white : .accentColor) }
+                if isSending || isDownloading {
+                    TransferRing(value: isSending ? progress : downloadProgress, kind: isSending ? .upload : .download,
+                                 color: isOwn ? .white : .accentColor, size: 34, showsPercent: false)
                 } else {
                     Image(systemName: attachment.kind.systemImage)
                         .font(.system(size: 17, weight: .semibold))
@@ -2810,11 +2816,7 @@ private struct FileAttachmentView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
                     .truncationMode(.middle)
-                if let progress {
-                    ProgressView(value: progress)
-                        .tint(isOwn ? .white : .accentColor)
-                        .frame(width: 140)
-                } else if !detail.isEmpty {
+                if !detail.isEmpty {
                     Text(detail)
                         .font(.caption)
                         .foregroundStyle(isOwn ? Color.white.opacity(0.8) : .secondary)
@@ -3085,7 +3087,7 @@ private struct IdentityChangesSheet: View {
             }
             #endif
             .overlay {
-                if model.isAcceptingIdentity { ProgressView() }
+                if model.isAcceptingIdentity { WaitingDots(size: 9).foregroundStyle(.secondary) }
             }
         }
         .presentationDetents([.medium, .large])
@@ -3128,7 +3130,7 @@ private struct IdentityChangeBanner: View {
             Button(action: confirm) {
                 ZStack {
                     Text(changes.count > 1 ? String(localized: "逐个确认") : error == nil ? String(localized: "确认继续") : String(localized: "重试")).opacity(isWorking ? 0 : 1)
-                    if isWorking { ProgressView().controlSize(.small) }
+                    if isWorking { WaitingDots(size: 4.5) }
                 }
             }
             .buttonStyle(.bordered)

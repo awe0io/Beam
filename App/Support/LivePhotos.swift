@@ -119,7 +119,7 @@ struct LivePhotoViewer: View {
                     ContentUnavailableView("实况照片打不开", systemImage: "livephoto.slash")
                         .foregroundStyle(.white)
                 } else {
-                    ProgressView().tint(.white)
+                    Delayed { WaitingDots(size: 9) }.foregroundStyle(.white)
                 }
             }
             .navigationTitle("实况照片")
@@ -140,7 +140,7 @@ struct LivePhotoViewer: View {
                         save()
                     } label: {
                         if isSaving {
-                            ProgressView()
+                            WaitingDots()
                         } else {
                             Label(saved ? String(localized: "已存到相册") : String(localized: "存到相册"), systemImage: saved ? "checkmark" : "square.and.arrow.down")
                         }

@@ -135,7 +135,7 @@ final class SignInModel {
     private(set) var inviteServer: String?
     /// 从邀请文字里拆出来的邀请码和它的服务器：换到那台服务器时这个码留着，不用再粘一遍。
     @ObservationIgnored private var parsedInvite: (token: String, host: String?)?
-    /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮就地转圈。
+    /// 正在等服务器（找服务器、查用户名、登录、注册），提交按钮变淡。
     private(set) var isWorking = false
     /// 每次校验没过加一，界面跟着晃一下、给警告触感。
     private(set) var rejections = 0
