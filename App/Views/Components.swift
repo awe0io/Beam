@@ -54,7 +54,7 @@ struct HairlineDivider: View {
 }
 
 /// 要提醒的异常（出错、要用户处理）：普通白底的一行，彩色圆点 + 红 / 蓝标题，下面一句说明。
-/// 不加状态色底（用户 2026-12-14 否掉空大的彩色卡片）；平常的状态用 `StatusValueRow`。
+/// 不加状态色底（用户 2026-12-14 否掉空大的彩色卡片）；平常的状态用 `MeStatusRow`。
 struct StatusCard: View {
     let tone: StatusTone
     let title: String
@@ -77,21 +77,6 @@ struct StatusCard: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// 分组里显示状态的一行：左边名称，行尾状态文字用状态色（红、蓝、绿，未知灰）；说明放分组脚注。
-/// 不做带底色的大卡片（用户 2026-12-14：绿字可以，空大的彩色卡片不要）。
-struct StatusValueRow: View {
-    let title: String
-    let value: String
-    let tone: StatusTone
-
-    var body: some View {
-        LabeledContent(title) {
-            Text(value)
-                .foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
-        }
     }
 }
 
@@ -359,7 +344,7 @@ extension View {
     }
 }
 
-/// 设置这类分组表单：底色、卡片色和别的页面用同一套（`beamBackground` / `beamSurface`，docs/DESIGN.md 硬规则 16），
+/// 弹出面板里的分组表单（“我”的二级页面用 `MePage`，见 CardList.swift）：底色、卡片色和别的页面用同一套（`beamBackground` / `beamSurface`，docs/DESIGN.md 硬规则 16），
 /// 以后再调颜色只改 Theme 一处，表单跟着变。
 /// 某一行自己写了 `.listRowBackground(...)`（比如透明的按钮行）照旧以它自己的为准。
 struct BeamForm<Content: View>: View {
@@ -373,10 +358,10 @@ struct BeamForm<Content: View>: View {
                 .listRowSeparatorTint(Color.beamSeparator)
         }
         .formStyle(.grouped)
-        // 照 Luma：很浅的灰底、白卡片，卡片之间空 20，一行 52 高（用户 2026-12-18 定）。
+        // 照 Luma：很浅的灰底、白卡片（用户 2026-12-18 定）；卡片之间空 24、一行 53 高，和“我”页一样（硬规则 28）。
         // 保留系统 Form（键盘避让、菜单、输入框焦点、左右滑都照系统的），只改样子。
-        .listSectionSpacing(20)
-        .environment(\.defaultMinListRowHeight, 52)
+        .listSectionSpacing(24)
+        .environment(\.defaultMinListRowHeight, 53)
         .scrollContentBackground(.hidden)
         .background(Color.beamBackground)
         #else

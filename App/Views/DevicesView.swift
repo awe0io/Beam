@@ -23,7 +23,7 @@ struct DevicesView: View {
     @State private var loadGeneration = 0
 
     var body: some View {
-        BeamForm {
+        MePage(String(localized: "已登录的设备")) {
             if let devices {
                 list(devices)
             } else if let loadError {
@@ -32,12 +32,6 @@ struct DevicesView: View {
                 loading
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("已登录的设备")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
         .task { await load(explicit: false) }
         // 从浏览器的账号管理页回来：那边可能刚移除了设备。
         .onChange(of: scenePhase) { _, phase in
@@ -83,31 +77,32 @@ struct DevicesView: View {
     // MARK: 各个状态
 
     private var loading: some View {
-        Section {
-            SkeletonRows(count: 3)
-                .padding(.vertical, 6)
+        MeSection {
+            SkeletonRows(count: 3, iconSize: 28)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
         }
     }
 
-    @ViewBuilder private func failed(_ message: String) -> some View {
-        Section {
-            StatusCard(tone: .danger, title: String(localized: "没读到设备列表"), detail: message)
-        }
-        Section {
-            Button("重试") {
+    private func failed(_ message: String) -> some View {
+        MeSection {
+            MeRow { StatusCard(tone: .danger, title: String(localized: "没读到设备列表"), detail: message) } trailing: { EmptyView() }
+            MeDivider(inset: 20)
+            Button {
                 loadError = nil
                 Task { await load(explicit: true) }
+            } label: {
+                MeRow { Text("重试").foregroundStyle(Color.accentColor) } trailing: { EmptyView() }
             }
+            .buttonStyle(MeRowButtonStyle())
         }
     }
 
     @ViewBuilder private func list(_ devices: [AccountDevice]) -> some View {
         let currentID = app.session?.deviceID
         let others = devices.filter { $0.id != currentID }
-        Section {
+        MeSection(String(localized: "这台设备")) {
             thisDevice(devices.first { $0.id == currentID })
-        } header: {
-            Text("这台设备")
         } footer: {
             // 别的设备发来验证请求时会写对方的设备 ID，在这里对得上是哪一台（同名设备也分得清）。
             if let currentID {
@@ -115,14 +110,14 @@ struct DevicesView: View {
                     .textSelection(.enabled)
             }
         }
-        Section {
+        MeSection(String(localized: "其他设备")) {
             if others.isEmpty {
-                Text("只有这台设备登录着你的账号。")
-                    .foregroundStyle(.secondary)
+                MeRow { Text("只有这台设备登录着你的账号。").foregroundStyle(.secondary) } trailing: { EmptyView() }
             } else {
                 ForEach(others) { device in
+                    if device.id != others.first?.id { MeDivider() }
                     Button { confirming = device } label: { row(device) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(MeRowButtonStyle())
                         .disabled(removingID != nil || isSavingName)
                         .contextMenu {
                             Button("修改设备名", systemImage: "pencil") { startRenaming(device) }
@@ -133,8 +128,6 @@ struct DevicesView: View {
                         .accessibilityHint("修改设备名或让这台设备退出登录")
                 }
             }
-        } header: {
-            Text("其他设备")
         } footer: {
             if !others.isEmpty {
                 Text("点一台设备可以改名或让它退出登录。看到不认识的设备或陌生 IP，马上让它退出。")
@@ -153,56 +146,35 @@ struct DevicesView: View {
             guard !currentID.isEmpty else { return }
             startRenaming(target)
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: target.systemImage)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .foregroundStyle(.primary)
-                    if let ip = target.lastSeenIP, !ip.isEmpty {
-                        Text("IP \(ip)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                }
-                Spacer(minLength: 8)
+            MeRow {
+                SettingsRowLabel(title, detail: target.lastSeenIP.flatMap { $0.isEmpty ? nil : "IP \($0)" }, systemImage: target.systemImage)
+            } trailing: {
                 Image(systemName: "pencil")
                     .font(.subheadline)
                     .foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 2)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MeRowButtonStyle())
         .disabled(currentID.isEmpty || isSavingName)
         .accessibilityHint("修改这台设备的名字")
         .accessibilityIdentifier("this-device-rename")
 
+        MeDivider()
         if app.deviceVerification == .unverified {
             Button { isVerifying = true } label: {
-                HStack {
-                    Text("验证状态")
-                        .foregroundStyle(.primary)
-                    Spacer(minLength: 8)
-                    Text("未验证")
-                        .foregroundStyle(Color.accentColor)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                MeRow { SettingsRowLabel(String(localized: "验证状态"), systemImage: "checkmark.shield") } trailing: {
+                    Text("未验证").foregroundStyle(Color.accentColor)
+                    MeChevron()
                 }
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MeRowButtonStyle())
         } else {
-            StatusValueRow(
-                title: String(localized: "验证状态"),
-                value: app.deviceVerification == .verified ? String(localized: "已验证") : String(localized: "正在检查…"),
-                tone: app.deviceVerification == .verified ? .success : .neutral
-            )
+            let isVerified = app.deviceVerification == .verified
+            MeRow { SettingsRowLabel(String(localized: "验证状态"), systemImage: "checkmark.shield") } trailing: {
+                Text(isVerified ? String(localized: "已验证") : String(localized: "正在检查…"))
+                    .foregroundStyle(isVerified ? StatusTone.success.color : Color.secondary)
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -212,28 +184,19 @@ struct DevicesView: View {
     }
 
     private func row(_ device: AccountDevice) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: device.systemImage)
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name(of: device))
-                    .foregroundStyle(.primary)
-                Text(device.activityText())
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Spacer(minLength: 8)
+        MeRow {
+            SettingsRowLabel(name(of: device), detail: device.activityText(), systemImage: device.systemImage)
+        } trailing: {
             if removingID == device.id {
                 WaitingDots()
                     .foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "ellipsis")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 2)
-        .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 

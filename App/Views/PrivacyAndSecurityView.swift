@@ -15,25 +15,12 @@ struct PrivacyAndSecurityView: View {
     private var showsApple: Bool { AppleSignIn.isSupported && app.appleLinked != nil }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                securityGroup
-                if app.boundEmail != nil || showsApple {
-                    signInMethodsGroup
-                }
+        MePage(String(localized: "隐私和安全")) {
+            securityGroup
+            if app.boundEmail != nil || showsApple {
+                signInMethodsGroup
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
         }
-        .background(Color.beamBackground)
-        .navigationTitle("隐私和安全")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .hidesTabBarWithTransition()
         .onAppear { Task { await refresh() } }
         .task(id: highlightAppLock) {
             guard highlightAppLock else { return }
@@ -134,54 +121,49 @@ struct PrivacyAndSecurityView: View {
     }
 
     private var signInMethodsGroup: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MeGroup {
-                if let email = app.boundEmail {
-                    NavigationLink(value: MeRoute.email) {
-                        MeRow {
-                            SettingsRowLabel(String(localized: "邮箱登录"), systemImage: "envelope")
-                        } trailing: {
-                            if let address = email.address {
-                                Text(address)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            } else {
-                                Text("未绑定").foregroundStyle(StatusTone.progress.color)
-                            }
-                            MeChevron()
+        MeSection {
+            if let email = app.boundEmail {
+                NavigationLink(value: MeRoute.email) {
+                    MeRow {
+                        SettingsRowLabel(String(localized: "邮箱登录"), systemImage: "envelope")
+                    } trailing: {
+                        if let address = email.address {
+                            Text(address)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } else {
+                            Text("未绑定").foregroundStyle(StatusTone.progress.color)
                         }
+                        MeChevron()
                     }
-                    .buttonStyle(MeRowButtonStyle())
-                    .accessibilityIdentifier("me-email")
                 }
-
-                if app.boundEmail != nil, showsApple {
-                    MeDivider()
-                }
-
-                if showsApple {
-                    NavigationLink(value: MeRoute.apple) {
-                        MeRow {
-                            SettingsRowLabel(String(localized: "Apple 登录"), systemImage: "apple.logo")
-                        } trailing: {
-                            if app.appleLinked == true {
-                                Text("已关联").foregroundStyle(StatusTone.success.color)
-                            } else {
-                                Text("未关联").foregroundStyle(.secondary)
-                            }
-                            MeChevron()
-                        }
-                    }
-                    .buttonStyle(MeRowButtonStyle())
-                    .accessibilityIdentifier("me-apple")
-                }
+                .buttonStyle(MeRowButtonStyle())
+                .accessibilityIdentifier("me-email")
             }
 
+            if app.boundEmail != nil, showsApple {
+                MeDivider()
+            }
+
+            if showsApple {
+                NavigationLink(value: MeRoute.apple) {
+                    MeRow {
+                        SettingsRowLabel(String(localized: "Apple 登录"), systemImage: "apple.logo")
+                    } trailing: {
+                        if app.appleLinked == true {
+                            Text("已关联").foregroundStyle(StatusTone.success.color)
+                        } else {
+                            Text("未关联").foregroundStyle(.secondary)
+                        }
+                        MeChevron()
+                    }
+                }
+                .buttonStyle(MeRowButtonStyle())
+                .accessibilityIdentifier("me-apple")
+            }
+        } footer: {
             Text("登录和找回密码使用以上方式，其他用户看不到。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 20)
         }
     }
 

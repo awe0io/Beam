@@ -1,7 +1,80 @@
 import SwiftUI
 
-// 浅灰底上的白卡片列表（照 Luma）：“我”页和聊天详情共用。
-// 不用 Form：要自己定行高、缩进和卡片间距；页面里没有输入框（改名走系统弹窗），不碰键盘避让。
+// 浅灰底上的白卡片列表（照 Luma）：“我”页、它的二级页面和聊天详情共用。
+// 不用 Form：要自己定行高、缩进和卡片间距，一级和二级页面才是同一个样子（硬规则 28）。
+// 弹出的面板（Sheet）还用 `BeamForm`，尺寸跟这里对齐。
+
+/// “我”里点进去的二级页面：底色、左右边距、卡片间距和“我”首页一样。滚动、键盘避让照系统的。
+struct MePage<Content: View>: View {
+    let title: String
+    /// 从弹出的面板里打开、或者外面已经藏了底栏时填 false：藏两次底部会多留一截。
+    let hidesTabBar: Bool
+    let content: Content
+
+    init(_ title: String, hidesTabBar: Bool = true, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.hidesTabBar = hidesTabBar
+        self.content = content()
+    }
+
+    var body: some View {
+        if hidesTabBar { page.hidesTabBarWithTransition() } else { page }
+    }
+
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) { content }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 32)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.beamBackground)
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+/// 一张卡片，上面可以有小标题、下面可以有说明（13 号次要色，左边和卡片里的字对齐）。
+struct MeSection<Content: View, Footer: View>: View {
+    let header: String?
+    let content: Content
+    let footer: Footer
+
+    init(_ header: String? = nil, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.header = header
+        self.content = content()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let header {
+                Text(header)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 7)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            MeGroup { content }
+            footer
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+        }
+    }
+}
+
+extension MeSection where Footer == EmptyView {
+    init(_ header: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(header, content: content) { EmptyView() }
+    }
+}
 
 /// 列表里的一组：和系统分组列表一样的圆角卡片。
 struct MeGroup<Content: View>: View {
@@ -27,9 +100,99 @@ struct MeRow<Leading: View, Trailing: View>: View {
             trailing
         }
         // 照搬 iOS 设置：内容缩进 20、行高 53（docs/DESIGN.md“间距、布局、圆角”，#39）。
+        // 上下 5：平常的行还是 53，两行字、字号调大时不贴着分隔线。
         .padding(.horizontal, 20)
+        .padding(.vertical, 5)
         .frame(minHeight: 53)
         .contentShape(.rect)
+    }
+}
+
+/// 组里一行“名称　状态”：行尾状态文字用红、蓝、绿，平常的值用灰。
+struct MeStatusRow: View {
+    let title: String
+    let value: String
+    var tone: StatusTone = .neutral
+
+    var body: some View {
+        MeRow { Text(title) } trailing: {
+            Text(value).foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 组里点了就做一件事的一行（不进下一页）：蓝字，危险的用红字；做的时候行尾三个小点。
+struct MeActionRow: View {
+    let title: String
+    var isDestructive = false
+    var isWorking = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(role: isDestructive ? .destructive : nil, action: action) {
+            MeRow {
+                Text(title).foregroundStyle(isDestructive ? Color.beamDanger : Color.accentColor)
+            } trailing: {
+                if isWorking { WaitingDots().foregroundStyle(.secondary) }
+            }
+        }
+        .buttonStyle(MeRowButtonStyle())
+    }
+}
+
+/// 卡片下面说明里的一句可点的话（“忘了密码，用邮箱重置”）。
+struct MeFootnoteLink: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(Color.accentColor)
+                .multilineTextAlignment(.leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+/// 组里填东西的一行：整行点了都能开始输入。
+struct MeFieldRow<Field: View>: View {
+    let focus: () -> Void
+    @ViewBuilder let field: Field
+
+    var body: some View {
+        field
+            .textFieldStyle(.plain)
+            .frame(maxWidth: .infinity, minHeight: 53, alignment: .leading)
+            .padding(.horizontal, 20)
+            .contentShape(.rect)
+            .onTapGesture(perform: focus)
+    }
+}
+
+/// 页面唯一的提交按钮：不放进卡片，居中的玻璃胶囊（硬规则 17、19）。
+struct MeSubmitButton: View {
+    let title: String
+    var isWorking = false
+    var tint: Color?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            OnboardingButtonLabel(title: title, isWorking: isWorking)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+        .tint(tint)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -72,11 +235,14 @@ struct MeChevron: View {
 /// `color` 只留给要提醒的行（比如红色的退出登录），平常的行图标和文字同色。
 struct SettingsRowLabel: View {
     let title: String
+    /// 名字下面一行小字。
+    let detail: String?
     let systemImage: String
     let color: Color?
 
-    init(_ title: String, systemImage: String, color: Color? = nil) {
+    init(_ title: String, detail: String? = nil, systemImage: String, color: Color? = nil) {
         self.title = title
+        self.detail = detail
         self.systemImage = systemImage
         self.color = color
     }
@@ -89,7 +255,15 @@ struct SettingsRowLabel: View {
                 .foregroundStyle(color ?? Color.primary)
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
-            Text(title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
         }
     }
 }

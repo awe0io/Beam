@@ -245,7 +245,7 @@ struct RoomDetailsView: View {
                 .confirmationDialog("拉黑 \(other.name)？", isPresented: $isConfirmingBlock, titleVisibility: .visible) {
                     Button("拉黑并删除聊天", role: .destructive) { block(other.id) }
                 } message: {
-                    Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+                    Text("对方的消息和邀请都不会再收到，这个聊天也会删掉。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
                 }
                 MeDivider()
             }
@@ -312,7 +312,7 @@ struct RoomDetailsView: View {
         ) { member in
             Button("拉黑", role: .destructive) { blockInGroup(member) }
         } message: { member in
-            Text("\(member.id) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 高级 → 拉黑的人”里取消。")
+            Text("\(member.id) 的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
         }
     }
 
