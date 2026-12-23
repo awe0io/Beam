@@ -19,7 +19,8 @@ OUT_BODY = ASSETS / "BrandBody.imageset"
 OUT_BEAM = ASSETS / "BrandBeam.imageset"
 
 CROP = 400          # 以图标中心为圆心，左右上下各取 400px（气泡加光带都在里面）
-POINTS = 132        # 开屏与登录首屏上的标志边长（pt），气泡本体约 100pt 宽
+POINTS = 132        # 开屏标志的边长（pt），气泡本体约 100pt 宽
+BRAND_POINTS = 160  # 登录首屏上的标志边长（pt），见 SignInView.heroMarkSize
 FEATHER = 60        # 边缘渐隐的宽度（px），免得光晕在图片边上被切出一条线
 FLOOR = 0.03        # 拟合的底色和图标差的这一点点不算光晕，不然纯白底上会透出一个淡淡的方块
 
@@ -202,7 +203,7 @@ for name, img, bg, base in [("light", light, bg_light, 1.0), ("dark", dark, bg_d
 
     body_im, beam_im = split_layers(m, base)
     for scale in (1, 2, 3):
-        px = POINTS * scale
+        px = BRAND_POINTS * scale
         suffix = "" if scale == 1 else f"@{scale}x"
         body_im.resize((px, px), Image.LANCZOS).save(OUT_BODY / f"brand-body-{name}{suffix}.png", optimize=True)
         beam_im.resize((px, px), Image.LANCZOS).save(OUT_BEAM / f"brand-beam-{name}{suffix}.png", optimize=True)
