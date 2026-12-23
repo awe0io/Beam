@@ -59,10 +59,10 @@ struct ImageViewer: View {
                     // 全屏、往下拉才能关，不是人人知道：留一个关闭（硬规则 14 的例外）。
                     chromeButton(String(localized: "关闭"), systemImage: "xmark", action: close)
                     Spacer()
-                    // 实况照片要先把视频那一半下好，要等一会：存的时候转圈，不只是按钮变灰（第二轮审查）。
+                    // 实况照片要先把视频那一半下好，要等一会：存的时候换成三个小点，不只是按钮变灰（第二轮审查）。
                     if isSaving {
-                        ProgressView()
-                            .tint(.white)
+                        WaitingDots()
+                            .foregroundStyle(.white)
                             .frame(width: 48, height: 48)
                             .glassEffect(.regular, in: .circle)
                             .accessibilityLabel("正在存到相册")
@@ -211,7 +211,7 @@ struct ImageGallery: Identifiable {
     var id: String { startID }
 }
 
-/// 一页：先显示小图和转圈，原文件下好、解码好换成能缩放的大图。只在出现时才下（左右滑到了才下）。
+/// 一页：先显示小图，原文件下好、解码好换成能缩放的大图。只在出现时才下（左右滑到了才下）。
 private struct GalleryPageView: View {
     let page: ImageGallery.Page
     let gallery: ImageGallery
@@ -303,7 +303,13 @@ private struct GalleryPageView: View {
                                     .blur(radius: coverVerdict == nil ? 0 : 28)
                                     .clipped()
                             }
-                            ProgressView().tint(.white)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // 不挡着图：小图先看着，等久了底下才出小点。
+                        .overlay(alignment: .bottom) {
+                            Delayed { WaitingDots(size: 7) }
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.bottom, 64)
                         }
                     }
                 }

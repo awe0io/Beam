@@ -32,7 +32,7 @@ struct ChatsView: View {
     @State private var deleting: RoomSummary?
     @State private var isScanningToSignIn = false
     @State private var isVerifyingDevice = false
-    /// 提前查好有没有别的设备在线，点验证提醒时直接到对的那一步，不先转圈。
+    /// 提前查好有没有别的设备在线，点验证提醒时直接到对的那一步，不先等。
     @State private var otherDeviceOnline: Bool?
     /// 搜索框里的字：按聊天名字筛（消息是端到端加密的，服务器搜不了内容）。
     @State private var query = ""
@@ -95,7 +95,7 @@ struct ChatsView: View {
                 }
             }
             if let problem = app.chatProblem {
-                // 点一下马上重连（原来是整页下拉，用户 2026-12-18 不要下拉刷新）。重连中转圈，不重复点。
+                // 点一下马上重连（原来是整页下拉，用户 2026-12-18 不要下拉刷新）。重连中行尾三个点，不重复点。
                 Button {
                     guard !isReconnecting else { return }
                     isReconnecting = true
@@ -107,7 +107,7 @@ struct ChatsView: View {
                     HStack(alignment: .top, spacing: 8) {
                         StatusCard(tone: .danger, title: String(localized: "没连上服务器"), detail: problem)
                         Spacer(minLength: 0)
-                        if isReconnecting { ProgressView().padding(.top, 4) }
+                        if isReconnecting { WaitingDots().foregroundStyle(.secondary).padding(.top, 8) }
                     }
                     .contentShape(.rect)
                 }
@@ -117,15 +117,9 @@ struct ChatsView: View {
             }
             if app.rooms.isEmpty, !app.roomsSettled {
                 // 还没载入完：不说“还没有聊天”，免得冷启动先闪一下。
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("正在载入聊天…")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+                SkeletonRows(count: 6, iconSize: ChatListMetrics.avatarSize)
+                    .chatListRow()
+                    .listRowSeparator(.hidden)
             } else if app.rooms.isEmpty {
                 // 第一次进来最该做的就是加好友：直接给按钮，不让人去找右上角（硬规则 11：小号系统胶囊）。
                 ContentUnavailableView {
@@ -327,7 +321,12 @@ private struct RoomSwipeActions: ViewModifier {
             content
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     Button {
-                        run { try await $0.setRead(roomID: room.id, room.hasUnread, publicly: ReadReceipts.sendsPublicly) }
+                        let read = room.hasUnread
+                        run {
+                            if read { $0.markRead(upTo: room.lastActivity) } else { $0.isMarkedUnread = true }
+                        } send: {
+                            try await $0.setRead(roomID: room.id, read, publicly: ReadReceipts.sendsPublicly)
+                        }
                     } label: {
                         room.hasUnread
                             ? Label("已读", systemImage: "message")
@@ -335,7 +334,8 @@ private struct RoomSwipeActions: ViewModifier {
                     }
                     .tint(.accentColor)
                     Button {
-                        run { try await $0.setPinned(roomID: room.id, !room.isPinned) }
+                        let pinned = !room.isPinned
+                        run { $0.isPinned = pinned } send: { try await $0.setPinned(roomID: room.id, pinned) }
                     } label: {
                         room.isPinned
                             ? Label("取消置顶", systemImage: "pin.slash")
@@ -348,7 +348,8 @@ private struct RoomSwipeActions: ViewModifier {
                         Label("删除", systemImage: "trash")
                     }
                     Button {
-                        run { try await $0.setMuted(roomID: room.id, !room.isMuted) }
+                        let muted = !room.isMuted
+                        run { $0.isMuted = muted } send: { try await $0.setMuted(roomID: room.id, muted) }
                     } label: {
                         room.isMuted
                             ? Label("取消静音", systemImage: "bell")
@@ -361,10 +362,12 @@ private struct RoomSwipeActions: ViewModifier {
         }
     }
 
-    private func run(_ action: @escaping (any ChatService) async throws -> Void) {
-        guard let chat = app.chat else { return }
+    /// 滑完马上变，后台告诉服务器；没成就变回去、说一句。
+    private func run(
+        _ change: @escaping (inout RoomSummary) -> Void, send: @escaping @MainActor (any ChatService) async throws -> Void
+    ) {
         Task {
-            do { try await action(chat) } catch { onError(error.userMessage) }
+            do { try await app.changeRoom(room.id, change, send: send) } catch { onError(error.userMessage) }
         }
     }
 }

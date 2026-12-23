@@ -147,8 +147,8 @@ private struct ContactLinkSheet: View {
                                 .font(.title3.weight(.semibold))
                                 .lineLimit(1)
                             if isChecking {
-                                ProgressView()
-                                    .controlSize(.small)
+                                WaitingDots()
+                                    .foregroundStyle(.secondary)
                             }
                         }
                         Text(app.handle(user.description))

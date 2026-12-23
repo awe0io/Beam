@@ -34,7 +34,7 @@ extension AppTests {
             private(set) var services: [FakeChatService] = []
             private(set) var app: AppModel!
 
-            init(_ handler: @escaping StubServer.Handler) throws {
+            init(pinGate: TestGate = TestGate(isOpen: true), failsPinning: Bool = false, _ handler: @escaping StubServer.Handler) throws {
                 let name = "BeamMacTests-\(UUID().uuidString)"
                 // UserDefaults 本身线程安全，只是没标 Sendable。
                 nonisolated(unsafe) let defaults = try #require(UserDefaults(suiteName: name))
@@ -47,7 +47,7 @@ extension AppTests {
                 let session = RESTMatrixSession(
                     store: store, deviceName: "Beam Mac", client: StubServer.client(handler), defaults: defaults)
                 app = AppModel(matrix: session) { [weak self, log] _, _ in
-                    let service = FakeChatService { event in
+                    let service = FakeChatService(pinGate: pinGate, failsPinning: failsPinning) { event in
                         log.add(Snapshot(
                             event: event, hasPushSession: PushSession.current() != nil,
                             hasCredentials: (try? store.load()) != nil))
@@ -274,6 +274,71 @@ extension AppTests {
             #expect(harness.services[0].lastIdentityResetEnableRecovery == false)
             #expect(harness.app.unsavedRecoveryKey == nil)
             #expect(!harness.app.isResettingIdentity)
+        }
+
+        // MARK: 先生效再告诉服务器
+
+        /// 置顶：点了马上变，服务器还没回话时推来的旧列表也盖不掉；成了就留着。
+        @Test func pinningShowsImmediately() async throws {
+            let gate = TestGate()
+            let harness = try Harness(pinGate: gate, Self.tokenOK)
+            #expect(await harness.started(1))
+            let app = harness.app!, service = harness.services[0]
+            service.pushRooms([RoomSummary(id: "!a:x", name: "甲"), RoomSummary(id: "!b:x", name: "乙")])
+            #expect(await eventually { app.rooms.count == 2 })
+            let pinning = Task {
+                try await app.changeRoom("!a:x") { $0.isPinned = true } send: { try await $0.setPinned(roomID: "!a:x", true) }
+            }
+            #expect(await eventually { app.rooms.first?.isPinned == true })
+            service.pushRooms([RoomSummary(id: "!a:x", name: "甲改名"), RoomSummary(id: "!b:x", name: "乙")])
+            #expect(await eventually { app.rooms.first?.name == "甲改名" })
+            #expect(app.rooms.map(\.isPinned) == [true, false])
+            gate.open()
+            try await pinning.value
+            #expect(app.rooms.map(\.isPinned) == [true, false])
+        }
+
+        /// 没成：退回去，错误抛给界面说。
+        @Test func failedPinningIsUndone() async throws {
+            let gate = TestGate()
+            let harness = try Harness(pinGate: gate, failsPinning: true, Self.tokenOK)
+            #expect(await harness.started(1))
+            let app = harness.app!
+            harness.services[0].pushRooms([RoomSummary(id: "!a:x", name: "甲")])
+            #expect(await eventually { app.rooms.count == 1 })
+            let pinning = Task {
+                try await app.changeRoom("!a:x") { $0.isPinned = true } send: { try await $0.setPinned(roomID: "!a:x", true) }
+            }
+            #expect(await eventually { app.rooms.first?.isPinned == true })
+            gate.open()
+            await #expect(throws: ChatServiceError.self) { try await pinning.value }
+            #expect(app.rooms.first?.isPinned == false)
+        }
+
+        /// 连着点开再点关：按先后一个个发，最后停在后一次的样子。
+        @Test func quickTogglesKeepTheirOrder() async throws {
+            let gate = TestGate()
+            let harness = try Harness(pinGate: gate, Self.tokenOK)
+            #expect(await harness.started(1))
+            let app = harness.app!, service = harness.services[0]
+            service.pushRooms([RoomSummary(id: "!a:x", name: "甲")])
+            #expect(await eventually { app.rooms.count == 1 })
+            let on = Task {
+                try await app.changeRoom("!a:x") { $0.isPinned = true } send: { try await $0.setPinned(roomID: "!a:x", true) }
+            }
+            #expect(await eventually { service.pins == [true] })
+            let off = Task {
+                try await app.changeRoom("!a:x") { $0.isPinned = false } send: { try await $0.setPinned(roomID: "!a:x", false) }
+            }
+            #expect(await eventually { app.rooms.first?.isPinned == false })
+            await settle()
+            // 前一次还没回话，后一次不先发出去。
+            #expect(service.pins == [true])
+            gate.open()
+            try await on.value
+            try await off.value
+            #expect(service.pins == [true, false])
+            #expect(app.rooms.first?.isPinned == false)
         }
     }
 }

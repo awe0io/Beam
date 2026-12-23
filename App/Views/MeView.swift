@@ -564,7 +564,7 @@ struct MeView: View {
                             }
                             .foregroundStyle(.tint)
                         } trailing: {
-                            if isUploadingAvatar { ProgressView() }
+                            if isUploadingAvatar { WaitingDots().foregroundStyle(.secondary) }
                         }
                     }
                     .buttonStyle(MeRowButtonStyle())
@@ -692,7 +692,7 @@ struct MeView: View {
             }
 
             MeGroup {
-                // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时就地转圈。
+                // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时行尾三个小点。
                 // 先看退出会不会丢聊天记录（最后一台设备又没开恢复密码），会丢就红字确认。
                 Button(role: .destructive) {
                     checkSignOut()
@@ -700,7 +700,7 @@ struct MeView: View {
                     MeRow {
                         Text("退出登录").foregroundStyle(Color.beamDanger)
                     } trailing: {
-                        if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { ProgressView() }
+                        if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { WaitingDots().foregroundStyle(.secondary) }
                     }
                 }
                 .buttonStyle(MeRowButtonStyle())
@@ -1005,7 +1005,8 @@ struct BlockedUsersView: View {
                     }
                 }
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                SkeletonRows(count: 2)
+                    .padding(.vertical, 6)
             }
         }
         .formStyle(.grouped)
