@@ -28,7 +28,8 @@ struct RecoveryKeyView: View {
             if app.unsavedRecoveryKey == nil, app.recovery == .needsRecoveryKey || justRecovered {
                 RecoveryKeyEntry(succeeded: $justRecovered, onStartDeviceVerification: onStartDeviceVerification)
             } else {
-                BeamForm {
+                // 底栏由“我”页那边藏；这一页也会放在弹出的面板里。
+                MePage(title, hidesTabBar: false) {
                     if app.unsavedRecoveryKey != nil {
                         pendingPasskeySave
                     } else {
@@ -40,7 +41,6 @@ struct RecoveryKeyView: View {
                         }
                     }
                 }
-                .formStyle(.grouped)
             }
         }
         .navigationTitle(title)
@@ -118,12 +118,8 @@ struct RecoveryKeyView: View {
     // MARK: 各个状态
 
     private var checking: some View {
-        Section {
-            HStack(spacing: 10) {
-                WaitingDots().foregroundStyle(.secondary)
-                Text("正在和服务器核对…")
-                    .foregroundStyle(.secondary)
-            }
+        MeSection {
+            waitingRow(String(localized: "正在和服务器核对…"))
         } footer: {
             Text("开启通行密钥后，换手机或重装时验证面容即可恢复端到端加密聊天记录。")
         }
@@ -132,51 +128,50 @@ struct RecoveryKeyView: View {
     /// 4S 密钥刚生成好、正等通行密钥封存（明文仅留在内存，绝不展示给用户）。
     @ViewBuilder private var pendingPasskeySave: some View {
         if PasskeyService.isSupported {
-            Section {
-                StatusValueRow(title: String(localized: "状态"), value: String(localized: "待保存"), tone: .danger)
+            MeSection {
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "待保存"), tone: .danger)
             } footer: {
                 Text("将聊天加密钥匙封存到你的通行密钥里。换手机、重装或登录新设备时，验证面容即可恢复历史消息。Beam 不会显示或导出恢复密码，建议保持 iCloud 钥匙串开启。")
             }
-            Section {
-                Button(action: savePendingPasskey) {
-                    rowLabel(String(localized: "保存通行密钥"))
-                }
-                .disabled(isBusy || app.chat == nil)
-                .accessibilityIdentifier("passkey-save-pending")
+            MeSection {
+                MeActionRow(title: String(localized: "保存通行密钥"), isWorking: isBusy, action: savePendingPasskey)
+                    .disabled(isBusy || app.chat == nil)
+                    .accessibilityIdentifier("passkey-save-pending")
             }
         } else {
-            Section {
-                StatusValueRow(title: String(localized: "状态"), value: String(localized: "暂不支持"), tone: .progress)
+            MeSection {
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "暂不支持"), tone: .progress)
             } footer: {
                 Text("当前版本无法调用通行密钥。请在正式版 iPhone 上开启通行密钥，再用“扫一扫”同步到这台设备。")
             }
-            Section {
-                Button("知道了") { app.recoveryKeySaved() }
+            MeSection {
+                MeActionRow(title: String(localized: "知道了")) { app.recoveryKeySaved() }
             }
         }
     }
 
     @ViewBuilder private var disabled: some View {
-        Section {
-            StatusValueRow(title: String(localized: "状态"), value: String(localized: "未开启"), tone: .progress)
+        MeSection {
+            MeStatusRow(title: String(localized: "状态"), value: String(localized: "未开启"), tone: .progress)
         } footer: {
             Text("开启前，换手机、重装或退出登录后，以前的消息将无法恢复。")
         }
         if PasskeyService.isSupported {
-            Section {
-                Button(action: enablePasskey) {
-                    rowLabel(String(localized: "开启通行密钥"))
-                }
-                .disabled(isBusy || app.chat == nil)
-                .accessibilityIdentifier("passkey-enable")
+            MeSection {
+                MeActionRow(title: String(localized: "开启通行密钥"), isWorking: isBusy, action: enablePasskey)
+                    .disabled(isBusy || app.chat == nil)
+                    .accessibilityIdentifier("passkey-enable")
             } footer: {
                 Text("用面容 ID 创建一把随 iCloud 钥匙串同步的通行密钥，保护你的端到端加密聊天记录。")
             }
         } else {
-            Section {
-                Text("当前设备不支持创建通行密钥。请在正式版 iPhone 上开启通行密钥，之后用手机“扫一扫”即可同步历史聊天记录。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            MeSection {
+                MeRow {
+                    Text("当前设备不支持创建通行密钥。请在正式版 iPhone 上开启通行密钥，之后用手机“扫一扫”即可同步历史聊天记录。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } trailing: { EmptyView() }
             }
         }
     }
@@ -185,13 +180,8 @@ struct RecoveryKeyView: View {
         if PasskeyService.isSupported {
             passkeyManagedSections
         } else {
-            Section {
-                HStack {
-                    Text("状态")
-                    Spacer()
-                    Text("由 iPhone 管理")
-                        .foregroundStyle(.secondary)
-                }
+            MeSection {
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "由 iPhone 管理"))
             } footer: {
                 Text("当前设备暂不支持直接管理通行密钥。请在正式版 iPhone 的“隐私和安全 → 通行密钥”里管理；换到新电脑时，用已恢复的 iPhone 扫一扫或确认设备验证即可同步历史消息。")
             }
@@ -199,34 +189,26 @@ struct RecoveryKeyView: View {
     }
 
     @ViewBuilder private var passkeyManagedSections: some View {
-        Section {
+        MeSection {
             switch app.passkeyState {
             case .checking:
-                HStack(spacing: 10) {
-                    WaitingDots().foregroundStyle(.secondary)
-                    Text("正在检查通行密钥…")
-                        .foregroundStyle(.secondary)
-                }
+                waitingRow(String(localized: "正在检查通行密钥…"))
             case .available(let records):
-                StatusValueRow(
+                MeStatusRow(
                     title: String(localized: "状态"),
                     value: records.count == 1 ? String(localized: "已开启") : String(localized: "已保存 \(records.count) 把"),
                     tone: .success
                 )
             case .none:
-                StatusValueRow(title: String(localized: "状态"), value: String(localized: "未保存通行密钥"), tone: .progress)
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "未保存通行密钥"), tone: .progress)
             case .outdated:
-                StatusValueRow(title: String(localized: "状态"), value: String(localized: "通行密钥已过期"), tone: .danger)
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "通行密钥已过期"), tone: .danger)
             case .newerVersion:
-                StatusValueRow(title: String(localized: "状态"), value: String(localized: "版本较新"), tone: .progress)
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "版本较新"), tone: .progress)
             case .unreachable:
-                StatusValueRow(title: String(localized: "状态"), value: String(localized: "暂时查不到"), tone: .progress)
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "暂时查不到"), tone: .progress)
             case .unsupported:
-                HStack {
-                    Text("状态")
-                    Spacer()
-                    Text("由 iPhone 管理").foregroundStyle(.secondary)
-                }
+                MeStatusRow(title: String(localized: "状态"), value: String(localized: "由 iPhone 管理"))
             }
         } footer: {
             Text(statusFooter)
@@ -234,42 +216,28 @@ struct RecoveryKeyView: View {
 
         switch app.passkeyState {
         case .available:
-            Section {
-                Button {
-                    isConfirmingReset = true
-                } label: {
-                    rowLabel(String(localized: "重置通行密钥"))
-                }
-                .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
-                Button(role: .destructive) {
+            MeSection {
+                MeActionRow(title: String(localized: "重置通行密钥"), isWorking: isBusy) { isConfirmingReset = true }
+                    .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
+                MeDivider(inset: 20)
+                MeActionRow(title: String(localized: "移除已保存的通行密钥"), isDestructive: true, isWorking: isRemovingPasskeys) {
                     isConfirmingRemovePasskeys = true
-                } label: {
-                    HStack {
-                        Text("移除已保存的通行密钥")
-                        Spacer()
-                        if isRemovingPasskeys { WaitingDots().foregroundStyle(.secondary) }
-                    }
-                    .contentShape(.rect)
                 }
                 .disabled(isBusy || isRemovingPasskeys)
             } footer: {
                 Text("点右上角“＋”最多可保存 \(PasskeyRecovery.maxRecords) 把通行密钥（例如同时存到其他密码管理器作为备用）。Mac 和 Windows 端用已恢复的手机“扫一扫”即可同步历史聊天记录。")
             }
         case .none, .outdated:
-            Section {
-                Button {
-                    isConfirmingBindExisting = true
-                } label: {
-                    rowLabel(String(localized: "开启通行密钥"))
-                }
-                .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
-                .accessibilityIdentifier("passkey-enable-missing")
+            MeSection {
+                MeActionRow(title: String(localized: "开启通行密钥"), isWorking: isBusy) { isConfirmingBindExisting = true }
+                    .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
+                    .accessibilityIdentifier("passkey-enable-missing")
             } footer: {
                 Text("当前没有可用的通行密钥，换设备时将无法恢复历史消息。重新开启会轮换备份密钥并保存新的通行密钥，已有历史备份会保留。")
             }
         case .unreachable:
-            Section {
-                Button("重试") {
+            MeSection {
+                MeActionRow(title: String(localized: "重试")) {
                     Task { await app.refreshPasskeyStatus() }
                 }
             }
@@ -295,13 +263,14 @@ struct RecoveryKeyView: View {
         }
     }
 
-    private func rowLabel(_ title: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            if isBusy { WaitingDots().foregroundStyle(.secondary) }
-        }
-        .contentShape(.rect)
+    private func waitingRow(_ text: String) -> some View {
+        MeRow {
+            HStack(spacing: 10) {
+                WaitingDots()
+                Text(text)
+            }
+            .foregroundStyle(.secondary)
+        } trailing: { EmptyView() }
     }
 
     // MARK: 操作
