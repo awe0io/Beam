@@ -63,6 +63,20 @@ extension AppTests {
             #expect(ids.own == nil)
         }
 
+        /// Matrix ID 里那一段是别人的账户 ID：重开 App、断着网也记得，不写成别人的。
+        @Test func rememberingThereIsNone() throws {
+            nonisolated(unsafe) let defaults = try #require(UserDefaults(suiteName: "BeamMacTests-\(UUID().uuidString)"))
+            defaults.set("", forKey: "accountID.@old:beam.awe0.com")
+            let ids = AccountIDs(matrix: PlaceholderMatrixSession(), defaults: defaults)
+            ids.use(SessionInfo(userID: try #require(MatrixUserID("@old:beam.awe0.com")),
+                                homeserver: try #require(SignInModel.defaultServerURL)))
+            #expect(ids.handle("@old:beam.awe0.com") == "@old:beam.awe0.com")
+            #expect(ids.ownForLink == nil)
+            // 样子不合规矩，但是自己原来的：可以换回去。
+            #expect(ids.isWellFormed("old"))
+            #expect(!ids.isWellFormed("lin"))
+        }
+
         /// 只有服务器说是谁才算；没有、没问成都不能自己拼一个。
         @Test func findsPeopleThroughTheServer() async throws {
             let (ids, _) = try await signedIn()

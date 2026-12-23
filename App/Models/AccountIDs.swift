@@ -38,7 +38,7 @@ final class AccountIDs {
         names = [:]
         askedAt = [:]
         support = nil
-        own = new.flatMap { defaults.string(forKey: Self.key($0)) }.map { OwnUsername(name: $0) }
+        own = new.flatMap { defaults.string(forKey: Self.key($0)) }.map { OwnUsername(name: $0.isEmpty ? nil : $0) }
     }
 
     // MARK: 显示
@@ -87,7 +87,8 @@ final class AccountIDs {
 
     private func keep(_ found: OwnUsername, for session: SessionInfo) {
         own = found
-        defaults.set(found.name, forKey: Self.key(session))
+        // 没有账户 ID（那一段是别人的）存空字串：不存的话下次断网打开，会退回去写那一段，二维码就指到别人了。
+        defaults.set(found.name ?? "", forKey: Self.key(session))
     }
 
     /// 列表、详情里要显示的人。没问到就先显示原来的，下次再问。
@@ -135,6 +136,11 @@ final class AccountIDs {
             askedAt[user.description] = .now
         }
         return user
+    }
+
+    /// 样子对不对。换回自己 Matrix ID 里那一段（随机给的、老用户的 lin）不看规矩，和服务器一样。
+    func isWellFormed(_ name: String) -> Bool {
+        name == session?.userID.localpart || Username.isWellFormed(name)
     }
 
     /// 改之前先问行不行：被人用了、是保留的、没到时间都抛错。

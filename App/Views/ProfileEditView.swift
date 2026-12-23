@@ -7,7 +7,8 @@ struct ProfileEditView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openMeRoute) private var openMeRoute
     @State private var name = ""
-    @State private var isLoaded = false
+    /// 输入框里原来放的姓名。和它一样就是没动过：不存，别处改了就跟着换。
+    @State private var original: String?
     @FocusState private var focused: Bool
 
     /// Matrix 对姓名长度有限制，太长服务器会拒，这里先截住。
@@ -68,9 +69,15 @@ struct ProfileEditView: View {
         #endif
         .hidesTabBarWithTransition()
         .onAppear {
-            guard !isLoaded else { return }
-            isLoaded = true
+            guard original == nil else { return }
+            original = currentName
             name = currentName
+        }
+        // 资料这时才下完、在另一台设备上改了：没动过的跟着换。
+        .onChange(of: currentName) { _, new in
+            guard original != nil else { return }
+            if name == original { name = new }
+            original = new
         }
         .onChange(of: focused) { _, isFocused in
             if !isFocused { save() }
@@ -81,7 +88,7 @@ struct ProfileEditView: View {
 
     /// 空着的不存，退回原来的。
     private func save() {
-        guard isLoaded, app.session != nil else { return }
+        guard let original, name != original, app.session != nil else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             name = currentName
@@ -257,7 +264,7 @@ struct AccountIDView: View {
         try? await Task.sleep(for: .milliseconds(500))
         guard !Task.isCancelled else { return }
         guard name != own?.name else { return check = .rejected(String(localized: "和现在的一样")) }
-        guard Username.isWellFormed(name) else { return check = .rejected(Self.formatProblem(name)) }
+        guard app.accountIDs.isWellFormed(name) else { return check = .rejected(Self.formatProblem(name)) }
         check = .checking
         do {
             try await app.accountIDs.check(name)
