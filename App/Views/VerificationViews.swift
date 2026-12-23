@@ -177,7 +177,7 @@ struct VerifyDeviceSheet: View {
         } actions: {
             VStack(spacing: 12) {
                 IdentityResetButton(
-                    title: String(localized: "重置加密备份"),
+                    title: String(localized: "重置备份"),
                     prominent: true,
                     message: String(localized: "以前的加密消息在这台设备上看不到了，联系人会看到你的安全身份变了。重置后可以重新用通行密钥保护新消息。")
                 )

@@ -277,7 +277,7 @@ private struct GalleryPageView: View {
                             ContentUnavailableView {
                                 Label("动图和这种格式在这里看不了", systemImage: "photo")
                             } actions: {
-                                Button("用快速查看打开") { onQuickLook(unsupported) }
+                                Button("快速查看") { onQuickLook(unsupported) }
                                     .buttonStyle(.glass)
                                     .buttonBorderShape(.capsule)
                             }

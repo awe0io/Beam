@@ -326,7 +326,7 @@ private struct RemoveDevicePasswordSheet: View {
                 }
                 Section {
                     Button(action: submit) {
-                        OnboardingButtonLabel(title: String(localized: "让它退出登录"), isWorking: isWorking)
+                        OnboardingButtonLabel(title: String(localized: "确认退出"), isWorking: isWorking)
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)

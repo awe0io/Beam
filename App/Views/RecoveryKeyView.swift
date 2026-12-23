@@ -426,7 +426,7 @@ private struct AddPasskeySheet: View {
             if unlocked == nil { unlock() } else { createNew() }
         } label: {
             OnboardingButtonLabel(
-                title: unlocked == nil ? String(localized: "验证现有通行密钥") : String(localized: "创建新通行密钥"),
+                title: unlocked == nil ? String(localized: "开始验证") : String(localized: "开始创建"),
                 isWorking: isWorking
             )
         }
