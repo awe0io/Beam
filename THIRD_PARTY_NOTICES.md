@@ -3,9 +3,13 @@
 ## matrix-rust-sdk 和 matrix-rust-components-swift（The Matrix.org Foundation C.I.C.）
 
 聊天、端到端加密、同步、设备验证用 [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)，
-iOS 和 Mac 上通过官方预编译的 Swift 包 [matrix-rust-components-swift](https://github.com/matrix-org/matrix-rust-components-swift)
-（模块 `MatrixRustSDK`，静态链接进 App，版本见 `BeamMatrix/Package.swift`）使用，没有改动它们的代码。
-两者都以 Apache License 2.0 发布，版权归 The Matrix.org Foundation C.I.C. 及其贡献者；两个仓库都没有 NOTICE 文件。
+iOS 和 Mac 上通过基于官方 [matrix-rust-components-swift](https://github.com/matrix-org/matrix-rust-components-swift)
+的公开分支 [awe0io/matrix-rust-components-swift](https://github.com/awe0io/matrix-rust-components-swift)
+（模块 `MatrixRustSDK`，静态链接进 App，版本见 `BeamMatrix/Package.swift`）使用。
+我们在公开分支 [awe0io/matrix-rust-sdk](https://github.com/awe0io/matrix-rust-sdk)（分支 `beam-26.12.07`）中做了修改：
+在加密房间里对 `m.reaction` 走 Megolm 加密并隐藏外层 `m.relates_to`，取消表情回应改为发送加密的
+`io.awe0.beam.reaction.remove` 事件以消除被撤回密文的幽灵气泡，并在时间线聚合层做了确定性裁决。
+两者均以 Apache License 2.0 发布，版权归 The Matrix.org Foundation C.I.C. 及其贡献者；两个仓库都没有 NOTICE 文件。
 许可全文：<https://www.apache.org/licenses/LICENSE-2.0>。
 
 ```
