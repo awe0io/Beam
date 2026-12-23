@@ -323,8 +323,7 @@ private struct RoomSwipeActions: ViewModifier {
                     Button {
                         let read = room.hasUnread
                         run {
-                            if read { $0.unreadCount = 0 }
-                            $0.isMarkedUnread = !read
+                            if read { $0.markRead(upTo: room.lastActivity) } else { $0.isMarkedUnread = true }
                         } send: {
                             try await $0.setRead(roomID: room.id, read, publicly: ReadReceipts.sendsPublicly)
                         }

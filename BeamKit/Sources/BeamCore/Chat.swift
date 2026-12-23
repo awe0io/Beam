@@ -79,6 +79,13 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
         guard let alias, let expected = serverConsoleAlias(userID: userID) else { return false }
         return alias == expected
     }
+
+    /// 标成已读，先在界面上生效。`activity` 是点的那一刻最后一条消息的时间：之后又来了新消息，
+    /// 已读回执管不到它，未读数照服务器给的，不清零。
+    public mutating func markRead(upTo activity: Date?) {
+        isMarkedUnread = false
+        if lastActivity == activity { unreadCount = 0 }
+    }
 }
 
 /// 从已加入的私聊里提取出的好友（建群、拉人时直接勾选，不用凭记忆手敲用户名）。
