@@ -230,6 +230,8 @@ struct MeView: View {
                     .hidesTabBarWithTransition()
             case .advanced:
                 AdvancedView()
+            case .acknowledgements:
+                AcknowledgementsView()
             case .deactivate:
                 DeactivateAccountView()
             }
@@ -500,7 +502,7 @@ struct MeView: View {
             SettingsSearchItem(id: "terms", title: String(localized: "用户协议"), parent: advanced, systemImage: "doc.text",
                                target: .route(.advanced)),
             SettingsSearchItem(id: "acknowledgements", title: String(localized: "开源致谢"), parent: advanced, systemImage: "heart",
-                               target: .route(.advanced)),
+                               target: .route(.acknowledgements)),
             SettingsSearchItem(id: "signOut", title: String(localized: "退出登录"), systemImage: "rectangle.portrait.and.arrow.right",
                                target: .row("signOut")),
             SettingsSearchItem(id: "deactivate", title: String(localized: "注销账号"), systemImage: "person.crop.circle.badge.xmark",
@@ -880,10 +882,9 @@ enum AvatarImage {
 #endif
 
 enum MeRoute: Hashable {
-    case privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, deactivate
+    case privacyAndSecurity, appLock, blockedUsers, devices, email, password, apple, recoveryKey, advanced, acknowledgements, deactivate
 }
 
-/// 服务器地址、版本这类懂的人才看的东西。
 /// “开源致谢”列的项目，和仓库里的 THIRD_PARTY_NOTICES.md 对应（有的许可要求注明作者并附链接）。
 private struct Acknowledgement: Identifiable {
     let what: String
@@ -908,9 +909,9 @@ private struct Acknowledgement: Identifiable {
     ]
 }
 
+/// 服务器地址、版本这类懂的人才看的东西。
 private struct AdvancedView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.openURL) private var openURL
     @AppStorage(ReadReceipts.key) private var sendsReadReceipts = true
 
     private var appVersion: String {
@@ -946,6 +947,11 @@ private struct AdvancedView: View {
                     MeRow { SettingsRowLabel(String(localized: "用户协议"), systemImage: "doc.text") } trailing: { MeChevron() }
                 }
                 .buttonStyle(MeRowButtonStyle())
+                MeDivider()
+                NavigationLink(value: MeRoute.acknowledgements) {
+                    MeRow { SettingsRowLabel(String(localized: "开源致谢"), systemImage: "heart") } trailing: { MeChevron() }
+                }
+                .buttonStyle(MeRowButtonStyle())
             }
 
             MeSection {
@@ -957,8 +963,29 @@ private struct AdvancedView: View {
                 MeDivider()
                 valueRow("Matrix SDK", String(MatrixSDKInfo.gitSHA.prefix(7)), systemImage: "shippingbox")
             }
+        }
+    }
 
-            MeSection(String(localized: "开源致谢")) {
+    /// 行尾只是一个值、点不了的行，值能长按选中拷贝。
+    private func valueRow(_ title: String, _ value: String, systemImage: String) -> some View {
+        MeRow { SettingsRowLabel(title, systemImage: systemImage) } trailing: {
+            Text(value)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// “高级 → 开源致谢”：用到、参考过的开源项目，点一行打开它的仓库。
+private struct AcknowledgementsView: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        MePage(String(localized: "开源致谢")) {
+            MeSection {
                 ForEach(Acknowledgement.all) { item in
                     if item.id != Acknowledgement.all.first?.id { MeDivider(inset: 20) }
                     Button { openURL(item.url) } label: {
@@ -979,18 +1006,6 @@ private struct AdvancedView: View {
             } footer: {
                 Text("Beam 以 GPL-3.0 开源。完整声明见仓库里的 THIRD_PARTY_NOTICES.md。")
             }
-        }
-    }
-
-    /// 行尾只是一个值、点不了的行，值能长按选中拷贝。
-    private func valueRow(_ title: String, _ value: String, systemImage: String) -> some View {
-        MeRow { SettingsRowLabel(title, systemImage: systemImage) } trailing: {
-            Text(value)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
         }
     }
 }
