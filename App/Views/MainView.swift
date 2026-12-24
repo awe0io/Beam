@@ -26,23 +26,23 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// 登录后的主界面。iPhone / iPad 用底栏，随滚动收放；Mac 用侧边栏。
+/// 登录后的主界面。iPhone 用底栏；Mac 左边是聊天列表、右边是会话（`MacMainView`）。
 struct MainView: View {
     @Environment(AppModel.self) private var app
     @State private var push = PushNotifications.shared
     @State private var lock = AppLock.shared
-    /// 代码里要“聊天”栏直接进的会话（快捷入口进“我的设备”、点通知进会话）。消费后清零，避免切栏重放。
-    @State private var openRequest: OpenRequest?
     /// 点的通知等了一阵列表里还是没有那个会话（退出了、被踢了）：不再等，回到聊天列表。
     @State private var pendingRoomExpired = false
     #if os(iOS)
+    /// 代码里要“聊天”栏直接进的会话（快捷入口进“我的设备”、点通知进会话）。消费后清零，避免切栏重放。
+    @State private var openRequest: OpenRequest?
     @Environment(\.colorScheme) private var colorScheme
     @State private var tab: AppSection = .chats
     /// “我”那一格用自己的头像（选中、没选中各一张），没画好之前用系统图标。
     @State private var meIcons: (normal: UIImage, selected: UIImage)?
     @State private var quickActions = QuickActionCenter.shared
     #else
-    @State private var selection: AppSection? = .chats
+    @State private var navigator = MacNavigator()
     #endif
 
     var body: some View {
@@ -105,28 +105,18 @@ struct MainView: View {
             meIcons = Self.renderMeIcons(name: avatarName, userID: app.session?.userID.description, data: app.profile.avatar, colorScheme: colorScheme)
         }
         #else
-        NavigationSplitView {
-            List(AppSection.allCases, selection: $selection) { section in
-                NavigationLink(value: section) {
-                    Label(section.title, systemImage: section.systemImage)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
-        } detail: {
-            let activeSection = selection ?? .chats
-            SectionStack(section: activeSection, openRequest: activeSection == .chats ? $openRequest : .constant(nil))
-                // 换一栏就回到那一栏的首页。
-                .id(selection)
-        }
+        MacMainView(navigator: navigator)
         #endif
     }
 }
 
+#if os(iOS)
 /// 让某一栏直接进一个会话（`route` 是 nil：回到这一栏的首页）；`id` 每次加一，同一个会话再点一次通知也会重新进。
 struct OpenRequest: Equatable {
     let route: ChatRoute?
     let id: Int
 }
+#endif
 
 private struct PendingRoom: Equatable {
     let id: String?
@@ -147,18 +137,22 @@ extension MainView {
             return
         }
         _ = push.consumePendingRoom()
+        #if os(macOS)
+        // 列表一直在旁边，邀请直接在那里问；正在看的会话不动。
+        guard room.membership == .joined else { return navigator.ask(.invite(roomID: room.id)) }
+        #endif
         // 邀请：回到聊天列表首页（之前开着的会话也退出来），在列表里接受或拒绝。
         open(room.membership == .joined ? .room(id: room.id, name: room.name, isDirect: room.isDirect) : nil)
     }
 
-    /// 切到“聊天”，进这个会话；nil 是回到聊天列表首页。
+    /// 切到“聊天”，进这个会话；nil 是回到聊天列表首页（Mac 上列表一直在，正在看的不动）。
     private func open(_ route: ChatRoute?) {
         #if os(iOS)
         tab = .chats
-        #else
-        selection = .chats
-        #endif
         openRequest = OpenRequest(route: route, id: (openRequest?.id ?? 0) + 1)
+        #else
+        if let route { navigator.open(route) }
+        #endif
     }
 }
 
@@ -277,6 +271,7 @@ private final class TabIconPlayerView: UIView {
 }
 #endif
 
+#if os(iOS)
 /// 每一栏一个导航栈。代码里要进的页（新建私聊、接受邀请后直接进会话）也压进同一条路径，
 /// 和点列表进去的走同一个 `navigationDestination(for:)`，不再混用 `(item:)`（混用时两条路叠在一起，返回会乱）。
 private struct SectionStack: View {
@@ -290,7 +285,7 @@ private struct SectionStack: View {
         }
         .environment(\.openChat) { route in path.append(route) }
         .environment(\.openMeRoute) { route in path.append(route) }
-        .environment(\.popToRoot) { path = NavigationPath() }
+        .environment(\.leftRoom) { _ in path = NavigationPath() }
         .onChange(of: openRequest, initial: true) { _, request in
             guard let request else { return }
             path = request.route.map { NavigationPath([$0]) } ?? NavigationPath()
@@ -298,16 +293,18 @@ private struct SectionStack: View {
         }
     }
 }
+#endif
 
 extension EnvironmentValues {
     /// 从代码里打开一个会话（压进当前栏的导航路径）。
     @Entry var openChat: (ChatRoute) -> Void = { _ in }
     /// 从代码里推进“我”页的一页（搜设置选中的那项）。
     @Entry var openMeRoute: (MeRoute) -> Void = { _ in }
-    /// 退回这一栏的首页（聊天详情里删了聊天、拉黑后，会话页也不用留）。
-    @Entry var popToRoot: () -> Void = {}
+    /// 这个聊天删了、拉黑了（会话 ID）：会话页也不用留，退回这一栏的首页。
+    @Entry var leftRoom: (String) -> Void = { _ in }
 }
 
+#if os(iOS)
 private struct SectionRoot: View {
     let section: AppSection
 
@@ -319,6 +316,7 @@ private struct SectionRoot: View {
         }
     }
 }
+#endif
 
 /// 新账号注册后引导开启通行密钥：在哪一栏都弹出来，点“稍后”收起。
 private struct RecoverySetupPrompt: ViewModifier {

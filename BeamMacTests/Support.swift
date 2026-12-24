@@ -111,6 +111,8 @@ final class FakeRoom: ChatRoom {
         var downloadsStarted: [String] = []
         /// 下完了的附件来源，和那时任务是不是已经取消了。
         var downloadsFinished: [String: Bool] = [:]
+        /// 标了几次已读。
+        var reads = 0
         /// 往前翻了几次。
         var olderLoads = 0
     }
@@ -189,7 +191,10 @@ final class FakeRoom: ChatRoom {
         guard let olderResult else { throw ChatServiceError.failed("没能加载更早的消息") }
         return olderResult
     }
-    func markAsRead(publicly: Bool) async -> Bool { true }
+    func markAsRead(publicly: Bool) async -> Bool {
+        state.withLock { $0.reads += 1 }
+        return true
+    }
     func close() {}
 }
 
