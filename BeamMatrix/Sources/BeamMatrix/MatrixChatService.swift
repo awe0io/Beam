@@ -2422,8 +2422,8 @@ enum MessageMapping {
         case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
         case .some(.sendingFailed(let error, _)): .failed(reason: reason(error), canRetry: canRetry(error))
         }
-        var isOnServer = false
-        if case .eventId = event.eventOrTransactionId { isOnServer = true }
+        var eventID: String?
+        if case .eventId(let id) = event.eventOrTransactionId { eventID = id }
         var message = ChatMessage(
             id: item.uniqueId().id,
             senderID: event.sender,
@@ -2433,8 +2433,9 @@ enum MessageMapping {
             date: date(event.timestamp),
             sendState: sendState,
             replyTo: reply(of: event.content),
-            isOnServer: isOnServer
+            isOnServer: eventID != nil
         )
+        message.eventID = eventID
         if case .msgLike(let like) = event.content, case .message(let content) = like.kind {
             message.isEdited = content.isEdited
             // 改的那次是排进队列再发的，edit() 返回时还没到服务器；后来失败的只记在这里（Codex 审查）。
@@ -2458,9 +2459,10 @@ enum MessageMapping {
         if case .ready(let replied, let sender, let profile, _, _) = details.event() {
             return ChatMessage.Reply(
                 senderName: name(of: sender, profile: profile),
-                preview: kind(of: replied).map { ChatMessage.preview(of: $0) } ?? localized("消息"))
+                preview: kind(of: replied).map { ChatMessage.preview(of: $0) } ?? localized("消息"),
+                eventID: details.eventId())
         }
-        return ChatMessage.Reply(senderName: "", preview: localized("原消息"))
+        return ChatMessage.Reply(senderName: "", preview: localized("原消息"), eventID: details.eventId())
     }
 
     /// 聊天里的身份验证请求（`m.key.verification.request`），正文是给不支持的客户端看的英文说明。

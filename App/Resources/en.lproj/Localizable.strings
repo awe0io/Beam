@@ -300,7 +300,7 @@
 "取消这一项" = "Cancel This Item";
 "取消这一项和后面的 %lld 项" = "Cancel This and the Next %lld";
 "继续发送" = "Keep Sending";
-"没改成，长按再改一次" = "Edit failed. Long-press to try again.";
+"没改成，点这里再改一次" = "Edit failed. Tap to try again.";
 "已编辑" = "Edited";
 "无法解密这条消息" = "Unable to decrypt this message";
 "看看怎么解开" = "Shows how to decrypt it";
@@ -889,6 +889,12 @@
 "删除并退出" = "Delete and Leave";
 "会退出这个聊天、从列表里删掉，这台设备上的聊天记录也不留。对方那边的聊天还在。" = "You'll leave this chat and it will be removed from your list, along with its history on this device. The other person keeps their copy.";
 "会退出这个群、从列表里删掉，这台设备上的聊天记录也不留。要回来得有人重新邀请你。" = "You'll leave this group and it will be removed from your list, along with its history on this device. To come back, someone has to invite you again.";
+"原视频原样存进去了" = "The original video was saved.";
+"没找到原来那条消息" = "Couldn't find the original message.";
+"以下是未读消息" = "Unread messages";
+"跳到原消息" = "Jumps to the original message";
+"回到底部" = "Scroll to bottom";
+"%lld 条新消息" = "%lld new messages";
 "已读" = "Read";
 "未读" = "Unread";
 "取消置顶" = "Unpin";

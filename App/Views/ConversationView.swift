@@ -21,6 +21,8 @@ struct ConversationView: View {
     @State private var lifetime = ConversationLifetime()
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
+    /// 离最后一条有一段了：右下角放“回到底部”。
+    @State private var isFarFromBottom = false
     /// 管理房间里点了“管理”：弹出发邀请码的面板。
     @State private var isAdministering = false
     /// 好几个人的加密身份都变了：列出每个人（名字和账号），一个个确认（#70）。
@@ -141,12 +143,14 @@ struct ConversationView: View {
                 get: { model.reported ? (model.isGroup ? String(localized: "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。") : String(localized: "服务器管理员会看到。不想再收到对方的消息，点顶上的名字进聊天详情就能拉黑。")) : nil },
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
+            .topNotice(String(localized: "已存到相册"), message: $model.savedNotice, tone: .success)
             .topNotice(String(localized: "已拉黑"), message: $model.blockedNotice, tone: .success)
             // 消息里的网址在应用内浏览器里打开，看完点“完成”回到聊天。
             .opensWebLinksInApp()
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
             .task(id: openAttempt) {
                 if case .serverConsole = route { model.consoleServer = app.session?.userID.server }
+                if case .room(let id, _, _) = route { model.noteUnread(app.rooms.first { $0.id == id }) }
                 await model.run(route, chat: app.chat)
             }
             .onChange(of: isForegroundVisible, initial: true) { _, active in model.setSceneActive(active) }
@@ -349,6 +353,48 @@ struct ConversationView: View {
     }
 
     private var messages: some View {
+        ScrollViewReader { proxy in
+            messageList
+                // 载入好和第一批消息可能在同一次更新里到：一出现也看一眼。做完就清掉，不然列表重建时会再滚一次。
+                .onChange(of: model.scrollRequest, initial: true) { _, request in
+                    guard let request else { return }
+                    scroll(proxy, to: request.target)
+                    model.scrollRequest = nil
+                }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if isFarFromBottom || model.newBelow > 0 {
+                ScrollToBottomButton(count: model.newBelow) { model.requestScroll(.bottom) }
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.snappy(reduceMotion), value: isFarFromBottom || model.newBelow > 0)
+    }
+
+    private var rows: [MessageRow] {
+        MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames,
+                        firstUnread: model.firstUnread, now: DayClock.shared.today)
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to target: ConversationModel.ScrollRequest.Target) {
+        switch target {
+        case .bottom:
+            withAnimation(Motion.standard(reduceMotion)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+        case .unread:
+            // 刚打开：直接停在那里，不滚给人看。未读不满一屏时系统自己停在底部。
+            proxy.scrollTo(MessageRow.unreadID, anchor: .top)
+        case .message(let id):
+            guard let row = MessageRow.rowID(containing: id, messages: model.messages, rows: rows) else { return }
+            withAnimation(Motion.standard(reduceMotion)) { proxy.scrollTo(row, anchor: .center) }
+            model.highlight(row, animation: Motion.standard(reduceMotion))
+        }
+    }
+
+    private static let bottomID = "bottom"
+
+    private var messageList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if !model.reachedStart {
@@ -368,13 +414,14 @@ struct ConversationView: View {
                     }
                 }
                 let receipt = receiptText
-                ForEach(MessageRow.rows(for: model.messages, showsSenderNames: showsSenderNames, now: DayClock.shared.today)) { row in
+                ForEach(rows) { row in
                     MessageRowView(row: row, model: model, receipt: row.id == receipt?.messageID ? receipt?.text : nil)
                 }
                 // 最底下的这条线露出来，才算用户看到了最后一条消息（已读回执看它）。
                 Color.clear
                     .frame(height: 1)
                     .onScrollVisibilityChange { model.setAtBottom($0) }
+                    .id(Self.bottomID)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -387,6 +434,13 @@ struct ConversationView: View {
             geometry.contentOffset.y + geometry.contentInsets.top < geometry.containerSize.height * 1.5
         } action: { _, isNearStart in
             if isNearStart { model.loadOlder(automatic: true) }
+        }
+        // 往上翻了一段（不是手一抖），右下角出“回到底部”。
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentSize.height + geometry.contentInsets.bottom
+                - geometry.contentOffset.y - geometry.containerSize.height > 300
+        } action: { _, isFar in
+            isFarFromBottom = isFar
         }
         // 只有末尾的变化（新消息、发送状态、表情回应）带动画；第一次填进来和往前翻到的旧消息直接到位，
         // 不然一进会话整页内容跟着动画往上跑（2026-12-18 录屏）。
@@ -782,6 +836,8 @@ final class ConversationModel {
         prefetches.values.forEach { $0.cancel() }
         downloadTasks.values.forEach { $0.cancel() }
         downloadTasks.removeAll()
+        findTask?.cancel()
+        highlightTask?.cancel()
         // 还在等回答的几批照片没人能答了。
         for question in [locationQuestion].compactMap({ $0 }) + queuedQuestions {
             question.files.forEach { OutgoingFiles.discard($0.file) }
@@ -989,6 +1045,7 @@ final class ConversationModel {
         for await messages in room.messages() {
             animatesMessageChanges = !self.messages.isEmpty && self.messages.first?.id == messages.first?.id
             self.messages = messages
+            trackPosition()
             markReadIfNeeded()
         }
     }
@@ -1089,6 +1146,7 @@ final class ConversationModel {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let room, !text.isEmpty, membershipWarning == nil else { return }
         draft = ""
+        requestScroll(.bottom)
         let reply = replyingTo
         replyingTo = nil
         Task {
@@ -1149,6 +1207,58 @@ final class ConversationModel {
             }
         }
     }
+
+    /// 长按附件“存到相册”成功：顶上提示一下。
+    var savedNotice: String?
+
+    #if os(iOS)
+    enum Export { case save, share }
+
+    /// 长按附件“存到相册”“分享”：拿到原文件（下过的直接用），原样存、原样分享。下载时气泡上照常有进度圈，点一下取消。
+    func export(_ attachment: Attachment, messageID: String, isOwn: Bool, as action: Export) {
+        guard let room, !isClosed, !downloading.contains(messageID) else { return }
+        downloading.insert(messageID)
+        downloadTasks[messageID] = Task {
+            defer {
+                if !Task.isCancelled {
+                    downloading.remove(messageID)
+                    downloadTasks[messageID] = nil
+                    downloadProgress[messageID] = nil
+                }
+            }
+            do {
+                let file = try await room.download(attachment, progress: progressReporter(for: messageID))
+                var video: URL?
+                if action == .save, let paired = attachment.livePhotoVideoAttachment { video = try await room.download(paired) }
+                guard !Task.isCancelled else { return }
+                // 缩略图没查出来的，拿到原文件再查一遍；查出敏感就停住，气泡会盖上遮罩。
+                let sensitive = SensitiveMedia.shared
+                if sensitive.shouldCheck(kind: attachment.kind, isOwn: isOwn), !sensitive.isRevealed(attachment.source) {
+                    let verdict = if let video {
+                        await sensitive.checkLivePhoto(photo: file, video: video, for: attachment.source)
+                    } else if attachment.kind == .video {
+                        await sensitive.checkVideoFile(file, for: attachment.source)
+                    } else {
+                        await sensitive.checkImageFile(file, for: attachment.source)
+                    }
+                    guard verdict == .safe, !Task.isCancelled else { return }
+                }
+                switch action {
+                case .share:
+                    ShareSheet.present(file)
+                case .save where attachment.kind == .video:
+                    try await LivePhotos.save(video: file)
+                    savedNotice = String(localized: "原视频原样存进去了")
+                case .save:
+                    try await LivePhotos.save(photo: file, video: video)
+                    savedNotice = video == nil ? String(localized: "原图原样存进去了") : String(localized: "存成了实况照片")
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.userMessage }
+            }
+        }
+    }
+    #endif
 
     /// 刚拉黑成功：顶上提示一下。
     var blockedNotice: String?
@@ -1399,6 +1509,7 @@ final class ConversationModel {
     private func deliver(
         _ prepared: [PreparedFile], removingLocation: Bool, to room: any ChatRoom, generation: Int
     ) async {
+        requestScroll(.bottom)
         // 一批里的失败和提示攒起来最后说一次，不一项盖一项（#50）。
         var failures: [(filename: String, message: String)] = []
         var stillPhotos: [String] = []
@@ -1886,6 +1997,7 @@ final class ConversationModel {
             do {
                 let reached = try await room.loadOlder()
                 guard roomGeneration == generation else { return }
+                hasLoadedOlder = true
                 reachedStart = reached
             } catch {
                 guard roomGeneration == generation else { return }
@@ -1895,8 +2007,109 @@ final class ConversationModel {
         }
     }
 
+    // MARK: 滚到哪里
+
+    /// 请列表滚过去。每次都是新的 `id`：连着两次要去同一处也会动。
+    struct ScrollRequest: Equatable {
+        enum Target: Equatable {
+            case bottom, unread
+            /// `ChatMessage.id`
+            case message(String)
+        }
+        let id = UUID()
+        let target: Target
+    }
+
+    var scrollRequest: ScrollRequest?
+    /// 往上翻着的时候别人新发来几条（右下角“回到底部”上的数字）。
+    private(set) var newBelow = 0
+    /// 正闪着的那一行。
+    private(set) var highlightedRow: String?
+    /// 正在往前翻找原消息的那条回复。
+    private(set) var findingOriginalOf: String?
+    /// 打开时第一条没读的（事件 ID）。
+    var firstUnread: String? { unread?.firstUnread }
+
+    private var unread: UnreadTracker?
+    @ObservationIgnored private var hasNotedUnread = false
+    /// 往前翻过了（用户往上滚了，或者第一页不满一屏）。
+    @ObservationIgnored private var hasLoadedOlder = false
+    /// 在底部时看到的别人最后一条（事件 ID）：后面多出来的就是没看到的。
+    @ObservationIgnored private var lastSeen: String?
+    @ObservationIgnored private var highlightTask: Task<Void, Never>?
+    @ObservationIgnored private var findTask: Task<Void, Never>?
+
+    func requestScroll(_ target: ScrollRequest.Target) { scrollRequest = ScrollRequest(target: target) }
+
+    /// 打开那一刻列表上的未读数；切到别的栏再回来不重算。
+    func noteUnread(_ room: RoomSummary?) {
+        guard !hasNotedUnread else { return }
+        hasNotedUnread = true
+        unread = room.flatMap { UnreadTracker(unread: $0.unreadCount, latest: $0.lastActivity) }
+    }
+
+    /// 消息变了：找未读线、数下面多了几条。
+    private func trackPosition() {
+        if unread != nil, firstUnread == nil {
+            unread?.update(messages)
+            // 没载入到第一条未读：先停在底部，往前翻到了只画线，不把人拽走。
+            if firstUnread != nil, !hasLoadedOlder { requestScroll(.unread) }
+        }
+        let others = messages.filter { !$0.isOwn && $0.eventID != nil }
+        if isAtBottom || lastSeen == nil {
+            lastSeen = others.last?.eventID
+            newBelow = 0
+        } else if let index = others.firstIndex(where: { $0.eventID == lastSeen }) {
+            newBelow = others.count - index - 1
+        }
+    }
+
+    func highlight(_ row: String, animation: Animation) {
+        highlightTask?.cancel()
+        withAnimation(animation) { highlightedRow = row }
+        highlightTask = Task {
+            do { try await Task.sleep(for: .seconds(1.2)) } catch { return }
+            withAnimation(.easeOut(duration: 0.4)) { highlightedRow = nil }
+        }
+    }
+
+    /// 点引用：跳到原消息。还没载入就往前翻着找，最多翻 20 页；再点一下不找了。
+    func jumpToOriginal(of message: ChatMessage) {
+        let wasFinding = findingOriginalOf == message.id
+        findTask?.cancel()
+        findingOriginalOf = nil
+        guard !wasFinding, let original = message.replyTo?.eventID else { return }
+        findTask = Task {
+            defer { if !Task.isCancelled { findingOriginalOf = nil } }
+            for _ in 0..<20 {
+                if let found = messages.first(where: { $0.eventID == original }) {
+                    return requestScroll(.message(found.id))
+                }
+                guard !reachedStart, room != nil else { break }
+                findingOriginalOf = message.id
+                loadOlder()
+                // 自己翻的、滚动时顺带翻的都等它翻完，再等消息流把那一页送过来。
+                while isLoadingOlder {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                }
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                if olderFailed { break }
+            }
+            guard !Task.isCancelled else { return }
+            if let found = messages.first(where: { $0.eventID == original }) {
+                requestScroll(.message(found.id))
+            } else {
+                error = olderFailed ? String(localized: "没加载出更早的消息") : String(localized: "没找到原来那条消息")
+            }
+        }
+    }
+
     func setAtBottom(_ atBottom: Bool) {
         isAtBottom = atBottom
+        if atBottom {
+            lastSeen = messages.last { !$0.isOwn && $0.eventID != nil }?.eventID
+            newBelow = 0
+        }
         markReadIfNeeded()
     }
 
@@ -2090,6 +2303,8 @@ struct MessageRow: Identifiable {
         case message(ChatMessage, senderName: String?, joinsPrevious: Bool)
         /// 连着的几条（不分谁发的、隔多久）都解不开，合成一行“N 条消息无法解密”（用户 2026-12-22）。
         case undecryptable(count: Int)
+        /// “以下是未读消息”：下面第一条是打开会话时没读的。
+        case unread
     }
 
     let id: String
@@ -2105,7 +2320,8 @@ struct MessageRow: Identifiable {
     static let timeGap: TimeInterval = 15 * 60
 
     /// `now` 只用来算日期分隔写“今天”还是“昨天”，界面传 `DayClock.shared.today`，过了零点会重画。
-    static func rows(for messages: [ChatMessage], showsSenderNames: Bool, now: Date = .now,
+    /// `firstUnread` 是打开会话时第一条没读的（事件 ID，见 `UnreadTracker`）。
+    static func rows(for messages: [ChatMessage], showsSenderNames: Bool, firstUnread: String? = nil, now: Date = .now,
                      calendar: Calendar = .current) -> [MessageRow] {
         var rows: [MessageRow] = []
         var previous: ChatMessage?
@@ -2113,7 +2329,9 @@ struct MessageRow: Identifiable {
         /// 正在连着的解不开的消息：几条、第一条的时间。
         var unreadable: (count: Int, start: Date)?
         for message in messages {
-            if message.kind == .undecryptable, let run = unreadable, let last = lastMessageIndex {
+            // 未读从这条开始：不和前面的合成一行、连成一段。
+            let startsUnread = firstUnread != nil && message.eventID == firstUnread
+            if message.kind == .undecryptable, !startsUnread, let run = unreadable, let last = lastMessageIndex {
                 // 第一条原来接在同一人的消息后面、现在并成居中的一行：前面那段到此为止，带上尾巴。
                 if run.count == 1, last > 0, case .message = rows[last - 1].content { rows[last - 1].endsGroup = true }
                 rows[last] = MessageRow(id: rows[last].id, content: .undecryptable(count: run.count + 1))
@@ -2132,7 +2350,8 @@ struct MessageRow: Identifiable {
                 let day = RelativeDay.title(for: message.date, now: now, calendar: calendar)
                 rows.append(MessageRow(id: "day-\(message.id)", content: .day(String(localized: "\(day)，\(ChatTime.clock(message.date))"))))
             }
-            let sameSender = merged == nil && !newDay && previous?.senderID == message.senderID
+            if startsUnread { rows.append(MessageRow(id: unreadID, content: .unread)) }
+            let sameSender = merged == nil && !newDay && !startsUnread && previous?.senderID == message.senderID
                 && message.date.timeIntervalSince(previous?.date ?? .distantPast) < 300
             let name = showsSenderNames && !message.isOwn && !sameSender ? message.senderName : nil
             if sameSender, message.kind == .redacted, let last = lastMessageIndex,
@@ -2151,6 +2370,15 @@ struct MessageRow: Identifiable {
         if let last = lastMessageIndex { rows[last].endsGroup = true }
         return rows
     }
+
+    static let unreadID = "unread"
+
+    /// 一条消息在哪一行：合成一行的（连着解不开、撤回的）行 ID 是那串的第一条。
+    static func rowID(containing messageID: String, messages: [ChatMessage], rows: [MessageRow]) -> String? {
+        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
+        let ids = Set(rows.map(\.id))
+        return messages[...index].last { ids.contains($0.id) }?.id
+    }
 }
 
 private struct MessageRowView: View {
@@ -2160,7 +2388,30 @@ private struct MessageRowView: View {
     var receipt: String?
 
     var body: some View {
+        content
+            // 点引用跳过来：整行闪一下再淡掉。
+            .background {
+                RoundedRectangle.beamMedium
+                    .fill(Color.accentColor.opacity(model.highlightedRow == row.id ? 0.14 : 0))
+                    .padding(.horizontal, -8)
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         switch row.content {
+        case .unread:
+            HStack(spacing: 10) {
+                Rectangle().fill(Color.accentColor.opacity(0.35)).frame(height: 1)
+                Text("以下是未读消息")
+                    .font(.footnote)
+                    .foregroundStyle(Color.accentColor)
+                    .fixedSize()
+                Rectangle().fill(Color.accentColor.opacity(0.35)).frame(height: 1)
+            }
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         case .day(let title):
             Text(title)
                 .font(.footnote)
@@ -2337,9 +2588,13 @@ private struct MessageBubble: View {
     private var footer: some View {
         HStack(spacing: 4) {
             if message.editFailed {
-                Label("没改成，长按再改一次", systemImage: "exclamationmark.circle.fill")
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(Color.beamDanger)
+                Button { model.startEditing(message) } label: {
+                    Label("没改成，点这里再改一次", systemImage: "exclamationmark.circle.fill")
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(Color.beamDanger)
+                        .verticalHitPadding(14)
+                }
+                .buttonStyle(.plain)
             } else if message.isEdited {
                 Text("已编辑")
             }
@@ -2487,8 +2742,18 @@ private struct MessageBubble: View {
         return text
     }
 
-    /// 引用的那条：左边一道竖线，发的人和一两行预览。
+    /// 引用的那条：左边一道竖线，发的人和一两行预览。点了跳到原消息。
     private func quote(_ reply: ChatMessage.Reply, onAccent: Bool) -> some View {
+        Button { model.jumpToOriginal(of: message) } label: {
+            quoteLabel(reply, onAccent: onAccent)
+        }
+        .buttonStyle(.plain)
+        .disabled(reply.eventID == nil)
+        .accessibilityLabel("回复 \(reply.senderName)：\(reply.preview)")
+        .accessibilityHint("跳到原消息")
+    }
+
+    private func quoteLabel(_ reply: ChatMessage.Reply, onAccent: Bool) -> some View {
         HStack(spacing: 8) {
             Rectangle()
                 .fill(onAccent ? Color.white.opacity(0.7) : Color.accentColor)
@@ -2500,10 +2765,11 @@ private struct MessageBubble: View {
                 Text(reply.preview).font(.caption).lineLimit(2)
             }
             .opacity(0.9)
+            // 原消息还没载入，正在往前翻。
+            if model.findingOriginalOf == message.id { WaitingDots(size: 4) }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("回复 \(reply.senderName)：\(reply.preview)")
+        .verticalHitPadding(4)
     }
 
     private func textBubble(_ content: some View) -> some View {
@@ -2550,6 +2816,19 @@ private struct MessageBubble: View {
         if case .text(let body) = message.kind {
             Button("拷贝", systemImage: "doc.on.doc") { Clipboard.copy(body) }
         }
+        #if os(iOS)
+        if canAct, case .attachment(let attachment) = message.kind,
+           !SensitiveMedia.shared.isCovered(source: attachment.source, kind: attachment.kind, isOwn: message.isOwn) {
+            if attachment.kind == .image || attachment.kind == .video {
+                Button("存到相册", systemImage: "square.and.arrow.down") {
+                    model.export(attachment, messageID: message.id, isOwn: message.isOwn, as: .save)
+                }
+            }
+            Button("分享", systemImage: "square.and.arrow.up") {
+                model.export(attachment, messageID: message.id, isOwn: message.isOwn, as: .share)
+            }
+        }
+        #endif
         if canAct, message.canEdit, model.canReply {
             Button("编辑", systemImage: "pencil") { model.startEditing(message) }
         }
@@ -2566,6 +2845,48 @@ private struct MessageBubble: View {
         if !message.isOwn, model.isGroup {
             Button("拉黑 \(message.senderName)", systemImage: "hand.raised", role: .destructive) { model.blocking = message }
         }
+        // 气泡下面不写时间（照 Luma）：要看准确时间在这里。
+        Section {
+            Button(sentAt, systemImage: "clock") {}.disabled(true)
+        }
+    }
+
+    private var sentAt: String {
+        let day = RelativeDay.title(for: message.date, now: DayClock.shared.today)
+        return String(localized: "\(day)，\(ChatTime.clock(message.date))")
+    }
+}
+
+/// 右下角“回到底部”：一颗玻璃圆，往上翻着的时候来了新消息就在上沿挂个数。
+private struct ScrollToBottomButton: View {
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .overlay(alignment: .top) {
+            if count > 0 {
+                Text(count > 99 ? "99+" : "\(count)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(Color.accentColor, in: Capsule())
+                    .offset(y: -10)
+                    .allowsHitTesting(false)
+            }
+        }
+        .accessibilityLabel("回到底部")
+        .accessibilityValue(count > 0 ? String(localized: "\(count) 条新消息") : "")
+        .accessibilityIdentifier("conversation-scroll-bottom")
     }
 }
 

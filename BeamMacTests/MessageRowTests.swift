@@ -26,6 +26,7 @@ import Testing
             case .day: "day"
             case .message(let message, _, _): message.id + (row.endsGroup ? "*" : "")
             case .undecryptable(let count): "x\(count)"
+            case .unread: "unread"
             }
         }
     }
@@ -78,5 +79,51 @@ import Testing
             message("5", .undecryptable, minutes: 4),
         ])
         #expect(summary(rows) == ["day", "x2", "3*", "x2"])
+    }
+
+    // MARK: 未读分隔
+
+    private func onServer(_ message: ChatMessage) -> ChatMessage {
+        var message = message
+        message.eventID = "$" + message.id
+        return message
+    }
+
+    /// 未读线把同一人连着发的断成两段，也不让解不开的合到线上面去。
+    @Test func unreadLineSplitsTheRun() throws {
+        let messages = [
+            message("1", .undecryptable, minutes: 0), message("2", .undecryptable, minutes: 1),
+            message("3", .undecryptable, minutes: 2), message("4", .text("好"), minutes: 3),
+        ].map(onServer)
+        let rows = MessageRow.rows(for: messages, showsSenderNames: false, firstUnread: "$3", now: start)
+        #expect(summary(rows) == ["day", "x2", "unread", "3", "4*"])
+        #expect(MessageRow.rowID(containing: "2", messages: messages, rows: rows) == "1")
+        #expect(MessageRow.rowID(containing: "4", messages: messages, rows: rows) == "4")
+    }
+
+    @Test func unreadCountsBackFromTheLatestAtOpening() {
+        let old = [message("1", .text("a"), minutes: 0), message("2", .text("b"), minutes: 1)].map(onServer)
+        let mine = onServer(message("3", .text("c"), from: "@me:x", minutes: 2))
+        let latest = [message("4", .text("d"), minutes: 3), message("5", .text("e"), minutes: 4)].map(onServer)
+        var tracker = UnreadTracker(unread: 3, latest: latest[1].date)
+        // 先出来的是本机存的旧消息：还不能数。
+        tracker?.update(old)
+        #expect(tracker?.firstUnread == nil)
+        tracker?.update(old + [mine] + latest)
+        #expect(tracker?.firstUnread == "$2")
+        // 后来的新消息不让线往下跑。
+        tracker?.update(old + [mine] + latest + [onServer(message("6", .text("f"), minutes: 5))])
+        #expect(tracker?.firstUnread == "$2")
+    }
+
+    /// 载入的不够多：等往前翻到了再画。
+    @Test func unreadWaitsForOlderMessages() {
+        let latest = onServer(message("9", .text("z"), minutes: 9))
+        var tracker = UnreadTracker(unread: 2, latest: latest.date)
+        tracker?.update([latest])
+        #expect(tracker?.firstUnread == nil)
+        tracker?.update([onServer(message("8", .text("y"), minutes: 8)), latest])
+        #expect(tracker?.firstUnread == "$8")
+        #expect(UnreadTracker(unread: 0, latest: .now) == nil)
     }
 }

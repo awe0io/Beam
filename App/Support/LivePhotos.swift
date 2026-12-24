@@ -73,15 +73,25 @@ enum LivePhotos {
     #if os(iOS)
     /// 原文件原样存进相册；有视频就和照片一起存成同一张实况照片（只要“添加到相册”的权限）。
     static func save(photo: URL, video: URL?) async throws {
+        try await save { request in
+            request.addResource(with: .photo, fileURL: photo, options: nil)
+            if let video { request.addResource(with: .pairedVideo, fileURL: video, options: nil) }
+        }
+    }
+
+    /// 视频原样存进相册。
+    static func save(video: URL) async throws {
+        try await save { $0.addResource(with: .video, fileURL: video, options: nil) }
+    }
+
+    private static func save(_ add: @escaping @Sendable (PHAssetCreationRequest) -> Void) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
             throw ChatServiceError.failed(String(localized: "没有存到相册的权限。去“设置 → Beam → 照片”打开“仅添加”"))
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, fileURL: photo, options: nil)
-                if let video { request.addResource(with: .pairedVideo, fileURL: video, options: nil) }
+                add(PHAssetCreationRequest.forAsset())
             }
         } catch {
             throw ChatServiceError.failed(String(localized: "没存进相册，请再试一次"))
