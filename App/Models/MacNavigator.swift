@@ -51,7 +51,8 @@ final class MacNavigator {
         // 选中和路径一起改：晚一拍会先闪一下上一个聊天的详情页。
         path = NavigationPath()
         selection = destination
-        if focusesComposer { focusComposer() } else { composerFocus = 0 }
+        composerFocus = 0
+        if focusesComposer { focusComposer() }
     }
 
     /// 列表里按了回车：光标进输入框。
