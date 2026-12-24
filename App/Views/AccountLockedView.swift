@@ -26,8 +26,7 @@ struct AccountLockedView: View {
                 Button { isConfirmingSignOut = true } label: {
                     OnboardingButtonLabel(title: String(localized: "退出登录"))
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .secondaryCapsule()
                 .disabled(isChecking || app.isSigningOut)
             }
         }

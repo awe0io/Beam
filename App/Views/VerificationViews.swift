@@ -184,8 +184,7 @@ struct VerifyDeviceSheet: View {
                 Button { Task { await query() } } label: {
                     ButtonLabel(title: String(localized: "再找一次"), isWorking: isQuerying)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .secondaryCapsule()
                 .disabled(isQuerying)
             }
         }
@@ -252,32 +251,33 @@ struct VerificationFlowView: View {
             } description: {
                 Text(message)
             } actions: {
-                // 自己发起的可以当场再发一次；另一边发来的只能等那边重新发起。
-                if !app.verificationIsIncoming {
-                    Button {
-                        Task {
-                            switch app.verificationTarget {
-                            case .ownDevice:
-                                await app.startVerification()
-                            case .peer(let userID, let name):
-                                await app.startUserVerification(userID: userID, name: name)
+                VStack(spacing: 12) {
+                    // 自己发起的可以当场再发一次；另一边发来的只能等那边重新发起。
+                    if !app.verificationIsIncoming {
+                        Button {
+                            Task {
+                                switch app.verificationTarget {
+                                case .ownDevice:
+                                    await app.startVerification()
+                                case .peer(let userID, let name):
+                                    await app.startUserVerification(userID: userID, name: name)
+                                }
                             }
+                        } label: {
+                            ButtonLabel(title: String(localized: "重试"))
                         }
-                    } label: {
-                        ButtonLabel(title: String(localized: "重试"))
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityIdentifier("verification-retry")
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
-                    .accessibilityIdentifier("verification-retry")
+                    Button {
+                        app.closeVerification()
+                        onFinish()
+                    } label: {
+                        ButtonLabel(title: String(localized: "关闭"))
+                    }
+                    .secondaryCapsule()
                 }
-                Button {
-                    app.closeVerification()
-                    onFinish()
-                } label: {
-                    ButtonLabel(title: String(localized: "关闭"))
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
             }
             .padding(.top, 40)
         }
@@ -364,8 +364,7 @@ struct VerificationFlowView: View {
                 } label: {
                     ButtonLabel(title: String(localized: "不一样"))
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .secondaryCapsule(tint: .beamDanger)
                 .accessibilityIdentifier("verification-mismatch")
             }
         }

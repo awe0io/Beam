@@ -446,9 +446,10 @@ struct ScanToSignInView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
-                    Button("重新扫码") { model.scanAgain() }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
+                    Button { model.scanAgain() } label: {
+                        ButtonLabel(title: String(localized: "重新扫码"))
+                    }
+                    .secondaryCapsule()
                 }
             }
             .padding(.top, 40)
