@@ -272,7 +272,7 @@ struct AccountIDView: View {
             do {
                 try await app.accountIDs.change(to: name)
                 changes += 1
-                copied = false
+                copied = 0
                 input = ""
             } catch {
                 check = .rejected(Self.message(error))
