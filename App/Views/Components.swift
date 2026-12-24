@@ -22,7 +22,7 @@ struct EmptyState: View {
                 .accessibilityAddTraits(.isHeader)
             Text(message)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .padding(.top, 6)
         }
         .multilineTextAlignment(.center)
@@ -66,7 +66,7 @@ struct RetryNote: View {
         HStack(spacing: 10) {
             Text(message)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
             Button("重试", action: retry)
                 .font(.footnote.weight(.medium))
                 .buttonStyle(.glass)
@@ -132,7 +132,7 @@ struct StatusCard: View {
             }
             Text(detail)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 4)
@@ -219,6 +219,73 @@ extension View {
     }
 }
 
+/// 内容最宽多少：Mac 宽窗口、iPhone 横屏时不把行拉满整屏（docs/DESIGN.md“间距、布局、圆角”）。
+enum ReadingWidth {
+    /// 设置、详情这类卡片列表
+    static let page: CGFloat = 640
+    /// 会话的消息和输入栏
+    static let conversation: CGFloat = 760
+    /// 一条气泡
+    static let bubble: CGFloat = 460
+}
+
+extension View {
+    /// 最宽 `width`，在更宽的地方居中。
+    func readingWidth(_ width: CGFloat) -> some View {
+        frame(maxWidth: width).frame(maxWidth: .infinity)
+    }
+
+    /// 最宽 `width`，但短的还是照自己的宽度（`.frame(maxWidth:)` 会把短的也撑到那么宽）。
+    func cappedWidth(_ width: CGFloat) -> some View {
+        CappedWidth(width: width) { self }
+    }
+
+    /// “已拷贝”停 1.5 秒变回来，拷贝时一下触感。点按钮时 `copied += 1`，大于 0 就写“已拷贝”。
+    func copiedFeedback(_ copied: Binding<Int>) -> some View {
+        sensoryFeedback(.success, trigger: copied.wrappedValue) { old, new in new > old }
+            .task(id: copied.wrappedValue) {
+                guard copied.wrappedValue > 0 else { return }
+                do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                copied.wrappedValue = 0
+            }
+    }
+
+    /// Mac 上回车发送，Shift / Option + 回车换行；输入法正在选字时回车照旧归输入法。iPhone 上回车就是换行。
+    @ViewBuilder func sendsOnReturn(_ send: @escaping () -> Void) -> some View {
+        #if os(macOS)
+        onKeyPress(keys: [.return], phases: .down) { press in
+            let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+            if editor?.hasMarkedText() == true { return .ignored }
+            if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
+                guard let editor else { return .ignored }
+                editor.insertText("\n", replacementRange: editor.selectedRange())
+                return .handled
+            }
+            send()
+            return .handled
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+private struct CappedWidth: Layout {
+    let width: CGFloat
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: min(proposal.width ?? width, width), height: proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(capped(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: capped(ProposedViewSize(bounds.size)))
+    }
+}
+
 /// 列表里带圆形图标的一行：圆形彩底白图标 + 标题 + 一行说明。“我的设备”和聊天页顶部的提醒共用，
 /// 行高、字号一致（用户 2026-12-14 嫌提醒写了一大段、和“我的设备”大小不一样）。
 struct IconRow: View {
@@ -242,7 +309,7 @@ struct IconRow: View {
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .lineLimit(1)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
@@ -387,7 +454,7 @@ private struct TopNoticeModifier: ViewModifier {
                         .foregroundStyle(tone.color)
                     Text(message)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

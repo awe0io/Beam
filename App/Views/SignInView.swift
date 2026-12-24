@@ -243,7 +243,7 @@ extension SignInView {
                         .foregroundStyle(.primary)
                     Text("端到端加密聊天，原画质互传")
                         .font(.system(size: 17))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .multilineTextAlignment(.center)
                 }
                 .padding(.top, 12)
@@ -452,15 +452,16 @@ extension SignInView {
                     .font(.footnote)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: 150)
+                    .frame(maxWidth: 260)
             }
             .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .padding(.horizontal, 12)
             .frame(minHeight: 30)
             .overlay {
                 Capsule()
-                    .strokeBorder(Color.beamSeparator, lineWidth: 1 / max(displayScale, 1))
+                    // 分隔线的灰在白底上只有 1.15:1，看不出这是能点的。
+                    .strokeBorder(Color.beamSecondary.opacity(0.45), lineWidth: 1)
             }
             .padding(.vertical, 7)
             .contentShape(.rect)
@@ -589,7 +590,7 @@ extension SignInView {
         } label: {
             Text(item.value)
                 .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .padding(.horizontal, 11)
@@ -661,7 +662,7 @@ extension SignInView {
                 } label: {
                     Image(systemName: showsPassword ? "eye.slash" : "eye")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .frame(width: 38, height: 44)
                         .contentShape(.rect)
                 }
@@ -704,7 +705,7 @@ extension SignInView {
     private var trailingValidationIcon: some View {
         if model.isCheckingInput {
             WaitingDots()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .padding(.trailing, 4)
                 .transition(.opacity)
                 .accessibilityLabel(model.step == .server ? String(localized: "正在找服务器") : String(localized: "正在查用户名"))
@@ -742,7 +743,7 @@ extension SignInView {
                 } else {
                     Text(model.hint(for: model.step))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -768,7 +769,7 @@ extension SignInView {
         case .password where model.mode == .signIn && !model.canResetPassword:
             Text("忘了密码：这台服务器不能自己找回，请它的管理员帮你重置。")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         default:
@@ -798,8 +799,8 @@ extension SignInView {
         } else if model.step == .newPassword {
             Toggle("同时退出其他设备", isOn: $model.signsOutOtherDevices)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: 220, minHeight: 44)
+                .foregroundStyle(.beamSecondary)
+                .frame(maxWidth: 280, minHeight: 44)
                 .disabled(model.isWorking)
                 .accessibilityIdentifier("signin-signout-others")
         } else if model.step == .code {
@@ -864,7 +865,7 @@ extension SignInView {
                 Spacer(minLength: 4)
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)

@@ -58,7 +58,7 @@ struct RecoveryKeyEntry: View {
                 .font(.title3.weight(.semibold))
             Text("这台设备现在能看到以前的加密消息了。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .multilineTextAlignment(.center)
         }
         .padding(.vertical, 28)
@@ -72,9 +72,9 @@ struct RecoveryKeyEntry: View {
         case .checking:
             HStack(spacing: 8) {
                 WaitingDots()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                 Text("正在检查通行密钥…")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 32)
@@ -90,7 +90,7 @@ struct RecoveryKeyEntry: View {
                     .font(.title3.weight(.semibold))
                 Text("验证已保存的通行密钥后，这台设备就能解开以前的加密消息。")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .multilineTextAlignment(.center)
                 Button {
                     recoverWithPasskey(records)
@@ -179,7 +179,7 @@ struct RecoveryKeyEntry: View {
                 .font(.title3.weight(.semibold))
             Text("当前设备不支持直接调用通行密钥。请先在 iPhone 上用通行密钥恢复聊天记录，然后通过设备验证或在登录时用手机“扫一扫”同步历史消息。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .multilineTextAlignment(.center)
             Button(action: triggerDeviceVerification) {
                 OnboardingButtonLabel(title: String(localized: "发送请求"))
@@ -223,7 +223,7 @@ struct RecoveryKeyEntry: View {
                 .font(.headline)
             Text(detail)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .multilineTextAlignment(.center)
             if let primaryTitle {
                 Button(action: primaryAction) {
@@ -300,7 +300,7 @@ struct IdentityResetButton: View {
             if let question {
                 Text(question)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             }
             styled(Button { isConfirming = true } label: {
                 ButtonLabel(title: title, isWorking: isWorking)
@@ -308,11 +308,11 @@ struct IdentityResetButton: View {
             .buttonBorderShape(.capsule)
             .disabled(isWorking || app.chat == nil || app.isChangingRecovery)
             .accessibilityIdentifier("recovery-key-forgot")
-        }
-        .confirmationDialog(question ?? String(localized: "重置加密备份"), isPresented: $isConfirming, titleVisibility: .visible) {
-            Button("重置加密备份", role: .destructive, action: start)
-        } message: {
-            Text(message)
+            .confirmationDialog(question ?? String(localized: "重置加密备份"), isPresented: $isConfirming, titleVisibility: .visible) {
+                Button("重置加密备份", role: .destructive, action: start)
+            } message: {
+                Text(message)
+            }
         }
         .sheet(isPresented: $isEnteringPassword) {
             IdentityResetPasswordSheet { password in
@@ -432,9 +432,9 @@ private struct IdentityResetPasswordSheet: View {
                         Text(error).foregroundStyle(Color.beamDanger)
                     } else {
                         Text("服务器要确认是你本人在重置。")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                         if app.appleLinked == true {
-                            Text(AppleSignIn.passwordHint).foregroundStyle(.secondary)
+                            Text(AppleSignIn.passwordHint).foregroundStyle(.beamSecondary)
                         }
                     }
                 }

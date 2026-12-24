@@ -79,7 +79,7 @@ struct VerifyDeviceSheet: View {
                     .onAppear { if route == .keyEntry { keyEntryShown = true } }
                 case .checking, .onlyOtherDevice:
                     Delayed { WaitingDots(size: 9) }
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.beamBackground)
                 case .choices:
@@ -292,7 +292,7 @@ struct VerificationFlowView: View {
                 .font(.title2.bold())
             Text(detail)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
@@ -312,7 +312,7 @@ struct VerificationFlowView: View {
                     .font(.title2.bold())
                 Text(peerName.map { String(localized: "当面或语音核对 \($0) 屏幕上显示的，顺序也要一样。") } ?? String(localized: "看另一台设备上显示的，顺序也要一样。"))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             }
             .multilineTextAlignment(.center)
             switch codes {
@@ -327,7 +327,7 @@ struct VerificationFlowView: View {
                                         .font(.system(size: min(emojiSize, 64)))
                                     Text(emojis[index].name)
                                         .font(.footnote)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(.beamSecondary)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.7)
                                 }
@@ -383,7 +383,7 @@ struct VerificationFlowView: View {
                  ? String(localized: "以后如果对方的加密身份变了，聊天顶部会立刻提醒你。")
                  : String(localized: "两台设备互相信任了，以前的消息会陆续出现。"))
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
             Button {
                 app.closeVerification()
                 onFinish()

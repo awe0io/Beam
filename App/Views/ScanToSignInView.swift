@@ -377,7 +377,7 @@ struct ScanToSignInView: View {
         switch model.phase {
         case .confirmingOwner:
             Delayed { WaitingDots(size: 9) }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .padding(.top, 120)
         case .ownerNotConfirmed:
             ContentUnavailableView {
@@ -592,7 +592,7 @@ struct ScanToSignInView: View {
                 .accessibilityLabel("核对码 \(code.map(String.init).joined(separator: " "))")
             Text("两边对上了，说明连的是你自己的电脑。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
@@ -605,20 +605,20 @@ struct ScanToSignInView: View {
                 .font(.title2.bold())
             Text("先核对页面上的账号是你的、设备码和电脑上显示的一样，再点允许。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
             if app.appleLinked == true {
                 Text(AppleSignIn.passwordHint)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             }
             if model.browserURL == nil {
                 // 浏览器关掉了：还没点允许的话可以再打开；点过了就等电脑。
                 HStack(spacing: 8) {
                     WaitingDots()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                     Text("等电脑登录…")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                 }
                 .padding(.top, 8)
                 Button("重新打开") { model.reopenBrowser() }
@@ -640,7 +640,7 @@ struct ScanToSignInView: View {
                 .font(.title2.bold())
             Text(detail)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
@@ -657,7 +657,7 @@ struct ScanToSignInView: View {
                 .font(.title2.bold())
             Text("电脑上能看到全部聊天记录了。")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
             Button { dismiss() } label: {
                 OnboardingButtonLabel(title: String(localized: "完成"))
             }

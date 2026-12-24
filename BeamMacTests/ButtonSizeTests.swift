@@ -15,3 +15,17 @@ import Testing
         #expect(primary == secondary)
     }
 }
+
+/// 气泡限宽：长的停在上限，短的照自己的宽度，不撑开。
+@MainActor @Suite struct CappedWidthTests {
+    private func width(_ view: some View) -> CGFloat { NSHostingView(rootView: view).fittingSize.width }
+
+    @Test func shortContentKeepsItsWidth() {
+        #expect(width(Color.red.frame(width: 80, height: 10).cappedWidth(200)) == 80)
+    }
+
+    @Test func longTextStopsAtTheCap() {
+        let text = Text(verbatim: String(repeating: "很长的一句话", count: 40))
+        #expect(width(text.cappedWidth(200)) <= 200)
+    }
+}

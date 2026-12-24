@@ -61,7 +61,7 @@ final class PushNotifications: NSObject {
         if isAllowed, token == nil { registerIfAllowed() }
     }
 
-    /// 第一次进聊天列表时问（不和“存恢复密码”的面板撞在一起，见 MainView）。已经问过的不再问，
+    /// 有了第一个聊天、或把自己的二维码、账户 ID 给出去以后问（不和通行密钥的面板撞在一起，见 MainView）。已经问过的不再问，
     /// 给了权限就向系统要 token（每次启动都要一次，token 可能变）。
     func requestAuthorizationIfNeeded() async {
         guard Self.isSupported else { return }

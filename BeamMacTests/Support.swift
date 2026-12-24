@@ -105,6 +105,8 @@ final class FakeRoom: ChatRoom {
         var sending: [String] = []
         /// 真的发出去的（卡住放行以后，任务没被取消）。
         var sent: [String] = []
+        /// 发出去的每一项在回复哪条（和 `sent` 对应）。
+        var repliedTo: [String?] = []
         /// 开始下的附件来源。
         var downloadsStarted: [String] = []
         /// 下完了的附件来源，和那时任务是不是已经取消了。
@@ -148,12 +150,15 @@ final class FakeRoom: ChatRoom {
         return nil
     }
 
-    func send(file: OutgoingFile) async throws {
+    func send(file: OutgoingFile, replyingTo messageID: String?) async throws {
         state.withLock { $0.sending.append(file.filename) }
         await sendGate.wait()
         // 和 MatrixChatRoom 一样：交给 SDK 之前看一眼取消没有。
         try Task.checkCancellation()
-        state.withLock { $0.sent.append(file.filename) }
+        state.withLock {
+            $0.sent.append(file.filename)
+            $0.repliedTo.append(messageID)
+        }
     }
 
     func download(_ attachment: BeamCore.Attachment, progress: (@Sendable (Double) -> Void)?) async throws -> URL {

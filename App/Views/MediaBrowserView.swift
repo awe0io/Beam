@@ -102,7 +102,7 @@ struct MediaBrowserView: View {
     @ViewBuilder private func sectionView(_ section: MediaLibrary.Section) -> some View {
         Text(section.title)
             .font(.footnote.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .padding(.horizontal, 20)
             .padding(.top, 16)
             .padding(.bottom, 7)
@@ -155,7 +155,7 @@ struct MediaBrowserView: View {
                         MediaSkeleton()
                     } else {
                         Delayed { WaitingDots() }
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .padding(.vertical, 24)
                     }
                 }
@@ -217,16 +217,16 @@ private struct MediaCell: View {
                             .blur(radius: coverVerdict == nil ? 0 : 22)
                     } else if needsCheck, shown != nil, verdict == nil {
                         Delayed { WaitingDots() }
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                     } else if !item.attachment.hasImagePreview {
                         // 没有预览小图的视频：不下原视频，点开再下。
                         Image(systemName: "video.fill")
                             .font(.title3)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                     } else if !shouldLoad {
                         Image(systemName: "arrow.down.circle")
                             .font(.title3)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                     }
                 }
                 .overlay {
@@ -314,7 +314,7 @@ private struct FileRow: View {
                         .truncationMode(.middle)
                     Text(detail)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .monospacedDigit()
                         .lineLimit(1)
                 }

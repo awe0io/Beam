@@ -2174,8 +2174,11 @@ final class MatrixChatRoom: ChatRoom {
         (try? await client.getMaxMediaUploadSize()).map { Int64(clamping: $0) }
     }
 
-    func send(file: OutgoingFile) async throws {
+    func send(file: OutgoingFile, replyingTo messageID: String?) async throws {
         try ensureAllowedToSend()
+        // 和文字回复一样：原消息还没有服务器给的 ID 就当普通的发。
+        var repliedEventID: String?
+        if let messageID, case .eventId(let eventID) = state.sendID(for: messageID) { repliedEventID = eventID }
         if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
             throw ChatServiceError.failed(
                 localized("这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限，发不了。"))
@@ -2189,7 +2192,7 @@ final class MatrixChatRoom: ChatRoom {
         try ensureAllowedToSend()
         let params = UploadParameters(
             source: .file(filename: file.url.path(percentEncoded: false)),
-            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: nil, extraContentJson: extraContent
+            caption: nil, formattedCaption: nil, mentions: nil, inReplyTo: repliedEventID, extraContentJson: extraContent
         )
         let size = file.size.map { UInt64(max(0, $0)) }
         let width = file.width.map { UInt64(max(0, $0)) }

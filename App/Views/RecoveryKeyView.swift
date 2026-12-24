@@ -61,21 +61,6 @@ struct RecoveryKeyView: View {
                 }
             }
         }
-        .confirmationDialog("用通行密钥重新保护聊天备份？", isPresented: $isConfirmingBindExisting, titleVisibility: .visible) {
-            Button("轮换密钥并用通行密钥保存", role: .destructive, action: enablePasskey)
-        } message: {
-            Text("这会轮换聊天备份的加密密钥，之前在其他客户端保存的旧恢复密钥将失效；本机已有的聊天备份会保留。")
-        }
-        .confirmationDialog("重置通行密钥？", isPresented: $isConfirmingReset, titleVisibility: .visible) {
-            Button("重置并重新保存", role: .destructive, action: resetPasskey)
-        } message: {
-            Text("旧的通行密钥将失效，并为你创建一把新的通行密钥。当前设备上的历史聊天记录会保留并继续备份。")
-        }
-        .confirmationDialog("移除已保存的通行密钥？", isPresented: $isConfirmingRemovePasskeys, titleVisibility: .visible) {
-            Button("移除", role: .destructive, action: removePasskeys)
-        } message: {
-            Text("这会清除服务器上已保存的通行密钥。移除后，换设备时只能靠其他已登录设备验证，如果所有设备都退出将无法找回历史聊天记录。")
-        }
         .sheet(isPresented: $isShowingAddPasskeySheet) {
             if case .available(let records) = app.passkeyState {
                 AddPasskeySheet(existingRecords: records) {
@@ -131,7 +116,7 @@ struct RecoveryKeyView: View {
             MeSection {
                 MeStatusRow(title: String(localized: "状态"), value: String(localized: "待保存"), tone: .danger)
             } footer: {
-                Text("将聊天加密钥匙封存到你的通行密钥里。换手机、重装或登录新设备时，验证面容即可恢复历史消息。Beam 不会显示或导出恢复密码，建议保持 iCloud 钥匙串开启。")
+                Text("存好以后，换手机、重装或登录新设备，看一下面容就能找回以前的消息。记得开着 iCloud 钥匙串，通行密钥靠它同步。")
             }
             MeSection {
                 MeActionRow(title: String(localized: "保存通行密钥"), isWorking: isBusy, action: savePendingPasskey)
@@ -169,7 +154,7 @@ struct RecoveryKeyView: View {
                 MeRow {
                     Text("当前设备不支持创建通行密钥。请在正式版 iPhone 上开启通行密钥，之后用手机“扫一扫”即可同步历史聊天记录。")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } trailing: { EmptyView() }
             }
@@ -219,11 +204,21 @@ struct RecoveryKeyView: View {
             MeSection {
                 MeActionRow(title: String(localized: "重置通行密钥"), isWorking: isBusy) { isConfirmingReset = true }
                     .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
+                    .confirmationDialog("重置通行密钥？", isPresented: $isConfirmingReset, titleVisibility: .visible) {
+                        Button("重置并重新保存", role: .destructive, action: resetPasskey)
+                    } message: {
+                        Text("旧的通行密钥将失效，并为你创建一把新的通行密钥。当前设备上的历史聊天记录会保留并继续备份。")
+                    }
                 MeDivider(inset: 20)
                 MeActionRow(title: String(localized: "移除已保存的通行密钥"), isDestructive: true, isWorking: isRemovingPasskeys) {
                     isConfirmingRemovePasskeys = true
                 }
                 .disabled(isBusy || isRemovingPasskeys)
+                .confirmationDialog("移除已保存的通行密钥？", isPresented: $isConfirmingRemovePasskeys, titleVisibility: .visible) {
+                    Button("移除", role: .destructive, action: removePasskeys)
+                } message: {
+                    Text("这会清除服务器上已保存的通行密钥。移除后，换设备时只能靠其他已登录设备验证，如果所有设备都退出将无法找回历史聊天记录。")
+                }
             } footer: {
                 Text("点右上角“＋”最多可保存 \(PasskeyRecovery.maxRecords) 把通行密钥（例如同时存到其他密码管理器作为备用）。Mac 和 Windows 端用已恢复的手机“扫一扫”即可同步历史聊天记录。")
             }
@@ -232,8 +227,13 @@ struct RecoveryKeyView: View {
                 MeActionRow(title: String(localized: "开启通行密钥"), isWorking: isBusy) { isConfirmingBindExisting = true }
                     .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
                     .accessibilityIdentifier("passkey-enable-missing")
+                    .confirmationDialog("开启通行密钥？", isPresented: $isConfirmingBindExisting, titleVisibility: .visible) {
+                        Button("开启", role: .destructive, action: enablePasskey)
+                    } message: {
+                        Text("会换一把新的备份钥匙。以前在别的 App 里存过的恢复密码就不能用了，已有的聊天备份还在。")
+                    }
             } footer: {
-                Text("当前没有可用的通行密钥，换设备时将无法恢复历史消息。重新开启会轮换备份密钥并保存新的通行密钥，已有历史备份会保留。")
+                Text("现在没有能用的通行密钥，换设备后看不到以前的消息。开启后会存一把新的，已有的聊天备份还在。")
             }
         case .unreachable:
             MeSection {
@@ -251,15 +251,15 @@ struct RecoveryKeyView: View {
         case .available:
             "换手机或重装后，用通行密钥即可恢复全部端到端加密聊天记录。"
         case .none:
-            "账号已开启加密备份，但尚未绑定通行密钥。"
+            "聊天已经在加密备份，只是还没存通行密钥。"
         case .outdated:
-            "备份密钥已更新，旧的通行密钥不能再用了，请重新保存一把。"
+            "备份换过钥匙，旧的通行密钥不能用了，请重新存一把。"
         case .newerVersion:
             "服务器上的通行密钥记录来自更新版本的 Beam，请更新 App 后再查看。"
         case .unreachable:
             "暂时连不上服务器，请稍后再试。"
         case .checking, .unsupported:
-            "通行密钥会在本机加密聊天备份钥匙，服务器看不到明文。"
+            "通行密钥只在你自己的设备上用，服务器看不到聊天内容。"
         }
     }
 
@@ -269,7 +269,7 @@ struct RecoveryKeyView: View {
                 WaitingDots()
                 Text(text)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
         } trailing: { EmptyView() }
     }
 
@@ -412,7 +412,7 @@ private struct AddPasskeySheet: View {
                  ? String(localized: "先用已保存的通行密钥验证身份，再添加新的一把。")
                  : String(localized: "已验证通过。现在可以存到另一个密码管理器或硬件钥匙作为备用。"))
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .multilineTextAlignment(.center)
         }
         .padding(.vertical, 24)

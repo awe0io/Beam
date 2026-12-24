@@ -623,8 +623,8 @@ public protocol ChatRoom: AnyObject, Sendable {
     func report(messageID: String, reason: String) async throws
     /// 服务器允许的单个文件上限（字节），问不到是 nil。
     func uploadLimit() async -> Int64?
-    /// 发原文件（不压缩）。超过服务器上限时报错。
-    func send(file: OutgoingFile) async throws
+    /// 发原文件（不压缩）。超过服务器上限时报错。`replyingTo` 是在回复的那条（`ChatMessage.id`），不是回复就是 nil。
+    func send(file: OutgoingFile, replyingTo messageID: String?) async throws
     /// 重发一条没发出去的消息（同时重新打开这个会话的发送，断网失败后 SDK 会把它停掉）。
     func retrySend(messageID: String) async throws
     /// 删掉一条没发出去的消息（不再发）。已经发出去了（取消晚了）抛 `.alreadySent`。

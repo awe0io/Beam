@@ -28,7 +28,7 @@ struct RoomDetailsView: View {
     /// 群聊成员里点了“拉黑”的那个人，等确认。
     @State private var blockingMember: RoomDetails.Member?
     @State private var isChoosingReportReason = false
-    @State private var copied = false
+    @State private var copied = 0
     @State private var isInviting = false
     @State private var noticeTitle = String(localized: "已举报")
     @State private var isRenaming = false
@@ -80,6 +80,7 @@ struct RoomDetailsView: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
+            .readingWidth(ReadingWidth.page)
         }
         .background(Color.beamBackground)
         .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -170,21 +171,22 @@ struct RoomDetailsView: View {
                     // 姓名谁都能改、能重名，账户 ID 只有一个人有：点一下拷贝。只在对方主页（这里和 `PersonSheet`）上写。
                     Button {
                         Clipboard.copy(app.accountIDs.address(other.id))
-                        copied = true
+                        copied += 1
                     } label: {
-                        Text(copied ? String(localized: "已拷贝") : app.handle(other.id))
+                        Text(copied > 0 ? String(localized: "已拷贝") : app.handle(other.id))
                             .font(.subheadline)
-                            .foregroundStyle(copied ? StatusTone.success.color : .secondary)
+                            .foregroundStyle(copied > 0 ? StatusTone.success.color : .beamSecondary)
                             .multilineTextAlignment(.center)
-                            .contentShape(.rect)
+                            .verticalHitPadding(12)
                     }
                     .buttonStyle(.plain)
+                    .copiedFeedback($copied)
                     .accessibilityLabel(app.handle(other.id))
                     .accessibilityHint("拷贝账户 ID")
                 } else {
                     Text("\(details.members.count) 位成员")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                 }
             }
         }
@@ -298,6 +300,16 @@ struct RoomDetailsView: View {
                     Button { shownMember = member } label: { memberRow(member, isMe: false) }
                         .buttonStyle(MeRowButtonStyle())
                         .accessibilityHint("看对方主页")
+                        .confirmationDialog(
+                            String(localized: "拉黑 \(member.name)？"),
+                            isPresented: Binding(
+                                get: { blockingMember?.id == member.id }, set: { if !$0 { blockingMember = nil } }),
+                            titleVisibility: .visible
+                        ) {
+                            Button("拉黑", role: .destructive) { blockInGroup(member) }
+                        } message: {
+                            Text("对方的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
+                        }
                 }
             }
         }
@@ -309,16 +321,6 @@ struct RoomDetailsView: View {
             if let user = MatrixUserID(member.id) {
                 PersonSheet(address: .account(user), knownName: member.name, onBlock: { memberToBlock = member }, open: openChat)
             }
-        }
-        .confirmationDialog(
-            blockingMember.map { String(localized: "拉黑 \($0.name)？") } ?? "",
-            isPresented: Binding(get: { blockingMember != nil }, set: { if !$0 { blockingMember = nil } }),
-            titleVisibility: .visible,
-            presenting: blockingMember
-        ) { member in
-            Button("拉黑", role: .destructive) { blockInGroup(member) }
-        } message: { _ in
-            Text("对方的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
         }
     }
 
@@ -353,7 +355,7 @@ struct RoomDetailsView: View {
                     }
                     let row = MeRow { SettingsRowLabel(String(localized: "对方身份"), systemImage: "checkmark.shield") } trailing: {
                         Text(status.0)
-                            .foregroundStyle(status.1 == .neutral ? Color.secondary : status.1.color)
+                            .foregroundStyle(status.1.color)
                         if details.peerVerification != .verified { MeChevron() }
                     }
                     if details.peerVerification == .verified {
@@ -378,7 +380,7 @@ struct RoomDetailsView: View {
                 }
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .padding(.horizontal, 20)
         }
     }
@@ -394,7 +396,7 @@ struct RoomDetailsView: View {
     private func cardCaption(_ text: String) -> some View {
         Text(text)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.top, 12)

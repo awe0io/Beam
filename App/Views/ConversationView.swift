@@ -30,7 +30,6 @@ struct ConversationView: View {
     /// “我的设备”副标题用的设备列表；读不到就不写副标题。
     @State private var myDevices: [AccountDevice]?
     /// 群聊里刚拉黑了一个人：顶上提示一下。
-    @State private var blockedNotice: String?
     #if os(macOS)
     @State private var macLifecycle = MacAppLifecycle.shared
     /// Mac 上所在窗口是不是可见且未最小化（配合 `macLifecycle.isAppActive` 判断用户是不是真在看这个会话）。
@@ -47,18 +46,6 @@ struct ConversationView: View {
     }
 
     /// 拉黑群聊里的一个人（Matrix 的忽略用户：服务器不再把这个人的消息、邀请发过来）。群聊不退。
-    private func block(_ userID: String, name: String) {
-        guard let chat = app.chat else { return }
-        Task {
-            do {
-                try await chat.block(userID: userID)
-                blockedNotice = String(localized: "\(name) 的消息和邀请都不会再收到了。")
-            } catch {
-                model.error = error.userMessage
-            }
-        }
-    }
-
     private var title: String {
         switch route {
         case .myDevices: String(localized: "我的设备")
@@ -150,35 +137,11 @@ struct ConversationView: View {
                 }
             }
             #endif
-            // 长按消息选“举报”：选一个原因。
-            .confirmationDialog(
-                String(localized: "举报这条消息"),
-                isPresented: Binding(get: { model.reporting != nil }, set: { if !$0 { model.reporting = nil } }),
-                titleVisibility: .visible,
-                presenting: model.reporting
-            ) { message in
-                ForEach(ReportReason.allCases) { reason in
-                    Button(reason.title) { model.report(message, reason: reason) }
-                }
-            } message: { _ in
-                Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
-            }
             .topNotice(String(localized: "已举报"), message: Binding(
                 get: { model.reported ? (model.isGroup ? String(localized: "服务器管理员会看到。不想再收到这个人的消息，长按消息选“拉黑”。") : String(localized: "服务器管理员会看到。不想再收到对方的消息，点顶上的名字进聊天详情就能拉黑。")) : nil },
                 set: { if $0 == nil { model.reported = false } }
             ), tone: .success)
-            // 群聊里长按别人的消息选“拉黑”：确认后这个人在哪儿说的话、发的邀请都不再收到，群聊还留着。
-            .confirmationDialog(
-                model.blocking.map { String(localized: "拉黑 \($0.senderName)？") } ?? "",
-                isPresented: Binding(get: { model.blocking != nil }, set: { if !$0 { model.blocking = nil } }),
-                titleVisibility: .visible,
-                presenting: model.blocking
-            ) { message in
-                Button("拉黑", role: .destructive) { block(message.senderID, name: message.senderName) }
-            } message: { message in
-                Text("对方的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
-            }
-            .topNotice(String(localized: "已拉黑"), message: $blockedNotice, tone: .success)
+            .topNotice(String(localized: "已拉黑"), message: $model.blockedNotice, tone: .success)
             // 消息里的网址在应用内浏览器里打开，看完点“完成”回到聊天。
             .opensWebLinksInApp()
             // 离开页面（切到别的栏）时 task 取消、停止接收，回来再接上；会话本身在 model 释放时关掉。
@@ -292,7 +255,7 @@ struct ConversationView: View {
             if !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .lineLimit(1)
                     .monospacedDigit()
             }
@@ -344,7 +307,7 @@ struct ConversationView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // 服务器管理不加密，要先看到顶上那条说明才给输入。
-                if model.phase == .ready || !isServerConsole { inputBar }
+                if model.phase == .ready || !isServerConsole { inputBar.readingWidth(ReadingWidth.conversation) }
             }
         }
     }
@@ -397,7 +360,7 @@ struct ConversationView: View {
                         // 露出来就接着往前翻，翻完一页还露着就再翻（靠 `olderPages` 重新触发）；
                         // 平时在离顶还有一屏半时就翻好了（下面的 onScrollGeometryChange），看不到它。
                         Delayed { WaitingDots() }
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .opacity(model.messages.isEmpty ? 0 : 1)
                             .frame(maxWidth: .infinity)
                             .frame(height: 36)
@@ -415,6 +378,7 @@ struct ConversationView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .readingWidth(ReadingWidth.conversation)
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
@@ -482,13 +446,13 @@ struct ConversationView: View {
             if model.preparingCount > 0 {
                 HStack(spacing: 10) {
                     WaitingDots()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                     Text("正在准备 \(model.preparingCount) 项")
                         .font(.footnote.weight(.medium))
                         .monospacedDigit()
                     Text("iCloud 上的要先下载")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     // 选错了、iCloud 太慢：叉掉就不发了，拿到一半的原文件删掉（Gemini 优化审查）。
@@ -497,7 +461,7 @@ struct ConversationView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
@@ -549,7 +513,7 @@ struct ConversationView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -560,7 +524,7 @@ struct ConversationView: View {
             .frame(minHeight: 28)
             Text(locationMessage)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 // 卡片里的按钮用普通样式，不另起一块玻璃。
@@ -595,7 +559,7 @@ struct ConversationView: View {
                     .foregroundStyle(Color.accentColor)
                 Text(preview)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .lineLimit(1)
             }
             .padding(.vertical, 6)
@@ -603,7 +567,7 @@ struct ConversationView: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -629,7 +593,7 @@ struct ConversationView: View {
                     } label: {
                         Image(systemName: "photo.fill")
                             .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .frame(width: 44, height: 44)
                             // .plain 按钮只认标签里画出来的像素：不加这行只有中间的图标能点，
                             // 点在圆的其他地方玻璃会亮、却不触发（用户录屏里时灵时不灵）。
@@ -665,6 +629,7 @@ struct ConversationView: View {
                         .textFieldStyle(.plain)
                         .lineLimit(1...6)
                         .focused($inputFocused)
+                        .sendsOnReturn(model.send)
                         .padding(.vertical, 11)
                         .accessibilityIdentifier("conversation-input")
                     Button(action: model.send) {
@@ -795,7 +760,7 @@ final class ConversationModel {
     /// 上一批还在问的时候又选了一批也带位置：排着，答完上一个再问（不覆盖、不丢）。
     @ObservationIgnored private var queuedQuestions: [LocationQuestion] = []
     /// “我的设备”只有自己：照片原样发，不问位置。
-    @ObservationIgnored private var isMyDevices = false
+    @ObservationIgnored private(set) var isMyDevices = false
     /// “照片和文件”页用：只打开这个会话里的附件（只读），见 `ChatService.openMedia`。
     @ObservationIgnored var mediaOnly = false
     /// 打开的是哪个会话（“我的设备”打开后才知道）、现在是不是正显示在前台（见 `updateVisibility`）。
@@ -837,6 +802,20 @@ final class ConversationModel {
         var lostVideo: Bool
         /// 问位置时查到的结果（带位置或读不出来的，选了“去掉位置”就一定去，不再查第二遍）。
         var location: LocationPrivacy.Check = .none
+        /// 选文件时正在回复的那条：只挂在一批的第一项上，第一个发出去的带上它。
+        var reply: ChatMessage?
+    }
+
+    /// 选好了要发的文件：把正在回复的那条拿走，回复条收起来。
+    private func takeReply() -> ChatMessage? {
+        defer { replyingTo = nil }
+        return replyingTo
+    }
+
+    /// 一项都没发出去：放回回复条，不用再长按一次。已经在回别的、改别的就不动。
+    private func restoreReply(_ reply: ChatMessage?) {
+        guard let reply, replyingTo == nil, editing == nil else { return }
+        replyingTo = reply
     }
 
     struct LocationQuestion: Identifiable {
@@ -1158,6 +1137,22 @@ final class ConversationModel {
         }
     }
 
+    /// 群聊里拉黑发消息的人：这个人在哪儿说的话、发的邀请都不再收到，群聊还留着。
+    func block(_ message: ChatMessage, chat: (any ChatService)?) {
+        guard let chat else { return }
+        Task {
+            do {
+                try await chat.block(userID: message.senderID)
+                blockedNotice = String(localized: "\(message.senderName) 的消息和邀请都不会再收到了。")
+            } catch {
+                self.error = error.userMessage
+            }
+        }
+    }
+
+    /// 刚拉黑成功：顶上提示一下。
+    var blockedNotice: String?
+
     /// 刚举报成功：顶上提示一下。
     var reported = false
 
@@ -1165,6 +1160,7 @@ final class ConversationModel {
     func send(photos items: [PhotosPickerItem]) {
         guard room != nil else { return }
         if let membershipWarning { error = membershipWarning; return }
+        let reply = takeReply()
         preparingCount += items.count
         trackPreparing(Task {
             var preparing = items.count
@@ -1201,9 +1197,9 @@ final class ConversationModel {
                     self.error = error.userMessage
                 }
             }
-            if Self.discardIfCancelled(prepared) { return }
+            if Self.discardIfCancelled(prepared) { return restoreReply(reply) }
             reportOversized(oversized, limit: limit)
-            await sendAskingAboutLocation(prepared)
+            await sendAskingAboutLocation(prepared, reply: reply)
         })
     }
 
@@ -1219,6 +1215,7 @@ final class ConversationModel {
         #if os(iOS)
         guard room != nil else { return }
         if let membershipWarning { error = membershipWarning; return }
+        let reply = takeReply()
         preparingCount += identifiers.count
         trackPreparing(Task {
             var preparing = identifiers.count
@@ -1253,9 +1250,9 @@ final class ConversationModel {
                     self.error = String(localized: "有一项没从相册里拿出来（可能还在 iCloud 上没下载），跳过了")
                 }
             }
-            if Self.discardIfCancelled(prepared) { return }
+            if Self.discardIfCancelled(prepared) { return restoreReply(reply) }
             reportOversized(oversized, limit: limit)
-            await sendAskingAboutLocation(prepared)
+            await sendAskingAboutLocation(prepared, reply: reply)
         })
         #endif
     }
@@ -1269,6 +1266,7 @@ final class ConversationModel {
             error = String(localized: "剪贴板里没有可发送的图片")
             return
         }
+        let reply = takeReply()
         preparingCount += payloads.count
         trackPreparing(Task {
             var preparing = payloads.count
@@ -1297,9 +1295,9 @@ final class ConversationModel {
                     }
                     prepared.append(PreparedFile(file: file, lostVideo: false))
                 }
-                if Self.discardIfCancelled(prepared) { return }
+                if Self.discardIfCancelled(prepared) { return restoreReply(reply) }
                 reportOversized(oversized, limit: limit)
-                await sendAskingAboutLocation(prepared)
+                await sendAskingAboutLocation(prepared, reply: reply)
             } catch {
                 if !Task.isCancelled { self.error = error.userMessage }
             }
@@ -1325,8 +1323,10 @@ final class ConversationModel {
 
     /// 发给别人的照片、视频带着拍摄位置：先问要不要去掉。相册和“文件”两个入口都走这里，
     /// 只有“我的设备”（只有自己）不问。
-    private func sendAskingAboutLocation(_ prepared: [PreparedFile]) async {
+    private func sendAskingAboutLocation(_ prepared: [PreparedFile], reply: ChatMessage?) async {
+        guard !prepared.isEmpty else { return restoreReply(reply) }
         var prepared = prepared
+        prepared[0].reply = reply
         if !isMyDevices {
             var withLocation = 0
             var livePhotos = 0
@@ -1338,7 +1338,7 @@ final class ConversationModel {
                 if prepared[index].file.livePhotoVideo != nil { livePhotos += 1 }
             }
             // 查位置时另一批还在准备、点了叉，或者会话页关了：这一批也不问不发。
-            if Self.discardIfCancelled(prepared) { return }
+            if Self.discardIfCancelled(prepared) { return restoreReply(reply) }
             if withLocation > 0 {
                 ask(LocationQuestion(files: prepared, count: withLocation, livePhotos: livePhotos))
                 return
@@ -1358,6 +1358,7 @@ final class ConversationModel {
         }
         guard let removing else {
             question.files.forEach { OutgoingFiles.discard($0.file) }
+            restoreReply(question.files.first?.reply)
             return
         }
         trackPreparing(Task { await send(question.files, removingLocation: removing) })
@@ -1376,6 +1377,7 @@ final class ConversationModel {
         // 不把选好的文件悄悄删掉（Codex 审查）。等不回来（页面关了、打不开了）就说一声。
         guard let room = await reopenedRoom(), !isClosed else {
             prepared.forEach { OutgoingFiles.discard($0.file) }
+            restoreReply(prepared.first?.reply)
             // 用户自己取消的不提示。
             guard !Task.isCancelled else { return }
             error = prepared.count == 1
@@ -1400,6 +1402,9 @@ final class ConversationModel {
         // 一批里的失败和提示攒起来最后说一次，不一项盖一项（#50）。
         var failures: [(filename: String, message: String)] = []
         var stillPhotos: [String] = []
+        /// 还没跟着哪一项发出去的回复：第一项没发成就由下一项带。
+        var reply = prepared.first?.reply
+        defer { restoreReply(reply) }
         for (index, item) in prepared.enumerated() {
             // 发到一半有了不该有的人，或者用户取消了后面的：剩下的不发了。
             if membershipWarning != nil || generation != sendGeneration {
@@ -1422,7 +1427,8 @@ final class ConversationModel {
                 // 去位置的时候用户点了“取消这一项和后面的”：这一项也不发了（第二轮审查：以前只在每项开头看）。
                 if generation != sendGeneration { continue }
                 epoch = cancelEpoch
-                try await room.send(file: file)
+                try await room.send(file: file, replyingTo: reply?.id)
+                reply = nil
                 if item.lostVideo { stillPhotos.append(file.filename) }
             } catch {
                 // 用户自己取消的那一项不算失败。
@@ -1493,6 +1499,7 @@ final class ConversationModel {
     func send(files urls: [URL]) {
         guard let room else { return }
         if let membershipWarning { error = membershipWarning; return }
+        let reply = takeReply()
         preparingCount += urls.count
         trackPreparing(Task {
             var preparing = urls.count
@@ -1526,9 +1533,9 @@ final class ConversationModel {
             for url in urls where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 OutgoingFiles.discardImported(url)
             }
-            if Self.discardIfCancelled(prepared) { return }
+            if Self.discardIfCancelled(prepared) { return restoreReply(reply) }
             // 存在“文件”里的照片、视频一样可能带着位置（原来这条路不问，Codex 审查发现）。
-            await sendAskingAboutLocation(prepared)
+            await sendAskingAboutLocation(prepared, reply: reply)
         })
     }
 
@@ -1968,7 +1975,7 @@ private struct SwipeToReply: ViewModifier {
     private var arrow: some View {
         Image(systemName: "arrowshape.turn.up.left.fill")
             .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(isArmed ? Color.white : Color.secondary)
+            .foregroundStyle(isArmed ? Color.white : .beamSecondary)
             .frame(width: 32, height: 32)
             .background(isArmed ? Color.accentColor : Color.incomingBubble, in: Circle())
             .scaleEffect(0.6 + 0.4 * progress)
@@ -2157,7 +2164,7 @@ private struct MessageRowView: View {
         case .day(let title):
             Text(title)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .monospacedDigit()
                 .frame(maxWidth: .infinity)
                 .padding(.top, 16)
@@ -2172,7 +2179,7 @@ private struct MessageRowView: View {
                 Label("\(count) 条消息无法解密", systemImage: "lock.trianglebadge.exclamationmark")
                     .font(.subheadline)
                     .italic()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .overlay { RoundedRectangle.beamMedium.strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5) }
@@ -2264,8 +2271,15 @@ private struct MessageBubble: View {
                 if let senderName {
                     Text(senderName)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .padding(.horizontal, 12)
+                }
+                // 附件自己占满气泡，引用单独一块放在上面。
+                if isAttachment, let reply = message.replyTo {
+                    quote(reply, onAccent: false)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.incomingBubble, in: .beamMedium)
                 }
                 bubble
                     .modifier(SlowSendDimming(isSending: isSending && !isAttachment))
@@ -2283,6 +2297,7 @@ private struct MessageBubble: View {
                     }
                     .contextMenu { messageMenu }
                     .modifier(MessageAccessibilityActions(message: message, model: model))
+                    .modifier(MessageConfirmations(message: message, model: model))
                 if !message.reactions.isEmpty {
                     reactionsRow
                 }
@@ -2292,11 +2307,13 @@ private struct MessageBubble: View {
                 if let receipt {
                     Text(receipt)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .padding(.horizontal, 12)
                         .transition(.opacity)
                 }
             }
+            // 宽窗口（Mac、横屏）里一行字太长不好读。
+            .cappedWidth(ReadingWidth.bubble)
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
             .accessibilityElement(children: .combine)
             if !message.isOwn { Spacer(minLength: 56) }
@@ -2327,8 +2344,8 @@ private struct MessageBubble: View {
                 Text("已编辑")
             }
         }
-        .font(.caption2)
-        .foregroundStyle(.tertiary)
+        .font(.caption)
+        .foregroundStyle(.beamSecondary)
         .padding(.horizontal, 12)
     }
 
@@ -2470,24 +2487,29 @@ private struct MessageBubble: View {
         return text
     }
 
+    /// 引用的那条：左边一道竖线，发的人和一两行预览。
+    private func quote(_ reply: ChatMessage.Reply, onAccent: Bool) -> some View {
+        HStack(spacing: 8) {
+            Rectangle()
+                .fill(onAccent ? Color.white.opacity(0.7) : Color.accentColor)
+                .frame(width: 2)
+            VStack(alignment: .leading, spacing: 1) {
+                if !reply.senderName.isEmpty {
+                    Text(reply.senderName).font(.caption.weight(.semibold))
+                }
+                Text(reply.preview).font(.caption).lineLimit(2)
+            }
+            .opacity(0.9)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("回复 \(reply.senderName)：\(reply.preview)")
+    }
+
     private func textBubble(_ content: some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let reply = message.replyTo {
-                HStack(spacing: 8) {
-                    Rectangle()
-                        .fill(message.isOwn ? Color.white.opacity(0.7) : Color.accentColor)
-                        .frame(width: 2)
-                    VStack(alignment: .leading, spacing: 1) {
-                        if !reply.senderName.isEmpty {
-                            Text(reply.senderName).font(.caption.weight(.semibold))
-                        }
-                        Text(reply.preview).font(.caption).lineLimit(2)
-                    }
-                    .opacity(0.85)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("回复 \(reply.senderName)：\(reply.preview)")
+                quote(reply, onAccent: message.isOwn)
             }
             content
         }
@@ -2503,7 +2525,7 @@ private struct MessageBubble: View {
         content
             .font(.subheadline)
             .italic()
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .overlay { RoundedRectangle.beamMedium.strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5) }
@@ -2544,6 +2566,40 @@ private struct MessageBubble: View {
         if !message.isOwn, model.isGroup {
             Button("拉黑 \(message.senderName)", systemImage: "hand.raised", role: .destructive) { model.blocking = message }
         }
+    }
+}
+
+/// 长按菜单里“举报”“拉黑”接着问的那一下。挂在每条气泡上：iOS 26 的确认框从挂着它的地方弹出来，
+/// 挂在整页上会浮在屏幕中间，看不出是对哪条说的。
+private struct MessageConfirmations: ViewModifier {
+    let message: ChatMessage
+    let model: ConversationModel
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                String(localized: "举报这条消息"),
+                isPresented: Binding(
+                    get: { model.reporting?.id == message.id }, set: { if !$0 { model.reporting = nil } }),
+                titleVisibility: .visible
+            ) {
+                ForEach(ReportReason.allCases) { reason in
+                    Button(reason.title) { model.report(message, reason: reason) }
+                }
+            } message: {
+                Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
+            }
+            .confirmationDialog(
+                String(localized: "拉黑 \(message.senderName)？"),
+                isPresented: Binding(
+                    get: { model.blocking?.id == message.id }, set: { if !$0 { model.blocking = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("拉黑", role: .destructive) { model.block(message, chat: app.chat) }
+            } message: {
+                Text("对方的消息和邀请都不会再收到，这个群聊还留着。以后可以在“我 → 隐私和安全 → 已屏蔽的用户”里取消。")
+            }
     }
 }
 
@@ -2678,7 +2734,7 @@ private struct ImageAttachmentView: View {
                     }
                 } else if needsCheck, shown != nil, verdict == nil {
                     Delayed { WaitingDots(size: 7) }
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                 } else if attachment.kind == .video {
                     // 视频：中间一个播放标记，右下角时长。
                     ZStack(alignment: .bottomTrailing) {
@@ -2709,13 +2765,14 @@ private struct ImageAttachmentView: View {
                                 .monospacedDigit()
                         }
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                 }
             }
-            // 右上角原画质规格（“HEIC · 2.4 MB”“MOV · 4K · 1.2 GB”）：一眼看出发的是原文件（#39）。
+            // “我的设备”里右上角写原画质规格（“HEIC · 2.4 MB”“MOV · 4K · 1.2 GB”）：一眼看出传的是原文件（#39）。
+            // 和别人聊天时不写，照片上干净些。
             // 传输中盖着进度或敏感遮罩时不放，免得挤；左上角留给实况照片标记。
             .overlay(alignment: .topTrailing) {
-                if coverVerdict == nil, !isSending, !isDownloading, let spec = attachment.specLabel {
+                if model.isMyDevices, coverVerdict == nil, !isSending, !isDownloading, let spec = attachment.specLabel {
                     Text(spec)
                         .font(.caption2.weight(.medium).monospaced())
                         .foregroundStyle(.white)
@@ -2809,7 +2866,7 @@ private struct FileAttachmentView: View {
                 if !detail.isEmpty {
                     Text(detail)
                         .font(.caption)
-                        .foregroundStyle(isOwn ? Color.white.opacity(0.8) : .secondary)
+                        .foregroundStyle(isOwn ? Color.white.opacity(0.88) : .beamSecondary)
                         .monospacedDigit()
                 }
             }
@@ -2840,7 +2897,7 @@ private struct LocationCardView: View {
                     .lineLimit(2)
                 Text(location.coordinateText)
                     .font(.caption)
-                    .foregroundStyle(isOwn ? Color.white.opacity(0.8) : .secondary)
+                    .foregroundStyle(isOwn ? Color.white.opacity(0.88) : .beamSecondary)
                     .monospacedDigit()
             }
         }
@@ -3071,7 +3128,7 @@ private struct IdentityChangesSheet: View {
             }
             #endif
             .overlay {
-                if model.isAcceptingIdentity { WaitingDots(size: 9).foregroundStyle(.secondary) }
+                if model.isAcceptingIdentity { WaitingDots(size: 9).foregroundStyle(.beamSecondary) }
             }
         }
         .presentationDetents([.medium, .large])
@@ -3102,7 +3159,7 @@ private struct IdentityChangeBanner: View {
                     if let error {
                         Text(error).foregroundStyle(StatusTone.danger.color)
                     } else {
-                        Text("可能是换了手机或重装。确认前这里先不发，拿不准就当面或打电话问一句。").foregroundStyle(.secondary)
+                        Text("可能是换了手机或重装。确认前这里先不发，拿不准就当面或打电话问一句。").foregroundStyle(.beamSecondary)
                     }
                 }
                 .font(.footnote)
@@ -3140,7 +3197,7 @@ private struct ReactionCapsule: View {
 
     private var fill: Color { reaction.includesMe ? Color.accentColor.opacity(0.15) : Color.incomingBubble }
     private var border: Color { reaction.includesMe ? Color.accentColor : Color.primary.opacity(0.1) }
-    private var countColor: Color { reaction.includesMe ? Color.accentColor : Color.secondary }
+    private var countColor: Color { reaction.includesMe ? Color.accentColor : .beamSecondary }
     private var shortKey: String {
         reaction.key.count > 8 ? String(reaction.key.prefix(8)) + "…" : reaction.key // l10n: 不翻
     }

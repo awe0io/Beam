@@ -37,17 +37,6 @@ struct DevicesView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await load(explicit: false) } }
         }
-        .confirmationDialog(
-            confirming.map(name(of:)) ?? "",
-            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-            titleVisibility: .visible,
-            presenting: confirming
-        ) { device in
-            Button("修改设备名") { startRenaming(device) }
-            Button("让它退出登录", role: .destructive) { remove(device) }
-        } message: { _ in
-            Text("退出后那台设备上的 Beam 不能再收发消息。看到不认识的设备或陌生 IP，让它退出后最好再改一下密码。")
-        }
         .alert(
             String(localized: "修改设备名"),
             isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
@@ -112,7 +101,7 @@ struct DevicesView: View {
         }
         MeSection(String(localized: "其他设备")) {
             if others.isEmpty {
-                MeRow { Text("只有这台设备登录着你的账号。").foregroundStyle(.secondary) } trailing: { EmptyView() }
+                MeRow { Text("只有这台设备登录着你的账号。").foregroundStyle(.beamSecondary) } trailing: { EmptyView() }
             } else {
                 ForEach(others) { device in
                     if device.id != others.first?.id { MeDivider() }
@@ -126,6 +115,16 @@ struct DevicesView: View {
                             }
                         }
                         .accessibilityHint("修改设备名或让这台设备退出登录")
+                        .confirmationDialog(
+                            name(of: device),
+                            isPresented: Binding(get: { confirming?.id == device.id }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible
+                        ) {
+                            Button("修改设备名") { startRenaming(device) }
+                            Button("让它退出登录", role: .destructive) { remove(device) }
+                        } message: {
+                            Text("退出后那台设备上的 Beam 不能再收发消息。看到不认识的设备或陌生 IP，让它退出后最好再改一下密码。")
+                        }
                 }
             }
         } footer: {
@@ -172,7 +171,7 @@ struct DevicesView: View {
             let isVerified = app.deviceVerification == .verified
             MeRow { SettingsRowLabel(String(localized: "验证状态"), systemImage: "checkmark.shield") } trailing: {
                 Text(isVerified ? String(localized: "已验证") : String(localized: "正在检查…"))
-                    .foregroundStyle(isVerified ? StatusTone.success.color : Color.secondary)
+                    .foregroundStyle(isVerified ? StatusTone.success.color : .beamSecondary)
             }
             .accessibilityElement(children: .combine)
         }
@@ -189,7 +188,7 @@ struct DevicesView: View {
         } trailing: {
             if removingID == device.id {
                 WaitingDots()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             } else {
                 Image(systemName: "ellipsis")
                     .font(.footnote.weight(.semibold))

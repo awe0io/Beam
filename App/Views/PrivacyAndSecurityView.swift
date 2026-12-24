@@ -5,12 +5,13 @@ import SwiftUI
 /// 集中管理已屏蔽的用户、面容 ID 锁、通行密钥、登录密码、邮箱登录和 Apple 登录。
 struct PrivacyAndSecurityView: View {
     var highlightAppLock = false
-    let onExplainStoreEncryption: () -> Void
 
     @Environment(AppModel.self) private var app
     @State private var blockedCount: Int?
     @State private var appLockProblem: String?
     @State private var highlightedRow: String?
+    @State private var isExplainingStoreEncryption = false
+    @State private var isSigningOut = false
 
     private var showsApple: Bool { AppleSignIn.isSupported && app.appleLinked != nil }
 
@@ -39,7 +40,7 @@ struct PrivacyAndSecurityView: View {
                 } trailing: {
                     if let blockedCount {
                         Text(blockedCount == 0 ? String(localized: "无") : "\(blockedCount)")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .monospacedDigit()
                     }
                     MeChevron()
@@ -61,21 +62,15 @@ struct PrivacyAndSecurityView: View {
             #if os(macOS)
             if AppLock.shared.isEnabled {
                 MeDivider()
-                MeRow {
-                    SettingsRowLabel(String(localized: "自动锁定"), systemImage: "timer")
-                } trailing: {
-                    Picker("自动锁定", selection: Binding(
-                        get: { AppLock.shared.macTimeout },
-                        set: { AppLock.shared.macTimeout = $0 }
-                    )) {
-                        ForEach(MacLockTimeout.allCases) { option in
-                            Text(option.title()).tag(option)
-                        }
+                MeMenuRow(
+                    title: String(localized: "自动锁定"), systemImage: "timer", value: AppLock.shared.macTimeout.title(),
+                    selection: Binding(get: { AppLock.shared.macTimeout }, set: { AppLock.shared.macTimeout = $0 })
+                ) {
+                    ForEach(MacLockTimeout.allCases) { option in
+                        Text(option.title()).tag(option)
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("me-mac-lock-timeout")
                 }
+                .accessibilityIdentifier("me-mac-lock-timeout")
             }
             #endif
 
@@ -106,15 +101,26 @@ struct PrivacyAndSecurityView: View {
 
             if app.storeUnencrypted {
                 MeDivider()
-                Button(action: onExplainStoreEncryption) {
+                Button { isExplainingStoreEncryption = true } label: {
                     MeRow {
                         SettingsRowLabel(String(localized: "本机数据加密"), systemImage: "lock.slash")
                     } trailing: {
-                        Text("未加密").foregroundStyle(Color.accentColor)
+                        if isSigningOut {
+                            WaitingDots().foregroundStyle(.beamSecondary)
+                        } else {
+                            Text("未加密").foregroundStyle(Color.accentColor)
+                        }
                         MeChevron()
                     }
                 }
                 .buttonStyle(MeRowButtonStyle())
+                .disabled(isSigningOut || app.isSigningOut || app.isChangingRecovery)
+                .confirmationDialog("重新登录来加密本机数据？", isPresented: $isExplainingStoreEncryption, titleVisibility: .visible) {
+                    Button("退出并重新登录") { isSigningOut = true }
+                } message: {
+                    Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用通行密钥恢复。")
+                }
+                .signOut($isSigningOut)
                 .accessibilityIdentifier("me-store-encryption")
             }
         }
@@ -129,7 +135,7 @@ struct PrivacyAndSecurityView: View {
                     } trailing: {
                         if let address = email.address {
                             Text(address)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.beamSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         } else {
@@ -154,7 +160,7 @@ struct PrivacyAndSecurityView: View {
                         if app.appleLinked == true {
                             Text("已关联").foregroundStyle(StatusTone.success.color)
                         } else {
-                            Text("未关联").foregroundStyle(.secondary)
+                            Text("未关联").foregroundStyle(.beamSecondary)
                         }
                         MeChevron()
                     }
@@ -191,7 +197,7 @@ struct PrivacyAndSecurityView: View {
                         EmptyView()
                     }
                 } else {
-                    Text("由 iPhone 管理").foregroundStyle(.secondary)
+                    Text("由 iPhone 管理").foregroundStyle(.beamSecondary)
                 }
             case .unknown:
                 EmptyView()

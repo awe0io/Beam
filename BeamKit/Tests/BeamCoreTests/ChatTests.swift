@@ -208,12 +208,17 @@ import Testing
         ("@lin", .username("lin", server: "beam.awe0.com")),
         ("@amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
         ("amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
+        // “我的二维码”分享出来的链接直接粘贴进来。
+        (" https://beam.awe0.com/u/amy ", .username("amy", server: "beam.awe0.com")),
+        ("https://matrix.to/#/@amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
+        ("matrix:u/amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
     ])
     func parses(input: String, expected: ContactAddress) {
         #expect(MatrixUserID.contact(fromInput: input, defaultServer: "beam.awe0.com") == expected)
     }
 
-    @Test(arguments: ["", "@", "林", "a b", "@amy:", "amy:exa mple.com"])
+    @Test(arguments: ["", "@", "林", "a b", "@amy:", "amy:exa mple.com",
+                      "https://beam.awe0.com/", "https://example.com/u/amy"])
     func rejects(input: String) {
         #expect(MatrixUserID.contact(fromInput: input, defaultServer: "beam.awe0.com") == nil)
     }

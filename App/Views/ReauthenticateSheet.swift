@@ -75,6 +75,11 @@ struct ReauthenticateSheet: View {
                 Section {
                     Button("退出这个账号", role: .destructive) { isConfirmingSignOut = true }
                         .disabled(isWorking || app.isSigningOut)
+                        .confirmationDialog("退出这个账号？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
+                            Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
+                        } message: {
+                            Text("这台设备上的聊天记录会删掉。开启过通行密钥的话，重新登录后用通行密钥还能恢复以前的消息。")
+                        }
                 } footer: {
                     if canReset {
                         Text("服务器已经移除了这台设备时用。")
@@ -88,11 +93,6 @@ struct ReauthenticateSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .confirmationDialog("退出这个账号？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
-                Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
-            } message: {
-                Text("这台设备上的聊天记录会删掉。开启过通行密钥的话，重新登录后用通行密钥还能恢复以前的消息。")
-            }
         }
         .onAppear { focused = true }
         .task { await app.refreshAppleOffer() }

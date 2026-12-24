@@ -201,11 +201,9 @@ private struct ShareView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .saving:
-            VStack(spacing: 12) {
-                ProgressView()
-                Text(verbatim: ShareText.preparing)
-                    .foregroundStyle(.secondary)
-            }
+            // 一般一闪就好；不转圈（docs/DESIGN.md 硬规则 27）。
+            Text(verbatim: ShareText.preparing)
+                .foregroundStyle(.secondary)
         case .saved:
             ContentUnavailableView(
                 ShareText.saved, systemImage: "checkmark.circle", description: Text(verbatim: ShareText.savedHint))

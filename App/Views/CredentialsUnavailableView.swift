@@ -28,18 +28,18 @@ struct CredentialsUnavailableView: View {
                 }
                 .secondaryCapsule()
                 .disabled(isRetrying)
+                .confirmationDialog("重新登录？", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
+                    Button("重新登录", role: .destructive) {
+                        Task { await app.discardUnreadableCredentials() }
+                    }
+                } message: {
+                    Text("这台设备上以前的聊天记录会打不开。开启过通行密钥的话，登录后用通行密钥还能恢复以前的消息。")
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.beamBackground)
         .sensoryFeedback(.error, trigger: app.restoreRetryFailed)
-        .confirmationDialog("重新登录？", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
-            Button("重新登录", role: .destructive) {
-                Task { await app.discardUnreadableCredentials() }
-            }
-        } message: {
-            Text("这台设备上以前的聊天记录会打不开。开启过通行密钥的话，登录后用通行密钥还能恢复以前的消息。")
-        }
     }
 
     private func retry() {
