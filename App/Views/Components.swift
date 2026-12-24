@@ -161,6 +161,16 @@ struct OnboardingButtonLabel: View {
     }
 }
 
+extension View {
+    /// 主按钮下面（旁边）的第二个选项：浅强调色底、强调色字的胶囊，不用玻璃；文字用和主按钮一样大的
+    /// `ButtonLabel`，两颗同宽同高，主次只靠颜色分清（docs/DESIGN.md 硬规则 30）。危险操作传 `.beamDanger`。
+    func secondaryCapsule(tint: Color = .accentColor) -> some View {
+        buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(tint)
+    }
+}
+
 /// 玻璃胶囊按钮的文字：和 `OnboardingButtonLabel` 一样高。几颗并排时传 `width: nil`，放进同一个定宽容器里排。
 /// 只有文字，不收图标：玻璃按钮要么只放字，要么只放图标（docs/DESIGN.md 硬规则 26）。
 struct ButtonLabel: View {

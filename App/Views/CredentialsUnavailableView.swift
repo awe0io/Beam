@@ -26,8 +26,7 @@ struct CredentialsUnavailableView: View {
                 Button { isConfirmingDiscard = true } label: {
                     OnboardingButtonLabel(title: String(localized: "重新登录"))
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .secondaryCapsule()
                 .disabled(isRetrying)
             }
         }

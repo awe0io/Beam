@@ -157,10 +157,11 @@ struct RecoveryKeyEntry: View {
                 tint: Color.accentColor,
                 title: String(localized: "暂时查不到通行密钥"),
                 detail: String(localized: "没连上服务器，检查网络后再试一次。"),
-                primaryTitle: nil,
-                primaryAction: {},
-                secondaryTitle: String(localized: "重试"),
-                secondaryAction: { Task { await checkPasskey() } }
+                primaryTitle: String(localized: "重试"),
+                primaryNeedsChat: false,
+                primaryAction: { Task { await checkPasskey() } },
+                secondaryTitle: nil,
+                secondaryAction: {}
             )
 
         case .unsupported:
@@ -208,6 +209,7 @@ struct RecoveryKeyEntry: View {
         title: String,
         detail: String,
         primaryTitle: String?,
+        primaryNeedsChat: Bool = true,
         primaryAction: @escaping () -> Void,
         secondaryTitle: String?,
         secondaryAction: @escaping () -> Void
@@ -229,15 +231,14 @@ struct RecoveryKeyEntry: View {
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
-                .disabled(app.chat == nil)
+                .disabled(primaryNeedsChat && app.chat == nil)
                 .padding(.top, 4)
             }
             if let secondaryTitle {
-                Button(secondaryTitle, action: secondaryAction)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    .padding(.top, primaryTitle == nil ? 4 : 0)
+                Button(action: secondaryAction) {
+                    OnboardingButtonLabel(title: secondaryTitle)
+                }
+                .secondaryCapsule()
             }
         }
         .padding(.vertical, 24)
@@ -280,7 +281,7 @@ struct IdentityResetButton: View {
     var title = String(localized: "重置备份")
     /// 按钮上面的一句话（长的字不塞进玻璃按钮，硬规则 29）。
     var question: String? = nil
-    /// 页面上唯一的出路时用蓝色主按钮，否则普通玻璃。
+    /// 页面上唯一的出路时用蓝色主按钮，否则是浅色的次按钮。
     var prominent = false
     var message = String(localized: "以前的加密消息在这台设备上就再也看不到了（还登录着的其他设备上能看的不受影响），联系人会看到你的安全身份变了。重置后可以重新保存通行密钥，以后的新消息照常。")
 
@@ -342,7 +343,7 @@ struct IdentityResetButton: View {
         if prominent {
             button.buttonStyle(.glassProminent)
         } else {
-            button.buttonStyle(.glass)
+            button.secondaryCapsule()
         }
     }
 

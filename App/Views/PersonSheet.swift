@@ -121,8 +121,7 @@ struct PersonSheet: View {
                             dismiss()
                             onBlock()
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
+                        .secondaryCapsule(tint: .beamDanger)
                         .controlSize(.small)
                     }
                 }

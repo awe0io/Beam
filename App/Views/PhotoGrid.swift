@@ -128,13 +128,18 @@ struct PhotoGrid: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                Button("去设置") {
+                Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } label: {
+                    Text("去设置").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
-                Button("系统相册", action: useSystemPicker)
-                    .buttonStyle(.glassProminent)
+                .secondaryCapsule()
+                Button(action: useSystemPicker) {
+                    Text("系统相册").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
             }
+            .frame(width: 232)
             .buttonBorderShape(.capsule)
             .controlSize(.small)
         }
