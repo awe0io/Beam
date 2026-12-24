@@ -1215,3 +1215,10 @@
 "接受后两边会显示同一组 7 个表情，当面或语音核对一致就能确认是本人。" = "After you accept, both of you see the same 7 emoji. Compare them in person or by voice to confirm it's really them.";
 "别人在聊天里看到的名字，以后随时能改。找人用的账户 ID 先随机给一个，进去后能改" = "The name people see in chats. You can change it anytime. You'll get a random account ID for people to find you, which you can change later";
 "先填姓名，别人靠它认出你" = "Enter a name so people can recognize you";
+"还没打开聊天" = "No chat open";
+"点左边上面的“+”，加个好友或建个群。" = "Use “+” at the top of the sidebar to add a friend or create a group.";
+"在左边点一个聊天。" = "Pick a chat on the left.";
+"添加好友…" = "Add Friend…";
+"新建群聊…" = "New Group…";
+"设置…" = "Settings…";
+"前往" = "Go";

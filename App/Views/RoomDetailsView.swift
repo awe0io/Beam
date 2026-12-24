@@ -13,7 +13,7 @@ struct RoomDetailsView: View {
     let roomID: String
 
     @Environment(AppModel.self) private var app
-    @Environment(\.popToRoot) private var popToRoot
+    @Environment(\.leftRoom) private var leftRoom
     @Environment(\.openChat) private var openChat
     @State private var details: RoomDetails?
     @State private var loadError: String?
@@ -25,6 +25,10 @@ struct RoomDetailsView: View {
     /// 点开主页的那个成员；在主页里点了“拉黑”的先记着，等主页收起。
     @State private var shownMember: RoomDetails.Member?
     @State private var memberToBlock: RoomDetails.Member?
+    #if os(macOS)
+    /// 成员主页里点了“开始聊天”，等它收起来再去。
+    @State private var chatToOpen: ChatRoute?
+    #endif
     /// 群聊成员里点了“拉黑”的那个人，等确认。
     @State private var blockingMember: RoomDetails.Member?
     @State private var isChoosingReportReason = false
@@ -317,9 +321,20 @@ struct RoomDetailsView: View {
             // 主页收起来了再问，不和它的收起动画抢。
             blockingMember = memberToBlock
             memberToBlock = nil
+            #if os(macOS)
+            if let chatToOpen { openChat(chatToOpen) }
+            chatToOpen = nil
+            #endif
         }) { member in
             if let user = MatrixUserID(member.id) {
-                PersonSheet(address: .account(user), knownName: member.name, onBlock: { memberToBlock = member }, open: openChat)
+                PersonSheet(address: .account(user), knownName: member.name, onBlock: { memberToBlock = member }) { route in
+                    #if os(macOS)
+                    // Mac 上换聊天会把这一页换掉：等主页收完再换，不在收到一半时拆掉它挂着的地方。
+                    chatToOpen = route
+                    #else
+                    openChat(route)
+                    #endif
+                }
             }
         }
     }
@@ -495,7 +510,7 @@ struct RoomDetailsView: View {
                     self.error = String(localized: "已拉黑对方，但没能删掉这个聊天：\(error.userMessage)")
                     return
                 }
-                popToRoot()
+                leftRoom(roomID)
             } catch {
                 self.error = error.userMessage
             }
@@ -525,7 +540,7 @@ struct RoomDetailsView: View {
             defer { isWorking = false }
             do {
                 try await chat.leave(roomID: roomID)
-                popToRoot()
+                leftRoom(roomID)
             } catch {
                 self.error = error.userMessage
             }

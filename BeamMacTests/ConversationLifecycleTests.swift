@@ -358,5 +358,84 @@ extension AppTests {
             #expect(await eventually { room.log.olderLoads == 2 })
             page.close()
         }
+
+        // MARK: Mac 上换聊天
+
+        /// 会话页没了、模型交给架子：和 `Page.close()` 一样，只是带着架子。
+        private func leave(_ page: Page, to shelf: ConversationShelf) {
+            page.model.setOnScreen(false)
+            shelf.put(page.model, key: "a")
+        }
+
+        /// 切到别的聊天时文件还没交完：接着发完，发完自己关掉。
+        @Test func theShelfFinishesSending() async throws {
+            let gate = TestGate()
+            let room = FakeRoom(sendGate: gate)
+            let page = await open(FakeChatService(rooms: [room]))
+            let shelf = ConversationShelf()
+            page.model.send(files: [try makeFile("1.txt"), try makeFile("2.txt")])
+            #expect(await eventually { room.log.sending.count == 1 })
+            leave(page, to: shelf)
+            #expect(shelf.model(for: "a") === page.model)
+            gate.open()
+            #expect(await eventually { room.log.sent.count == 2 && shelf.model(for: "a") == nil })
+            page.close()
+        }
+
+        /// 下载也接着下，下好了不弹预览；中途回来还是原来那个模型。
+        @Test func theShelfKeepsDownloading() async throws {
+            let gate = TestGate()
+            let room = FakeRoom(downloadGate: gate)
+            let page = await open(FakeChatService(rooms: [room]))
+            let shelf = ConversationShelf()
+            page.model.open(BeamCore.Attachment(kind: .file, filename: "a.pdf", source: "a"), messageID: "$1")
+            #expect(await eventually { !room.log.downloadsStarted.isEmpty })
+            leave(page, to: shelf)
+            gate.open()
+            #expect(await eventually { page.model.downloading.isEmpty })
+            #expect(room.log.downloadsFinished == ["a": false])
+            #expect(page.model.previewURL == nil)
+            page.close()
+        }
+
+        /// 没在忙的直接关掉；聊天删了，没做完的也不要了。
+        @Test func theShelfLetsGo() async throws {
+            let gate = TestGate()
+            let room = FakeRoom(sendGate: gate)
+            let page = await open(FakeChatService(rooms: [room]))
+            let shelf = ConversationShelf()
+            leave(page, to: shelf)
+            #expect(shelf.model(for: "a") == nil)
+
+            let busy = await open(FakeChatService(rooms: [room]))
+            busy.model.send(files: [try makeFile("1.txt")])
+            #expect(await eventually { room.log.sending.count == 1 })
+            leave(busy, to: shelf)
+            shelf.discard(key: "a")
+            gate.open()
+            await settle()
+            #expect(room.log.sent.isEmpty)
+            page.close()
+            busy.close()
+        }
+
+        /// 键盘划过一个聊天、没停住：不算看过。停住了才标已读。
+        @Test(arguments: [true, false])
+        func passingByIsNotReading(_ leaves: Bool) async throws {
+            let room = FakeRoom()
+            let page = await open(FakeChatService(rooms: [room]))
+            page.model.readDelay = .milliseconds(100)
+            page.model.setAppLocked(false)
+            page.model.setSceneActive(true)
+            page.model.setOnScreen(true)
+            page.model.setAtBottom(true)
+            room.pushMessages([replied])
+            #expect(await eventually { !page.model.messages.isEmpty })
+            #expect(room.log.reads == 0)
+            if leaves { page.model.setOnScreen(false) }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect((room.log.reads > 0) == !leaves)
+            page.close()
+        }
     }
 }

@@ -11,6 +11,8 @@ import UserNotifications
 @MainActor
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 主窗口只要一个，不给“新建标签页”。
+        NSWindow.allowsAutomaticWindowTabbing = false
         if PushNotifications.isSupported {
             UNUserNotificationCenter.current().delegate = PushNotifications.shared
             Task { await PushNotifications.shared.refreshAuthorization() }

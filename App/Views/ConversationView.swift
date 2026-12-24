@@ -13,11 +13,13 @@ import AppKit
 /// 一个会话：消息从旧到新，往上滑到顶加载更早的；底部悬浮的玻璃输入栏。
 struct ConversationView: View {
     let route: ChatRoute
+    /// Mac 上换聊天只要点一下旁边：还没做完的（准备、发送、下载）先放在这里接着做，回来接上。iPhone 上没有。
+    private let shelf: ConversationShelf?
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = ConversationModel()
+    @State private var model: ConversationModel
     @State private var lifetime = ConversationLifetime()
     @FocusState private var inputFocused: Bool
     @State private var isAttaching = false
@@ -34,9 +36,17 @@ struct ConversationView: View {
     /// 群聊里刚拉黑了一个人：顶上提示一下。
     #if os(macOS)
     @State private var macLifecycle = MacAppLifecycle.shared
+    /// 点开的（不是键盘上下键划过来的）：光标直接进输入框，见 `MacNavigator.composerFocus`。
+    @Environment(\.composerFocus) private var composerFocus
     /// Mac 上所在窗口是不是可见且未最小化（配合 `macLifecycle.isAppActive` 判断用户是不是真在看这个会话）。
     @State private var isWindowVisible = true
     #endif
+
+    init(route: ChatRoute, shelf: ConversationShelf? = nil) {
+        self.route = route
+        self.shelf = shelf
+        _model = State(initialValue: shelf?.model(for: route.draftKey) ?? ConversationModel())
+    }
 
     /// 这个会话是不是真的正摆在用户眼前（macOS 上切到别的 App 时 `scenePhase` 常仍为 `.active`，还要看 App 活跃和窗口未最小化）。
     private var isForegroundVisible: Bool {
@@ -157,9 +167,29 @@ struct ConversationView: View {
             .onChange(of: AppLock.shared.isLocked, initial: true) { _, locked in model.setAppLocked(locked) }
             #if os(macOS)
             .background { MacWindowVisibilityProbe(isVisible: $isWindowVisible) }
+            .onChange(of: composerFocus, initial: true) { _, request in
+                guard request > 0 else { return }
+                // 等列表处理完这一下点击，不然焦点又被它拿回去。
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    inputFocused = true
+                }
+            }
+            // Esc：不改了、不回复了。
+            .onExitCommand(perform: model.editing == nil && model.replyingTo == nil ? nil : {
+                if model.editing != nil { model.cancelEditing() } else { model.replyingTo = nil }
+            })
             #endif
             .onAppear {
                 lifetime.model = model
+                lifetime.shelf = shelf
+                lifetime.key = route.draftKey
+                shelf?.take(model, key: route.draftKey)
+                model.saveDraft = { [app, key = route.draftKey] in app.setDraft($0, for: key) }
+                #if os(macOS)
+                // 列表就在旁边，键盘上下键会一路划过好几个聊天：停住了才算看过。
+                model.readDelay = .milliseconds(400)
+                #endif
                 model.setOnScreen(true)
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
                 if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
@@ -722,8 +752,48 @@ struct ConversationView: View {
 @MainActor
 final class ConversationLifetime {
     var model: ConversationModel?
+    /// Mac：没做完的交给它接着做（见 `ConversationShelf`）。
+    var shelf: ConversationShelf?
+    var key = ""
 
-    isolated deinit { model?.close() }
+    isolated deinit {
+        guard let model else { return }
+        if let shelf { shelf.put(model, key: key) } else { model.close() }
+    }
+}
+
+/// Mac 上聊天列表就在会话旁边，随手点另一个聊天很平常：正在准备、等着发、正在下载的不能因此断掉。
+/// 离开时还没做完的会话放在这里做完再关；中途回来就接上原来那个，进度、问位置的提示都还在。
+/// 出了错的留着，回来看得到。主窗口没了（退出登录、关窗口）就全部关掉。
+@MainActor
+final class ConversationShelf {
+    private var models: [String: ConversationModel] = [:]
+
+    func model(for key: String) -> ConversationModel? { models[key] }
+
+    /// 会话页又打开了，归它管。
+    func take(_ model: ConversationModel, key: String) {
+        if models[key] === model { models[key] = nil }
+    }
+
+    func put(_ model: ConversationModel, key: String) {
+        guard model.isBusy else { return model.close() }
+        model.park()
+        if let old = models.updateValue(model, forKey: key), old !== model { old.close() }
+        Task { [weak self, weak model] in
+            while let held = model, held.isBusy {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard let self, let model, self.models[key] === model, !model.hasUnseenResult else { return }
+            self.models[key] = nil
+            model.close()
+        }
+    }
+
+    /// 聊天删掉了：没做完的也不要了。
+    func discard(key: String) { models.removeValue(forKey: key)?.close() }
+
+    isolated deinit { models.values.forEach { $0.close() } }
 }
 
 @MainActor
@@ -783,6 +853,14 @@ final class ConversationModel {
     /// 正在一项项交给 SDK 的几批：关了会话页就不再交后面的。
     private var sendTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var isClosed = false
+    /// 会话页已经离开、只是在把没做完的做完（`ConversationShelf`）：下好了不弹预览，回来再点。
+    @ObservationIgnored private var isParked = false
+    /// 正在交给 SDK 的文字条数：没交成要放回草稿。
+    @ObservationIgnored private var sendingTexts = 0
+    /// 文字没发成、放回草稿时存一份：会话页可能已经不在了，没人替它存。
+    @ObservationIgnored var saveDraft: ((String) -> Void)?
+    /// 看到最后一条以后等多久才标已读（Mac 上列表就在旁边，划过不算看过）。
+    @ObservationIgnored var readDelay: Duration = .zero
     /// 取消“这一项和后面的”时加一：排着的那几批看到变了就不发了。
     @ObservationIgnored private var sendGeneration = 0
     /// 每点一次取消加一。交给 SDK 期间变了：那一项“没发出去”是用户取消的，不报错。
@@ -851,6 +929,14 @@ final class ConversationModel {
     /// 选好的文件还没全交给 SDK（在准备、在查位置、等用户答要不要去掉、在一项项交）：这时关掉会话页，剩下的就不发了。
     /// 看任务不看 `preparingCount`：它在文件拷完时就归零，后面还要查位置。
     var isHandlingFiles: Bool { !preparingTasks.isEmpty || !sendTasks.isEmpty || locationQuestion != nil }
+
+    /// 现在关掉会丢东西：文件没交完、文字没交成、正在下载。
+    var isBusy: Bool { !isClosed && (isHandlingFiles || sendingTexts > 0 || !downloading.isEmpty) }
+
+    /// 离开以后才出的结果（没成功、打了折扣），用户还没看到。
+    var hasUnseenResult: Bool { error != nil || notice != nil }
+
+    func park() { isParked = true }
 
     struct PreparedFile {
         var file: OutgoingFile
@@ -1149,7 +1235,9 @@ final class ConversationModel {
         requestScroll(.bottom)
         let reply = replyingTo
         replyingTo = nil
+        sendingTexts += 1
         Task {
+            defer { sendingTexts -= 1 }
             do {
                 if let reply {
                     try await room.send(text: text, replyingTo: reply.id)
@@ -1166,6 +1254,7 @@ final class ConversationModel {
                     let typing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft = typing.isEmpty ? text : text + "\n" + draft
                 }
+                saveDraft?(composerDraft)
                 if replyingTo == nil { replyingTo = reply }
                 self.error = error.userMessage
             }
@@ -1708,7 +1797,7 @@ final class ConversationModel {
                     let files = LivePhotoFiles(photo: try await photoURL, video: try await videoURL)
                     guard !Task.isCancelled else { return }
                     await showDownloadedImage(attachment, at: files.photo)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, !isParked else { return }
                     if SensitiveMedia.shared.shouldCheck(kind: .image, isOwn: isOwn) {
                         let combined = await SensitiveMedia.shared.checkLivePhoto(
                             photo: files.photo, video: files.video, for: attachment.source)
@@ -1738,8 +1827,8 @@ final class ConversationModel {
                 }
                 guard !Task.isCancelled else { return }
                 if attachment.kind == .image { await showDownloadedImage(attachment, at: url) }
-                // 解码小图期间又点了一下取消（或者页面关了）：不再弹出来。
-                guard !Task.isCancelled else { return }
+                // 解码小图期间又点了一下取消（或者页面关了、切到别的聊天了）：不再弹出来。
+                guard !Task.isCancelled, !isParked else { return }
                 #if os(iOS)
                 if attachment.kind == .image, ImageViewer.canShow(url) {
                     viewedImage = gallery(startingAt: messageID, attachment: attachment, url: url, isOwn: isOwn)
@@ -2121,6 +2210,7 @@ final class ConversationModel {
 
     func setOnScreen(_ onScreen: Bool) {
         isOnScreen = onScreen
+        if onScreen { isParked = false }
         updateVisibility()
         markReadIfNeeded()
     }
@@ -2140,13 +2230,24 @@ final class ConversationModel {
         if let id { PushNotifications.shared.setVisible(id, true) }
     }
 
+    private var seesLastMessage: Bool { isAtBottom && isSceneActive && isOnScreen && !isAppLocked }
+
     /// 别人发来了新消息、用户也看得到最后一条时才发已读回执（往上翻历史或锁屏时不算看过）。
     /// 没发成（断网）不记下，下次来消息、滑到底、回到前台或解锁时再发。
     private func markReadIfNeeded() {
-        guard isAtBottom, isSceneActive, isOnScreen, !isAppLocked, !isMarkingRead, let room,
+        guard seesLastMessage, !isMarkingRead, let room,
               let last = messages.last(where: { !$0.isOwn }), last.id != lastReadID else { return }
         isMarkingRead = true
-        Task { [weak self] in
+        Task { [weak self, readDelay] in
+            if readDelay > .zero {
+                try? await Task.sleep(for: readDelay)
+                guard let self else { return }
+                // 等的时候走开了、往上翻了：不算看过。
+                guard seesLastMessage else {
+                    isMarkingRead = false
+                    return
+                }
+            }
             let marked = await room.markAsRead(publicly: ReadReceipts.sendsPublicly)
             guard let self else { return }
             isMarkingRead = false

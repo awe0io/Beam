@@ -294,14 +294,16 @@ struct IconRow: View {
     let title: String
     let subtitle: String
     var iconSize: CGFloat = 44
+    /// Mac 侧栏里选中的那行是强调色底：圆底和灰字换成白的才看得清。
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: systemImage)
                 .font(.system(size: iconSize * 0.41, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(prominence == .increased ? tint : .white)
                 .frame(width: iconSize, height: iconSize)
-                .background(tint.gradient, in: Circle())
+                .background(prominence == .increased ? AnyShapeStyle(.white) : AnyShapeStyle(tint.gradient), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -309,7 +311,7 @@ struct IconRow: View {
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(.beamSecondary)
+                    .foregroundStyle(prominence == .increased ? Color.white.opacity(0.85) : Color.beamSecondary)
                     .lineLimit(1)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }

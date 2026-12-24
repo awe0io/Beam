@@ -40,8 +40,9 @@ struct BeamApp: App {
                 }
         }
         #if os(macOS)
-        .defaultSize(width: 960, height: 640)
+        .defaultSize(width: 1040, height: 700)
         .commands {
+            MacCommands()
             CommandGroup(after: .appSettings) {
                 Button("锁定 Beam") {
                     MacAppLockController.shared.lockManually()
