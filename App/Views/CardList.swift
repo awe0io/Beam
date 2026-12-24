@@ -27,6 +27,7 @@ struct MePage<Content: View>: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 32)
+                .readingWidth(ReadingWidth.page)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color.beamBackground)
@@ -54,7 +55,7 @@ struct MeSection<Content: View, Footer: View>: View {
             if let header {
                 Text(header)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 7)
                     .accessibilityAddTraits(.isHeader)
@@ -62,7 +63,7 @@ struct MeSection<Content: View, Footer: View>: View {
             MeGroup { content }
             footer
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -116,9 +117,45 @@ struct MeStatusRow: View {
 
     var body: some View {
         MeRow { Text(title) } trailing: {
-            Text(value).foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
+            Text(value).foregroundStyle(tone.color)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 组里一行单选：行尾灰字写现在选的、后面 ⌃⌄，点了弹系统菜单，改了就生效（硬规则 1、10）。
+/// 不直接放 `.pickerStyle(.menu)` 的 Picker：它的值是蓝字，右边还自带一圈缩进，和别的行对不齐。
+struct MeMenuRow<Value: Hashable, Options: View>: View {
+    let title: String
+    let systemImage: String
+    /// 行尾写的字：现在选的那项。
+    let value: String
+    @Binding var selection: Value
+    @ViewBuilder let options: Options
+
+    var body: some View {
+        MeRow { SettingsRowLabel(title, systemImage: systemImage) } trailing: {
+            Menu {
+                Picker(title, selection: $selection) { options }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(value).foregroundStyle(.beamSecondary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
+        }
     }
 }
 
@@ -134,7 +171,7 @@ struct MeActionRow: View {
             MeRow {
                 Text(title).foregroundStyle(isDestructive ? Color.beamDanger : Color.accentColor)
             } trailing: {
-                if isWorking { WaitingDots().foregroundStyle(.secondary) }
+                if isWorking { WaitingDots().foregroundStyle(.beamSecondary) }
             }
         }
         .buttonStyle(MeRowButtonStyle())
@@ -157,7 +194,8 @@ struct MeFootnoteLink: View {
                 .font(.footnote)
                 .foregroundStyle(Color.accentColor)
                 .multilineTextAlignment(.leading)
-                .contentShape(.rect)
+                // 一行小字只有十几点高：上下补到 44 好点，排版不变。
+                .verticalHitPadding(14)
         }
         .buttonStyle(.borderless)
     }
@@ -260,7 +298,7 @@ struct SettingsRowLabel: View {
                 if let detail {
                     Text(detail)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .monospacedDigit()
                 }
             }

@@ -28,16 +28,16 @@ struct AccountLockedView: View {
                 }
                 .secondaryCapsule()
                 .disabled(isChecking || app.isSigningOut)
+                .confirmationDialog("退出登录？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
+                    Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
+                } message: {
+                    Text("这台设备上的聊天记录会删掉。开启过通行密钥的话，解锁后重新登录用通行密钥还能恢复以前的消息。")
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.beamBackground)
         .sensoryFeedback(.error, trigger: app.lockCheckFailed)
-        .confirmationDialog("退出登录？", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
-            Button("退出并删除本机记录", role: .destructive) { Task { await app.signOut() } }
-        } message: {
-            Text("这台设备上的聊天记录会删掉。开启过通行密钥的话，解锁后重新登录用通行密钥还能恢复以前的消息。")
-        }
     }
 
     private func recheck() {

@@ -158,7 +158,7 @@ private struct MemberPickerBody: View {
     private var searchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .accessibilityHidden(true)
             TextField("搜索好友或输入账户 ID", text: $model.input)
                 .textFieldStyle(.plain)
@@ -173,7 +173,7 @@ private struct MemberPickerBody: View {
                 .accessibilityIdentifier("member-username")
             if model.isChecking {
                 WaitingDots()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             } else if !trimmedInput.isEmpty {
                 Button("添加", action: addByID)
                     .buttonStyle(.glass)
@@ -208,7 +208,7 @@ private struct MemberPickerBody: View {
                                 .lineLimit(1)
                             Image(systemName: "xmark.circle.fill")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.beamSecondary)
                         }
                         .padding(.leading, 12)
                         .padding(.trailing, 8)
@@ -231,7 +231,7 @@ private struct MemberPickerBody: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text(trimmedInput.isEmpty ? String(localized: "好友") : String(localized: "匹配的好友"))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .padding(.horizontal, 20)
                 VStack(spacing: 0) {
                     ForEach(Array(filteredContacts.enumerated()), id: \.element.id) { index, contact in
@@ -249,7 +249,7 @@ private struct MemberPickerBody: View {
                 ? String(localized: "还没有聊过天的好友。在上面输入对方在 \(server) 上的账户 ID，点“添加”即可拉人。")
                 : String(localized: "没有匹配的好友。如果对方还不是好友，点上面“添加”按账户 ID 查找。"))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .padding(.horizontal, 4)
         }
     }
@@ -362,14 +362,14 @@ struct NewGroupSheet: View {
                         .accessibilityIdentifier("group-name")
                     Text("不填就按成员的名字显示。群里的消息和文件都端到端加密，被拉的人接受邀请后才能看到。")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .padding(.horizontal, 20)
                 }
 
                 VStack(alignment: .leading, spacing: 7) {
                     Text("成员（\(picker.members.count)）")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .padding(.horizontal, 20)
                     VStack(spacing: 0) {
                         ForEach(Array(picker.members.enumerated()), id: \.element.id) { index, member in

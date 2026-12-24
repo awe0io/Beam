@@ -49,7 +49,7 @@ struct ProfileEditView: View {
                     } trailing: {
                         if let session = app.session {
                             Text(app.handle(session.userID.description))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.beamSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -113,7 +113,7 @@ struct AccountIDView: View {
     @State private var check: Check = .none
     @State private var isConfirming = false
     @State private var isWorking = false
-    @State private var copied = false
+    @State private var copied = 0
     @State private var changes = 0
     @FocusState private var focused: Bool
 
@@ -134,18 +134,19 @@ struct AccountIDView: View {
                     let handle = app.handle(session.userID.description)
                     Button {
                         Clipboard.copy(app.accountIDs.address(session.userID.description))
-                        copied = true
+                        copied += 1
                     } label: {
                         MeRow {
                             Text("现在的").foregroundStyle(Color.primary)
                         } trailing: {
-                            Text(copied ? String(localized: "已拷贝") : handle)
-                                .foregroundStyle(copied ? StatusTone.success.color : .secondary)
+                            Text(copied > 0 ? String(localized: "已拷贝") : handle)
+                                .foregroundStyle(copied > 0 ? StatusTone.success.color : .beamSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
                     }
                     .buttonStyle(MeRowButtonStyle())
+                    .copiedFeedback($copied)
                     .accessibilityLabel(handle)
                     .accessibilityHint("拷贝账户 ID")
                 }
@@ -169,7 +170,7 @@ struct AccountIDView: View {
                                 .accessibilityIdentifier("account-id-new")
                             switch check {
                             case .checking:
-                                WaitingDots().foregroundStyle(.secondary)
+                                WaitingDots().foregroundStyle(.beamSecondary)
                             case .available:
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(StatusTone.success.color)
@@ -189,6 +190,11 @@ struct AccountIDView: View {
                 MeSubmitButton(title: String(localized: "修改"), isWorking: isWorking) { isConfirming = true }
                     .disabled(isWorking || check != .available)
                     .accessibilityIdentifier("account-id-submit")
+                    .confirmationDialog("改成 @\(wanted)？", isPresented: $isConfirming, titleVisibility: .visible) {
+                        Button("确认修改") { change() }
+                    } message: {
+                        Text("改完要到 \(Self.dateText(Self.yearFromNow)) 才能再改。原来的账户 ID 和二维码马上失效，已经加的好友和聊天不受影响。")
+                    }
             }
         }
         .animation(Motion.snappy(reduceMotion), value: load)
@@ -196,11 +202,6 @@ struct AccountIDView: View {
         .sensoryFeedback(.success, trigger: changes)
         .task { await refresh() }
         .task(id: wanted) { await checkWanted() }
-        .confirmationDialog("改成 @\(wanted)？", isPresented: $isConfirming, titleVisibility: .visible) {
-            Button("确认修改") { change() }
-        } message: {
-            Text("改完要到 \(Self.dateText(Self.yearFromNow)) 才能再改。原来的账户 ID 和二维码马上失效，已经加的好友和聊天不受影响。")
-        }
     }
 
     @ViewBuilder private var currentFooter: some View {
@@ -271,7 +272,7 @@ struct AccountIDView: View {
             do {
                 try await app.accountIDs.change(to: name)
                 changes += 1
-                copied = false
+                copied = 0
                 input = ""
             } catch {
                 check = .rejected(Self.message(error))

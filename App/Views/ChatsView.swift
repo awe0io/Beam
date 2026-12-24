@@ -109,7 +109,7 @@ struct ChatsView: View {
                     HStack(alignment: .top, spacing: 8) {
                         StatusCard(tone: .danger, title: String(localized: "没连上服务器"), detail: problem)
                         Spacer(minLength: 0)
-                        if isReconnecting { WaitingDots().foregroundStyle(.secondary).padding(.top, 8) }
+                        if isReconnecting { WaitingDots().foregroundStyle(.beamSecondary).padding(.top, 8) }
                     }
                     .contentShape(.rect)
                 }
@@ -152,6 +152,15 @@ struct ChatsView: View {
                             }
                         }
                     }
+                    .modifier(RoomConfirmations(room: room, invite: $invite, deleting: $deleting) { answer in
+                        switch answer {
+                        case .accept: respond(to: room, accept: true)
+                        case .decline: respond(to: room, accept: false)
+                        case .declineAndBlock(let inviter): respond(to: room, accept: false, blocking: inviter)
+                        case .showInviter(let inviter): inviterShown = ContactLinkTarget(address: .account(inviter))
+                        case .delete: delete(room)
+                        }
+                    })
                     .chatListRow()
                     #if os(iOS)
                     .listRowSeparator(isSearching && room.id == visibleRooms.first?.id ? .hidden : .visible, edges: .top)
@@ -222,38 +231,8 @@ struct ChatsView: View {
                 openChat(.room(id: roomID, name: name, isDirect: true))
             }
         }
-        .confirmationDialog(
-            invite.map { String(localized: "\($0.name) 邀请你聊天") } ?? "",
-            isPresented: Binding(get: { invite != nil }, set: { if !$0 { invite = nil } }),
-            titleVisibility: .visible,
-            presenting: invite
-        ) { room in
-            Button("接受") { respond(to: room, accept: true) }
-            if let inviter = room.inviterID.flatMap({ MatrixUserID($0) }) {
-                Button("看对方主页") { inviterShown = ContactLinkTarget(address: .account(inviter)) }
-            }
-            Button("拒绝", role: .destructive) { respond(to: room, accept: false) }
-            if let inviter = room.inviterID {
-                Button("拒绝并拉黑", role: .destructive) { respond(to: room, accept: false, blocking: inviter) }
-            }
-        } message: { _ in
-            // 姓名谁都能改、能重名：拿不准就去主页看账户 ID，防冒充熟人。
-            Text("不认识就拒绝。姓名可以重复，拿不准是不是本人就看主页上的账户 ID。")
-        }
         .sheet(item: $inviterShown) { target in
             PersonSheet(address: target.address, canChat: false, open: openChat)
-        }
-        .confirmationDialog(
-            deleting.map { String(localized: "删除“\($0.name)”？") } ?? "",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible,
-            presenting: deleting
-        ) { room in
-            Button("删除并退出", role: .destructive) { delete(room) }
-        } message: { room in
-            Text(room.isDirect
-                 ? "会退出这个聊天、从列表里删掉，这台设备上的聊天记录也不留。对方那边的聊天还在。"
-                 : "会退出这个群、从列表里删掉，这台设备上的聊天记录也不留。要回来得有人重新邀请你。")
         }
         .topNotice(String(localized: "没成功"), message: $inviteError)
     }
@@ -305,6 +284,52 @@ struct ChatsView: View {
     }
 }
 
+/// 点邀请、滑出来点“删除”接着问的那一下。挂在那一行上：iOS 26 的确认框从挂着它的地方弹出来，看得出是对哪个聊天说的。
+private struct RoomConfirmations: ViewModifier {
+    enum Answer {
+        case accept, decline, delete
+        case declineAndBlock(String)
+        case showInviter(MatrixUserID)
+    }
+
+    let room: RoomSummary
+    @Binding var invite: RoomSummary?
+    @Binding var deleting: RoomSummary?
+    let onAnswer: (Answer) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                String(localized: "\(room.name) 邀请你聊天"),
+                isPresented: Binding(get: { invite?.id == room.id }, set: { if !$0 { invite = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("接受") { onAnswer(.accept) }
+                if let inviter = room.inviterID.flatMap({ MatrixUserID($0) }) {
+                    Button("看对方主页") { onAnswer(.showInviter(inviter)) }
+                }
+                Button("拒绝", role: .destructive) { onAnswer(.decline) }
+                if let inviter = room.inviterID {
+                    Button("拒绝并拉黑", role: .destructive) { onAnswer(.declineAndBlock(inviter)) }
+                }
+            } message: {
+                // 姓名谁都能改、能重名：拿不准就去主页看账户 ID，防冒充熟人。
+                Text("不认识就拒绝。姓名可以重复，拿不准是不是本人就看主页上的账户 ID。")
+            }
+            .confirmationDialog(
+                String(localized: "删除“\(room.name)”？"),
+                isPresented: Binding(get: { deleting?.id == room.id }, set: { if !$0 { deleting = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("删除并退出", role: .destructive) { onAnswer(.delete) }
+            } message: {
+                Text(room.isDirect
+                     ? "会退出这个聊天、从列表里删掉，这台设备上的聊天记录也不留。对方那边的聊天还在。"
+                     : "会退出这个群、从列表里删掉，这台设备上的聊天记录也不留。要回来得有人重新邀请你。")
+            }
+    }
+}
+
 /// 聊天列表的左右滑（照 Telegram，用户 2026-12-18 定）：往右滑“已读 / 未读”“置顶”，往左滑“删除”“静音”。
 /// 往右滑到底直接标已读 / 未读；往左滑到底不直接删（删了回不来），点了“删除”还要确认。邀请没有滑动操作。
 private struct RoomSwipeActions: ViewModifier {
@@ -338,12 +363,14 @@ private struct RoomSwipeActions: ViewModifier {
                             ? Label("取消置顶", systemImage: "pin.slash")
                             : Label("置顶", systemImage: "pin")
                     }
-                    .tint(.green)
+                    .tint(.beamSuccess)
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive, action: onDelete) {
+                    // 不用 `role: .destructive`：系统会当这一行马上要没了先收走，挂在行上的确认框也跟着没了。
+                    Button(action: onDelete) {
                         Label("删除", systemImage: "trash")
                     }
+                    .tint(.beamDanger)
                     Button {
                         let muted = !room.isMuted
                         run { $0.isMuted = muted } send: { try await $0.setMuted(roomID: room.id, muted) }
@@ -471,7 +498,7 @@ private struct RoomRow: View {
                         // 今天的写钟点、昨天的写“昨天”：过了零点要跟着变（DayClock）。
                         Text(ChatTime.listLabel(for: date, now: max(DayClock.shared.today, .now)))
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .monospacedDigit()
                     }
                     #if os(iOS)
@@ -531,7 +558,7 @@ private struct RoomRow: View {
         if room.membership == .joined, let draft = app.drafts[room.id] {
             Text("\(Text("草稿：").foregroundStyle(Color.accentColor))\(draft.replacingOccurrences(of: "\n", with: " "))")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .lineLimit(ChatListMetrics.previewLineLimit)
         } else if room.membership == .invited {
             Text("邀请你聊天，点一下接受")
@@ -541,12 +568,12 @@ private struct RoomRow: View {
         } else if let sender = senderPrefix, let preview = room.preview {
             Text("\(Text(sender).foregroundStyle(.primary))：\(preview)")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .lineLimit(ChatListMetrics.previewLineLimit)
         } else {
             Text(room.preview ?? " ")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .lineLimit(ChatListMetrics.previewLineLimit)
         }
     }
@@ -577,6 +604,10 @@ private struct AddFriendSheet: View {
     @State private var input = ""
     @State private var isWorking = false
     @State private var error: String?
+    @State private var copied = 0
+    /// 拷过自己的账户 ID：接下来就是等人来加，收起时问通知权限。
+    @State private var handedOutID = false
+    @State private var isShowingQRCode = false
     @FocusState private var focused: Bool
 
     private var contact: ContactAddress? {
@@ -621,16 +652,18 @@ private struct AddFriendSheet: View {
                         Label(error, systemImage: "exclamationmark.circle.fill")
                             .font(.footnote)
                             .foregroundStyle(Color.beamDanger)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, 20)
                             .transition(.opacity)
                     } else if let server = app.session?.userID.server {
                         Text(server == MatrixUserID.beamServer
-                             ? "让对方在“我”页点一下账户 ID 拷贝给你。"
+                             ? "填对方的账户 ID，或者粘贴对方发来的好友链接。"
                              : "填对方在 \(server) 上的账户 ID。别的服务器上的人填完整 ID（比如 @amy:example.com），两边服务器都开了互通才找得到。")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4)
+                            .foregroundStyle(.beamSecondary)
+                            .padding(.horizontal, 20)
                     }
+                    myAccountID
+                        .padding(.top, 12)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
@@ -663,17 +696,74 @@ private struct AddFriendSheet: View {
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: input) {
-                error = MatrixUserID.looksLikeEmail(input) ? String(localized: "加好友填对方的账户 ID，不是邮箱") : nil
+                error = inputProblem
             }
         }
         // 一打开就弹键盘（2026-12-18 录屏：没弹键盘时半屏里只有一个输入框，“开始聊天”孤零零沉在底下）。
         // 键盘升起后面板跟着上移，按钮紧挨键盘上方。
         .onAppear { focused = true }
+        .onDisappear {
+            if handedOutID { Task { await PushNotifications.shared.requestAuthorizationIfNeeded() } }
+        }
         #if os(iOS)
         .presentationDetents([.medium, .large])
         #else
-        .frame(minWidth: 420, minHeight: 260)
+        .frame(minWidth: 420, minHeight: 320)
         #endif
+    }
+
+    /// 打的字明显不对时说为什么；还没打完的（`@`、打到一半的完整 ID 和链接）不催。
+    private var inputProblem: String? {
+        if MatrixUserID.looksLikeEmail(input) { return String(localized: "加好友填对方的账户 ID，不是邮箱") }
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard contact == nil, !text.isEmpty, text != "@", !text.contains(":") else { return nil }
+        return String(localized: "账户 ID 里只有字母、数字和下划线，看看是不是多打了什么")
+    }
+
+    /// 反过来让对方加你：点一下拷贝自己的账户 ID，右边打开二维码。
+    @ViewBuilder private var myAccountID: some View {
+        if let session = app.session {
+            let handle = app.handle(session.userID.description)
+            HStack(spacing: 0) {
+                Button {
+                    Clipboard.copy(app.accountIDs.address(session.userID.description))
+                    copied += 1
+                    handedOutID = true
+                } label: {
+                    MeRow {
+                        Text("我的账户 ID").foregroundStyle(Color.primary)
+                    } trailing: {
+                        Text(copied > 0 ? String(localized: "已拷贝") : handle)
+                            .foregroundStyle(copied > 0 ? StatusTone.success.color : .beamSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .buttonStyle(MeRowButtonStyle())
+                .copiedFeedback($copied)
+                .accessibilityLabel("我的账户 ID \(handle)")
+                .accessibilityHint("拷贝账户 ID")
+                #if os(iOS)
+                Button { isShowingQRCode = true } label: {
+                    Image(systemName: "qrcode")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 53, height: 53)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("我的二维码")
+                .sheet(isPresented: $isShowingQRCode) {
+                    MyQRCodeSheet(
+                        userID: session.userID,
+                        name: app.pendingName ?? app.profile.displayName ?? session.userID.localpart,
+                        avatar: app.profile.avatar)
+                }
+                #endif
+            }
+            .background(Color.beamSurface, in: .beamCard)
+            .clipShape(.beamCard)
+        }
     }
 
     private func start() {

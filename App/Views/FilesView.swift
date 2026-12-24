@@ -64,7 +64,7 @@ struct FilesView: View {
                     .font(.caption.weight(.semibold))
             }
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }

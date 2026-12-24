@@ -87,23 +87,32 @@ enum Motion {
 
 extension Color {
     /// 浅色、深色各一个 sRGB 值的动态颜色（Mac 上同样跟着系统外观走）。
-    static func dynamic(light: UInt32, dark: UInt32) -> Color {
+    /// 系统开了“增强对比度”时用 `highContrastLight` / `highContrastDark`，没给就照旧。
+    static func dynamic(
+        light: UInt32, dark: UInt32, highContrastLight: UInt32? = nil, highContrastDark: UInt32? = nil
+    ) -> Color {
+        func pick(isDark: Bool, isHighContrast: Bool) -> UInt32 {
+            if isDark { return isHighContrast ? highContrastDark ?? dark : dark }
+            return isHighContrast ? highContrastLight ?? light : light
+        }
         func components(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
             (CGFloat((hex >> 16) & 0xFF) / 255, CGFloat((hex >> 8) & 0xFF) / 255, CGFloat(hex & 0xFF) / 255)
         }
-        let (lr, lg, lb) = components(light)
-        let (dr, dg, db) = components(dark)
         #if os(iOS)
         return Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: dr, green: dg, blue: db, alpha: 1)
-                : UIColor(red: lr, green: lg, blue: lb, alpha: 1)
+            let (r, g, b) = components(pick(
+                isDark: traits.userInterfaceStyle == .dark, isHighContrast: traits.accessibilityContrast == .high))
+            return UIColor(red: r, green: g, blue: b, alpha: 1)
         })
         #else
         return Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: dr, green: dg, blue: db, alpha: 1)
-                : NSColor(srgbRed: lr, green: lg, blue: lb, alpha: 1)
+            let match = appearance.bestMatch(from: [
+                .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+            ])
+            let (r, g, b) = components(pick(
+                isDark: match == .darkAqua || match == .accessibilityHighContrastDarkAqua,
+                isHighContrast: match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua))
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
         })
         #endif
     }
@@ -175,7 +184,23 @@ extension Color {
     }
 
     /// 危险、出错的红：偏暗一点的 #D7332A（照 Luma），深色 #FF453A。
-    static var beamDanger: Color { dynamic(light: 0xD7332A, dark: 0xFF453A) }
+    static var beamDanger: Color {
+        dynamic(light: 0xD7332A, dark: 0xFF453A, highContrastLight: 0xB3261E, highContrastDark: 0xFF6961)
+    }
+}
+
+/// 文字用的颜色：写成 `.foregroundStyle(.beamSecondary)`，也能写 `Color.beamSecondary`。
+extension ShapeStyle where Self == Color {
+    /// 说明、次要文字的灰（不用系统的 `.secondary`：浅色只有 3.3–3.4:1，小字看不清）。
+    /// 浅 #636368 在白底、浅灰底、对方气泡上是 6.0 / 5.6 / 5.2:1；深 #98989F 在黑底、卡片、对方气泡上都过 4.5:1。
+    static var beamSecondary: Color {
+        Color.dynamic(light: 0x636368, dark: 0x98989F, highContrastLight: 0x48484A, highContrastDark: 0xC7C7CC)
+    }
+
+    /// 正常、成功的绿，写字、画小图标都够清楚：浅 #187E37（白底 5.2:1），深 #30D158。
+    static var beamSuccess: Color {
+        Color.dynamic(light: 0x187E37, dark: 0x30D158, highContrastLight: 0x0F5F28, highContrastDark: 0x5BE07F)
+    }
 }
 
 /// 圆角只用这几档（DESIGN.md「间距、布局、圆角」），一律连续曲率；按钮、标签、状态用胶囊。
@@ -207,10 +232,10 @@ enum StatusTone {
 
     var color: Color {
         switch self {
-        case .success: .green
+        case .success: .beamSuccess
         case .progress: .accentColor
         case .danger: .beamDanger
-        case .neutral: .secondary
+        case .neutral: .beamSecondary
         }
     }
 }
@@ -223,15 +248,6 @@ extension View {
             .navigationLinkIndicatorVisibility(.hidden)
             .scrollContentBackground(.hidden)
             .background(Color.beamChatBackground)
-        #else
-        self
-        #endif
-    }
-
-    /// iOS 上的大标题；macOS 没有这回事。
-    @ViewBuilder func beamLargeTitle() -> some View {
-        #if os(iOS)
-        navigationBarTitleDisplayMode(.large)
         #else
         self
         #endif

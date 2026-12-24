@@ -48,11 +48,6 @@ struct DeactivateAccountView: View {
             }
         }
         .onChange(of: password) { error = nil }
-        .confirmationDialog("确定注销账号？", isPresented: $isConfirming, titleVisibility: .visible) {
-            Button("注销", role: .destructive, action: submit)
-        } message: {
-            Text("注销后不能恢复，账户 ID 也不会再给别人用。")
-        }
     }
 
     private var appleSection: some View {
@@ -62,7 +57,7 @@ struct DeactivateAccountView: View {
                 if let error {
                     Text(error).foregroundStyle(StatusTone.danger.color)
                 } else {
-                    Text("点了以后用 Apple 确认是你本人。").foregroundStyle(.secondary)
+                    Text("点了以后用 Apple 确认是你本人。").foregroundStyle(.beamSecondary)
                 }
                 MeFootnoteLink(String(localized: "用不了 Apple 确认？改用登录密码")) {
                     error = nil
@@ -80,6 +75,11 @@ struct DeactivateAccountView: View {
     private func submitButton(isDisabled: Bool) -> some View {
         MeSubmitButton(title: String(localized: "注销账号"), isWorking: isWorking, tint: StatusTone.danger.color, action: askToConfirm)
             .disabled(isWorking || isDisabled || app.isChangingRecovery)
+            .confirmationDialog("确定注销账号？", isPresented: $isConfirming, titleVisibility: .visible) {
+                Button("注销", role: .destructive, action: submit)
+            } message: {
+                Text("注销后不能恢复，账户 ID 也不会再给别人用。")
+            }
     }
 
     /// 服务器不收密码确认：到服务器的账号管理网页上注销（网页上会再确认一次）。
@@ -93,7 +93,7 @@ struct DeactivateAccountView: View {
                     Text(error).foregroundStyle(StatusTone.danger.color)
                 } else {
                     Text("这个账号要在服务器的账号管理网页上注销。注销后回到 Beam，这台设备会自动退出。网页上注销时，服务器上的钥匙备份不会先删（备份用你的聊天备份密钥加密，服务器解不开）。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                 }
             }
             .font(.footnote)

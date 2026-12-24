@@ -50,14 +50,11 @@ struct MeView: View {
     @State private var isUploadingAvatar = false
     @State private var avatarError: String?
     @State private var isCheckingSignOut = false
-    @State private var signOutWarning: SignOutRisk?
-    @State private var isExplainingStoreEncryption = false
     @State private var isScanningToSignIn = false
     /// 下载过的附件占的空间；nil 是还没算出来。
     @State private var attachmentCacheSize: Int64?
     @State private var isConfirmingCacheClear = false
     @State private var copiedAccount = 0
-    @State private var showsCopied = false
     @State private var isSearchingSettings = false
     @State private var isShowingQRCode = false
     /// 从搜索跳过来、要滚到并闪一下的那一行。
@@ -136,34 +133,9 @@ struct MeView: View {
             avatarImage = renderer.uiImage
         }
         #endif
-        .confirmationDialog(
-            String(localized: "退出登录？"),
-            isPresented: Binding(get: { signOutWarning != nil }, set: { if !$0 { signOutWarning = nil } }),
-            titleVisibility: .visible,
-            presenting: signOutWarning
-        ) { _ in
-            Button("仍然退出", role: .destructive) { Task { await app.signOut() } }
-        } message: { risk in
-            Text(Self.signOutMessage(risk))
-        }
-        .confirmationDialog("清理附件缓存？", isPresented: $isConfirmingCacheClear, titleVisibility: .visible) {
-            Button("清理", role: .destructive) {
-                Task {
-                    await app.chat?.clearAttachmentCache()
-                    attachmentCacheSize = await app.chat?.attachmentCacheSize()
-                }
-            }
-        } message: {
-            Text("删掉下载过的原文件，聊天记录不受影响，再点开会重新下。")
-        }
         // 每次回到“我”页重新算一次（看过的附件会变多）。
         .task(id: app.chat == nil) { attachmentCacheSize = await app.chat?.attachmentCacheSize() }
         .onAppear { Task { attachmentCacheSize = await app.chat?.attachmentCacheSize() } }
-        .confirmationDialog("重新登录来加密本机数据？", isPresented: $isExplainingStoreEncryption, titleVisibility: .visible) {
-            Button("退出并重新登录") { checkSignOut() }
-        } message: {
-            Text("这台设备上的聊天数据是旧版本建的，存在本机时没有加密。退出后重新登录一次就会加密；以前的消息用通行密钥恢复。")
-        }
         #if os(iOS)
         .sheet(isPresented: $isScanningToSignIn) {
             ScanToSignInView { roomID, name in
@@ -195,9 +167,9 @@ struct MeView: View {
             case .accountID:
                 AccountIDView()
             case .privacyAndSecurity:
-                PrivacyAndSecurityView { isExplainingStoreEncryption = true }
+                PrivacyAndSecurityView()
             case .appLock:
-                PrivacyAndSecurityView(highlightAppLock: true) { isExplainingStoreEncryption = true }
+                PrivacyAndSecurityView(highlightAppLock: true)
             case .blockedUsers:
                 BlockedUsersView()
             case .devices:
@@ -372,9 +344,9 @@ struct MeView: View {
                     Clipboard.copy(app.accountIDs.address(session.userID.description))
                     copiedAccount += 1
                 } label: {
-                    Text(copiedAccount > 0 && showsCopied ? String(localized: "已拷贝账户 ID") : app.handle(session.userID.description))
+                    Text(copiedAccount > 0 ? String(localized: "已拷贝账户 ID") : app.handle(session.userID.description))
                         .font(.system(size: subtitleFontSize))
-                        .foregroundStyle(copiedAccount > 0 && showsCopied ? StatusTone.success.color : .secondary)
+                        .foregroundStyle(copiedAccount > 0 ? StatusTone.success.color : .beamSecondary)
                         .lineLimit(1)
                         // 一行小字只有十几点高：上下补到 44 好点（第二轮审查），排版不变。
                         .verticalHitPadding(14)
@@ -388,13 +360,7 @@ struct MeView: View {
                 .opacity(headerOpacity)
                 .accessibilityLabel("账户 ID \(app.handle(session.userID.description))")
                 .accessibilityHint("拷贝账户 ID")
-                .sensoryFeedback(.success, trigger: copiedAccount)
-                .task(id: copiedAccount) {
-                    guard copiedAccount > 0 else { return }
-                    showsCopied = true
-                    try? await Task.sleep(for: .seconds(1.5))
-                    showsCopied = false
-                }
+                .copiedFeedback($copiedAccount)
             }
             // 新姓名没传到服务器：连上网后会自动重试，点“重试”马上再来一次。
             if app.nameSyncFailed {
@@ -536,7 +502,7 @@ struct MeView: View {
                             }
                             .foregroundStyle(.tint)
                         } trailing: {
-                            if isUploadingAvatar { WaitingDots().foregroundStyle(.secondary) }
+                            if isUploadingAvatar { WaitingDots().foregroundStyle(.beamSecondary) }
                         }
                     }
                     .buttonStyle(MeRowButtonStyle())
@@ -586,31 +552,24 @@ struct MeView: View {
                     MeDivider()
                 }
                 // 常用设置放在“我”首页，单选用系统菜单、改了立即生效（硬规则 1、5、10）。
-                MeRow {
-                    SettingsRowLabel(String(localized: "外观"), systemImage: "circle.lefthalf.filled")
-                } trailing: {
-                    Picker("外观", selection: $appearance) {
-                        ForEach(AppAppearance.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
+                MeMenuRow(
+                    title: String(localized: "外观"), systemImage: "circle.lefthalf.filled", value: appearance.title,
+                    selection: $appearance
+                ) {
+                    ForEach(AppAppearance.allCases) { option in
+                        Text(option.title).tag(option)
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("me-appearance")
                 }
+                .accessibilityIdentifier("me-appearance")
                 .searchHighlight("appearance", highlightedRow)
                 MeDivider()
-                // 单选用系统菜单，改了就生效（硬规则 1、10）。
-                MeRow {
-                    SettingsRowLabel(String(localized: "自动下载文件"), systemImage: "arrow.down.circle")
-                } trailing: {
-                    Picker("自动下载文件", selection: $autoDownload) {
-                        ForEach(AutoDownload.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
+                MeMenuRow(
+                    title: String(localized: "自动下载文件"), systemImage: "arrow.down.circle", value: autoDownload.title,
+                    selection: $autoDownload
+                ) {
+                    ForEach(AutoDownload.allCases) { option in
+                        Text(option.title).tag(option)
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
                 }
                 .searchHighlight("autoDownload", highlightedRow)
                 MeDivider()
@@ -621,16 +580,26 @@ struct MeView: View {
                         Button { isConfirmingCacheClear = true } label: {
                             MeRow { attachmentCacheLabel } trailing: {
                                 Text(FileSize.string(bytes: attachmentCacheSize))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.beamSecondary)
                                     .monospacedDigit()
                             }
                         }
                         .buttonStyle(MeRowButtonStyle())
                         .accessibilityHint("清理下载过的原文件")
+                        .confirmationDialog("清理附件缓存？", isPresented: $isConfirmingCacheClear, titleVisibility: .visible) {
+                            Button("清理", role: .destructive) {
+                                Task {
+                                    await app.chat?.clearAttachmentCache()
+                                    self.attachmentCacheSize = await app.chat?.attachmentCacheSize()
+                                }
+                            }
+                        } message: {
+                            Text("删掉下载过的原文件，聊天记录不受影响，再点开会重新下。")
+                        }
                     } else {
                         MeRow { attachmentCacheLabel } trailing: {
                             if attachmentCacheSize == 0 {
-                                Text("空").foregroundStyle(.secondary)
+                                Text("空").foregroundStyle(.beamSecondary)
                             }
                         }
                         .accessibilityElement(children: .combine)
@@ -667,18 +636,19 @@ struct MeView: View {
                 // 先让服务器作废这台设备的令牌，再清钥匙串；等服务器时行尾三个小点。
                 // 先看退出会不会丢聊天记录（最后一台设备又没开恢复密码），会丢就红字确认。
                 Button(role: .destructive) {
-                    checkSignOut()
+                    isCheckingSignOut = true
                 } label: {
                     MeRow {
                         Text("退出登录").foregroundStyle(Color.beamDanger)
                     } trailing: {
-                        if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { WaitingDots().foregroundStyle(.secondary) }
+                        if app.isSigningOut || isCheckingSignOut || app.isChangingRecovery { WaitingDots().foregroundStyle(.beamSecondary) }
                     }
                 }
                 .buttonStyle(MeRowButtonStyle())
                 .searchHighlight("signOut", highlightedRow)
                 // 正在换恢复密码时不能退：服务器换好了旧的就作废，新的还没交到用户手上（#69）。
                 .disabled(app.isSigningOut || isCheckingSignOut || app.isChangingRecovery)
+                .signOut($isCheckingSignOut)
                 MeDivider(inset: 20)
                 // 上架要求 App 内能注销（#49）。放在退出登录下面，同样红字。
                 NavigationLink(value: MeRoute.deactivate) {
@@ -692,6 +662,7 @@ struct MeView: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 32)
+        .readingWidth(ReadingWidth.page)
     }
 
     #if os(iOS)
@@ -718,30 +689,6 @@ struct MeView: View {
     }
     #endif
 
-    static func signOutMessage(_ risk: SignOutRisk) -> String {
-        switch risk {
-        case .losesHistory: String(localized: "这是你最后一台登录着的设备，又还没开启通行密钥。退出后以前的消息将无法恢复。")
-        case .noRecovery: String(localized: "你还没用通行密钥保存聊天备份。别的设备不一定有这台的所有消息钥匙，退出后部分历史记录可能看不到了。先去“隐私和安全 → 通行密钥”开启再退更稳妥。")
-        case .unsavedRecoveryKey: String(localized: "通行密钥还没保存完成。退出后换设备将无法恢复以前的消息，先去“隐私和安全 → 通行密钥”完成保存再退出。")
-        case .backupNotUploaded: String(localized: "这台设备上还有一些聊天钥匙没传到服务器（可能是没网）。现在退出，最近的一些消息以后可能解不开。连上网等一会儿再退更稳妥。")
-        case .unknown, .none: String(localized: "现在连不上服务器，不确定通行密钥和其他设备的状态。没开启通行密钥的话，退出后可能看不到以前的消息。")
-        }
-    }
-
-    private func checkSignOut() {
-        guard !isCheckingSignOut else { return }
-        isCheckingSignOut = true
-        Task {
-            let risk = await app.signOutRisk()
-            isCheckingSignOut = false
-            if risk == .none {
-                await app.signOut()
-            } else {
-                signOutWarning = risk
-            }
-        }
-    }
-
     /// 服务器开了苹果登录、这个包签上了才有这一行。
     private var showsApple: Bool { AppleSignIn.isSupported && app.appleLinked != nil }
 
@@ -756,6 +703,56 @@ struct MeView: View {
         } else if app.recovery == .disabled
                     || (PasskeyService.isSupported && app.recovery == .enabled && app.passkeyState == .none) {
             Text("未设通行密钥").foregroundStyle(StatusTone.progress.color)
+        }
+    }
+}
+
+extension View {
+    /// 退出登录：`isRequested` 变成 true 就先看退出会不会丢聊天记录（看的时候一直是 true，行尾能放三个小点），
+    /// 不会丢直接退，会丢就从这一行弹出来红字确认。
+    func signOut(_ isRequested: Binding<Bool>) -> some View {
+        modifier(SignOutFlow(isRequested: isRequested))
+    }
+}
+
+private struct SignOutFlow: ViewModifier {
+    @Binding var isRequested: Bool
+    @Environment(AppModel.self) private var app
+    @State private var warning: SignOutRisk?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isRequested) { _, requested in
+                guard requested else { return }
+                Task {
+                    let risk = await app.signOutRisk()
+                    isRequested = false
+                    if risk == .none {
+                        await app.signOut()
+                    } else {
+                        warning = risk
+                    }
+                }
+            }
+            .confirmationDialog(
+                String(localized: "退出登录？"),
+                isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
+                titleVisibility: .visible,
+                presenting: warning
+            ) { _ in
+                Button("仍然退出", role: .destructive) { Task { await app.signOut() } }
+            } message: { risk in
+                Text(Self.message(risk))
+            }
+    }
+
+    private static func message(_ risk: SignOutRisk) -> String {
+        switch risk {
+        case .losesHistory: String(localized: "这是你最后一台登录着的设备，又还没开启通行密钥。退出后以前的消息将无法恢复。")
+        case .noRecovery: String(localized: "你还没用通行密钥保存聊天备份。别的设备不一定有这台的所有消息钥匙，退出后部分历史记录可能看不到了。先去“隐私和安全 → 通行密钥”开启再退更稳妥。")
+        case .unsavedRecoveryKey: String(localized: "通行密钥还没保存完成。退出后换设备将无法恢复以前的消息，先去“隐私和安全 → 通行密钥”完成保存再退出。")
+        case .backupNotUploaded: String(localized: "这台设备上还有一些聊天钥匙没传到服务器（可能是没网）。现在退出，最近的一些消息以后可能解不开。连上网等一会儿再退更稳妥。")
+        case .unknown, .none: String(localized: "现在连不上服务器，不确定通行密钥和其他设备的状态。没开启通行密钥的话，退出后可能看不到以前的消息。")
         }
     }
 }
@@ -787,7 +784,7 @@ private struct NotificationsRow: View {
         Button(action: open) {
             MeRow { SettingsRowLabel("通知", systemImage: "bell.badge") } trailing: {
                 Text(push.isAllowed ? "已开启" : "未开启")
-                    .foregroundStyle(push.isAllowed ? Color.green : Color.accentColor)
+                    .foregroundStyle(push.isAllowed ? Color.beamSuccess : Color.accentColor)
                 MeChevron()
             }
         }
@@ -940,7 +937,7 @@ private struct AdvancedView: View {
     private func valueRow(_ title: String, _ value: String, systemImage: String) -> some View {
         MeRow { SettingsRowLabel(title, systemImage: systemImage) } trailing: {
             Text(value)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .monospacedDigit()
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -964,7 +961,7 @@ private struct AcknowledgementsView: View {
                                 Text(item.what)
                                 Text(verbatim: "\(item.who) · \(item.license)")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.beamSecondary)
                             }
                         } trailing: {
                             MeChevron()

@@ -19,7 +19,7 @@ struct LegalLinksText: View {
         // LocalizedStringKey 把 Markdown 链接变成可点文本，再用 OpenURLAction 截获打开原生页面。
         Text(LocalizedStringKey(prefix.map { "\($0) \(links)" } ?? links))
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .tint(Color.accentColor)
             .multilineTextAlignment(alignment)
             .environment(\.openURL, OpenURLAction { url in

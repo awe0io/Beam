@@ -211,7 +211,7 @@ struct ClipboardImageBanner: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }

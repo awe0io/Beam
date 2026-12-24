@@ -62,11 +62,6 @@ struct ServerAdminSheet: View {
         .task { await load() }
         .sensoryFeedback(.success, trigger: justIssued)
         .sensoryFeedback(.success, trigger: policy?.requiresInvite) { old, new in old != nil && new != nil }
-        .confirmationDialog("关掉邀请码？", isPresented: $isConfirmingOff, titleVisibility: .visible) {
-            Button("关掉并收回邀请码", role: .destructive) { setInviteRequired(false) }
-        } message: {
-            Text("关掉后，有邮箱就能注册。发出去还没用的邀请码会全部作废，再打开也不会恢复。")
-        }
         .topNotice(String(localized: "没办成"), message: $error)
         .topNotice(String(localized: "已拷贝"), message: $notice, tone: .success)
         #if os(iOS)
@@ -91,11 +86,16 @@ struct ServerAdminSheet: View {
                 HStack {
                     Text("注册要邀请码")
                     Spacer(minLength: 8)
-                    if switchingTo != nil { WaitingDots().foregroundStyle(.secondary) }
+                    if switchingTo != nil { WaitingDots().foregroundStyle(.beamSecondary) }
                 }
             }
             .disabled(switchingTo != nil || issuing != nil || (invitesOn && policy?.requiresEmail == false))
             .accessibilityIdentifier("admin-invite-required")
+            .confirmationDialog("关掉邀请码？", isPresented: $isConfirmingOff, titleVisibility: .visible) {
+                Button("关掉并收回邀请码", role: .destructive) { setInviteRequired(false) }
+            } message: {
+                Text("关掉后，有邮箱就能注册。发出去还没用的邀请码会全部作废，再打开也不会恢复。")
+            }
         } footer: {
             if policy?.requiresEmail == false {
                 Text("这台服务器注册不验证邮箱，邀请码不能关。")
@@ -145,10 +145,10 @@ struct ServerAdminSheet: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title(of: kind)).foregroundStyle(.primary)
-                            Text(detail(of: kind)).font(.footnote).foregroundStyle(.secondary)
+                            Text(detail(of: kind)).font(.footnote).foregroundStyle(.beamSecondary)
                         }
                         Spacer(minLength: 8)
-                        if issuing == kind { WaitingDots().foregroundStyle(.secondary) }
+                        if issuing == kind { WaitingDots().foregroundStyle(.beamSecondary) }
                     }
                     .contentShape(Rectangle())
                 }
@@ -205,7 +205,7 @@ struct ServerAdminSheet: View {
                 }
             } else if activeTokens.isEmpty {
                 Text("没有还能用的邀请码")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             } else {
                 ForEach(activeTokens) { token in
                     TokenRow(token: token, server: serverForShare, isNew: token.token == justIssued, isRevoking: revoking.contains(token.token),
@@ -324,12 +324,12 @@ private struct TokenRow: View {
                 Text(usage)
                     .font(.footnote)
                     .monospacedDigit()
-                    .foregroundStyle(isNew ? Color.accentColor : .secondary)
+                    .foregroundStyle(isNew ? Color.accentColor : .beamSecondary)
             }
             Spacer(minLength: 8)
             if isRevoking {
                 WaitingDots()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .frame(height: 44)
             } else {
                 ShareLink(item: shareText) {
@@ -381,7 +381,7 @@ private struct ResetPasswordSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(result.name) 的新密码")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                         Text(result.password)
                             .font(.title3.monospaced())
                             .textSelection(.enabled)
@@ -422,25 +422,25 @@ private struct ResetPasswordSection: View {
                 HStack {
                     Text("重置密码")
                     Spacer()
-                    if isWorking { WaitingDots().foregroundStyle(.secondary) }
+                    if isWorking { WaitingDots().foregroundStyle(.beamSecondary) }
                 }
                 .contentShape(Rectangle())
             }
             .disabled(isWorking || username.trimmingCharacters(in: .whitespaces).isEmpty)
+            .confirmationDialog(
+                String(localized: "重置 \(confirming?.name ?? "") 的密码？"), isPresented: Binding(
+                    get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                titleVisibility: .visible, presenting: confirming
+            ) { target in
+                Button("重置，已登录的设备不动") { reset(target, logoutDevices: false) }
+                Button("重置，并让他所有设备退出", role: .destructive) { reset(target, logoutDevices: true) }
+            } message: { target in
+                Text("\(target.userID) 的旧密码马上失效。怀疑账号被别人用了，就让所有设备退出；退出后没开通行密钥的话，以前的加密消息可能看不到。")
+            }
         } header: {
             Text("帮人重置密码")
         } footer: {
             Text("生成一个新密码，只显示在这台设备上，不经过管理房间。转交给他，让他登录后在“我 → 登录密码”换掉。")
-        }
-        .confirmationDialog(
-            String(localized: "重置 \(confirming?.name ?? "") 的密码？"), isPresented: Binding(
-                get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-            titleVisibility: .visible, presenting: confirming
-        ) { target in
-            Button("重置，已登录的设备不动") { reset(target, logoutDevices: false) }
-            Button("重置，并让他所有设备退出", role: .destructive) { reset(target, logoutDevices: true) }
-        } message: { target in
-            Text("\(target.userID) 的旧密码马上失效。怀疑账号被别人用了，就让所有设备退出；退出后没开通行密钥的话，以前的加密消息可能看不到。")
         }
     }
 

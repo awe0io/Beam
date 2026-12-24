@@ -95,8 +95,11 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// “添加好友”里填的人：只填账户 ID 就是和自己同一台服务器的，
-    /// 填完整 ID（`@lin:example.com`，`@` 可省）就照填的。去掉空白、转小写；不合规返回 nil。
+    /// 填完整 ID（`@lin:example.com`，`@` 可省）就照填的；粘贴的是好友链接（“我的二维码”分享出来的那种）就认链接。
+    /// 去掉空白、转小写；不合规返回 nil。
     public static func contact(fromInput input: String, defaultServer: String) -> ContactAddress? {
+        let link = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if link.contains("://") || link.lowercased().hasPrefix("matrix:u/") { return fromQRCode(link) }
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text.hasPrefix("@") { text.removeFirst() }
         if text.contains(":") { return MatrixUserID("@" + text).map(ContactAddress.account) }

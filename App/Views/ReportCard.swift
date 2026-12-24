@@ -57,7 +57,7 @@ struct ReportCard: View {
                 field(String(localized: "原因"), value: reason)
                 Text(reasonNote)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
             }
             if case .message(let message) = report, let text = message.serverText {
                 field(String(localized: "服务器看到的原文"), value: text)
@@ -109,7 +109,7 @@ struct ReportCard: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
             Text(value)
                 .font(.subheadline)
                 .textSelection(.enabled)
@@ -159,7 +159,7 @@ struct ReportCard: View {
         if canRedact || status != nil || isLoading || loadFailed {
             HStack(spacing: 8) {
                 if isLoading {
-                    WaitingDots().foregroundStyle(.secondary)
+                    WaitingDots().foregroundStyle(.beamSecondary)
                 } else if loadFailed {
                     // 断网等临时问题：按钮全靠问服务器的结果，问不到就给个重试，不然这张卡片没法处理（Codex 审查）。
                     Text("没问到服务器")

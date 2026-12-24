@@ -41,7 +41,7 @@ struct LegalDocumentView: View {
             VStack(alignment: .leading, spacing: 24) {
                 Text("最后更新：\(document.updatedDate)")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .monospacedDigit()
 
                 switch document {
@@ -200,7 +200,7 @@ struct LegalDocumentView: View {
     private func bullet(_ text: LocalizedStringResource) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: "·")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
             Text(text)
                 .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)
@@ -214,7 +214,7 @@ struct LegalDocumentView: View {
         text.append(AttributedString(localized: detail))
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: "·")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
             Text(text)
                 .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)

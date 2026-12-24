@@ -325,6 +325,11 @@ private struct RecoverySetupPrompt: ViewModifier {
     @Environment(AppModel.self) private var app
     @State private var isShowing = false
 
+    private struct NotificationAsk: Equatable {
+        let isReady: Bool
+        let hasChats: Bool
+    }
+
     private var canAskForNotifications: Bool {
         app.roomsSettled && !isShowing && !app.presentsRecoverySetup
     }
@@ -339,12 +344,18 @@ private struct RecoverySetupPrompt: ViewModifier {
             .sheet(isPresented: $isShowing, onDismiss: { app.dismissRecoverySetup() }) {
                 RecoveryKeySheet(isPresented: $isShowing)
             }
-            // 通知权限：第一次进到聊天列表时问，不和开启通行密钥的面板撞在一起（docs/M4.md）。
-            .task(id: canAskForNotifications) {
+            // 通知权限：有了第一个聊天（或收到第一个邀请）才问，这时才看得出通知有什么用；不和开启通行密钥的面板
+            // 撞在一起（docs/M4.md）。把账户 ID 给了别人、等人来加的，在“我的二维码”“添加好友”收起时问。
+            .task(id: NotificationAsk(isReady: canAskForNotifications, hasChats: !app.rooms.isEmpty)) {
                 guard canAskForNotifications else { return }
                 try? await Task.sleep(for: .seconds(1.5))
                 guard !Task.isCancelled, canAskForNotifications else { return }
-                await PushNotifications.shared.requestAuthorizationIfNeeded()
+                if app.rooms.isEmpty {
+                    // 还没有聊天先不问；以前给过权限的照样要 token。
+                    await PushNotifications.shared.refreshAuthorization()
+                } else {
+                    await PushNotifications.shared.requestAuthorizationIfNeeded()
+                }
             }
     }
 }

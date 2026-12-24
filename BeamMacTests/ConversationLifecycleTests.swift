@@ -84,6 +84,36 @@ extension AppTests {
             page.close()
         }
 
+        private let replied = ChatMessage(
+            id: "$replied", senderID: "@lin:beam.example.com", senderName: "小林", isOwn: false, kind: .text("看看这个"), date: .now)
+
+        /// 回复时发文件：第一个带上回复的那条，后面的不带，回复条收起来。
+        @Test func theFirstFileCarriesTheReply() async throws {
+            let room = FakeRoom()
+            let page = await open(FakeChatService(rooms: [room]))
+            page.model.startReplying(to: replied)
+            page.model.send(files: [try makeFile("1.txt"), try makeFile("2.txt")])
+            #expect(page.model.replyingTo == nil)
+            #expect(await eventually { room.log.sent.count == 2 })
+            #expect(room.log.repliedTo == ["$replied", nil])
+            #expect(page.model.replyingTo == nil)
+            page.close()
+        }
+
+        /// 问位置时选了不发：回复条放回来。
+        @Test func decliningToSendKeepsTheReply() async throws {
+            let room = FakeRoom()
+            let page = await open(FakeChatService(rooms: [room]))
+            page.model.startReplying(to: replied)
+            page.model.send(files: [try makeFile("1.jpg", try photoWithLocation())])
+            #expect(await eventually { page.model.locationQuestion != nil })
+            #expect(page.model.replyingTo == nil)
+            page.model.answerLocation(removing: nil)
+            #expect(page.model.replyingTo?.id == "$replied")
+            #expect(room.log.sending.isEmpty)
+            page.close()
+        }
+
         @Test func closingWhilePreparingSendsNothing() async throws {
             let gate = TestGate()
             let room = FakeRoom(limitGate: gate)

@@ -107,7 +107,7 @@ struct PhotoGrid: View {
         HStack(spacing: 12) {
             Text("Beam 只能看到你选的部分照片")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.beamSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("选照片") { model.manageLimitedSelection() }
                 .font(.footnote.weight(.semibold))

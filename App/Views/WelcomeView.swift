@@ -113,7 +113,7 @@ struct WelcomeView: View {
                     .font(.headline)
                 Text(feature.detail)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.beamSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -49,7 +49,7 @@ struct AppleAccountView: View {
             }
         }
         AppleContinueButton(action: link)
-            .overlay { if isWorking { WaitingDots().foregroundStyle(.secondary).offset(x: 134) } }
+            .overlay { if isWorking { WaitingDots().foregroundStyle(.beamSecondary).offset(x: 134) } }
             .disabled(isWorking || password.isEmpty)
             .frame(maxWidth: .infinity)
     }

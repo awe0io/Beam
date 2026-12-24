@@ -75,7 +75,7 @@ struct PersonSheet: View {
                                 .lineLimit(1)
                             if isChecking {
                                 WaitingDots()
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.beamSecondary)
                             }
                         }
                         Button {
@@ -84,13 +84,13 @@ struct PersonSheet: View {
                         } label: {
                             Text(copied > 0 ? String(localized: "已拷贝") : handle)
                                 .font(.subheadline)
-                                .foregroundStyle(copied > 0 ? StatusTone.success.color : .secondary)
+                                .foregroundStyle(copied > 0 ? StatusTone.success.color : .beamSecondary)
                                 .verticalHitPadding(12)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "账户 ID \(handle)"))
                         .accessibilityHint(String(localized: "拷贝账户 ID"))
-                        .sensoryFeedback(.success, trigger: copied)
+                        .copiedFeedback($copied)
                     }
                     .padding(.vertical, 24)
                     .padding(.horizontal, 20)
@@ -100,7 +100,7 @@ struct PersonSheet: View {
                     if isSelf {
                         Text("这是你自己。")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .multilineTextAlignment(.center)
                     } else if let error {
                         Label(error, systemImage: "exclamationmark.circle.fill")
@@ -111,7 +111,7 @@ struct PersonSheet: View {
                     } else if isCrossServer {
                         Text("对方在 \(address.server) 上，两边服务器都开了互通才能聊天。")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 8)
                     }

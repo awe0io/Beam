@@ -90,7 +90,7 @@ struct MyQRCodeSheet: View {
                         }
                         Text(app.handle(userID.description))
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.beamSecondary)
                             .textSelection(.enabled)
                     }
                     .padding(.vertical, 24)
@@ -102,7 +102,7 @@ struct MyQRCodeSheet: View {
                          ? "别人用手机相机或 Beam 里的“扫一扫”扫它，就能和你开始加密聊天。"
                          : "别人在 Beam 里点“扫一扫”扫它，或者“添加好友”填你的账户 ID，就能和你开始加密聊天。")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.beamSecondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 8)
 
@@ -118,7 +118,7 @@ struct MyQRCodeSheet: View {
                     }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
-                    .sensoryFeedback(.success, trigger: copied)
+                    .copiedFeedback($copied)
                 }
                 .padding(16)
                 .frame(maxWidth: 520)
@@ -130,6 +130,8 @@ struct MyQRCodeSheet: View {
         }
         // 可能刚在另一台设备上改过：打开时再问一次，问到了二维码跟着换。
         .task { try? await app.accountIDs.refreshOwn() }
+        // 刚把二维码给人看过，接下来就是等人来加：这时问通知权限，看得出有什么用。
+        .onDisappear { Task { await PushNotifications.shared.requestAuthorizationIfNeeded() } }
         .presentationDetents([.large])
     }
 

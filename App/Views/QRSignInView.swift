@@ -264,7 +264,7 @@ struct QRSignInView: View {
                 .overlay(alignment: .trailing) {
                     if model.codeIsComplete {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(.beamSuccess)
                             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                             .offset(x: 4)
                     }
@@ -328,7 +328,7 @@ struct QRSignInView: View {
     private func detail(_ text: String) -> some View {
         Text(text)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.beamSecondary)
             .multilineTextAlignment(.center)
     }
 
