@@ -230,6 +230,11 @@ import Testing
         ("amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
         // “我的二维码”分享出来的链接直接粘贴进来。
         (" https://beam.awe0.com/u/amy ", .username("amy", server: "beam.awe0.com")),
+        // 没带 https:// 的、夹在一段话里的也认。
+        ("Beam.awe0.com/u/amy", .username("amy", server: "beam.awe0.com")),
+        ("加我 https://beam.awe0.com/u/amy，等你", .username("amy", server: "beam.awe0.com")),
+        ("Add me (https://beam.awe0.com/u/amy).", .username("amy", server: "beam.awe0.com")),
+        ("我是 https://matrix.to/#/@amy:example.com 。", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
         ("https://matrix.to/#/@amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
         ("matrix:u/amy:example.com", .account(MatrixUserID(localpart: "amy", server: "example.com"))),
     ])
@@ -238,7 +243,8 @@ import Testing
     }
 
     @Test(arguments: ["", "@", "林", "a b", "@amy:", "amy:exa mple.com",
-                      "https://beam.awe0.com/", "https://example.com/u/amy"])
+                      "https://beam.awe0.com/", "https://example.com/u/amy",
+                      "beam.awe0.com/u/", "看看 https://example.com/u/amy"])
     func rejects(input: String) {
         #expect(MatrixUserID.contact(fromInput: input, defaultServer: "beam.awe0.com") == nil)
     }
