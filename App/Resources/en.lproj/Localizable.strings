@@ -200,7 +200,7 @@
 "注册时给了你一串恢复密码，但还没点“我已经存好了”。存好了就不用管；没存就换一个新的，旧的那串作废。" = "You got a recovery key when you registered but never tapped “I've Saved It”. If you saved it, you're all set. If not, get a new one and the old one stops working.";
 "欢迎使用 Beam" = "Welcome to Beam";
 "消息和文件端到端加密，只有你和对方能看到。" = "Messages and files are end-to-end encrypted. Only you and the people you chat with can see them.";
-"原画质互传" = "Original Quality";
+"原画质发送" = "Original Quality";
 "照片、视频、文件原样传送，一个像素都不压缩。" = "Photos, videos and files are sent as they are, without compressing a single pixel.";
 "手机电脑互通" = "Phone and Computer";
 "自己的手机和电脑之间，随手互传。" = "Send files between your own phone and computer anytime.";

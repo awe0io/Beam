@@ -20,26 +20,36 @@ struct WelcomeView: View {
     @AppStorage(WelcomeView.playedKey) private var hasPlayed = false
     @State private var isPlaying = true
     @State private var showsSkip = false
+    /// 开场的画面已经盖满窗口。
+    @State private var isCovered = false
     @State private var isLeaving = false
     @State private var hasContinued = false
     @State private var windowSize = CGSize.zero
 
+    /// 深色画面正在放：出“跳过”，收起状态栏（浅色外观下状态栏是黑字，压在深底上看不见）。
+    private var isDark: Bool { showsSkip && !hasPlayed && !isLeaving }
+
     var body: some View {
-        resting
+        // 开头一段隔着毛玻璃能看到底下，标志先不放，不然会在上面那颗后面糊出一圈蓝影。
+        resting(showsMark: isCovered || !isPlaying)
             .glassIntro(Self.intro, isPresented: $isPlaying)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
             .overlay {
                 // 跳过：库自带的跳过是一帧硬切（深蓝直接变白），自己盖上底色和标志，淡过去再走。
-                if isLeaving { resting.transition(.opacity) }
+                if isLeaving { resting(showsMark: true).transition(.opacity) }
             }
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                if showsSkip, !hasPlayed, !isLeaving {
+                if isDark {
                     skipButton.transition(.opacity)
                 }
             }
-            .animation(Motion.standard(reduceMotion), value: showsSkip)
-            .animation(Motion.standard(reduceMotion), value: hasPlayed)
+            .animation(Motion.standard(reduceMotion), value: isDark)
+            // 库的标题是固定字号，说明跟着系统字号走又不能滚动，再大就把按钮挤出屏幕。
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            #if os(iOS)
+            .statusBarHidden(isDark)
+            #endif
             .sensoryFeedback(.selection, trigger: isLeaving)
             .sensoryFeedback(.success, trigger: hasPlayed) { _, played in played }
             .onAppear {
@@ -54,15 +64,17 @@ struct WelcomeView: View {
                 // 前面 1.5 秒是标志在开屏底色上，等画面转暗了再出“跳过”。
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0.3 : 1.9))
                 showsSkip = true
+                try? await Task.sleep(for: .seconds(1.6))
+                isCovered = true
             }
     }
 
     /// 开场底下垫的一层：页面底色，正中一颗静止的标志，和登录页接手的第一帧一样。
     /// 减弱动态效果时登录页不从正中接手，这里也就不放标志。
-    private var resting: some View {
+    private func resting(showsMark: Bool) -> some View {
         ZStack {
             Color.beamChatBackground
-            if !reduceMotion {
+            if showsMark, !reduceMotion {
                 let side = WelcomeMark.side(in: windowSize)
                 Image("WelcomeMark")
                     .resizable()
@@ -121,7 +133,7 @@ struct WelcomeView: View {
         pages: [
             .mark("欢迎使用 Beam", message: "消息和文件端到端加密，只有你和对方能看到。")
                 .background(.color(.ownBubble)),
-            .symbols("原画质互传", message: "照片、视频、文件原样传送，一个像素都不压缩。", symbols: fileSymbols)
+            .symbols("原画质发送", message: "照片、视频、文件原样传送，一个像素都不压缩。", symbols: fileSymbols)
                 .background(.color(.ownBubble)),
             .graph("手机电脑互通", message: "自己的手机和电脑之间，随手互传。", graph: .chain(deviceSymbols))
                 .background(.color(.ownBubble)),
