@@ -21,6 +21,12 @@ final class SignInWalkthroughTests: XCTestCase {
 
         settle(app)
         capture("register-0-empty", app)
+        // 点空白处收起键盘，图形变大、整组往下挪；点输入框再弹回来。
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.12)).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "tapping the background did not hide the keyboard")
+        capture("register-0-no-keyboard", app)
+        field("signin-email", app).tap()
         // 域名打错了，点一下替他改。
         enter("lin@gmial.com", into: "signin-email", app)
         capture("register-0-typo", app)

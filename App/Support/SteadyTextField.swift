@@ -1,4 +1,5 @@
 #if os(iOS)
+import os
 import SwiftUI
 import UIKit
 
@@ -115,14 +116,32 @@ struct SteadyTextField: UIViewRepresentable {
         }
     }
 
+    /// 用户自己要收键盘（点空白处、退回首屏）：不再把焦点抢回来。
+    static func dismissKeyboard() {
+        Field.holder = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     final class Field: UITextField {
-        private var hasTakenFocus = false
+        /// 现在该拿着焦点的框。换步骤时新框接过去，用户收键盘时清空。
+        fileprivate static weak var holder: Field?
+
+        private var tookFocusAt: CFTimeInterval?
+        private var hasRecovered = false
+        /// 拿着焦点时被搬出了窗口（SwiftUI 重排层级）：回来接着拿。
+        private var lostWithWindow = false
         var canTakeFocus = true
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            if newWindow == nil, Self.holder === self { lostWithWindow = true }
+            log("move, window: \(newWindow != nil)")
+            super.willMove(toWindow: newWindow)
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil, !hasTakenFocus, canTakeFocus else { return }
-            hasTakenFocus = true
+            guard window != nil, canTakeFocus, tookFocusAt == nil || (lostWithWindow && Self.holder === self) else { return }
+            lostWithWindow = false
             if !becomeFirstResponder() {
                 // 窗口刚建好时可能还不肯给，下一轮再要一次。
                 Task { [weak self] in
@@ -130,6 +149,46 @@ struct SteadyTextField: UIViewRepresentable {
                     self.becomeFirstResponder()
                 }
             }
+        }
+
+        @discardableResult
+        override func becomeFirstResponder() -> Bool {
+            let took = super.becomeFirstResponder()
+            log("become: \(took)")
+            if took {
+                Self.holder = self
+                if tookFocusAt == nil { tookFocusAt = CACurrentMediaTime() }
+            }
+            return took
+        }
+
+        @discardableResult
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            log("resign: \(resigned)\n" + Thread.callStackSymbols.prefix(40).joined(separator: "\n"))
+            recoverIfTaken()
+            return resigned
+        }
+
+        /// 填写页刚出来时键盘弹起又自己收回去（2026-12-25 走查录到的），不是用户收的：拿回来一次。
+        private func recoverIfTaken() {
+            guard Self.holder === self, !hasRecovered, let tookFocusAt, CACurrentMediaTime() - tookFocusAt < 8 else { return }
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(60))
+                guard let self, Self.holder === self, !self.isFirstResponder, self.canTakeFocus, let window = self.window,
+                      window.rootViewController?.presentedViewController == nil else { return }
+                self.hasRecovered = true
+                self.becomeFirstResponder()
+            }
+        }
+
+        /// 只在 UI 测试里记，走查完导出来看是谁动了焦点。
+        private func log(_ message: @autoclosure () -> String) {
+            #if DEBUG
+            guard UITestLaunch.isActive else { return }
+            let text = "\(accessibilityIdentifier ?? "?") \(message())"
+            Logger(subsystem: "io.awe0.beam", category: "focus").notice("\(text, privacy: .public)")
+            #endif
         }
 
         /// 切回密文后系统会在下一次输入时清空整个框：重新填一遍，它就不清了。
