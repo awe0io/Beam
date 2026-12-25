@@ -141,3 +141,4 @@
 "没能结束投票，请稍后再试" = "Couldn't end the poll. Try again later";
 "投了票" = "Voted in a poll";
 "结束了投票" = "Ended a poll";
+"正在核对聊天里的成员，请稍后再试" = "Checking who's in this chat. Try again in a moment";

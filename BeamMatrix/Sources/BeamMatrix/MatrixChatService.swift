@@ -2436,11 +2436,27 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
+    /// 不进发送队列，直接发、等服务器回话。投票的回应、结束发不出去时（对方换了加密身份、服务器拒收），在队列里会一直
+    /// 堵着后面的消息，而它们不是时间线里的一条，SDK 没有重试、取消它们的口子（`SendTarget`）。
+    /// 队列那道“人不对、身份没确认就停”的关管不到这里，自己等它放行再发。
+    private func sendDirectly(_ type: String, _ content: String) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !gate.isAllowed(id) {
+            try ensureAllowedToSend()
+            guard ContinuousClock.now < deadline else { throw ChatServiceError.failed(localized("正在核对聊天里的成员，请稍后再试")) }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        _ = try await room.sendRaw(eventType: type, content: content,
+                                   requestConfigOverride: RequestConfigOverride(retryLimit: 1, timeout: 15_000))
+    }
+
     func vote(messageID: String, optionIDs: [String]) async throws {
         try ensureAllowedToSend()
         guard let eventID = eventID(for: messageID) else { throw ChatServiceError.failed(localized("没投上，请稍后再试")) }
         do {
-            try await timeline.sendPollResponse(pollStartEventId: eventID, answers: optionIDs)
+            try await sendDirectly("org.matrix.msc3381.poll.response", try PollEvents.response(to: eventID, answers: optionIDs))
+        } catch let error as ChatServiceError {
+            throw error
         } catch {
             throw ChatServiceError.failed(localized("没投上，请稍后再试"))
         }
@@ -2450,7 +2466,9 @@ final class MatrixChatRoom: ChatRoom {
         try ensureAllowedToSend()
         guard let eventID = eventID(for: messageID) else { throw ChatServiceError.failed(localized("没能结束投票，请稍后再试")) }
         do {
-            try await timeline.endPoll(pollStartEventId: eventID, text: "投票结束了") // l10n: 不翻
+            try await sendDirectly("org.matrix.msc3381.poll.end", try PollEvents.end(of: eventID))
+        } catch let error as ChatServiceError {
+            throw error
         } catch {
             throw ChatServiceError.failed(localized("没能结束投票，请稍后再试"))
         }
@@ -2796,6 +2814,23 @@ private final class TimelineState: TimelineListener {
             snapshot.messages.firstIndex { $0?.id == messageID }.flatMap { snapshot.items[$0].asEvent()?.eventOrTransactionId }
         }
         return loaded ?? ids.eventID(for: messageID).map { .eventId(eventId: $0) }
+    }
+}
+
+/// 投票的回应、结束两种事件的内容（MSC3381）。
+enum PollEvents {
+    static func response(to pollID: String, answers: [String]) throws -> String {
+        try json(["org.matrix.msc3381.poll.response": ["answers": answers]], pollID: pollID)
+    }
+
+    static func end(of pollID: String) throws -> String {
+        try json(["org.matrix.msc3381.poll.end": [String: String](), "org.matrix.msc1767.text": "投票结束了"], pollID: pollID) // l10n: 不翻
+    }
+
+    private static func json(_ content: [String: Any], pollID: String) throws -> String {
+        var content = content
+        content["m.relates_to"] = ["rel_type": "m.reference", "event_id": pollID]
+        return String(decoding: try JSONSerialization.data(withJSONObject: content, options: .sortedKeys), as: UTF8.self)
     }
 }
 
@@ -3190,6 +3225,11 @@ final class MembershipGate: Sendable {
     }
 
     /// 只是还没核对完（没有别的问题），等一下就有结果。
+    /// 现在能不能发（和开不开发送队列同一个条件）。
+    func isAllowed(_ roomID: String) -> Bool {
+        state.withLock { Self.allowed(roomID, in: $0) }
+    }
+
     func isChecking(_ roomID: String) -> Bool {
         state.withLock { $0.warnings[roomID] == nil && $0.watched[roomID]?.verified == false }
     }

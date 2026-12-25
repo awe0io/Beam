@@ -32,6 +32,14 @@ struct QuietNotificationTests {
         #expect(preview("Unsupported Event Type: _Custom(\"com.example.other\")") == nil)
     }
 
+    @Test func pollEventContents() throws {
+        #expect(try PollEvents.response(to: "$poll", answers: ["a", "b"])
+            == #"{"m.relates_to":{"event_id":"$poll","rel_type":"m.reference"},"org.matrix.msc3381.poll.response":{"answers":["a","b"]}}"#)
+        let end = try PollEvents.end(of: "$poll")
+        #expect(end.contains(#""org.matrix.msc3381.poll.end":{}"#))
+        #expect(end.contains(#""event_id":"$poll""#))
+    }
+
     /// 投票的回应、结束也只在报错里写类型：写枚举名还是协议里的名字都认。
     @Test func pollEventsAreReadFromTheError() {
         func load(_ type: String) throws -> TimelineEventContent {

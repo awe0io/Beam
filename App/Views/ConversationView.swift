@@ -1042,6 +1042,7 @@ final class ConversationModel {
             animatesMessageChanges = !self.messages.isEmpty && self.messages.first?.id == messages.first?.id
             self.messages = messages
             stopVoiceIfGone()
+            settleVotes()
             markReadIfNeeded()
         }
     }
@@ -1247,9 +1248,50 @@ final class ConversationModel {
     }
 
     func vote(_ optionIDs: [String], on message: ChatMessage) {
-        guard let room, canReply else { return }
+        guard canReply else { return }
+        let id = message.id
+        pendingVotes[id] = optionIDs
+        guard !votingMessages.contains(id) else { return }
+        votingMessages.insert(id)
         Task {
-            do { try await room.vote(messageID: message.id, optionIDs: optionIDs) } catch { self.error = error.userMessage }
+            defer { votingMessages.remove(id) }
+            // 一次发一个：发的时候又改了，发完再发最后那次的。
+            var sent: [String]?
+            while let wanted = pendingVotes[id], wanted != sent {
+                do {
+                    guard let room else { throw ChatServiceError.unavailable }
+                    try await room.vote(messageID: id, optionIDs: wanted)
+                    sent = wanted
+                } catch {
+                    pendingVotes[id] = nil
+                    self.error = error.userMessage
+                    return
+                }
+            }
+            // 服务器收下了，一般马上就同步回来（settleVotes）；一直没回来也不留着假的。
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, !self.votingMessages.contains(id), self.pendingVotes[id] == sent else { return }
+                self.pendingVotes[id] = nil
+            }
+        }
+    }
+
+    /// 点了、还没从服务器同步回来的选择：先按它显示。
+    private var pendingVotes: [String: [String]] = [:]
+    @ObservationIgnored private var votingMessages: Set<String> = []
+
+    func shown(_ poll: Poll, messageID: String) -> Poll {
+        pendingVotes[messageID].map(poll.selecting) ?? poll
+    }
+
+    /// 自己的票同步回来了：不用再盖着。
+    private func settleVotes() {
+        guard !pendingVotes.isEmpty else { return }
+        for message in messages {
+            guard case .poll(let poll) = message.kind, let pending = pendingVotes[message.id],
+                  poll.isEnded || poll.ownSelection == Set(pending) else { continue }
+            if poll.isEnded || !votingMessages.contains(message.id) { pendingVotes[message.id] = nil }
         }
     }
 
@@ -2704,7 +2746,7 @@ private struct MessageBubble: View {
             .accessibilityHint("在“地图”里打开")
             .accessibilityAddTraits(.isButton)
         case .poll(let poll):
-            PollBubble(poll: poll, isOwn: message.isOwn, isEnabled: message.isOnServer && model.canReply) {
+            PollBubble(poll: model.shown(poll, messageID: message.id), isOwn: message.isOwn, isEnabled: message.isOnServer && model.canReply) {
                 model.vote($0, on: message)
             }
         case .undecryptable:

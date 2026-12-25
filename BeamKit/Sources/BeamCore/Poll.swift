@@ -66,6 +66,24 @@ public struct Poll: Sendable, Equatable, Hashable {
         return Set(options.filter { $0.votes == most }.map(\.id))
     }
 
+    /// 自己现在选着的。
+    public var ownSelection: Set<String> { Set(options.filter(\.isMine).map(\.id)) }
+
+    /// 自己改选成这几项以后的样子：点了马上变，不等服务器。
+    public func selecting(_ ids: [String]) -> Poll {
+        let new = Set(ids)
+        var poll = self
+        for index in poll.options.indices {
+            let isMine = new.contains(options[index].id)
+            guard isMine != options[index].isMine else { continue }
+            poll.options[index].isMine = isMine
+            poll.options[index].votes = max(0, options[index].votes + (isMine ? 1 : -1))
+        }
+        let voted = !poll.ownSelection.isEmpty, hadVoted = !ownSelection.isEmpty
+        if voted != hadVoted { poll.voters = max(0, voters + (voted ? 1 : -1)) }
+        return poll
+    }
+
     /// 点了一项以后自己选的是哪几项。单选换成它，再点同一项撤掉；多选满了就不能再加，返回 nil。
     public func selection(tapping id: String) -> [String]? {
         guard !isEnded, options.contains(where: { $0.id == id }) else { return nil }

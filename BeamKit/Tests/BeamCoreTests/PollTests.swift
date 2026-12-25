@@ -31,6 +31,17 @@ import Testing
         #expect(poll(votes: ["1": ["@me:x"], "3": ["@me:x"]], max: 2).selection(tapping: "3") == ["1"])
     }
 
+    @Test func selectingShowsTheChangeRightAway() {
+        let before = poll(votes: ["1": ["@me:x", "@a:x"], "2": ["@b:x"]])
+        let switched = before.selecting(["2"])
+        #expect(switched.options.map(\.votes) == [1, 2, 0])
+        #expect(switched.ownSelection == ["2"])
+        #expect(switched.voters == 3)
+        #expect(before.selecting([]).voters == 2)
+        #expect(before.selecting(["1"]) == before)
+        #expect(poll(votes: [:]).selecting(["3"]).voters == 1)
+    }
+
     @Test func resultsAndWinners() {
         #expect(!poll(votes: [:], early: false).showsResults)
         #expect(poll(votes: [:], early: false, ended: true).showsResults)
