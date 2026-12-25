@@ -158,7 +158,8 @@ struct ConversationView: View {
                 lifetime.model = model
                 model.setOnScreen(true)
                 // 上次没发的字放回输入框（离开会话再回来；从详情页返回时输入框里本来就有，不动）。
-                if model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
+                // 正在改消息时把字删光了也不放：那是收起来的草稿，不能混进正在改的字里。
+                if model.editing == nil, model.draft.isEmpty, let saved = app.drafts[route.draftKey] { model.draft = saved }
             }
             .modifier(ComposerSync(model: model, draftKey: route.draftKey, inputFocused: $inputFocused))
             #if os(iOS)
@@ -1299,6 +1300,7 @@ final class ConversationModel {
                 reportOversized(oversized, limit: limit)
                 await sendAskingAboutLocation(prepared, reply: reply)
             } catch {
+                restoreReply(reply)
                 if !Task.isCancelled { self.error = error.userMessage }
             }
         })

@@ -91,6 +91,7 @@
 "还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。" = "Can't confirm who's in this chat yet, so sending is paused. Beam will check again once you're online.";
 "“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。" = "Someone else is in My Devices and could see what you send, so sending is paused. Go back to the chat list and open My Devices again to get a new one.";
 "这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。" = "There are now more than two people in this chat, and others could see what you send, so sending is paused.";
+"对方已经不在这个聊天里了，发了也收不到。想接着聊，重新添加好友会开一个新的。" = "The other person is no longer in this chat, so they won't receive what you send. To keep talking, add them again to start a new chat.";
 "这个对话里的人换了，不是原来那位，先不让发。" = "The other person in this chat has changed, so sending is paused.";
 "有人的加密身份变了，先在上面确认是本人再发。" = "Someone's encryption identity changed. Confirm it's really them above before sending.";
 
