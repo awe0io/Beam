@@ -150,12 +150,12 @@ extension SignInModel {
         let later = Rule(id: "later", text: String(localized: "可以和别人重名，以后随时能改"))
         guard assignsID else {
             return [
-                Rule(id: "seen", text: name.map(Self.seenText) ?? String(localized: "空着就先显示用户名"), state: name == nil ? .info : .met),
+                Rule(id: "seen", text: name.map { Self.seenText($0) } ?? String(localized: "空着就先显示用户名"), state: name == nil ? .info : .met),
                 later,
             ]
         }
         return [
-            Rule(id: "seen", text: name.map(Self.seenText) ?? String(localized: "别人在聊天里看到的就是它"), state: name == nil ? .waiting : .met),
+            Rule(id: "seen", text: name.map { Self.seenText($0) } ?? String(localized: "别人在聊天里看到的就是它"), state: name == nil ? .waiting : .met),
             later,
             Rule(id: "id", text: String(localized: "找人用的账户 ID 先随机给，进去后能改")),
         ]
