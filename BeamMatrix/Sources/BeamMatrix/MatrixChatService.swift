@@ -10,6 +10,8 @@ import Synchronization
 public actor MatrixChatService: ChatService {
     /// 记“我的设备”会话 ID 的账号数据（只有自己能看到，同一账号的每台设备共用）。
     static let myDevicesEventType = "io.awe0.beam.my_devices"
+    /// “我的设备”会话的名字。
+    private static let myDevicesName = "我的设备" // l10n: 不翻（房间名存在服务器上，也用来认旧房间）
     /// 屏蔽名单（Matrix 的忽略用户）的账号数据，同一账号的每台设备共用。
     static let blockedUsersEventType = "m.ignored_user_list"
 
@@ -208,6 +210,8 @@ public actor MatrixChatService: ChatService {
         // 发文件时时间线里的本地回显带上传进度。
         client.enableSendQueueUploadProgress(enable: true)
         self.client = client
+        // 重新认一遍：放开 Client 这段时间别的设备可能换了一个，或者往里面拉了人。
+        myDevicesRoomID = nil
         self.pushRules = pushRules
         pushRules.setDelegate(delegate: PushRuleChanges { [weak self] in
             Task { await self?.pushRulesChanged() }
@@ -274,7 +278,8 @@ public actor MatrixChatService: ChatService {
         if wantsSync { await syncService.start() }
         try checkAlive()
 
-        myDevicesRoomID = await loadMyDevicesRoomID(client)
+        // 新登录的设备这时本机还没有账号数据，读不到；第一批列表可能已经认出来了（见 recognizeMyDevices），别拿空的盖掉。
+        if let id = await loadMyDevicesRoomID(client) { myDevicesRoomID = id }
         // 知道哪个是“我的设备”之后才开发送队列，不然它会被当成普通会话直接打开。
         myDevicesKnown = true
         await refreshSendQueues()
@@ -624,6 +629,7 @@ public actor MatrixChatService: ChatService {
         roomEntries.apply(diffs)
         roomRows.apply(rowDiffs)
         awaitingRoomList = false
+        await recognizeMyDevices()
         publishRooms()
         // 刚打开时常见：本机的列表还在算，第一次同步就带来了在别的设备上改的静音。
         if rulesVersion != pushRulesVersion { await refreshMuted() }
@@ -650,6 +656,19 @@ public actor MatrixChatService: ChatService {
                 }
             }
         }
+    }
+
+    /// 认出“我的设备”是哪个会话，不让它在列表里又当普通聊天列一遍。只在启动时读一次账号数据不够：新登录的设备要等
+    /// 第一次同步才有（实测），别的设备后来才建的也是同步过来的。所以没认出来时，列表每来一批都看一眼。
+    private func recognizeMyDevices() async {
+        guard myDevicesRoomID == nil, let client,
+              roomRows.contains(where: { $0?.summary.name == Self.myDevicesName }) else { return }
+        var found = await loadMyDevicesRoomID(client)
+        // 别的设备刚建好、账号数据晚一步才同步到：先按名字认。
+        if found == nil, (try? await client.accountData(eventType: Self.myDevicesEventType)) == nil {
+            found = await existingMyDevicesRoom(client)
+        }
+        if let found, myDevicesRoomID == nil { myDevicesRoomID = found }
     }
 
     /// 推给界面：“我的设备”不在列表里（它固定在顶上）。只用算好的摘要，不碰 SDK。
@@ -1100,7 +1119,7 @@ public actor MatrixChatService: ChatService {
         }
         do {
             let id = try await client.createRoom(request: CreateRoomParameters(
-                name: "我的设备", isEncrypted: true, isDirect: false, // l10n: 不翻（房间名存在服务器上，也用来认旧房间）
+                name: Self.myDevicesName, isEncrypted: true, isDirect: false,
                 visibility: .private, preset: .privateChat
             ))
             let content = try JSONEncoder().encode(["room_id": id])
@@ -1116,7 +1135,7 @@ public actor MatrixChatService: ChatService {
     /// 本机已加入、加密、只有自己一个人、自己建的、名字是“我的设备”的会话（别的设备建的，账号数据还没同步到）。
     /// 查全部房间，不只聊天列表已经加载的那一页。不是自己建的不认：别人建了同名的、人走光了，不能当成自己的。
     private func existingMyDevicesRoom(_ client: Client) async -> String? {
-        for room in client.rooms() where room.membership() == .joined && room.rawName() == "我的设备" { // l10n: 不翻
+        for room in client.rooms() where room.membership() == .joined && room.rawName() == Self.myDevicesName {
             guard let creators = (try? await room.roomInfo())?.creators, creators == [credentials.userID] else { continue }
             // 人数还没同步到（0）也要问清楚，不然会把别的设备建好的那个跳过、又新建一个。
             // 核对不清（问不到服务器）的也跳过：宁可新建一个，也不往可能有别人的会话里发。
