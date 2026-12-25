@@ -83,9 +83,7 @@ enum OutgoingFiles {
 
     /// 读出要发的文件的信息。
     static func describe(_ url: URL) async -> OutgoingFile {
-        // 没扩展名或扩展名不认识的（“文件”里常见）看内容认：照片、视频照样读宽高、问位置（#64）。
-        var type = url.pathExtension.isEmpty ? nil : UTType(filenameExtension: url.pathExtension)
-        if type == nil || type?.isDynamic == true { type = sniffedType(url) ?? type }
+        let type = contentType(url)
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
         var file = OutgoingFile(
             url: url, kind: kind(of: type), filename: url.lastPathComponent,
@@ -118,6 +116,28 @@ enum OutgoingFiles {
         return file
     }
 
+    /// 是什么类型：先看扩展名；没扩展名或扩展名不认识的（“文件”里常见）看内容认，照片、视频照样读宽高、问位置（#64）。
+    static func contentType(_ url: URL) -> UTType? {
+        let named = url.pathExtension.isEmpty ? nil : UTType(filenameExtension: url.pathExtension)
+        if named == nil || named?.isDynamic == true { return sniffedType(url) ?? named }
+        return isSourceCode(url) ? .data : named
+    }
+
+    /// `.ts`、`.mts` 也是 TypeScript 源码的扩展名，系统一律当成 MPEG 传输流（视频）：看内容，不是视频的当普通文件发。
+    /// 传输流一包 188 字节，每包开头是 0x47；`.mts` 每包前面多 4 字节时间戳。只看一包不够，0x47 就是字母 G。
+    private static func isSourceCode(_ url: URL) -> Bool {
+        guard ["ts", "mts"].contains(url.pathExtension.lowercased()),
+              let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let bytes: [UInt8]
+        // 空文件读出来是 nil，也不是视频；真读不了的按扩展名来。
+        do { bytes = [UInt8](try handle.read(upToCount: 197) ?? Data()) } catch { return false }
+        func isPacket(at first: Int, _ next: Int) -> Bool {
+            bytes.count > next && bytes[first] == 0x47 && bytes[next] == 0x47
+        }
+        return !isPacket(at: 0, 188) && !isPacket(at: 4, 196)
+    }
+
     /// 读视频：没扩展名时 AVFoundation 认不出格式，把认出来的类型告诉它。
     static func asset(_ url: URL, mimeType: String?) -> AVURLAsset {
         guard url.pathExtension.isEmpty || UTType(filenameExtension: url.pathExtension)?.isDynamic != false,
@@ -140,7 +160,8 @@ enum OutgoingFiles {
     }
 
     static func kind(of type: UTType?) -> ChatMessage.AttachmentKind {
-        guard let type else { return .file }
+        // SVG 是一段画图的代码，ImageIO 打不开：当照片发，对方看到的是一张坏图，还会问要不要去掉位置、又去不掉。
+        guard let type, !type.conforms(to: .svg) else { return .file }
         if type.conforms(to: .image) { return .image }
         if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
         if type.conforms(to: .audio) { return .audio }

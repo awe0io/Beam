@@ -236,7 +236,12 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
-            test | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+            test | tee build/test-macos.log | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      # xcbeautify 只留一句“Recorded an issue”，哪条断言、差在哪都没了：失败时把原话打出来。
+      - name: Failed expectations
+        if: ${{ failure() && needs.plan.outputs.simulator == 'true' }}
+        run: |
+          grep -aE -A 4 'recorded an issue|Expectation failed|error: -\[' build/test-macos.log | head -n 200 || true
       - name: Build the unsigned app for devices
         if: needs.plan.outputs.ipa == 'true'
         env:
@@ -265,6 +270,10 @@ jobs:
           # Matrix SDK 是静态链接进主程序的（matrix-org 的包）。发布包去了符号，就查 Rust 代码里带的源码路径。
           strings "$app/Beam" | grep "matrix-sdk" >/dev/null || { echo "::error::Matrix SDK 没链进 App"; exit 1; }
           test -d "$app/PlugIns/BeamNotificationService.appex" || { echo "::error::通知扩展没打进 App"; exit 1; }
+          # 主程序和每个扩展各要一份隐私清单，缺了苹果收包时会挑出来。
+          for bundle in "$app" "$app"/PlugIns/*.appex; do
+            test -f "$bundle/PrivacyInfo.xcprivacy" || { echo "::error::${bundle##*/} 没有隐私清单"; exit 1; }
+          done
           mkdir -p build/ipa/Payload
           cp -R "$app" build/ipa/Payload/
           # 免签包重签后没有 App Group，分享菜单存不进来：不带这个扩展，免得菜单里有个用不了的 Beam。
@@ -310,7 +319,7 @@ jobs:
             changed=0
             if [ "$head" != "$GITHUB_SHA" ]; then
               changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$head" \
-                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix)/|^(project\\.yml|VERSION)$"))] | length' \
+                --jq '[.files[]?.filename | select(test("^(App|BeamKit|BeamMatrix|NotificationService|ShareExtension)/|^(project\\.yml|VERSION)$"))] | length' \
                 2>/dev/null) || changed=unknown
               [ -n "$head" ] || changed=unknown
             fi
