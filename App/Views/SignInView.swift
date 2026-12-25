@@ -208,6 +208,7 @@ struct SignInView: View {
         try? await Task.sleep(for: .seconds(arrival == nil || reduceMotion ? 0.6 : 1.2))
         guard !Task.isCancelled else { return }
         isSettled = true
+        NetworkStatus.shared.start()
         askServer()
     }
 
