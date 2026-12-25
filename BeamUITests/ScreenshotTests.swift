@@ -24,6 +24,15 @@ final class ScreenshotTests: XCTestCase {
         wait(for: app.navigationBars["聊天"], "the chats tab", in: appearance)
         XCTAssertTrue(app.staticTexts["我的设备"].exists)
         capture("1-chats", appearance)
+        // 空列表上的“添加好友”：点了弹出面板，左上角有“取消”。
+        let add = app.buttons["empty-action"]
+        if add.waitForExistence(timeout: 5) {
+            add.tap()
+            let cancel = app.buttons["取消"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 10), "no cancel button on the add-friend sheet")
+            capture("1-chats-add", appearance)
+            cancel.tap()
+        }
 
         tab(app, "文件")
         wait(for: app.navigationBars["文件"], "the files tab", in: appearance)
