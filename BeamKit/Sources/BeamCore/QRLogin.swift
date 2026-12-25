@@ -63,8 +63,9 @@ public protocol QRGrant: AnyObject, Sendable {
 ///
 /// 扫码登录的二维码是二进制（里面有公钥），系统给的字符串会把它弄坏，只能拿 `CIQRCodeDescriptor`
 /// 纠错后的原始数据自己按 QR 规范拆：每段是 4 位模式 + 字符数 + 内容，遇到结束符（0000）或数据用完为止。
-/// 支持字节模式和字母数字模式（照 Element X 的 `AVMetadataMachineReadableCodeObject+qrBinaryValue`，
-/// 自己重写成按位读，不会在数据不够时越界）。
+/// 支持字节、字母数字、数字三种模式（照 Element X 的 `AVMetadataMachineReadableCodeObject+qrBinaryValue`，
+/// 自己重写成按位读，不会在数据不够时越界）。一个码里可以混着用：好友二维码的网址末尾是一串数字
+/// （账户 ID 默认是 `b` + 7 位数字），有的生成器为了省地方会把那一段单独编成数字模式。
 public enum QRPayload {
     public static func decode(_ payload: Data, symbolVersion: Int) -> Data? {
         var reader = BitReader(payload)
@@ -84,6 +85,10 @@ public enum QRPayload {
                 guard let count = reader.read(symbolVersion > 26 ? 13 : symbolVersion > 9 ? 11 : 9),
                       let text = alphanumeric(&reader, count: count) else { return nil }
                 output.append(contentsOf: text)
+            case 0b0001:
+                guard let count = reader.read(symbolVersion > 26 ? 14 : symbolVersion > 9 ? 12 : 10),
+                      let digits = numeric(&reader, count: count) else { return nil }
+                output.append(contentsOf: digits)
             case 0b0111:
                 // ECI 指定字符集：只跳过它的编号，内容按字节原样取。
                 guard let first = reader.read(8) else { return nil }
@@ -111,6 +116,23 @@ public enum QRPayload {
         if left == 1 {
             guard let single = reader.read(6), single < 45 else { return nil }
             output.append(alphabet[single])
+        }
+        return output
+    }
+
+    /// 每 3 个数字占 10 位，最后剩 2 个占 7 位、剩 1 个占 4 位。
+    private static func numeric(_ reader: inout BitReader, count: Int) -> [UInt8]? {
+        var output: [UInt8] = []
+        var left = count
+        while left > 0 {
+            let width = min(left, 3)
+            guard let value = reader.read([4, 7, 10][width - 1]) else { return nil }
+            let digits = String(value)
+            guard digits.count <= width else { return nil }
+            // 存的是数值，前面的零要补回来（“007”存成 7）。
+            output.append(contentsOf: repeatElement(UInt8(ascii: "0"), count: width - digits.count))
+            output.append(contentsOf: digits.utf8)
+            left -= width
         }
         return output
     }

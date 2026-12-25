@@ -33,6 +33,8 @@ final class ScanToSignInModel {
         case syncing
         case done
         case failed(String)
+        /// 扫了好友的二维码，没能打开聊天。
+        case friendFailed(String)
     }
 
     private(set) var phase: Phase = .confirmingOwner
@@ -141,7 +143,7 @@ final class ScanToSignInModel {
 
     private func addFriend(_ address: ContactAddress, code: Data, app: AppModel) async {
         guard let chat = app.chat else {
-            phase = .failed(String(localized: "还没连上服务器，稍后再扫。"))
+            phase = .friendFailed(String(localized: "还没连上服务器，稍后再扫。"))
             return
         }
         do {
@@ -160,7 +162,7 @@ final class ScanToSignInModel {
             openedChat = (roomID, app.name(of: user, in: roomID))
         } catch {
             guard !Task.isCancelled else { return }
-            phase = .failed(Self.message(error))
+            phase = .friendFailed(error.userMessage)
         }
     }
 
@@ -373,6 +375,11 @@ struct ScanToSignInView: View {
         }
     }
 
+    private var isFriendFailure: Bool {
+        if case .friendFailed = model.phase { return true }
+        return false
+    }
+
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .confirmingOwner:
@@ -461,9 +468,10 @@ struct ScanToSignInView: View {
             progress(title: String(localized: "电脑已获准登录"), detail: String(localized: "正在把聊天记录的钥匙交给电脑…"))
         case .done:
             done
-        case .failed(let message):
+        case .failed(let message), .friendFailed(let message):
             ContentUnavailableView {
-                Label("没登录成功", systemImage: "exclamationmark.triangle")
+                Label(isFriendFailure ? String(localized: "没能打开聊天") : String(localized: "没登录成功"),
+                      systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {

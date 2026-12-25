@@ -1,3 +1,4 @@
+import BeamCore
 import SwiftUI
 #if os(iOS)
 import SafariServices
@@ -7,6 +8,7 @@ extension View {
     /// 这一页里点到的网页链接（http / https）在应用内浏览器里打开，看完点“完成”回到原处，不跳出 App。
     /// 用系统的 SFSafariViewController：和 Safari 一样的地址栏、阅读器、分享，Cookie 和 Safari 隔开。
     /// 别的链接（邮件、电话）照系统默认；Mac 上照常用默认浏览器打开。
+    /// 好友链接（“我的二维码”分享出来的那种）两个平台都不开网页，直接弹这个人的主页。
     func opensWebLinksInApp() -> some View {
         modifier(InAppBrowserModifier())
     }
@@ -24,6 +26,7 @@ private struct InAppBrowserModifier: ViewModifier {
         #if os(iOS)
         content
             .environment(\.openURL, OpenURLAction { url in
+                if Self.opensContact(url) { return .handled }
                 guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
                     return .systemAction
                 }
@@ -36,7 +39,15 @@ private struct InAppBrowserModifier: ViewModifier {
             }
         #else
         content
+            .environment(\.openURL, OpenURLAction { Self.opensContact($0) ? .handled : .systemAction })
         #endif
+    }
+
+    /// 是好友链接就交给主界面弹确认页（`ContactLinkPrompt`）。
+    private static func opensContact(_ url: URL) -> Bool {
+        guard let address = MatrixUserID.fromQRCode(url.absoluteString) else { return false }
+        IncomingContactLinks.shared.handle(address)
+        return true
     }
 }
 

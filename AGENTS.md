@@ -51,7 +51,7 @@
   - `Views/PersonSheet.swift`：一个人的主页（头像、姓名、账户 ID、开始聊天、拉黑）：群成员、邀请你的人、扫好友二维码都进它。
   - `Views/ScanToSignInView.swift`：“扫一扫”（聊天页“＋”菜单和“我”页都能进）：扫好友的“我的二维码”（`https://beam.awe0.com/u/<账户 ID>` 通用链接或 matrix.to 链接，`MatrixUserID.fromQRCode`）直接开私聊；扫电脑上 Beam 的登录码（以 `MATRIX` 开头）先验证机主再让电脑登录。
   - `Views/MeTopBar.swift`：“我”页顶栏 `MeToolbar`（参考 WhatsApp，放在系统导航栏里，不藏导航栏）：左上搜设置（`SettingsSearchSheet`），右上胶囊里“我的二维码”（`MyQRCodeSheet`，`beam.awe0.com` 账号用 `https://beam.awe0.com/u/<账户 ID>` 通用链接、自托管账号用 matrix.to 链接）和编辑资料。
-  - `Support/ContactLink.swift`：系统相机扫好友二维码（`https://beam.awe0.com/u/<账户 ID>` 通用链接）的接住和确认页（`IncomingContactLinks` / `ContactLinkPrompt`）：锁屏、未登录时先暂存，解锁进入主界面后弹加好友确认，不静默建房间；退出登录清空。
+  - `Support/ContactLink.swift`：系统相机扫好友二维码（`https://beam.awe0.com/u/<账户 ID>` 通用链接）、聊天里点好友链接的接住和确认页（`IncomingContactLinks` / `ContactLinkPrompt`）：锁屏、未登录时先暂存，解锁进入主界面后弹加好友确认，不静默建房间；退出登录清空。
   - `Support/SensitiveMedia.swift`：本机敏感图片 / 视频识别（`SensitiveMedia`、`SensitiveContentAnalysis`）：只在系统“敏感内容警告”开启且签名带能力时对别人发来的图片和视频运行，结果只放内存；判断完前只显示占位，敏感和检查失败分开遮盖，退后台、上锁重新盖上，退出登录清空。
   - `Views/Loading.swift`：全 App 等待的样子（骨架、三个小点、上传下载进度圈、0.3 秒后才出现的 `Delayed`），不用转圈的 `ProgressView()`（docs/DESIGN.md 硬规则 27）。
   - `Support/ThumbnailCache.swift`：气泡和“照片和文件”的小图，所有会话共用的内存缓存，退出登录清空。
@@ -62,7 +62,7 @@
   - `Support/MacAppLifecycle.swift`：Mac 应用代理与同步生命周期（`MacAppDelegate` / `MacAppLifecycle` / `MacWindowVisibilityProbe`）：安装通知代理；窗口切走、最小化、隐藏或全关后留在 Dock 继续同步收本地通知，只在系统休眠和退出时停同步、唤醒自动恢复；跟踪 `NSApp.isActive` 与窗口未最小化供会话页判断是否真在前台；点通知时激活并恢复/重开主窗口。
   - `Support/PasskeyService.swift`：通行密钥（WebAuthn PRF，RP ID `beam.awe0.com`），只在本机算出对称钥匙配合 `BeamCore/PasskeyRecovery.swift` 加解密聊天恢复密码，密文存进账号数据 `io.awe0.beam.passkey_recovery`（写前现读、最多 5 条）。只有签了 Associated Domains 的 iOS 包启用。
   - `Support/AppleSignIn.swift`：苹果登录（只有签了的 iOS 包、只在 Beam 自己的服务器上有）。弹系统的苹果登录拿身份令牌，核对和登录走 `AppModel.confirmWithApple` 等几个方法（网络那层在 BeamCore 的 `AppleAccount.swift`）；登录页的“通过 Apple 继续”、“我 → Apple 登录”（`AppleAccountView`）、用 Apple 确认来设密码和注销都用它。
-  - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。
+  - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。好友链接两个平台都直接弹这个人的主页。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/LineArt.swift`：自己画的线稿和动作（`LineClip` 解析 `Resources/TabIcons`、`Resources/EmptyArt` 里的 JSON），底栏图标和空白页大图标（`LineArtView`）共用。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
@@ -76,7 +76,7 @@
     - `MessageText`：消息里的网址认成可点链接（只在本机认，不请求网页预览）。
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。
-- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；消息编号（`ChatMessage.id`）由 `MessageIDs` 给，退到后台重建时间线后同一条消息还是同一个号，不直接用 SDK 的 `uniqueId`；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖公开分支 `awe0io/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
+- `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；没起名字的会话（私聊、没填群名的群）由 `ChatPeople` 按里面的人拼名字，不用 SDK 算的（写死了英文，还会数错人数），通知扩展也用它；消息编号（`ChatMessage.id`）由 `MessageIDs` 给，退到后台重建时间线后同一条消息还是同一个号，不直接用 SDK 的 `uniqueId`；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖公开分支 `awe0io/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
 - `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示（`BeamMatrix` 的 `NotificationDecryptor`，只读开库、多进程锁、不刷新令牌），做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。推送里的字一律不用（网关不可信）：认不出这次登录的记号（`PushSession`）、解不开、开了应用锁、超时都只显示“新消息”。推送的约定（网关、appID、`default_payload`、显示的字）在 BeamCore 的 `Push.swift`。通知上的发信人头像走通信通知（`Communication.swift`），不捐赠给系统。
 - `ShareExtension/`：系统分享菜单里的 Beam（`io.awe0.beam.share`，只有 iPhone），做法见 `docs/APPLE_SERVICES.md` 第 2 项。只把东西原样存进 App Group 的收件箱（BeamCore 的 `ShareInbox`，按登录记号 `ShareSession` 隔开），不开聊天库、不拉起主程序；主程序回到前台、解锁后由 `App/Support/SharedItems.swift` 弹“发给谁”（`ShareTargetSheet`），选好交给会话页照常发。界面上的字在 BeamCore 的 `ShareText`。
 - `BeamMacTests/`：App 的单元测试（Swift Testing，挂在 Mac 版上跑，不开模拟器）：退出 / 失效 / 注销的先后、认证误报后重建、会话页关掉时的发送和下载。聊天服务、会话、账号接口用 `Support.swift` 里的桩。和 `BeamMatrix/Tests`（下载落盘、扫码审批页、通知扩展和退出抢着来）一起由 `BeamMac` 方案跑，PR 上的“Test macOS”那步就是。

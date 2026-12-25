@@ -375,7 +375,8 @@ final class MacAppLockController {
         for (id, box) in registeredWindows {
             guard let window = box.window else { continue }
             if savedToolbarVisibility[id] == nil {
-                savedToolbarVisibility[id] = window.toolbar?.isVisible ?? false
+                // 冷启动就锁着时工具栏可能还没建好：当它是显示的，不然解锁后会把后来建好的工具栏藏掉。
+                savedToolbarVisibility[id] = window.toolbar?.isVisible ?? true
             }
             window.toolbar?.isVisible = false
             resignFocus(in: window)

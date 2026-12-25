@@ -215,9 +215,13 @@ private final class CapturePipeline: NSObject, AVCaptureMetadataOutputObjectsDel
         _ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection
     ) {
         let payload = metadataObjects.lazy.compactMap { object -> Data? in
-            guard let code = object as? AVMetadataMachineReadableCodeObject, code.type == .qr,
-                  let descriptor = code.descriptor as? CIQRCodeDescriptor else { return nil }
-            return QRPayload.decode(descriptor.errorCorrectedPayload, symbolVersion: descriptor.symbolVersion)
+            guard let code = object as? AVMetadataMachineReadableCodeObject, code.type == .qr else { return nil }
+            if let descriptor = code.descriptor as? CIQRCodeDescriptor,
+               let payload = QRPayload.decode(descriptor.errorCorrectedPayload, symbolVersion: descriptor.symbolVersion) {
+                return payload
+            }
+            // 自己拆不开的用系统读出来的字，总得有个说法（“认不出这个二维码”），不能对着它一声不吭。
+            return code.stringValue.map { Data($0.utf8) }
         }.first
         guard let payload else { return }
         onScan?(payload)

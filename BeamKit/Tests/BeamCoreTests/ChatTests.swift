@@ -112,6 +112,26 @@ import Testing
     }
 }
 
+/// 没起名字的会话（私聊、建群没填群名）：按里面的人拼名字。
+@Suite struct UnnamedChatTests {
+    @Test func listsEveryoneWhenThereAreFew() {
+        #expect(UnnamedChat.title(names: ["小明"], others: 1, locale: .zhHans) == "小明")
+        #expect(UnnamedChat.title(names: ["小明", "小红"], others: 2, locale: .zhHans) == "小明、小红")
+        #expect(UnnamedChat.title(names: ["Amy", "Bob"], others: 2, locale: .english) == "Amy, Bob")
+    }
+
+    /// 写不下、名单还没拿全：写一共几个人，连自己也算上。
+    @Test func countsEveryoneWhenNotAllAreShown() {
+        #expect(UnnamedChat.title(names: ["甲", "乙", "丙", "丁", "戊"], others: 5, locale: .zhHans) == "甲、乙、丙、丁 等 6 人")
+        #expect(UnnamedChat.title(names: ["小红"], others: 2, locale: .zhHans) == "小红 等 3 人")
+        #expect(UnnamedChat.title(names: ["Amy"], others: 2, locale: .english) == "Amy and others (3 people)")
+    }
+
+    @Test func knowsNobody() {
+        #expect(UnnamedChat.title(names: [], others: 2) == nil)
+    }
+}
+
 @Suite struct ChatMessagePreviewTests {
     @Test func textCollapsesNewlines() {
         #expect(ChatMessage.preview(of: .text("晚上见\n带上电脑")) == "晚上见 带上电脑")

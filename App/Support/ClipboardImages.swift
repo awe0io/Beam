@@ -38,12 +38,7 @@ enum ClipboardImages {
         #if os(iOS)
         return UIPasteboard.general.hasImages
         #else
-        guard let items = NSPasteboard.general.pasteboardItems else { return false }
-        return items.contains { item in
-            // 富文本拷贝常附带 RTF，不算单独拷贝的图片。
-            if item.types.contains(.rtf) || item.types.contains(.rtfd) { return false }
-            return item.types.contains { UTType($0.rawValue)?.conforms(to: .image) == true }
-        }
+        return NSPasteboard.general.pasteboardItems?.contains { imageType(of: $0) != nil } ?? false
         #endif
     }
 
@@ -125,14 +120,25 @@ enum ClipboardImages {
         guard let items = NSPasteboard.general.pasteboardItems else { return [] }
         var payloads: [Payload] = []
         for item in items {
-            if item.types.contains(.rtf) || item.types.contains(.rtfd) { continue }
-            let typeIDs = item.types.map(\.rawValue)
-            guard let matched = bestImageType(in: typeIDs),
+            guard let matched = imageType(of: item),
                   let raw = item.data(forType: NSPasteboard.PasteboardType(matched.identifier)),
                   let payload = makePayload(data: raw, type: matched, index: payloads.count) else { continue }
             payloads.append(payload)
         }
         return payloads
+    }
+
+    /// 这一项是单独拷贝的图片时，用哪种类型读；不是图片是 nil。只看类型，不读内容。
+    /// - 富文本拷贝常附带 RTF，不算。
+    /// - 在访达里拷贝文件（什么文件都一样），系统会附上它的图标（icns、TIFF）：那不是图片，发出去就是一个图标。
+    ///   带着文件地址的只认 HEIC、JPEG 这类图片本身的数据。
+    static func imageType(of item: NSPasteboardItem) -> UTType? {
+        if item.types.contains(.rtf) || item.types.contains(.rtfd) { return nil }
+        let identifiers = item.types.map(\.rawValue)
+        if item.types.contains(.fileURL) {
+            return rawImageTypes.first { identifiers.contains($0.identifier) }
+        }
+        return bestImageType(in: identifiers)
     }
     #endif
 

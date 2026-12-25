@@ -987,6 +987,8 @@ struct BlockedUsersView: View {
     @State private var names: [String: String] = [:]
     /// 点了名字，看他的主页。
     @State private var shown: ContactLinkTarget?
+    /// 名单没读到（断网、服务器没回）：说清楚、给重试，不当成“没有屏蔽任何用户”。
+    @State private var loadError: String?
     @State private var error: String?
 
     var body: some View {
@@ -996,18 +998,13 @@ struct BlockedUsersView: View {
                     String(localized: "没有屏蔽任何用户"), systemImage: "nosign",
                     description: Text("在聊天详情里能拉黑对方，之后收不到这个人的消息和邀请。"))
                     .padding(.top, 48)
+            } else if users == nil, let loadError {
+                failed(loadError)
             } else {
                 list
             }
         }
-        .task {
-            let blocked = await app.chat?.blockedUsers() ?? []
-            users = blocked
-            for id in blocked {
-                guard !Task.isCancelled, let user = MatrixUserID(id) else { continue }
-                if let name = try? await app.chat?.displayName(of: user) { names[id] = name }
-            }
-        }
+        .task { await load() }
         .sheet(item: $shown) { target in
             PersonSheet(address: target.address, canChat: false, open: { _ in })
         }
@@ -1056,6 +1053,36 @@ struct BlockedUsersView: View {
         }
     }
 
+    private func failed(_ message: String) -> some View {
+        MeSection {
+            MeRow { StatusCard(tone: .danger, title: String(localized: "没读到屏蔽名单"), detail: message) } trailing: { EmptyView() }
+            MeDivider(inset: 20)
+            Button {
+                loadError = nil
+                Task { await load() }
+            } label: {
+                MeRow { Text("重试").foregroundStyle(Color.accentColor) } trailing: { EmptyView() }
+            }
+            .buttonStyle(MeRowButtonStyle())
+        }
+    }
+
+    private func load() async {
+        do {
+            guard let chat = app.chat else { throw ChatServiceError.unavailable }
+            let blocked = try await chat.blockedUsers()
+            users = blocked
+            loadError = nil
+            for id in blocked {
+                guard !Task.isCancelled, let user = MatrixUserID(id) else { continue }
+                if let name = try? await chat.displayName(of: user) { names[id] = name }
+            }
+        } catch is CancellationError {
+        } catch {
+            loadError = error.userMessage
+        }
+    }
+
     private func unblock(_ user: String) {
         guard let chat = app.chat, !unblocking.contains(user) else { return }
         unblocking.insert(user)
@@ -1063,7 +1090,7 @@ struct BlockedUsersView: View {
             defer { unblocking.remove(user) }
             do {
                 try await chat.unblock(userID: user)
-                users = await chat.blockedUsers()
+                users?.removeAll { $0 == user }
             } catch {
                 self.error = error.userMessage
             }

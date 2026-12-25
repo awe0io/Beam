@@ -1,3 +1,5 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
 import Testing
 @testable import BeamCore
@@ -90,10 +92,68 @@ private struct BitWriter {
         #expect(QRPayload.decode(writer.data(padTo: 0), symbolVersion: 1) == nil)
     }
 
+    @Test func numericSegmentKeepsLeadingZeros() {
+        // "007" 用 10 位，"05" 用 7 位。
+        var writer = BitWriter()
+        writer.write(0b0001, 4)
+        writer.write(5, 10)
+        writer.write(7, 10)
+        writer.write(5, 7)
+        writer.write(0, 4)
+        #expect(QRPayload.decode(writer.data(padTo: 10), symbolVersion: 1) == Data("00705".utf8))
+    }
+
+    /// 好友二维码：网址按字节、账户 ID 末尾那串数字按数字模式分开编。
+    @Test func byteThenNumericSegments() {
+        let prefix = Array("https://beam.awe0.com/u/b".utf8)
+        var writer = BitWriter()
+        writer.write(0b0100, 4)
+        writer.write(prefix.count, 8)
+        for byte in prefix { writer.write(Int(byte), 8) }
+        writer.write(0b0001, 4)
+        writer.write(7, 10)
+        writer.write(123, 10)
+        writer.write(456, 10)
+        writer.write(7, 4)
+        writer.write(0, 4)
+        #expect(QRPayload.decode(writer.data(padTo: 44), symbolVersion: 3) == Data("https://beam.awe0.com/u/b1234567".utf8))
+    }
+
+    @Test func numericOutOfRangeIsRejected() {
+        // 10 位能写到 1023，三个数字最多 999。
+        var writer = BitWriter()
+        writer.write(0b0001, 4)
+        writer.write(3, 10)
+        writer.write(1000, 10)
+        #expect(QRPayload.decode(writer.data(padTo: 4), symbolVersion: 1) == nil)
+    }
+
+    /// “我的二维码”用的系统生成器编出来的码，识别后要能原样拆回来（它怎么分段文档没写，直接拿它生成的试）。
+    @Test(arguments: [
+        "https://beam.awe0.com/u/b1234567",
+        "https://beam.awe0.com/u/b0070080",
+        "https://matrix.to/#/@demo:example.com",
+        "1234567890123",
+    ])
+    func systemGeneratedCodeRoundTrips(_ text: String) throws {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        let code = try #require(filter.outputImage).transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        // 四周留够白边，识别器才认。
+        let image = code.composited(over: CIImage(color: .white).cropped(to: code.extent.insetBy(dx: -60, dy: -60)))
+        let detector = try #require(CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: nil))
+        let feature = try #require(detector.features(in: image).first as? CIQRCodeFeature)
+        let descriptor = try #require(feature.symbolDescriptor)
+        let payload = descriptor.errorCorrectedPayload
+        print("系统生成的码 \(text)：", payload.map { String($0, radix: 16) }.joined(separator: " "))
+        #expect(QRPayload.decode(payload, symbolVersion: descriptor.symbolVersion) == Data(text.utf8))
+    }
+
     @Test func unknownModeIsRejected() {
         var writer = BitWriter()
-        writer.write(0b0001, 4) // 数字模式：登录二维码不会用
-        writer.write(3, 10)
+        writer.write(0b1000, 4) // 日文汉字模式：登录码和好友的网址都不会用
+        writer.write(3, 8)
         #expect(QRPayload.decode(writer.data(padTo: 4), symbolVersion: 1) == nil)
     }
 }

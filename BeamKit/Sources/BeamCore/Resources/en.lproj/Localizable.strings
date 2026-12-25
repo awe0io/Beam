@@ -49,6 +49,7 @@
 // “我的设备”副标题
 "加密传送中 · %lld%%" = "Sending encrypted · %lld%%";
 "、" = ", ";
+"%@ 等 %lld 人" = "%1$@ and others (%2$lld people)";
 " 等" = ", and more";
 "%lld 台设备 · %@" = "%lld devices · %@";
 

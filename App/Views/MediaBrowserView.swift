@@ -181,13 +181,9 @@ private struct MediaCell: View {
     let item: MediaLibrary.Item
     let model: ConversationModel
 
+    @Environment(AppModel.self) private var app
     @State private var image: CGImage?
     @State private var sensitive = SensitiveMedia.shared
-
-    private struct CheckKey: Equatable {
-        let shouldLoad: Bool
-        let enabled: Bool
-    }
 
     private var shouldLoad: Bool { model.shouldLoadImage(item.attachment, isSending: false) }
     private var needsCheck: Bool { sensitive.shouldCheck(kind: item.attachment.kind, isOwn: item.isOwn) }
@@ -265,7 +261,8 @@ private struct MediaCell: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .task(id: CheckKey(shouldLoad: shouldLoad, enabled: sensitive.isEnabled)) {
+        .task(id: ThumbnailKey(shouldLoad: shouldLoad, checksSensitive: sensitive.isEnabled,
+                               opens: model.opens, isOnline: app.syncStatus == .online)) {
             guard shouldLoad, item.attachment.hasImagePreview else { return }
             let loaded: CGImage?
             if let image {

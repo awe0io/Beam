@@ -394,9 +394,15 @@ struct RoomAvatar: View {
     /// 这一行刚下好的（地址对得上才用，行被复用给别的聊天时不串）。
     @State private var loaded: (url: String, data: Data)?
 
+    /// 连上服务器了再试一次：断网、切到后台时没下成的，不然一直是首字。
+    private struct LoadKey: Equatable {
+        let url: String?
+        let isOnline: Bool
+    }
+
     var body: some View {
         Avatar(name: name, image: image, size: size, colorSeed: colorSeed)
-            .task(id: url) { await load() }
+            .task(id: LoadKey(url: url, isOnline: app.syncStatus == .online)) { await load() }
     }
 
     private var image: Data? {

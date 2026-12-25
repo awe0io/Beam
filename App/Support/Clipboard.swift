@@ -29,7 +29,8 @@ enum Clipboard {
         )
         #else
         let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+        // 清空旧的，并且标明只留在这台 Mac 上。
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(text, forType: .string)
         let change = pasteboard.changeCount
         SecretClipboard.remember(change)

@@ -25,8 +25,10 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     /// 服务器的管理房间（tuwunel 的 `#admins:服务器`）：只有管理员在里面，服务器的通知（新用户注册等，英文）
     /// 发到这里，也在这里输管理命令。不是聊天，不放聊天列表，放“我 → 高级 → 服务器管理”。
     public var isServerConsole: Bool
-    /// 邀请我的人的完整 ID（`@amy:example.com`）。姓名谁都能改，接受前给人看真正的 ID，防冒充熟人。
+    /// 邀请我的人的完整 ID（`@amy:example.com`），看对方主页、拉黑用。
     public var inviterID: String?
+    /// 邀请我的人的姓名。没设过、本机还不知道是 nil。
+    public var inviterName: String?
     /// 已加入的私聊里对方的完整 ID（`@amy:example.com`），建群、拉人时直接列出已有好友供勾选。
     public var directUserID: String?
     /// 置顶（Matrix 的 `m.favourite` 标签，别的客户端也认）：排在“我的设备”下面、别的聊天上面。
@@ -39,13 +41,14 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public init(
         id: String, name: String, preview: String? = nil, lastSenderName: String? = nil, lastMessageIsOwn: Bool = false,
         lastActivity: Date? = nil, unreadCount: Int = 0, isDirect: Bool = false, membership: Membership = .joined,
-        isServerConsole: Bool = false, inviterID: String? = nil, directUserID: String? = nil,
+        isServerConsole: Bool = false, inviterID: String? = nil, inviterName: String? = nil, directUserID: String? = nil,
         isPinned: Bool = false, isMuted: Bool = false, isMarkedUnread: Bool = false
     ) {
         self.isPinned = isPinned
         self.isMuted = isMuted
         self.isMarkedUnread = isMarkedUnread
         self.inviterID = inviterID
+        self.inviterName = inviterName
         self.directUserID = directUserID
         self.id = id
         self.name = name
@@ -85,6 +88,26 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public mutating func markRead(upTo activity: Date?) {
         isMarkedUnread = false
         if lastActivity == activity { unreadCount = 0 }
+    }
+}
+
+/// 没起名字的会话（私聊、建群时没填群名）显示的名字：用里面别人的姓名拼。
+///
+/// SDK 也会算一个，但写死了英文，有人还没接受邀请时还数错：“小红, and 2 others”（其实一共就拉了两个人）、“2 people”、
+/// “Empty Room (was 小明)”（matrix-sdk-base 的 display_name.rs），不用它的。
+public enum UnnamedChat {
+    /// 最多写出几个人的姓名，再多写“等几人”。
+    static let maxNames = 4
+
+    /// - names: 知道姓名的人（不算自己）。一个都不知道是 nil。
+    /// - others: 除自己以外一共几个人，可能比 `names` 多（还没拿全）。
+    public static func title(names: [String], others: Int, locale: Locale? = nil) -> String? {
+        guard !names.isEmpty else { return nil }
+        let others = max(others, names.count)
+        let shown = names.prefix(maxNames).joined(separator: localized("、", locale: locale))
+        // 写全了就只写名字；没写全的写一共几人，和群聊详情里一样连自己也算上。
+        return names.count == others && others <= maxNames
+            ? shown : localized("\(shown) 等 \(others + 1) 人", locale: locale)
     }
 }
 
@@ -738,8 +761,8 @@ public protocol ChatService: AnyObject, Sendable {
     /// 拉黑：服务器不再把对方的消息和邀请发给我（Matrix 的忽略用户），已有的消息也看不到了。
     func block(userID: String) async throws
     func unblock(userID: String) async throws
-    /// 拉黑了的人。
-    func blockedUsers() async -> [String]
+    /// 拉黑了的人（直接问服务器）。问不到就抛错，别当成“一个都没有”。
+    func blockedUsers() async throws -> [String]
     /// 举报一个人（发给服务器管理员）。
     func report(userID: String, reason: String) async throws
     /// 举报整个会话（群聊）。
@@ -847,7 +870,7 @@ public final class UnavailableChatService: ChatService {
     public func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws { throw ChatServiceError.unavailable }
     public func block(userID: String) async throws { throw ChatServiceError.unavailable }
     public func unblock(userID: String) async throws { throw ChatServiceError.unavailable }
-    public func blockedUsers() async -> [String] { [] }
+    public func blockedUsers() async throws -> [String] { [] }
     public func report(userID: String, reason: String) async throws { throw ChatServiceError.unavailable }
     public func report(roomID: String, reason: String) async throws { throw ChatServiceError.unavailable }
 
@@ -912,15 +935,18 @@ public struct RoomDetails: Sendable, Equatable {
     public var isEncrypted: Bool
     /// 现在在会话里的人（含自己）。
     public var members: [Member]
-    /// 私聊的对方（只有私聊有）。
+    /// 私聊的对方（只有私聊有）。人已经走了也有：还能举报、拉黑。
     public var otherUser: Member?
+    /// 私聊的对方已经走了：删了聊天、拒绝了邀请。
+    public var otherUserLeft: Bool
     /// 私聊对方的加密身份验证状态。
     public var peerVerification: PeerVerification
     /// 自己有没有权限改群名（群主、管理员才有）。
     public var canRename: Bool
 
     public init(id: String, name: String, isDirect: Bool, isEncrypted: Bool, members: [Member], otherUser: Member?,
-                peerVerification: PeerVerification = .unverified, canRename: Bool = false) {
+                otherUserLeft: Bool = false, peerVerification: PeerVerification = .unverified, canRename: Bool = false) {
+        self.otherUserLeft = otherUserLeft
         self.peerVerification = peerVerification
         self.canRename = canRename
         self.id = id

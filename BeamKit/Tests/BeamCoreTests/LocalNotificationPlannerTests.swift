@@ -163,28 +163,36 @@ import Testing
             id: "!inv1:b", name: "小林", isDirect: true, membership: .invited, inviterID: "@lin:b"
         )
         let groupInvite = RoomSummary(
-            id: "!inv2:b", name: "设计组", isDirect: false, membership: .invited, inviterID: "@wang:b"
+            id: "!inv2:b", name: "设计组", isDirect: false, membership: .invited, inviterID: "@wang:b", inviterName: "小王"
+        )
+        let inviteFromNameless = RoomSummary(
+            id: "!inv3:b", name: "读书会", isDirect: false, membership: .invited, inviterID: "@zhao:b"
         )
 
-        let first = planner.process(rooms: [dmInvite, groupInvite], hideDetails: false, now: baseTime.addingTimeInterval(3))
-        #expect(first.post.count == 2)
+        let first = planner.process(
+            rooms: [dmInvite, groupInvite, inviteFromNameless], hideDetails: false, now: baseTime.addingTimeInterval(3))
+        #expect(first.post.count == 3)
         #expect(first.post[0].roomID == "!inv1:b")
         #expect(first.post[0].text.title == "小林")
         #expect(first.post[1].roomID == "!inv2:b")
         #expect(first.post[1].text.title == "设计组")
-        #expect(first.post[1].text.body.contains("@wang:b"))
+        // 写邀请人的姓名，不写 ID；没设姓名的才写 ID。
+        #expect(first.post[1].text == NotificationText.invite(sender: "小王", room: "设计组", isDirect: false))
+        #expect(!first.post[1].text.body.contains("@wang:b"))
+        #expect(first.post[2].text.body.contains("@zhao:b"))
 
         // 还在邀请列表里不重复弹。
-        let second = planner.process(rooms: [dmInvite, groupInvite], hideDetails: false, now: baseTime.addingTimeInterval(6))
+        let second = planner.process(
+            rooms: [dmInvite, groupInvite, inviteFromNameless], hideDetails: false, now: baseTime.addingTimeInterval(6))
         #expect(second.post.isEmpty)
 
-        // 接受了 inv1、拒绝了 inv2：两个房间的旧邀请通知都要清掉。
+        // 接受了 inv1、拒绝了另外两个：旧邀请通知都要清掉。
         var accepted = dmInvite
         accepted.membership = .joined
         accepted.unreadCount = 0
         let third = planner.process(rooms: [accepted], hideDetails: false, now: baseTime.addingTimeInterval(9))
         #expect(third.post.isEmpty)
-        #expect(Set(third.clearRoomIDs) == Set(["!inv1:b", "!inv2:b"]))
+        #expect(Set(third.clearRoomIDs) == Set(["!inv1:b", "!inv2:b", "!inv3:b"]))
     }
 
     @Test func clearsDeliveredNotificationsWhenReadElsewhereOrLeft() {

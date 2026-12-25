@@ -176,7 +176,9 @@ public struct LocalNotificationPlanner: Sendable {
             let name = room.name.trimmingCharacters(in: .whitespacesAndNewlines)
             sender = name.isEmpty ? (room.inviterID ?? "") : name
         } else {
-            sender = room.inviterID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // 写姓名，和 iPhone 上的推送一样；没设姓名才写 ID。
+            sender = NotificationText.senderName(
+                displayName: room.inviterName, userID: room.inviterID ?? "", isAmbiguous: false)
         }
         return NotificationText.invite(sender: sender, room: room.name, isDirect: room.isDirect)
     }

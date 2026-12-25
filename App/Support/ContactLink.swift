@@ -8,7 +8,8 @@ struct ContactLinkTarget: Identifiable, Equatable, Sendable {
     let address: ContactAddress
 }
 
-/// 接住系统相机扫到的好友通用链接（`https://beam.awe0.com/u/<账户 ID>`，docs/APPLE_SERVICES.md 第 8 项）。
+/// 接住系统相机扫到的好友通用链接（`https://beam.awe0.com/u/<账户 ID>`，docs/APPLE_SERVICES.md 第 8 项）
+/// 和聊天里点到的好友链接（`opensWebLinksInApp`）。
 ///
 /// 锁屏、未登录时先暂存，解锁并进入主界面后再弹“添加好友”确认页；不自动建房间，防止网页里的恶意链接静默发邀请。
 /// 超过 10 分钟或退出登录就清掉，不会隔了很久突然弹出。
@@ -34,9 +35,14 @@ final class IncomingContactLinks {
     @discardableResult
     func handle(_ url: URL) -> Bool {
         guard let address = MatrixUserID.fromUniversalLink(url) else { return false }
+        handle(address)
+        return true
+    }
+
+    /// 聊天里点到的好友链接。
+    func handle(_ address: ContactAddress) {
         pending = (address, now())
         token += 1
-        return true
     }
 
     func consumeIfReady() {

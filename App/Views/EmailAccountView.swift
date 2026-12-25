@@ -84,6 +84,11 @@ private struct EmailCodeSection: View {
             error = MatrixAccountError.invalidEmail.message
             return
         }
+        // 键盘上的“发送”不受按钮上的倒计时管：刚发过就去填码。再发一封，手上那封里的码就作废了。
+        if emailCode.isSent(to: address, for: purpose), emailCode.wait(at: .now) > 0 {
+            focused = .code
+            return
+        }
         isSending = true
         error = nil
         Task {

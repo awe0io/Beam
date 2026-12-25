@@ -73,11 +73,12 @@ public actor NotificationDecryptor {
             let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
             let status = try await notifications.getNotification(roomId: roomID, eventId: eventID)
             guard case .event(let item) = status else { return nil }
-            var sender = Self.sender(for: item)
-            if sender != nil, let url = avatarURL(for: item) {
+            let room = await roomName(for: item, roomID: roomID, client: client, me: credentials.userID)
+            var sender = Self.sender(for: item, room: room)
+            if sender != nil, let url = avatarURL(for: item, room: room) {
                 sender?.avatar = await cachedAvatar(url, client: client)
             }
-            return DecryptedNotification(text: text(for: item), sender: sender)
+            return DecryptedNotification(text: text(for: item, room: room), sender: sender)
         } catch {
             return nil
         }
@@ -118,11 +119,20 @@ public actor NotificationDecryptor {
         return data
     }
 
+    /// 会话的名字。没填群名的群和聊天列表里一样按成员拼（SDK 算的写死了英文，见 `UnnamedChat`）；还没进的群照 SDK 给的。
+    private static func roomName(
+        for item: NotificationItem, roomID: String, client: Client, me: String
+    ) async -> String {
+        guard case .timeline = item.event, !item.roomInfo.isDm, !item.roomInfo.isDirect,
+              let room = try? client.getRoom(roomId: roomID), let info = try? await room.roomInfo(), info.isUnnamed
+        else { return item.roomInfo.displayName }
+        return await ChatPeople(of: room, info: info, me: me).title ?? ""
+    }
+
     /// 只有消息按通信通知显示；邀请不按。
-    private static func sender(for item: NotificationItem) -> NotificationSender? {
+    private static func sender(for item: NotificationItem, room: String) -> NotificationSender? {
         guard case .timeline(let event) = item.event else { return nil }
         let userID = event.senderId()
-        let room = item.roomInfo.displayName
         let isDirect = item.roomInfo.isDm || item.roomInfo.isDirect
         return NotificationSender(
             userID: userID,
@@ -131,13 +141,12 @@ public actor NotificationDecryptor {
             groupName: isDirect || room.isEmpty ? nil : room)
     }
 
-    private static func avatarURL(for item: NotificationItem) -> String? {
+    private static func avatarURL(for item: NotificationItem, room: String) -> String? {
         let isDirect = item.roomInfo.isDm || item.roomInfo.isDirect
-        return isDirect || item.roomInfo.displayName.isEmpty ? item.senderInfo.avatarUrl : item.roomInfo.avatarUrl
+        return isDirect || room.isEmpty ? item.senderInfo.avatarUrl : item.roomInfo.avatarUrl
     }
 
-    static func text(for item: NotificationItem) -> NotificationText {
-        let room = item.roomInfo.displayName
+    static func text(for item: NotificationItem, room: String) -> NotificationText {
         let isDirect = item.roomInfo.isDm || item.roomInfo.isDirect
         switch item.event {
         case .invite(let senderID):

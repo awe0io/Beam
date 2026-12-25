@@ -690,6 +690,8 @@ final class ConversationModel {
     private(set) var olderFailed = false
     /// 往前翻完一页加一（不管翻到了几条）。“照片和文件”页靠它接着翻：只看附件时一页可能一条都没有，条数不变。
     private(set) var olderPages = 0
+    /// 会话打开、退到后台回来重新打开，各加一：没下成的小图跟着再下（`ThumbnailKey`）。
+    private(set) var opens = 0
     /// 正在下载原文件的消息。
     private(set) var downloading: Set<String> = []
     /// 下载原文件的任务，再点一下取消。
@@ -948,6 +950,7 @@ final class ConversationModel {
                     if !mediaOnly { openedRoomID = roomID }
                     updateVisibility()
                     phase = .ready
+                    opens += 1
                     // 重新打开时，等着的翻页在 room 还是 nil 时触发过、没翻成：再触发一次，不然顶上（底部）一直等着。
                     olderPages += 1
                 } catch {
@@ -2678,6 +2681,16 @@ private struct MessageAccessibilityActions: ViewModifier {
     }
 }
 
+/// 小图什么时候（重新）载入，气泡和“照片和文件”共用。后两项管没下成的：下到一半切到后台（SDK 关了库，下完也报错）、
+/// 断网时，不再下一次就一直是灰块，要滚出去再滚回来才有。
+struct ThumbnailKey: Equatable {
+    let shouldLoad: Bool
+    /// “敏感内容警告”开着没有。
+    let checksSensitive: Bool
+    let opens: Int
+    let isOnline: Bool
+}
+
 /// 气泡里的照片（和有预览小图的视频）：宽 240，按原图比例；没加载出来先显示占位色块。上传中压一圈进度。
 private struct ImageAttachmentView: View {
     let attachment: Attachment
@@ -2692,13 +2705,9 @@ private struct ImageAttachmentView: View {
     /// 按“自动下载”设置现在能不能下；不能就显示下载图标和大小，点了再下。
     let shouldLoad: Bool
 
+    @Environment(AppModel.self) private var app
     @State private var image: CGImage?
     @State private var sensitive = SensitiveMedia.shared
-
-    private struct CheckKey: Equatable {
-        let shouldLoad: Bool
-        let enabled: Bool
-    }
 
     private var needsCheck: Bool { sensitive.shouldCheck(kind: attachment.kind, isOwn: isOwn) }
     private var verdict: SensitiveVerdict? { sensitive.effectiveVerdict(for: attachment.source) }
@@ -2790,7 +2799,8 @@ private struct ImageAttachmentView: View {
             // 一圈细边，深色截图放在深色背景上也看得出是一张图、不是界面的一部分。
             .overlay { shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
             .contentShape(shape)
-            .task(id: CheckKey(shouldLoad: shouldLoad, enabled: sensitive.isEnabled)) {
+            .task(id: ThumbnailKey(shouldLoad: shouldLoad, checksSensitive: sensitive.isEnabled,
+                                   opens: model.opens, isOnline: app.syncStatus == .online)) {
                 guard shouldLoad else { return }
                 let loaded: CGImage?
                 if let image {
