@@ -112,9 +112,7 @@ struct PhotoGrid: View {
                 .foregroundStyle(.beamSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("选照片") { model.manageLimitedSelection() }
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamSoft)
                 .controlSize(.small)
         }
         .padding(.horizontal, 16)
@@ -139,10 +137,9 @@ struct PhotoGrid: View {
                 Button(action: useSystemPicker) {
                     Text("系统相册").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.beamPrimary)
             }
             .frame(width: 232)
-            .buttonBorderShape(.capsule)
             .controlSize(.small)
         }
         .padding(.top, 24)

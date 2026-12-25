@@ -394,7 +394,7 @@ private struct AddPasskeySheet: View {
         VStack(spacing: 10) {
             Image(systemName: unlocked == nil ? "person.badge.key.fill" : "checkmark.circle.fill")
                 .font(.system(size: 40))
-                .foregroundStyle(unlocked == nil ? Color.accentColor : StatusTone.success.color)
+                .foregroundStyle(unlocked == nil ? Color.primary : StatusTone.success.color)
                 .accessibilityHidden(true)
             Text(unlocked == nil ? String(localized: "第一步：验证现有通行密钥") : String(localized: "第二步：创建新通行密钥"))
                 .font(.title3.weight(.semibold))
@@ -420,8 +420,7 @@ private struct AddPasskeySheet: View {
                 isWorking: isWorking
             )
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.beamPrimary)
         .disabled(isWorking || app.chat == nil)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
@@ -478,11 +477,11 @@ struct RecoveryReminder: View {
             if unsaved {
                 IconRow(systemImage: "key.fill", tint: Color.beamDanger, title: String(localized: "保存通行密钥"), subtitle: String(localized: "还没保存，换设备会丢聊天记录"), iconSize: iconSize)
             } else if status == .needsRecoveryKey {
-                IconRow(systemImage: "key.fill", title: String(localized: "恢复聊天记录"), subtitle: PasskeyService.isSupported ? String(localized: "用通行密钥恢复以前的消息") : String(localized: "用已登录的手机确认即可同步"), iconSize: iconSize)
+                IconRow(systemImage: "key.fill", tint: .accentColor, title: String(localized: "恢复聊天记录"), subtitle: PasskeyService.isSupported ? String(localized: "用通行密钥恢复以前的消息") : String(localized: "用已登录的手机确认即可同步"), iconSize: iconSize)
             } else if missingPasskey {
-                IconRow(systemImage: "key.fill", title: String(localized: "开启通行密钥"), subtitle: String(localized: "尚未绑定通行密钥，换设备会丢聊天记录"), iconSize: iconSize)
+                IconRow(systemImage: "key.fill", tint: .accentColor, title: String(localized: "开启通行密钥"), subtitle: String(localized: "尚未绑定通行密钥，换设备会丢聊天记录"), iconSize: iconSize)
             } else {
-                IconRow(systemImage: "key.fill", title: String(localized: "开启通行密钥"), subtitle: String(localized: "聊天记录还没备份，换设备会丢"), iconSize: iconSize)
+                IconRow(systemImage: "key.fill", tint: .accentColor, title: String(localized: "开启通行密钥"), subtitle: String(localized: "聊天记录还没备份，换设备会丢"), iconSize: iconSize)
             }
         }
         .accessibilityIdentifier("recovery-reminder")

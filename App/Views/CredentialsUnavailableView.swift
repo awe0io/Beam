@@ -20,8 +20,7 @@ struct CredentialsUnavailableView: View {
                 Button(action: retry) {
                     OnboardingButtonLabel(title: String(localized: "再试一次"), isWorking: isRetrying)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamPrimary)
                 .disabled(isRetrying)
                 Button { isConfirmingDiscard = true } label: {
                     OnboardingButtonLabel(title: String(localized: "重新登录"))

@@ -166,8 +166,7 @@ struct ReportCard: View {
                         .font(.footnote)
                         .foregroundStyle(StatusTone.danger.color)
                     Button("重试") { Task { await refresh() } }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
+                        .buttonStyle(.beamSoft)
                         .controlSize(.small)
                 }
                 if canRedact {
@@ -188,8 +187,7 @@ struct ReportCard: View {
                             .frame(width: 28, height: 20)
                     }
                     .menuStyle(.button)
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
                     .controlSize(.small)
                     .disabled(busy != nil)
                     .accessibilityLabel("更多处理")
@@ -218,8 +216,7 @@ struct ReportCard: View {
                 Text(title)
             }
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.beamSoft)
         .controlSize(.small)
         .disabled(busy != nil)
     }

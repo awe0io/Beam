@@ -216,20 +216,18 @@ struct MeFieldRow<Field: View>: View {
     }
 }
 
-/// 页面唯一的提交按钮：不放进卡片，居中的玻璃胶囊（硬规则 17、19）。
+/// 页面唯一的提交按钮：不放进卡片，居中的胶囊（硬规则 17、19）。
 struct MeSubmitButton: View {
     let title: String
     var isWorking = false
-    var tint: Color?
+    var isDanger = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             OnboardingButtonLabel(title: title, isWorking: isWorking)
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
-        .tint(tint)
+        .buttonStyle(BeamButtonStyle(weight: .primary, isDanger: isDanger))
         .frame(maxWidth: .infinity)
     }
 }

@@ -197,8 +197,7 @@ struct QRSignInView: View {
                 Text(message)
             } actions: {
                 Button("重新开始") { model.start(homeserver: homeserver, app: app) }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
             }
             .padding(.top, 40)
         }
@@ -237,9 +236,9 @@ struct QRSignInView: View {
             Text("\(number)")
                 .font(.footnote.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.primary)
                 .frame(width: 20, height: 20)
-                .background(Color.accentColor.opacity(0.12), in: .circle)
+                .background(Color.primary.opacity(0.08), in: .circle)
             Text(text)
                 .font(.subheadline)
         }
@@ -293,8 +292,7 @@ struct QRSignInView: View {
             Button(action: submit) {
                 OnboardingButtonLabel(title: String(localized: "确认"), isWorking: model.isSendingCode)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamPrimary)
             .disabled(model.isSendingCode)
             .padding(.top, 8)
         }

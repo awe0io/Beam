@@ -20,8 +20,7 @@ struct EmptyState: View {
             words
             if let actionTitle, let action {
                 Button(action: action) { ButtonLabel(title: actionTitle) }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     .accessibilityIdentifier("empty-action")
             }
         }
@@ -63,15 +62,14 @@ struct FailedState: View {
             Text(message)
         } actions: {
             Button("重试", action: retry)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamSoft)
         }
         .fixedSize(horizontal: false, vertical: true)
         .upperThird()
     }
 }
 
-/// 列表里没加载出来的一段：灰字说清楚，后面一颗小“重试”。长的说明不塞进玻璃按钮里（硬规则 29）。
+/// 列表里没加载出来的一段：灰字说清楚，后面一颗小“重试”。长的说明不塞进按钮里（硬规则 29）。
 struct RetryNote: View {
     let message: String
     let retry: () -> Void
@@ -82,9 +80,7 @@ struct RetryNote: View {
                 .font(.footnote)
                 .foregroundStyle(.beamSecondary)
             Button("重试", action: retry)
-                .font(.footnote.weight(.medium))
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamSoft)
                 .controlSize(.small)
         }
     }
@@ -154,7 +150,7 @@ struct StatusCard: View {
     }
 }
 
-/// 引导流程（登录注册）唯一的提交按钮：玻璃胶囊，居中，宽 220、高约 44。
+/// 收尾那颗提交按钮的字：配 `.buttonStyle(.beamPrimary)`，居中，宽 220、高约 44。
 /// 不做整宽，用户嫌整宽 50 高的按钮太大（2026-12-13）。
 struct OnboardingButtonLabel: View {
     let title: String
@@ -176,17 +172,74 @@ struct OnboardingButtonLabel: View {
 }
 
 extension View {
-    /// 主按钮下面（旁边）的第二个选项：浅强调色底、强调色字的胶囊，不用玻璃；文字用和主按钮一样大的
-    /// `ButtonLabel`，两颗同宽同高，主次只靠颜色分清（docs/DESIGN.md 硬规则 30）。危险操作传 `.beamDanger`。
-    func secondaryCapsule(tint: Color = .accentColor) -> some View {
-        buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .tint(tint)
+    /// 主按钮下面（旁边）的第二个选项：浅灰底的胶囊；文字用和主按钮一样大的 `ButtonLabel`，
+    /// 两颗同宽同高，主次只靠深浅分清（docs/DESIGN.md 硬规则 30）。危险操作给按钮写 `role: .destructive`，字变红。
+    func secondaryCapsule() -> some View { buttonStyle(.beamSoft) }
+}
+
+/// 页面里的按钮：实心胶囊，不用玻璃、不用蓝（用户 2026-12-25：“不是所有按钮都要用液体玻璃”）。
+/// 主按钮黑底白字（深色反过来），次按钮浅灰底；危险的主按钮红底白字，次按钮红字。
+/// 大小照 `controlSize`，和系统按钮一样在标签外面加一圈：配 `OnboardingButtonLabel` 正好约 220 × 44。
+/// 玻璃只留给浮在内容上面的（导航栏、输入栏、看图和相机上的按钮），那些照旧用系统的 `.glass`。
+struct BeamButtonStyle: ButtonStyle {
+    enum Weight { case primary, soft }
+
+    var weight: Weight
+    var isDanger = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        CapsuleLabel(configuration: configuration, weight: weight, isDanger: isDanger || configuration.role == .destructive)
+    }
+
+    // 不能叫 Body：会和 ButtonStyle 的关联类型 Body 撞名，编译不过。
+    private struct CapsuleLabel: View {
+        let configuration: Configuration
+        let weight: Weight
+        let isDanger: Bool
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.controlSize) private var controlSize
+
+        private var isSmall: Bool { controlSize == .small || controlSize == .mini }
+
+        var body: some View {
+            configuration.label
+                .font(isSmall ? .subheadline.weight(.medium) : .body.weight(weight == .primary ? .semibold : .medium))
+                .foregroundStyle(ink)
+                .padding(.horizontal, isSmall ? 12 : 16)
+                .padding(.vertical, isSmall ? 5 : (controlSize == .large ? 11 : 6))
+                .background(fill, in: Capsule())
+                .opacity(isEnabled ? (configuration.isPressed ? 0.68 : 1) : 0.38)
+                // 小号的看着只有三十来点高，点的范围补到 44 左右。
+                .contentShape(Rectangle().inset(by: isSmall ? -8 : -4))
+        }
+
+        private var ink: Color {
+            switch weight {
+            case .primary: isDanger ? .white : .beamOnInk
+            case .soft: isDanger ? .beamDanger : .primary
+            }
+        }
+
+        private var fill: Color {
+            switch weight {
+            case .primary: isDanger ? .beamDangerFill : .beamInk
+            case .soft: .beamSoftFill
+            }
+        }
     }
 }
 
-/// 玻璃胶囊按钮的文字：和 `OnboardingButtonLabel` 一样高。几颗并排时传 `width: nil`，放进同一个定宽容器里排。
-/// 只有文字，不收图标：玻璃按钮要么只放字，要么只放图标（docs/DESIGN.md 硬规则 26）。
+extension ButtonStyle where Self == BeamButtonStyle {
+    /// 一页里最要紧的那颗。
+    static var beamPrimary: BeamButtonStyle { BeamButtonStyle(weight: .primary) }
+    /// 收尾就是删除、退出、重置的那颗。
+    static var beamDangerPrimary: BeamButtonStyle { BeamButtonStyle(weight: .primary, isDanger: true) }
+    /// 次要的、零碎的。
+    static var beamSoft: BeamButtonStyle { BeamButtonStyle(weight: .soft) }
+}
+
+/// 胶囊按钮的文字：和 `OnboardingButtonLabel` 一样高。几颗并排时传 `width: nil`，放进同一个定宽容器里排。
+/// 只有文字，不收图标：按钮要么只放字，要么只放图标（docs/DESIGN.md 硬规则 26）。
 struct ButtonLabel: View {
     let title: String
     /// nil：撑满外面给的宽度（几颗按钮在同一个定宽容器里排，合起来才严格一样宽）。
@@ -304,7 +357,8 @@ private struct CappedWidth: Layout {
 /// 行高、字号一致（用户 2026-12-14 嫌提醒写了一大段、和“我的设备”大小不一样）。
 struct IconRow: View {
     let systemImage: String
-    var tint: Color = .accentColor
+    /// 平常的入口用石墨灰；提醒传 `.accentColor`，要紧的传 `.beamDanger`。
+    var tint: Color = .beamGraphite
     let title: String
     let subtitle: String
     var iconSize: CGFloat = 44

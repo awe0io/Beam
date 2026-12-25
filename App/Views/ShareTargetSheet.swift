@@ -32,7 +32,7 @@ struct ShareTargetSheet: View {
                                 .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(.white)
                                 .frame(width: 36, height: 36)
-                                .background(Color.accentColor.gradient, in: Circle())
+                                .background(Color.beamGraphite.gradient, in: Circle())
                         }
                     }
                     ForEach(rooms) { room in
@@ -61,8 +61,7 @@ struct ShareTargetSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 Button(action: send) { OnboardingButtonLabel(title: String(localized: "发送")) }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     .disabled(selection == nil)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)

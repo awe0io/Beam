@@ -688,8 +688,7 @@ private struct AddFriendSheet: View {
                 Button(action: start) {
                     OnboardingButtonLabel(title: String(localized: "开始聊天"), isWorking: isWorking)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamPrimary)
                 .disabled(contact == nil || isWorking)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity)

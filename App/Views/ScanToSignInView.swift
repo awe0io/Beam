@@ -398,8 +398,7 @@ struct ScanToSignInView: View {
                 Text("电脑登录后能看到你全部的聊天记录，所以要先验证面容或锁屏密码。")
             } actions: {
                 Button("再试一次") { model.scanAgain() }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
             }
             .padding(.top, 40)
         case .passcodeNotSet:
@@ -409,8 +408,7 @@ struct ScanToSignInView: View {
                 Text("电脑登录后能看到你全部的聊天记录，要先用面容或锁屏密码确认是你本人。在“设置 → 面容 ID 与密码”里设置后再来。")
             } actions: {
                 Button("再试一次") { model.scanAgain() }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
             }
             .padding(.top, 40)
         case .cameraDenied:
@@ -422,8 +420,7 @@ struct ScanToSignInView: View {
                 Button("去设置") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamSoft)
             }
             .padding(.top, 40)
         case .cameraFailed:
@@ -433,8 +430,7 @@ struct ScanToSignInView: View {
                 Text("可能正被别的 App 用着。关掉用相机的 App 后再试一次。")
             } actions: {
                 Button("再试一次") { model.scanAgain() }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
             }
             .padding(.top, 40)
         case .scanning, .connecting, .addingFriend:
@@ -456,8 +452,7 @@ struct ScanToSignInView: View {
                     } label: {
                         ButtonLabel(title: String(localized: "去恢复"))
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     Button { model.scanAgain() } label: {
                         ButtonLabel(title: String(localized: "重新扫码"))
                     }
@@ -481,8 +476,7 @@ struct ScanToSignInView: View {
                 Text(message)
             } actions: {
                 Button("重新扫码") { model.scanAgain() }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
             }
             .padding(.top, 40)
         }
@@ -601,7 +595,6 @@ struct ScanToSignInView: View {
                 .font(.system(size: min(codeSize, 96), weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .tracking(12)
-                .foregroundStyle(Color.accentColor)
                 .accessibilityLabel("核对码 \(code.map(String.init).joined(separator: " "))")
             Text("两边对上了，说明连的是你自己的电脑。")
                 .font(.subheadline)
@@ -635,8 +628,7 @@ struct ScanToSignInView: View {
                 }
                 .padding(.top, 8)
                 Button("重新打开") { model.reopenBrowser() }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
             }
         }
         .multilineTextAlignment(.center)
@@ -674,8 +666,7 @@ struct ScanToSignInView: View {
             Button { dismiss() } label: {
                 OnboardingButtonLabel(title: String(localized: "完成"))
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamPrimary)
             .padding(.top, 12)
         }
         .multilineTextAlignment(.center)

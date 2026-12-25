@@ -64,8 +64,7 @@ struct RoomDetailsView: View {
                             self.loadError = nil
                             Task { await load() }
                         }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
+                        .buttonStyle(.beamSoft)
                     }
                     .frame(maxWidth: .infinity)
                 } else {

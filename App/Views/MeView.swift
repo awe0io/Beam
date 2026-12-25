@@ -1071,8 +1071,7 @@ struct BlockedUsersView: View {
                                 if unblocking.contains(user) { WaitingDots(size: 4.5) }
                             }
                         }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
+                        .buttonStyle(.beamSoft)
                         .controlSize(.small)
                         .disabled(unblocking.contains(user))
                         .accessibilityLabel("取消屏蔽 \(names[user] ?? app.handle(user))")

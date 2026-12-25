@@ -214,8 +214,7 @@ struct AccountIDView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(reason).foregroundStyle(Color.beamDanger)
                 Button("重试") { Task { await refresh() } }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
                     .controlSize(.small)
             }
         case .ready:

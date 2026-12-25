@@ -176,7 +176,7 @@ struct AppLockScreen: View {
                 Text("解锁")
                     .padding(.horizontal, 8)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.beamPrimary)
             .controlSize(.large)
             .disabled(lock.isAuthenticating)
             #if os(macOS)
