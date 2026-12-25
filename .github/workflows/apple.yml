@@ -236,7 +236,11 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
-            test | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+            test | tee build/test-macos.log | { if command -v xcbeautify >/dev/null; then xcbeautify --renderer github-actions; else cat; fi; }
+      # xcbeautify 只留一句“Recorded an issue”，哪条断言、差在哪都没了：失败时把原话打出来。
+      - name: Failed expectations
+        if: ${{ failure() && needs.plan.outputs.simulator == 'true' }}
+        run: grep -aE -A 4 'recorded an issue|Expectation failed|error: -\[' build/test-macos.log | head -n 200 || true
       - name: Build the unsigned app for devices
         if: needs.plan.outputs.ipa == 'true'
         env:

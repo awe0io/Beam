@@ -129,8 +129,9 @@ enum OutgoingFiles {
         guard ["ts", "mts"].contains(url.pathExtension.lowercased()),
               let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
-        guard let head = try? handle.read(upToCount: 197) else { return false }
-        let bytes = [UInt8](head)
+        let bytes: [UInt8]
+        // 空文件读出来是 nil，也不是视频；真读不了的按扩展名来。
+        do { bytes = [UInt8](try handle.read(upToCount: 197) ?? Data()) } catch { return false }
         func isPacket(at first: Int, _ next: Int) -> Bool {
             bytes.count > next && bytes[first] == 0x47 && bytes[next] == 0x47
         }

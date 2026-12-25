@@ -33,9 +33,9 @@ import UniformTypeIdentifiers
             let url = try file(name, Data(source.utf8))
             defer { remove(url) }
             let described = await OutgoingFiles.describe(url)
-            #expect(described.kind == .file)
-            #expect(described.mimeType == "application/octet-stream")
-            #expect(await LocationPrivacy.check(described) == .none)
+            #expect(described.kind == .file, "\(name)")
+            #expect(described.mimeType == "application/octet-stream", "\(name)")
+            #expect(await LocationPrivacy.check(described) == .none, "\(name)")
         }
     }
 
