@@ -71,6 +71,10 @@ public actor MatrixChatService: ChatService {
     private var roomRows: [RoomRow?] = []
     /// 已经问过服务器都有谁的会话（见 `requestMissingMembers`），问过一次不再问。
     private var membersRequested: Set<String> = []
+    /// 替用户读掉“只有服务器还算着”的未读（见 `clearServerOnlyUnread`）：每个会话正在跑的那次、排在最后的那次，和上次读到哪条。
+    private var serverUnreadTasks: [String: Task<Void, Never>] = [:]
+    private var lastServerUnreadTask: Task<Void, Never>?
+    private var serverUnreadCleared: [String: String] = [:]
     /// 聊天列表清空（退出、拆掉服务）一次加一：清空前还在算的那批摘要作废，不往新列表里套。
     private var roomListGeneration = 0
     private var myDevicesRoomID: String? {
@@ -513,6 +517,7 @@ public actor MatrixChatService: ChatService {
         awaitingRoomList = true
         sending = []
         cancelResends()
+        cancelServerUnread()
         verificationSetupTask?.cancel()
         verificationSetupTask = nil
         verificationController?.setDelegate(delegate: nil)
@@ -619,6 +624,7 @@ public actor MatrixChatService: ChatService {
         for handle in handles { handle.cancel() }
         handles = []
         cancelResends()
+        cancelServerUnread()
         gate.stopAll()
         // 留着的会话拿着 Client，不放手数据库就关不掉、删不干净。
         warmRooms.removeAll()
@@ -680,6 +686,51 @@ public actor MatrixChatService: ChatService {
         // 刚打开时常见：本机的列表还在算，第一次同步就带来了在别的设备上改的静音。
         if rulesVersion != pushRulesVersion { await refreshMuted() }
         requestMissingMembers()
+        clearServerOnlyUnread()
+    }
+
+    /// 表情回应、取消回应、核对身份的步骤都是加密的，服务器分不出来，一律当新消息算。本机不算未读，也就没人去读，
+    /// 服务器的数一直留着：读完别的消息，它推来的未读总数（图标角标）还是 1，明明都看过了（实测）。
+    /// 所以本机没有未读、服务器还算着的，替用户发一个私有回执读到最后一条，别人看不到。一个个来，不同时开一堆时间线。
+    private func clearServerOnlyUnread() {
+        for case let row? in roomRows where row.isUnreadOnServerOnly {
+            let id = row.summary.id
+            guard serverUnreadTasks[id] == nil else { continue }
+            let previous = lastServerUnreadTask
+            let task = Task {
+                await previous?.value
+                // 服务器的数先变，本机的晚 10～30 毫秒才算出来（实测）：每条真消息都会这样闪一下，等过去再看。
+                try? await Task.sleep(for: .seconds(1))
+                let cleared = await clearServerUnread(roomID: id)
+                guard !Task.isCancelled else { return }
+                serverUnreadTasks[id] = nil
+                // 刚才发回执的时候又来了表情：那次更新被上面的 guard 跳过了，再看一眼。
+                if cleared { clearServerOnlyUnread() }
+            }
+            serverUnreadTasks[id] = task
+            lastServerUnreadTask = task
+        }
+    }
+
+    private func clearServerUnread(roomID: String) async -> Bool {
+        guard !Task.isCancelled,
+              roomRows.contains(where: { $0?.summary.id == roomID && $0?.isUnreadOnServerOnly == true }),
+              let room = try? client?.getRoom(roomId: roomID), let timeline = try? await room.timeline(),
+              // 同一条不读第二次：读了服务器还不减，再发也没用。
+              let last = await timeline.latestEventId(), last != serverUnreadCleared[roomID]
+        else { return false }
+        // 最后一条可能是刚到的真消息、还没算进未读：再等一会儿核对一遍，回执只发到等之前就有的那条。
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, let info = try? await room.roomInfo(), info.isUnreadOnServerOnly else { return false }
+        do { try await timeline.sendReadReceipt(receiptType: .readPrivate, eventId: last) } catch { return false }
+        serverUnreadCleared[roomID] = last
+        return true
+    }
+
+    private func cancelServerUnread() {
+        for task in serverUnreadTasks.values { task.cancel() }
+        serverUnreadTasks = [:]
+        lastServerUnreadTask = nil
     }
 
     /// 没起名字、本机又不知道里面都有谁的会话（新登录的设备只同步到最后一条消息）：挨个问服务器要一次成员列表，
@@ -781,6 +832,8 @@ public actor MatrixChatService: ChatService {
         var summary: RoomSummary
         /// 没起名字、本机又不知道里面都有谁：要问服务器才拼得出名字（见 `requestMissingMembers`）。
         var needsMembers = false
+        /// 本机没有未读，服务器还算着（见 `clearServerOnlyUnread`）。
+        var isUnreadOnServerOnly = false
     }
 
     private static func row(of room: Room, userID: String) async -> RoomRow? {
@@ -840,7 +893,9 @@ public actor MatrixChatService: ChatService {
             isMarkedUnread: info.isMarkedUnread
         )
         if isDirect { summary.avatarURL = people?.peer?.avatarURL }
-        return RoomRow(summary: summary, needsMembers: people?.isIncomplete ?? false)
+        return RoomRow(
+            summary: summary, needsMembers: people?.isIncomplete ?? false,
+            isUnreadOnServerOnly: info.isUnreadOnServerOnly)
     }
 
     /// 会话显示的名字。没起名字的按里面的人拼，不用 SDK 算的（写死了英文，见 `UnnamedChat`）。

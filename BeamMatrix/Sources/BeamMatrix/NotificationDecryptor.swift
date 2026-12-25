@@ -72,7 +72,17 @@ public actor NotificationDecryptor {
             )
             let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
             let status = try await notifications.getNotification(roomId: roomID, eventId: eventID)
-            guard case .event(let item) = status else { return nil }
+            let item: NotificationItem
+            switch status {
+            case .event(let found): item = found
+            case .eventNotFound: return nil
+            case .eventFilteredOut:
+                return await quiet(roomID: roomID, eventID: eventID, client: client, me: credentials.userID)
+            case .eventRedacted:
+                return await quiet(
+                    roomID: roomID, eventID: eventID, client: client, me: credentials.userID,
+                    preview: ChatMessage.preview(of: .redacted))
+            }
             let room = await roomName(for: item, roomID: roomID, client: client, me: credentials.userID)
             var sender = Self.sender(for: item, room: room)
             if sender != nil, let url = avatarURL(for: item, room: room) {
@@ -83,6 +93,60 @@ public actor NotificationDecryptor {
             return nil
         }
     }
+
+    /// 表情回应、取消回应、改字、核对身份的步骤、撤回了的消息：都不是新消息，但服务器分不出来照样推，iOS 又不让扩展
+    /// 静默丢掉。写清是什么、安静地放进通知中心，不冒充“新消息”响一声、点进去什么都没有。
+    /// 认不出的返回 nil，照旧写“新消息”：也可能是本机的推送规则旧了（别的设备刚取消静音）、被滤掉的真消息。
+    private static func quiet(
+        roomID: String, eventID: String, client: Client, me: String, preview: String? = nil
+    ) async -> DecryptedNotification? {
+        guard let room = try? client.getRoom(roomId: roomID),
+              let event = try? await room.loadOrFetchEvent(eventId: eventID),
+              let preview = preview ?? quietPreview(of: { try event.content() }),
+              let info = try? await room.roomInfo()
+        else { return nil }
+        let userID = event.senderId()
+        // 拉黑的人不提名字。
+        if let blocked = try? await client.accountData(eventType: MatrixChatService.blockedUsersEventType),
+           blocked.contains("\"\(userID)\"") { return nil }
+        let people = await ChatPeople(of: room, info: info, me: me)
+        let person = people.present.first { $0.id == userID } ?? ChatPeople.Person(id: userID, displayName: nil)
+        let isDirect = info.isDirect && info.activeMembersCount <= 2
+        let name = isDirect ? "" : (info.isUnnamed ? people.title : info.displayName) ?? ""
+        var sender = NotificationSender(userID: userID, name: person.name, groupName: name.isEmpty ? nil : name)
+        if let url = name.isEmpty ? person.avatarURL : room.avatarUrl() {
+            sender.avatar = await cachedAvatar(url, client: client)
+        }
+        return DecryptedNotification(
+            text: .message(sender: person.name, room: name, isDirect: isDirect, preview: preview),
+            sender: sender, isQuiet: true)
+    }
+
+    /// 被推送规则滤掉的是什么。取消回应是 Beam 自己的事件，SDK 不认识，只在报错里写了类型。
+    static func quietPreview(of load: () throws -> TimelineEventContent) -> String? {
+        do {
+            guard case .messageLike(let content) = try load() else { return nil }
+            switch content {
+            case .reactionContent:
+                return localized("点了个表情回应")
+            case .keyVerificationReady, .keyVerificationStart, .keyVerificationCancel, .keyVerificationAccept,
+                 .keyVerificationKey, .keyVerificationMac, .keyVerificationDone:
+                return localized("正在和你核对身份")
+            case .roomMessage(.text(let text), _) where text.body.hasPrefix("* "):
+                // 改字的消息，正文前面按 Matrix 的约定带“* ”。
+                return localized("改了一条消息")
+            default:
+                return nil
+            }
+        } catch ClientError.Generic(let message, _) where message.contains(reactionRemoveType) {
+            return localized("取消了表情回应")
+        } catch {
+            return nil
+        }
+    }
+
+    /// 加密的取消表情回应（docs/ARCHITECTURE.md“加密表情回应的代价”）。
+    static let reactionRemoveType = "io.awe0.beam.reaction.remove"
 
     private static func builder(
         credentials: MatrixCredentials, paths: StorePaths, version: SlidingSyncVersionBuilder
@@ -157,6 +221,9 @@ public actor NotificationDecryptor {
             let sender = NotificationText.senderName(
                 displayName: item.senderInfo.displayName, userID: event.senderId(),
                 isAmbiguous: item.senderInfo.isNameAmbiguous)
+            if case .messageLike(.roomMessage(.other(MessageMapping.verificationRequestMsgType, _), _))? = try? event.content() {
+                return .message(sender: sender, room: room, isDirect: isDirect, preview: localized("想和你核对身份"))
+            }
             let preview: ChatMessage.Kind? = switch try? event.content() {
             case .messageLike(let content)?: Self.kind(of: content)
             default: nil
