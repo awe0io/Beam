@@ -26,6 +26,8 @@ public actor MatrixChatService: ChatService {
     private var verificationSetupTask: Task<Void, Never>?
     /// 这个账号的本机文件还能不能写：退出登录删目录前关掉，晚到的下载不会把目录重新建出来。
     private let files = AccountFiles()
+    /// 消息编号：退到后台重建时间线后同一条消息还是同一个号。
+    private let messageIDs = MessageIDs()
     private var verificationDelegate: VerificationDelegate?
     /// 启动或同步失败后下一次重试前等多久，失败一次翻一倍，最多 60 秒，连上后归位。
     private var retryDelay: Duration = .seconds(2)
@@ -802,7 +804,7 @@ public actor MatrixChatService: ChatService {
                 if let warm = warmRooms.value(for: roomID), warm.belongs(to: client) {
                     chat = warm
                 } else {
-                    chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files)
+                    chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, ids: messageIDs)
                     guard try await isCurrentClient(client) else {
                         chat.detach()
                         continue
@@ -834,7 +836,8 @@ public actor MatrixChatService: ChatService {
             guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
             do {
                 let chat = try await MatrixChatRoom.open(
-                    room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false, mediaOnly: true)
+                    room, client: client, cache: paths.cache, gate: gate, files: files, ids: messageIDs,
+                    requiresEncryption: false, mediaOnly: true)
                 guard try await isCurrentClient(client) else {
                     chat.detach()
                     continue
@@ -880,7 +883,8 @@ public actor MatrixChatService: ChatService {
                 // 同 open(roomID:)：同步的 enableSendQueue 第一次碰这个会话会起 tokio 任务，不先准备好会闪退（#65）。
                 await room.prepareSendQueue()
                 guard try await isCurrentClient(client) else { continue }
-                let chat = try await MatrixChatRoom.open(room, client: client, cache: paths.cache, gate: gate, files: files, requiresEncryption: false)
+                let chat = try await MatrixChatRoom.open(
+                    room, client: client, cache: paths.cache, gate: gate, files: files, ids: messageIDs, requiresEncryption: false)
                 guard try await isCurrentClient(client) else {
                     chat.detach()
                     continue
@@ -905,16 +909,20 @@ public actor MatrixChatService: ChatService {
         let userID = user.description
         if userID == credentials.userID { throw ChatServiceError.cannotChatWithSelf }
         // 已有的私聊里挑一个加密、还只有两个人的；被拉进第三个人的不再当私聊用，新建一个。
-        if let rooms = try? client.getDmRooms(userId: userID) {
-            for room in rooms where room.membership() == .joined || room.membership() == .invited {
-                guard room.activeMembersCount() <= 2, await room.isEncrypted(),
-                      await Self.onlyMembers([credentials.userID, userID], in: room) else { continue }
-                // 对方邀请过、自己还没接受的：先加入再用，不然打开后收发不了（#65）。
-                if room.membership() == .invited {
-                    do { try await room.join() } catch { throw ChatServiceError.failed(localized("没能加入和对方的聊天，请稍后再试")) }
-                }
-                return room.id()
-            }
+        // 对方删掉了聊天、拒绝了邀请的只剩自己，发了没人收得到，也新建一个（不在旧的里重新邀请：
+        // SDK 的邀请带不上“这是私聊”，对方那边会变成群聊）。
+        for room in (try? client.getDmRooms(userId: userID)) ?? [] where room.membership() == .joined {
+            guard room.activeMembersCount() <= 2, await room.isEncrypted(),
+                  await Self.onlyMembers([credentials.userID, userID], in: room),
+                  await Self.onlyMe(in: room, userID: credentials.userID) != true else { continue }
+            return room.id()
+        }
+        // 对方已经邀请过、自己还没接受的：加入它，不另建一个（#65）。`getDmRooms` 只列已加入的，要自己找。
+        for room in client.rooms() where room.membership() == .invited {
+            guard await room.isDirect(), (try? await room.inviter())?.userId == userID, room.activeMembersCount() <= 2,
+                  await room.isEncrypted(), await Self.onlyMembers([credentials.userID, userID], in: room) else { continue }
+            do { try await room.join() } catch { throw ChatServiceError.failed(localized("没能加入和对方的聊天，请稍后再试")) }
+            return room.id()
         }
         do {
             _ = try await client.getProfile(userId: userID)
@@ -1764,7 +1772,7 @@ final class MatrixChatRoom: ChatRoom {
 
     private init(
         room: Room, client: Client, timeline: Timeline, cache: URL, gate: MembershipGate, files: AccountFiles,
-        gatesIdentity: Bool = false
+        ids: MessageIDs, gatesIdentity: Bool = false
     ) {
         id = room.id()
         self.gatesIdentity = gatesIdentity
@@ -1774,7 +1782,7 @@ final class MatrixChatRoom: ChatRoom {
         self.cache = cache
         self.gate = gate
         self.files = files
-        state = TimelineState(ownUserID: (try? client.userId()) ?? "")
+        state = TimelineState(ownUserID: (try? client.userId()) ?? "", ids: ids)
     }
 
     /// 是不是用现在这个 Client 打开的（退到后台放开过、重建了的就不能再用）。
@@ -1789,8 +1797,8 @@ final class MatrixChatRoom: ChatRoom {
     /// - Parameter mediaOnly: 只看照片、视频、文件和语音（“照片和文件”页）：时间线只留这几种消息、不跟已读、
     ///   不报解不开的；只读，不开启加密、不订身份变化。
     static func open(
-        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles, requiresEncryption: Bool = true,
-        mediaOnly: Bool = false
+        _ room: Room, client: Client, cache: URL, gate: MembershipGate, files: AccountFiles, ids: MessageIDs,
+        requiresEncryption: Bool = true, mediaOnly: Bool = false
     ) async throws -> MatrixChatRoom {
         if mediaOnly {
             let timeline = try await room.timelineWithConfiguration(configuration: TimelineConfiguration(
@@ -1800,7 +1808,7 @@ final class MatrixChatRoom: ChatRoom {
                 dateDividerMode: .daily,
                 trackReadReceipts: .disabled,
                 reportUtds: false))
-            let chat = MatrixChatRoom(room: room, client: client, timeline: timeline, cache: cache, gate: gate, files: files)
+            let chat = MatrixChatRoom(room: room, client: client, timeline: timeline, cache: cache, gate: gate, files: files, ids: ids)
             let handle = await chat.timeline.addListener(listener: chat.state)
             chat.handle.withLock { $0 = handle }
             chat.identityBroadcast.send([])
@@ -1818,7 +1826,7 @@ final class MatrixChatRoom: ChatRoom {
             }
         }
         let chat = MatrixChatRoom(
-            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate, files: files,
+            room: room, client: client, timeline: try await room.timeline(), cache: cache, gate: gate, files: files, ids: ids,
             gatesIdentity: requiresEncryption)
         let handle = await chat.timeline.addListener(listener: chat.state)
         chat.handle.withLock { $0 = handle }
@@ -2083,7 +2091,8 @@ final class MatrixChatRoom: ChatRoom {
 
     func edit(messageID: String, text: String) async throws {
         try ensureAllowedToSend()
-        guard let id = state.sendID(for: messageID) else { return }
+        // 找不到也要说：静默返回的话界面当作改好了，改的字就丢了。
+        guard let id = state.sendID(for: messageID) else { throw ChatServiceError.failed(localized("没改成，请稍后再试")) }
         do {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
             try await timeline.edit(eventOrTransactionId: id, newContent: .roomMessage(content: content))
@@ -2094,7 +2103,7 @@ final class MatrixChatRoom: ChatRoom {
 
     func retryEdit(messageID: String, text: String?) async throws {
         try ensureAllowedToSend()
-        guard let id = state.sendID(for: messageID) else { return }
+        guard let id = state.sendID(for: messageID) else { throw ChatServiceError.failed(localized("没改成，请稍后再试")) }
         guard let text else {
             do {
                 // 不可恢复的失败停在队列里，要 retrySend 解开；可恢复的（断网）等会话的发送重新打开。
@@ -2113,7 +2122,7 @@ final class MatrixChatRoom: ChatRoom {
 
     func toggleReaction(_ key: String, messageID: String) async throws {
         try ensureAllowedToSend()
-        guard let id = state.sendID(for: messageID) else { return }
+        guard let id = state.sendID(for: messageID) else { throw ChatServiceError.failed(localized("没点上，请稍后再试")) }
         do {
             _ = try await timeline.toggleReaction(itemId: id, key: key)
         } catch {
@@ -2122,7 +2131,7 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     func redact(messageID: String) async throws {
-        guard let id = state.sendID(for: messageID) else { return }
+        guard let id = state.sendID(for: messageID) else { throw ChatServiceError.failed(localized("没能撤回，请稍后再试")) }
         do {
             try await timeline.redactEvent(eventOrTransactionId: id, reason: nil)
         } catch {
@@ -2360,16 +2369,21 @@ private final class TimelineState: TimelineListener {
     /// 自己的用户 ID：认出哪些表情回应是自己点的。
     let ownUserID: String
 
-    init(ownUserID: String) {
+    private let ids: MessageIDs
+
+    init(ownUserID: String, ids: MessageIDs) {
         self.ownUserID = ownUserID
+        self.ids = ids
+        snapshot = Mutex(Snapshot(ids: TimelineIDs(shared: ids, prefix: UUID().uuidString)))
     }
 
     /// SDK 的条目和换算好的消息，下标一一对应（日期分隔这类不是消息的条目在 `messages` 里是 nil）。
     private struct Snapshot {
         var items: [TimelineItem] = []
         var messages: [ChatMessage?] = []
+        var ids: TimelineIDs
     }
-    private let snapshot = Mutex(Snapshot())
+    private let snapshot: Mutex<Snapshot>
 
     /// 只换算这次新来、被替换的条目（`ListDiff.map`），原有的直接沿用。原来每次增量（上传进度、
     /// 已读回执、解密完成）都把整份时间线重新换算一遍，每条都要过几次 SDK 调用（Codex 优化审查）。
@@ -2377,7 +2391,8 @@ private final class TimelineState: TimelineListener {
         let messages = snapshot.withLock { snapshot in
             let diffs = diff.map { ListDiff<TimelineItem>($0) }
             snapshot.items.apply(diffs)
-            snapshot.messages.apply(diffs.map { $0.map { MessageMapping.message(from: $0, ownUserID: ownUserID) } })
+            let changes = diffs.map { $0.map { MessageMapping.message(from: $0, ownUserID: ownUserID, ids: &snapshot.ids) } }
+            snapshot.messages.apply(changes)
             return snapshot.messages.compactMap { $0 }
         }
         broadcast.send(messages)
@@ -2394,11 +2409,13 @@ private final class TimelineState: TimelineListener {
         }
     }
 
-    /// 重发、删除未发出的消息要用 SDK 的事件 / 事务 ID。
+    /// 对一条消息做什么（回复、改、撤回、重发……）都要用 SDK 的事件 / 事务 ID。
+    /// 重建时间线后还没翻到的那条也认得：按以前记下的事件 ID。
     func sendID(for messageID: String) -> EventOrTransactionId? {
-        snapshot.withLock { snapshot in
-            snapshot.items.first { $0.uniqueId().id == messageID }?.asEvent()?.eventOrTransactionId
+        let loaded = snapshot.withLock { snapshot in
+            snapshot.messages.firstIndex { $0?.id == messageID }.flatMap { snapshot.items[$0].asEvent()?.eventOrTransactionId }
         }
+        return loaded ?? ids.eventID(for: messageID).map { .eventId(eventId: $0) }
     }
 }
 
@@ -2409,7 +2426,7 @@ enum MessageMapping {
         Date(timeIntervalSince1970: Double(timestamp) / 1000)
     }
 
-    static func message(from item: TimelineItem, ownUserID: String) -> ChatMessage? {
+    static func message(from item: TimelineItem, ownUserID: String, ids: inout TimelineIDs) -> ChatMessage? {
         guard let event = item.asEvent(), var kind = kind(of: event.content) else { return nil }
         // 图片消息看看是不是实况照片（自己刚发、还没回到服务器的本地回显读不到原始 JSON，先当静态图）。
         if case .attachment(var attachment) = kind, attachment.kind == .image,
@@ -2422,10 +2439,10 @@ enum MessageMapping {
         case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
         case .some(.sendingFailed(let error, _)): .failed(reason: reason(error), canRetry: canRetry(error))
         }
-        var isOnServer = false
-        if case .eventId = event.eventOrTransactionId { isOnServer = true }
+        var eventID: String?
+        if case .eventId(let id) = event.eventOrTransactionId { eventID = id }
         var message = ChatMessage(
-            id: item.uniqueId().id,
+            id: ids.id(uniqueID: item.uniqueId().id, eventID: eventID),
             senderID: event.sender,
             senderName: name(of: event.sender, profile: event.senderProfile),
             isOwn: event.isOwn,
@@ -2433,7 +2450,7 @@ enum MessageMapping {
             date: date(event.timestamp),
             sendState: sendState,
             replyTo: reply(of: event.content),
-            isOnServer: isOnServer
+            isOnServer: eventID != nil
         )
         if case .msgLike(let like) = event.content, case .message(let content) = like.kind {
             message.isEdited = content.isEdited
@@ -2744,6 +2761,7 @@ final class MembershipGate: Sendable {
     static let unknownText = localized("还没核对清楚这个会话里有谁，先不让发。连上网会自动再核对。")
     static let myDevicesText = localized("“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。")
     static let crowdText = localized("这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。")
+    static let aloneText = localized("对方已经不在这个聊天里了，发了也收不到。想接着聊，重新添加好友会开一个新的。")
     static let swappedText = localized("这个对话里的人换了，不是原来那位，先不让发。")
     static let identityText = localized("有人的加密身份变了，先在上面确认是本人再发。")
     /// 没有订阅撑着的“有人没确认”：窗口没确认就关了，或者上次 App 被杀掉前记在文件里的。
@@ -3140,15 +3158,16 @@ final class MembershipGate: Sendable {
             if let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
             if result == nil { result = await others(in: watched, network: true) }
         }
+        // 私聊里只剩自己：说“对方不在了”之前问一次服务器。刚建好的聊天，邀请可能还没同步下来。
+        if watched.limit > 1, !server, result?.isEmpty == true { result = await serverOthers(in: watched) }
         guard let others = result else { return unknownText }
         if watched.limit == 1 { return others.isEmpty ? nil : myDevicesText }
         if others.count > 1 { return crowdText }
+        // 对方删掉了聊天、拒绝了邀请、注销了：发了没人收，界面却会写“已发送”。
+        guard let other = others.first else { return aloneText }
         // 私聊：剩下的那个人得是 m.direct 里记着这个会话的那位。
-        if let other = others.first {
-            let rooms = (try? watched.client.getDmRooms(userId: other)) ?? []
-            if !rooms.contains(where: { $0.id() == watched.room.id() }) { return swappedText }
-        }
-        return nil
+        let rooms = (try? watched.client.getDmRooms(userId: other)) ?? []
+        return rooms.contains { $0.id() == watched.room.id() } ? nil : swappedText
     }
 
     /// 直接问服务器（`GET /rooms/{id}/members?not_membership=leave`）：除了自己以外已加入或被邀请的人。

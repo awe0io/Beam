@@ -869,6 +869,42 @@ class Suite:
         everyone = members("")
         check(everyone.get(self.uid("adm")) == "leave", f"不带过滤时应看到 adm 已退出：{everyone}")
 
+    def sliding_room(self, room, user):
+        """App 的同步（Simplified Sliding Sync）里这个房间长什么样。"""
+        body = self.expect(self.call(
+            "POST", "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync?timeout=0",
+            {"lists": {"all": {"ranges": [[0, 99]], "timeline_limit": 1,
+                               "required_state": [["m.room.encryption", ""], ["m.room.member", "$ME"]]}}},
+            user), 200, what=f"{user} 同步")
+        check(room in body.get("rooms", {}), f"{user} 的同步里没有房间 {room}")
+        return body["rooms"][room]
+
+    def t_direct_chat(self):
+        """加好友开的私聊：对方的邀请里看得出是加密的私聊（“添加好友”靠它认出对方已经邀请过，不另建一个）；
+        对方删掉聊天后人数变成 1，服务器的成员列表里只剩自己（不然还显示“已发送”，其实没人收）。"""
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom", {
+            "preset": "trusted_private_chat", "is_direct": True, "invite": [self.uid("bob")],
+            "initial_state": [{"type": "m.room.encryption", "state_key": "",
+                               "content": {"algorithm": "m.megolm.v1.aes-sha2"}}],
+        }, "alice"), 200, what="alice 开私聊")["room_id"]
+        invited = self.sliding_room(room, "bob")
+        stripped = invited.get("invite_state") or invited.get("stripped_state") or []
+        check(any(e.get("type") == "m.room.encryption" for e in stripped), f"邀请里应带加密设置：{stripped}")
+        me = [e for e in stripped if e.get("type") == "m.room.member" and e.get("state_key") == self.uid("bob")]
+        check(me and me[0]["content"].get("is_direct") is True and me[0].get("sender") == self.uid("alice"),
+              f"邀请里应写着是谁邀请的私聊：{stripped}")
+
+        self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "bob"), 200, what="bob 接受")
+        before = self.sliding_room(room, "alice")
+        check(before.get("joined_count") == 2, f"两个人时 joined_count 应是 2：{before}")
+        self.expect(self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/leave", {}, "bob"), 200, what="bob 删掉聊天")
+        after = self.sliding_room(room, "alice")
+        check((after.get("joined_count"), after.get("invited_count") or 0) == (1, 0), f"对方走了应只剩 1 人：{after}")
+        body = self.expect(self.call("GET", f"/_matrix/client/v3/rooms/{q(room)}/members?not_membership=leave",
+                                     user="alice"), 200, what="/members")
+        left = [e.get("state_key") for e in body.get("chunk", [])]
+        check(left == [self.uid("alice")], f"成员列表应只剩自己：{left}")
+
     def t_master_key_query(self):
         """确认对方换了的加密身份时直接问服务器（MatrixChatRoom.serverMasterKey）：POST /keys/query 带
         {"device_keys": {对方: []}}，回 master_keys[对方].keys，里面正好一把、值是公钥；没建交叉签名的人不在
@@ -1290,6 +1326,7 @@ class Suite:
             ("推送只带事件 ID", self.t_push),
             ("改群名和权限", self.t_room_name),
             ("成员列表排除已退出的", self.t_members_not_left),
+            ("私聊的邀请和对方离开", self.t_direct_chat),
             ("问服务器对方的 master key", self.t_master_key_query),
             ("设备活跃 IP 和改名", self.t_devices),
             ("下载附件和缩略图", self.t_media_download),
