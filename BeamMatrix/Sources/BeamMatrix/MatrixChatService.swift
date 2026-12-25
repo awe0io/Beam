@@ -48,6 +48,12 @@ public actor MatrixChatService: ChatService {
     private var blockedUsersChange: Task<Void, Error>?
     private var client: Client?
     private var syncService: SyncService?
+    /// 推送规则，聊天静音没有只看它；变了（哪台设备上静音、取消静音都算）会叫 `pushRulesChanged`。跟着 `client` 一起建、
+    /// 一起放开，一直用同一份：自己刚改的它马上知道。每次重新拿的是存在本机的那份，要等同步带回来才更新：刚静音完
+    /// 读到的还是没静音；点错了马上再点一下，第二下以为不用改就没发，服务器停在第一下（都实测过）。
+    private var pushRules: NotificationSettings?
+    /// 推送规则变过几次：算摘要算到一半变了的，那批算完要把静音重算一遍。
+    private var pushRulesVersion = 0
     private var roomListEntries: RoomListEntriesWithDynamicAdaptersResult?
     /// 聊天列表一页多少个、现在要了几页：滑到底再多要一页。
     private static let roomPageSize: UInt32 = 200
@@ -171,6 +177,7 @@ public actor MatrixChatService: ChatService {
             warmRooms.removeAll()
             roomListEntries = nil
             syncService = nil
+            pushRules = nil
             client = nil
             throw error
         }
@@ -193,6 +200,7 @@ public actor MatrixChatService: ChatService {
         } else {
             client = try await buildClient()
         }
+        let pushRules = await client.getNotificationSettings()
         try checkAlive()
         // 下载过的附件超过上限的，从最久没用过的删起（后台做，不耽误启动）。
         let downloads = downloadsFolder
@@ -200,6 +208,10 @@ public actor MatrixChatService: ChatService {
         // 发文件时时间线里的本地回显带上传进度。
         client.enableSendQueueUploadProgress(enable: true)
         self.client = client
+        self.pushRules = pushRules
+        pushRules.setDelegate(delegate: PushRuleChanges { [weak self] in
+            Task { await self?.pushRulesChanged() }
+        })
         myDevicesHistory = paths.loadMyDevicesHistory()
         // 令牌被服务器作废（软退出或彻底失效）时 SDK 会叫这个。
         if let handle = try? client.setDelegate(delegate: AuthDelegate { [weak self] isSoft in
@@ -474,6 +486,7 @@ public actor MatrixChatService: ChatService {
         roomUpdatesTask = nil
         roomListEntries = nil
         syncService = nil
+        pushRules = nil
         self.client = nil
         roomEntries = []
         roomRows = []
@@ -562,6 +575,7 @@ public actor MatrixChatService: ChatService {
         roomUpdatesTask = nil
         roomListEntries = nil
         syncService = nil
+        pushRules = nil
         client = nil
         roomEntries = []
         roomRows = []
@@ -598,18 +612,21 @@ public actor MatrixChatService: ChatService {
     /// 先算完再一起套到两份列表上，中间不会有半截的状态；等的时候列表被清空了（退出）就整批作废。
     private func applyRoomUpdates(_ batch: [RoomListEntriesUpdate]) async {
         let generation = roomListGeneration
+        let rulesVersion = pushRulesVersion
         let userID = credentials.userID
         let diffs = batch.map { ListDiff<Room>($0) }
-        let settings = await client?.getNotificationSettings()
+        let pushRules = pushRules
         var rowDiffs: [ListDiff<RoomRow?>] = []
         for diff in diffs {
-            rowDiffs.append(await diff.asyncMap { await Self.rowWithAvatar(of: $0, userID: userID, settings: settings) })
+            rowDiffs.append(await diff.asyncMap { await Self.rowWithAvatar(of: $0, userID: userID, pushRules: pushRules) })
         }
         guard generation == roomListGeneration else { return }
         roomEntries.apply(diffs)
         roomRows.apply(rowDiffs)
         awaitingRoomList = false
         publishRooms()
+        // 刚打开时常见：本机的列表还在算，第一次同步就带来了在别的设备上改的静音。
+        if rulesVersion != pushRulesVersion { await refreshMuted() }
         requestMissingMembers()
     }
 
@@ -642,18 +659,43 @@ public actor MatrixChatService: ChatService {
     }
 
     /// 摘要加上头像：群用群头像；私聊一般不设群头像，用对方的（Element X 也这样）。
-    /// 静音不看 `RoomInfo` 里缓存的提醒方式（改了推送规则后不一定马上跟着变），直接问推送规则。
-    private static func rowWithAvatar(of room: Room, userID: String, settings: NotificationSettings?) async -> RoomRow? {
+    /// 推送规则里没设过就是没静音，不退回 `RoomInfo` 里缓存的那份：取消静音时 SDK 只改内存里的，
+    /// 重开 App、从后台回来读到的还是存下来的“静音”，对方再发消息也不变，Mac 上就一直不弹这个聊天的通知（实测）。
+    private static func rowWithAvatar(of room: Room, userID: String, pushRules: NotificationSettings?) async -> RoomRow? {
         guard var row = await row(of: room, userID: userID) else { return nil }
         if let avatar = room.avatarUrl() {
             row.summary.avatarURL = avatar
         } else if row.summary.avatarURL == nil, row.summary.isDirect {
             row.summary.avatarURL = await room.heroes().first { $0.userId != userID }?.avatarUrl
         }
-        if let settings, let mode = try? await settings.getUserDefinedRoomNotificationMode(roomId: row.summary.id) {
-            row.summary.isMuted = mode == .mute
-        }
+        if let pushRules { row.summary.isMuted = await isMuted(roomID: row.summary.id, pushRules: pushRules) }
         return row
+    }
+
+    private static func isMuted(roomID: String, pushRules: NotificationSettings) async -> Bool {
+        (try? await pushRules.getUserDefinedRoomNotificationMode(roomId: roomID)) == .mute
+    }
+
+    /// 在哪台设备上静音、取消静音了：SDK 不会为它重发聊天列表那一行，自己把每一行的静音重算一遍。
+    private func pushRulesChanged() async {
+        pushRulesVersion += 1
+        await refreshMuted()
+    }
+
+    private func refreshMuted() async {
+        guard let pushRules else { return }
+        let generation = roomListGeneration
+        var modes: [String: Bool] = [:]
+        for id in roomRows.compactMap({ $0?.summary.id }) {
+            modes[id] = await Self.isMuted(roomID: id, pushRules: pushRules)
+        }
+        // 等的时候列表清空了（退出、退到后台）：作废。
+        guard generation == roomListGeneration else { return }
+        for index in roomRows.indices {
+            guard let id = roomRows[index]?.summary.id, let muted = modes[id] else { continue }
+            roomRows[index]?.summary.isMuted = muted
+        }
+        publishRooms()
     }
 
     /// 置顶、静音、标为已读 / 未读之后马上重算这一个聊天的摘要推给界面：标签、推送规则的变化
@@ -661,8 +703,7 @@ public actor MatrixChatService: ChatService {
     private func refreshSummary(roomID: String) async {
         guard let index = roomEntries.firstIndex(where: { $0.id() == roomID }) else { return }
         let generation = roomListGeneration
-        let settings = await client?.getNotificationSettings()
-        let row = await Self.rowWithAvatar(of: roomEntries[index], userID: credentials.userID, settings: settings)
+        let row = await Self.rowWithAvatar(of: roomEntries[index], userID: credentials.userID, pushRules: pushRules)
         // 等的时候列表变了（退出、增量挪了位置）：这次作废，后面的增量会带上新状态。
         guard generation == roomListGeneration, index < roomEntries.count, roomEntries[index].id() == roomID,
               index < roomRows.count else { return }
@@ -1258,14 +1299,14 @@ public actor MatrixChatService: ChatService {
     }
 
     public func setMuted(roomID: String, _ muted: Bool) async throws {
-        let client = try await readyClient()
-        let settings = await client.getNotificationSettings()
+        _ = try await readyClient()
+        guard let pushRules else { throw ChatServiceError.unavailable }
         do {
             // 取消静音回到默认的提醒方式（私聊、群聊各自的默认），不自己挑一种。
             if muted {
-                try await settings.setRoomNotificationMode(roomId: roomID, mode: .mute)
+                try await pushRules.setRoomNotificationMode(roomId: roomID, mode: .mute)
             } else {
-                try await settings.restoreDefaultRoomNotificationMode(roomId: roomID)
+                try await pushRules.restoreDefaultRoomNotificationMode(roomId: roomID)
             }
         } catch {
             throw ChatServiceError.failed(muted ? localized("没能静音，请稍后再试") : localized("没能取消静音，请稍后再试"))
@@ -3405,6 +3446,18 @@ private final class RecoveryListener: RecoveryStateListener {
 
     func onUpdate(status: RecoveryState) {
         handler(status)
+    }
+}
+
+private final class PushRuleChanges: NotificationSettingsDelegate {
+    private let handler: @Sendable () -> Void
+
+    init(_ handler: @escaping @Sendable () -> Void) {
+        self.handler = handler
+    }
+
+    func settingsDidChange() {
+        handler()
     }
 }
 

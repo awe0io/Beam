@@ -803,6 +803,15 @@ class Suite:
             check(not stray, f"拉黑的人发的消息、邀请不该推（消息是 {blocked}）：{stray}")
             self.set_blocked("alice")
 
+            # 静音了的聊天不推，取消以后照常推。
+            self.set_muted("alice", room, True)
+            quiet = self.send_text("bob", room, "静音以后")
+            stray = [n["notification"] for n in notices(6)]
+            check(not stray, f"静音了的聊天不该推（消息是 {quiet}）：{stray}")
+            self.set_muted("alice", room, False)
+            loud = self.send_text("bob", room, "取消静音以后")
+            check(any(n["notification"]["event_id"] == loud for n in notices(20, until=loud)), "取消静音以后应照常推")
+
             mine = self.send_text("alice", room, "自己发的")
             self.expect(self.call("POST", "/_matrix/client/v3/pushers/set", dict(ids, kind=None), "alice"), 200,
                         what="删 pusher")
@@ -963,6 +972,44 @@ class Suite:
         self.set_blocked("alice")
         self.send_text("bob", room, "取消以后")
         check("取消以后" in texts(), f"取消拉黑以后新消息应收得到：{texts()}")
+
+    def set_muted(self, user, room, muted):
+        """静音一个聊天，和 App 用的 SDK 一样：按房间 ID 匹配、动作留空的 override 推送规则，取消就是删掉它。"""
+        path = f"/_matrix/client/v3/pushrules/global/override/{q(room)}"
+        if muted:
+            rule = {"conditions": [{"kind": "event_match", "key": "room_id", "pattern": room}], "actions": []}
+            self.expect(self.call("PUT", path, rule, user), 200, what="静音")
+        else:
+            self.expect(self.call("DELETE", path, user=user), 200, what="取消静音")
+
+    def t_mute(self):
+        """静音、取消静音：已经连着的设备增量同步时马上收到新的推送规则。App 听到它才更新聊天列表的静音标记
+        （MatrixChatService.pushRulesChanged），在手机上静音、一直开着的 Mac 就靠这个跟着变。"""
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom", {"preset": "private_chat"}, "alice"),
+                           200, what="alice 建群")["room_id"]
+        position = ""
+
+        def muted():
+            """同步一次，看新带来的推送规则里这个聊天静音了没有；没带推送规则是 None。"""
+            nonlocal position
+            body = self.expect(self.call(
+                "POST", f"/_matrix/client/unstable/org.matrix.simplified_msc3575/sync?timeout=0{position}",
+                {"conn_id": "mute", "lists": {"all": {"ranges": [[0, 99]], "timeline_limit": 1, "required_state": []}},
+                 "extensions": {"account_data": {"enabled": True}}}, "alice"), 200, what="alice 同步")
+            position = f"&pos={q(body['pos'])}"
+            events = body.get("extensions", {}).get("account_data", {}).get("global", [])
+            rules = [e["content"]["global"].get("override", []) for e in events if e.get("type") == "m.push_rules"]
+            if not rules:
+                return None
+            return any(r["rule_id"] == room and r["enabled"] and not r["actions"] for r in rules[-1])
+
+        check(not muted(), "刚建的群不该是静音的")
+        self.set_muted("alice", room, True)
+        got = muted()
+        check(got is True, f"静音以后，增量同步应带来新的推送规则：{got}")
+        self.set_muted("alice", room, False)
+        got = muted()
+        check(got is False, f"取消静音以后，增量同步应带来新的推送规则：{got}")
 
     def t_master_key_query(self):
         """确认对方换了的加密身份时直接问服务器（MatrixChatRoom.serverMasterKey）：POST /keys/query 带
@@ -1387,6 +1434,7 @@ class Suite:
             ("成员列表排除已退出的", self.t_members_not_left),
             ("私聊的邀请和对方离开", self.t_direct_chat),
             ("拉黑", self.t_blocked_users),
+            ("静音同步到别的设备", self.t_mute),
             ("问服务器对方的 master key", self.t_master_key_query),
             ("设备活跃 IP 和改名", self.t_devices),
             ("下载附件和缩略图", self.t_media_download),
