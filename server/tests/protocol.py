@@ -1011,6 +1011,35 @@ class Suite:
         got = muted()
         check(got is False, f"取消静音以后，增量同步应带来新的推送规则：{got}")
 
+    def t_missed_messages(self):
+        """切到后台再回来：App 带着上次的位置（pos）同步，每个聊天一次最多要 100 条（MatrixChatService 的
+        withRoomListTimelineLimit）。漏掉的一次给齐，按先后排，不标 limited；超过 100 条给最新的 100 条，标 limited。
+        列表上的未读数和最新一条只按这次带来的算，服务器少给了就会写少。"""
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                     {"preset": "private_chat", "invite": [self.uid("bob")]}, "alice"),
+                           200, what="alice 建群")["room_id"]
+        self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, "bob"), 200, what="bob 加入")
+        position = ""
+
+        def missed():
+            nonlocal position
+            body = self.expect(self.call(
+                "POST", f"/_matrix/client/unstable/org.matrix.simplified_msc3575/sync?timeout=0{position}",
+                {"conn_id": "missed", "lists": {"all": {"ranges": [[0, 99]], "timeline_limit": 100,
+                                                        "required_state": []}}}, "alice"), 200, what="alice 同步")
+            position = f"&pos={q(body['pos'])}"
+            return body.get("rooms", {}).get(room, {})
+
+        missed()
+        for count in (60, 120):
+            sent = [f"{count}-{n}" for n in range(count)]
+            for text in sent:
+                self.send_text("bob", room, text)
+            got = missed()
+            texts = [e.get("content", {}).get("body") for e in got.get("timeline", [])]
+            check(texts == sent[-100:], f"漏了 {count} 条，回来应带最新的 {min(count, 100)} 条：带了 {len(texts)} 条 {texts}")
+            check(bool(got.get("limited")) == (count > 100), f"漏了 {count} 条，limited 不对：{got.get('limited')}")
+
     def t_master_key_query(self):
         """确认对方换了的加密身份时直接问服务器（MatrixChatRoom.serverMasterKey）：POST /keys/query 带
         {"device_keys": {对方: []}}，回 master_keys[对方].keys，里面正好一把、值是公钥；没建交叉签名的人不在
@@ -1435,6 +1464,7 @@ class Suite:
             ("私聊的邀请和对方离开", self.t_direct_chat),
             ("拉黑", self.t_blocked_users),
             ("静音同步到别的设备", self.t_mute),
+            ("切到后台回来补齐漏掉的消息", self.t_missed_messages),
             ("问服务器对方的 master key", self.t_master_key_query),
             ("设备活跃 IP 和改名", self.t_devices),
             ("下载附件和缩略图", self.t_media_download),
