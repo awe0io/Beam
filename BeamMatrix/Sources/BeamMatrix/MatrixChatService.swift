@@ -1194,7 +1194,10 @@ public actor MatrixChatService: ChatService {
             throw ChatServiceError.roomNotFound
         }
         var members: [RoomDetails.Member] = []
-        if let iterator = try? await room.members() {
+        var iterator = try? await room.members()
+        // 断网问不到时用本机记着的，不写成“0 位成员”。
+        if iterator == nil { iterator = try? await room.membersNoSync() }
+        if let iterator {
             while let chunk = iterator.nextChunk(chunkSize: 100) {
                 for member in chunk where member.membership == .join || member.membership == .invite {
                     let name = member.displayName.flatMap { $0.isEmpty ? nil : $0 }
