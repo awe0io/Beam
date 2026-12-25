@@ -28,7 +28,7 @@ import UniformTypeIdentifiers
     /// 系统把 .ts 当视频，TypeScript 源码不能跟着当视频发。开头就是字母 G（0x47）的也不算。
     @Test(arguments: ["export const a = 1\n", "Generated\n" + String(repeating: "const a = 1\n", count: 40), ""])
     func typeScriptIsAPlainFile(source: String) async throws {
-        #expect(UTType(filenameExtension: "ts")?.conforms(to: .movie) == true)
+        #expect(OutgoingFiles.kind(of: UTType(filenameExtension: "ts")) == .video)
         for name in ["index.ts", "index.mts", "INDEX.TS"] {
             let url = try file(name, Data(source.utf8))
             defer { remove(url) }
