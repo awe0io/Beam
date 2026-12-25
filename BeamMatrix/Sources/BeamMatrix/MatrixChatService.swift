@@ -1328,6 +1328,12 @@ public actor MatrixChatService: ChatService {
         } catch {
             throw ChatServiceError.failed(read ? localized("没能标为已读，请稍后再试") : localized("没能标为未读，请稍后再试"))
         }
+        // 等同步把这个标记带回本机（一般几十毫秒）再算完：SDK 照本机现在的样子决定要不要发，不等的话，
+        // 标成未读马上又标已读，第二下以为本来就是已读，没发出去（实测）。
+        let deadline = ContinuousClock.now + .seconds(2)
+        while (try? await room.roomInfo())?.isMarkedUnread == read, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         await refreshSummary(roomID: roomID)
     }
 
