@@ -9,8 +9,7 @@ import Testing
 
     @Test func secondaryMatchesPrimary() {
         let primary = size(Button {} label: { OnboardingButtonLabel(title: "重新检查") }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule))
+            .buttonStyle(.beamPrimary))
         let secondary = size(Button {} label: { OnboardingButtonLabel(title: "退出登录") }.secondaryCapsule())
         #expect(primary == secondary)
     }

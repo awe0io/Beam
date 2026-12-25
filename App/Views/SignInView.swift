@@ -600,11 +600,15 @@ extension SignInView {
                 .padding(.bottom, gap)
 
             VStack(spacing: 0) {
+                // 每一块各自成组：键盘高度变了、整组挪位置时，字和底色、边框一起走，不各走各的。
                 stepHeader
+                    .geometryGroup()
                 contextLine
+                    .geometryGroup()
                     .padding(.bottom, 10)
 
                 inputBox
+                    .geometryGroup()
                     .onTapGesture { focusRequests += 1 }
                     .modifier(Shake(trigger: reduceMotion ? 0 : shakes))
 
@@ -617,10 +621,12 @@ extension SignInView {
                         focusRequests += 1
                     }
                 )
+                .geometryGroup()
                 .padding(.top, 12)
                 .padding(.horizontal, 14)
 
                 submitButton
+                    .geometryGroup()
                     .padding(.top, 10)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
