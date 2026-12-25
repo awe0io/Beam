@@ -8,7 +8,8 @@ import SwiftUI
 ///
 /// The view starts clear, over whatever the app shows, and is dark from then
 /// on. What was written is handed to `onFinish`, placed in this view, so the
-/// app's next picture can grow out of it. A Skip button sits at the bottom.
+/// app's next picture can grow out of it. There is no button: it is over in
+/// seconds. VoiceOver's escape, and Escape on a Mac, end it early.
 public struct GlassGreeting: View {
     /// How long the mark rests before the dark closes in: the launch screen
     /// above it is still clearing.
@@ -22,7 +23,6 @@ public struct GlassGreeting: View {
 
     private let content: WelcomeContent
     private let label: Text
-    private let skip: Text
     private let onFinish: @MainActor (Path) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
@@ -35,10 +35,9 @@ public struct GlassGreeting: View {
     @State private var isFinished = false
 
     /// - Parameter label: What VoiceOver says in place of the picture.
-    public init(mark: GlassIntroMark, label: Text, skip: Text, onFinish: @escaping @MainActor (Path) -> Void) {
+    public init(mark: GlassIntroMark, label: Text, onFinish: @escaping @MainActor (Path) -> Void) {
         content = WelcomeContent(GlassIntro(appName: "", mark: mark, pages: [.greeting("", message: "")]))
         self.label = label
-        self.skip = skip
         self.onFinish = onFinish
     }
 
@@ -63,17 +62,10 @@ public struct GlassGreeting: View {
                 .accessibilityLabel(label)
                 .accessibilityAddTraits(.isHeader)
                 .allowsHitTesting(false)
-
-            // There from the start and only faded, as in the full welcome.
-            WelcomeSkipButton(skip: GlassIntroSkip(label: skip, action: finish), isRevealed: isDark)
-                .padding(.bottom, WelcomeBottom.skipPadding)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { canvasSize = $0 }
-        // A container, or the action is merged into Skip, which then reports
-        // the whole stage's frame.
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, finish)
         #if os(macOS)

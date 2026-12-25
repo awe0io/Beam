@@ -135,7 +135,7 @@ final class SignInWalkthroughTests: XCTestCase {
     func testAppleButton() {
         for appearance in ["light", "dark"] {
             let app = launch(appearance, apple: true)
-            skipWelcome(app, byTouch: true)
+            waitForLanding(app)
             XCTAssertTrue(app.descendants(matching: .any)["apple-continue"].firstMatch.waitForExistence(timeout: 10), "no Apple button")
             Thread.sleep(forTimeInterval: 1)
             capture("apple-\(appearance)", app)
@@ -159,37 +159,23 @@ final class SignInWalkthroughTests: XCTestCase {
     @MainActor
     func testWelcome() {
         let app = launch("light")
-        XCTAssertTrue(app.buttons["welcome-skip"].waitForExistence(timeout: 40), "no welcome page")
-        Thread.sleep(forTimeInterval: 4.5)
+        Thread.sleep(forTimeInterval: 5)
         capture("welcome-1", app)
-        XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 30), "the welcome did not end at sign-in")
+        waitForLanding(app)
         Thread.sleep(forTimeInterval: 4)
         capture("welcome-2-signin", app)
     }
 
-    /// 欢迎页底部“跳过”，直接到登录首屏。它自己几秒就走完，慢的机器上可能已经进去了。
+    /// 欢迎页没有按钮，写完自己进登录首屏。
     @MainActor
-    private func skipWelcome(_ app: XCUIApplication, byTouch: Bool = false) {
-        let skip = app.buttons["welcome-skip"], entry = app.buttons["signin-mode-email"]
-        // 开头一直在但没显示、点不了，等它亮出来。
-        func isUp() -> Bool { skip.exists && skip.isEnabled }
-        let deadline = Date.now.addingTimeInterval(40)
-        while Date.now < deadline, !isUp(), !entry.exists { Thread.sleep(forTimeInterval: 0.2) }
-        guard isUp() else { return XCTAssertTrue(entry.exists, "no welcome page") }
-        // 手指按看到的位置点（底部往上 34 + 22），不看系统报的框。
-        if byTouch {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -56)).tap()
-            return
-        }
-        // 旁白和测试按这个框点：要在屏幕底部，拇指够得着的地方。
-        XCTAssertGreaterThan(skip.frame.minY, app.frame.height * 0.8, "skip is not at the bottom: \(skip.frame)")
-        skip.tap()
+    private func waitForLanding(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 60), "the welcome did not end at sign-in")
     }
 
-    /// 欢迎页 → 跳过 → 用自己的服务器，填假服务器的地址，回到首屏。
+    /// 欢迎页 → 用自己的服务器，填假服务器的地址，回到首屏。
     @MainActor
     private func chooseServer(_ app: XCUIApplication, _ name: String) {
-        skipWelcome(app)
+        waitForLanding(app)
         let own = app.buttons["signin-mode-own-server"]
         XCTAssertTrue(own.waitForExistence(timeout: 10), "no sign-in page")
         Thread.sleep(forTimeInterval: 1)

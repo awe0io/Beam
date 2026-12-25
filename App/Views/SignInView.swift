@@ -20,6 +20,7 @@ struct SignInView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var model = SignInModel()
     /// 密码框右侧的小眼睛：换步骤时自动收起，不把明文留在屏幕上。
@@ -35,6 +36,8 @@ struct SignInView: View {
     @State private var landingRevealed: Bool
     /// 开屏正中那颗实心标志还盖在粒子上面，马上化开。
     @State private var showsSolidMark: Bool
+    /// 首屏已经露全，可以联网了。
+    @State private var isSettled = false
     /// 填写页上粒子已经聚好，换成会报状态的 `BrandMarkView`。
     @State private var isMarkSolid = false
     /// 没有键盘时这一页有多高：填写页的位置和标志大小按它算，各步键盘高矮不一，位置也不动。
@@ -67,13 +70,10 @@ struct SignInView: View {
             .sensoryFeedback(.success, trigger: model.confirmations)
             .sensoryFeedback(.warning, trigger: shakes)
             .sensoryFeedback(.selection, trigger: model.step)
-            .onAppear {
-                model.serverTextChanged(using: app)
-                Task { await app.refreshAppleOffer() }
-                if arrival != nil {
-                    Task { await playLaunchHandoff() }
-                }
-            }
+            .task { await settle() }
+            // 国行 iPhone 上刚点了“允许联网”：弹窗收起、网络通了，各再问一次。
+            .onChange(of: scenePhase) { _, phase in if phase == .active { askServer() } }
+            .onReceive(NotificationCenter.default.publisher(for: NetworkStatus.didReconnect)) { _ in askServer() }
             .onChange(of: model.step) { _, newStep in
                 showsPassword = false
                 markStepChanged(to: newStep)
@@ -219,6 +219,24 @@ struct SignInView: View {
             removal: .opacity
                 .animation(.easeOut(duration: 0.10))
         )
+    }
+
+    /// 首屏露全、粒子聚好以后才第一次联网：国行 iPhone 的联网权限弹窗跟着第一次请求弹，
+    /// 不能盖在开屏和 hello 上（用户 2026-12-25 定）。在这之前别的地方也不许联网。
+    private func settle() async {
+        guard !isSettled else { return }
+        if arrival != nil { await playLaunchHandoff() }
+        try? await Task.sleep(for: .seconds(arrival == nil || reduceMotion ? 0.6 : 1.2))
+        guard !Task.isCancelled else { return }
+        isSettled = true
+        askServer()
+    }
+
+    /// 后台先问好服务器用不用邮箱登录、有没有苹果登录。问到了就不再问。
+    private func askServer() {
+        guard isSettled, model.step == .mode, !model.isWorking, !model.serverCheck.isFound else { return }
+        model.serverTextChanged(using: app)
+        Task { await app.refreshAppleOffer() }
     }
 
     private func playLaunchHandoff() async {

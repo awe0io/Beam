@@ -52,8 +52,7 @@ final class ScreenshotTests: XCTestCase {
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
         // 欢迎页：玻璃写“hello”，写完自己进登录首屏。
-        wait(for: app.buttons["welcome-skip"], "the welcome", in: appearance)
-        Thread.sleep(forTimeInterval: 4.5)
+        Thread.sleep(forTimeInterval: 5)
         capture("4-welcome", appearance)
         // 默认用 Beam 的服务器、不提服务器，首屏是“登录或注册”一个入口。
         wait(for: app.buttons["signin-mode-email"], "the sign-in mode step", in: appearance)

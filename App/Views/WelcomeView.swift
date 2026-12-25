@@ -3,14 +3,14 @@ import SwiftUI
 
 /// 第一次打开、还没登录时的欢迎页：开屏那颗标志收成笔尖，用液态玻璃写一个“hello”，写完自己往下走
 /// （开源的 GlassIntroKit，Jiaxu Li，Apache-2.0；库原来有七页介绍，用户 2026-12-25 定只留写字这一页）。
-/// 看过或跳过一次就不再出现（`hasSeenWelcome`），退出登录后直接进登录页。
+/// 没有按钮（用户 2026-12-25 定：“你好下面就不要跳过按钮了”），放过一次就不再出现（`hasSeenWelcome`），退出登录后直接进登录页。
 ///
 /// 前后接得上：开屏 `LaunchSplash` 的气泡放大到这里那颗标志的大小；写好的字交给登录页，
 /// 登录首屏的粒子就从这几笔的位置散开、聚成标志（`DustArrival.word`）。
 struct WelcomeView: View {
     static let seenKey = "hasSeenWelcome"
 
-    /// 看完或跳过。带上这时写出来的字（整个窗口的坐标），减弱动态效果时也一样给。
+    /// 放完了。带上这时写出来的字（整个窗口的坐标），减弱动态效果时也一样给。
     let onContinue: (_ word: Path) -> Void
 
     var body: some View {
@@ -18,7 +18,7 @@ struct WelcomeView: View {
             Color.beamChatBackground
             if Self.playsGreeting {
                 GlassGreeting(
-                    mark: WelcomeMark.glass, label: Text("欢迎使用 Beam"), skip: Text("跳过"), onFinish: onContinue)
+                    mark: WelcomeMark.glass, label: Text("欢迎使用 Beam"), onFinish: onContinue)
             }
         }
         .ignoresSafeArea()

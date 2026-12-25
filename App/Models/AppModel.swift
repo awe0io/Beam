@@ -95,7 +95,8 @@ final class AppModel {
     private(set) var isSigningOut = false
     /// Beam 的服务器开了苹果登录、这个包也签上了：登录页显示“通过 Apple 继续”。
     /// 上次问到的记在本机，首屏一开始就有，不会过一会儿才跳出来。
-    private(set) var offersApple = AppleSignIn.isSupported && UserDefaults.standard.bool(forKey: AppModel.offersAppleKey)
+    private(set) var offersApple = AppleSignIn.isSupported
+        && (UserDefaults.standard.object(forKey: AppModel.offersAppleKey) as? Bool ?? true)
     /// 现在的账号关联了苹果没有；还没问到、服务器没开是 nil。
     private(set) var appleLinked: Bool?
     private static let offersAppleKey = "apple.offered"

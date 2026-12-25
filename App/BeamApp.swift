@@ -141,7 +141,7 @@ struct RootView: View {
                     .transition(.opacity)
                     .onAppear { endLaunchHandOff() }
             } else if !hasSeenWelcome {
-                // 看完或跳过：欢迎页盖在已经就位的登录页上淡掉，玻璃字化开时底下同一个位置就是粒子。
+                // 放完了：欢迎页盖在已经就位的登录页上淡掉，玻璃字化开时底下同一个位置就是粒子。
                 WelcomeView { word in
                     welcomeWord = word
                     hasSeenWelcome = true
@@ -169,8 +169,6 @@ struct RootView: View {
         .accessibilityHidden(showsLock)
         #endif
         .task { await app.validateSession() }
-        // 看欢迎页的时候就先问好，进登录页时按钮已经在了。
-        .task { if app.session == nil { await app.refreshAppleOffer() } }
         // 系统相机扫好友二维码（https://beam.awe0.com/u/<账户 ID>）：未登录或锁着时先暂存，进主界面解锁后弹确认。
         .onOpenURL { IncomingContactLinks.shared.handle($0) }
         #if os(macOS)
