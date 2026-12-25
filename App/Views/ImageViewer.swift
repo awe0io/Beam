@@ -56,7 +56,7 @@ struct ImageViewer: View {
         .overlay(alignment: .top) {
             if showsChrome {
                 HStack(spacing: 12) {
-                    // 全屏、往下拉才能关，不是人人知道：留一个关闭（硬规则 14 的例外）。
+                    // 全屏、往下拉才能关，不是人人知道：留一个关闭（硬规则 14）。
                     chromeButton(String(localized: "关闭"), systemImage: "xmark", action: close)
                     Spacer()
                     // 实况照片要先把视频那一半下好，要等一会：存的时候换成三个小点，不只是按钮变灰（第二轮审查）。

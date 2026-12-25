@@ -226,20 +226,16 @@ struct LegalDocumentView: View {
 /// 登录首屏、注册页底部弹出查看隐私政策 / 用户协议的原生 Sheet。
 struct LegalDocumentSheet: View {
     let document: LegalDocument
-    #if os(macOS)
     @Environment(\.dismiss) private var dismiss
-    #endif
 
     var body: some View {
         NavigationStack {
             LegalDocumentView(document: document)
-                #if os(macOS)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完成") { dismiss() }
                     }
                 }
-                #endif
         }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 540)

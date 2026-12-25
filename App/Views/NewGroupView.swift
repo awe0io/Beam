@@ -307,13 +307,12 @@ struct NewGroupSheet: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
-                #if os(macOS)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }
+                            .disabled(isWorking)
                     }
                 }
-                #endif
                 .safeAreaInset(edge: .bottom) {
                     Button {
                         isNamingGroup = true
@@ -456,13 +455,12 @@ struct InviteMembersSheet: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
-                #if os(macOS)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }
+                            .disabled(isWorking)
                     }
                 }
-                #endif
                 .safeAreaInset(edge: .bottom) {
                     Button(action: invite) {
                         OnboardingButtonLabel(

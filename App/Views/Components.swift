@@ -6,14 +6,30 @@ import UIKit
 import AppKit
 #endif
 
-/// 空白页：自己画的线稿（出现时动一次）、一句标题、一句说明。**不放按钮**（用户 2026-12-23 定，硬规则 11）：
-/// 要做的事说明里指给用户看，按钮在右上角或输入栏。整页用时加 `.upperThird()`。
+/// 空白页：自己画的线稿（出现时动一次）、一句标题、一句说明。有明确的下一步就直接放一颗按钮，
+/// 不写“点右上角的＋”让人去找（硬规则 11）；下一步就在眼前（输入栏）或没什么可做的不放。整页用时加 `.upperThird()`。
 struct EmptyState: View {
     let title: String
     let message: String
     let art: LineArtView.Art
+    var actionTitle: String?
+    var action: (() -> Void)?
 
     var body: some View {
+        VStack(spacing: 20) {
+            words
+            if let actionTitle, let action {
+                Button(action: action) { ButtonLabel(title: actionTitle) }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("empty-action")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+    }
+
+    private var words: some View {
         VStack(spacing: 0) {
             LineArtView(art: art)
                 .padding(.bottom, 14)
@@ -29,8 +45,6 @@ struct EmptyState: View {
         .fixedSize(horizontal: false, vertical: true)
         // 说明窄一点，两行差不多长，不拖满整屏。
         .frame(maxWidth: 280)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
         .accessibilityElement(children: .combine)
     }
 }

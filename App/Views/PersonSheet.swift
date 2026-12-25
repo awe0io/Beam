@@ -133,13 +133,12 @@ struct PersonSheet: View {
             .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #else
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("关闭") { dismiss() }
                 }
             }
-            #endif
             .safeAreaInset(edge: .bottom) {
                 if canChat, !isSelf {
                     Button(action: start) {

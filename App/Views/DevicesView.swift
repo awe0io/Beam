@@ -341,13 +341,12 @@ private struct RemoveDevicePasswordSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            #if os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                        .disabled(isWorking)
                 }
             }
-            #endif
         }
         .onAppear { focused = true }
         #if os(iOS)
