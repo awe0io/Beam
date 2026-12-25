@@ -206,9 +206,8 @@ struct PrivacyAndSecurityView: View {
     }
 
     private func refresh() async {
-        if let chat = app.chat {
-            blockedCount = await chat.blockedUsers().count
-        }
+        // 问不到就不写人数，不写成“无”。
+        if let users = try? await app.chat?.blockedUsers() { blockedCount = users.count }
         await app.refreshPasskeyStatus()
     }
 }

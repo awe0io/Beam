@@ -793,6 +793,16 @@ class Suite:
                 check(not note.get("event_id") and not note.get("type"),
                       f"清角标的推送不该带事件 ID 和 type（Sygnal 会按消息推、弹“新消息”）：{note}")
 
+            # 拉黑以后，对方发的消息、发来的新邀请都不推。
+            self.set_blocked("alice", "bob")
+            blocked = self.send_text("bob", room, "拉黑以后")
+            self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                  {"preset": "private_chat", "is_direct": True, "invite": [self.uid("alice")]}, "bob"),
+                        200, what="拉黑以后 bob 又邀请 alice")
+            stray = [n["notification"] for n in notices(6)]
+            check(not stray, f"拉黑的人发的消息、邀请不该推（消息是 {blocked}）：{stray}")
+            self.set_blocked("alice")
+
             mine = self.send_text("alice", room, "自己发的")
             self.expect(self.call("POST", "/_matrix/client/v3/pushers/set", dict(ids, kind=None), "alice"), 200,
                         what="删 pusher")
@@ -904,6 +914,55 @@ class Suite:
                                      user="alice"), 200, what="/members")
         left = [e.get("state_key") for e in body.get("chunk", [])]
         check(left == [self.uid("alice")], f"成员列表应只剩自己：{left}")
+
+    def set_blocked(self, user, *blocked):
+        """写屏蔽名单（账号数据 m.ignored_user_list，整份覆盖），和 App 的 changeBlockedUsers 一样。"""
+        self.expect(self.call("PUT", f"/_matrix/client/v3/user/{q(self.uid(user))}/account_data/m.ignored_user_list",
+                              {"ignored_users": {self.uid(name): {} for name in blocked}}, user), 200, what="写屏蔽名单")
+
+    def t_blocked_users(self):
+        """拉黑：App 先问服务器现在的名单、改完整份写回去，所以刚写的要马上读得到；名单里的人发的消息、发来的新邀请
+        都不同步下来（“对方的消息和邀请都不会再收到”）；取消以后新消息照常收到。"""
+        path = f"/_matrix/client/v3/user/{q(self.uid('alice'))}/account_data/m.ignored_user_list"
+        for names in (["bob", "carol"], ["carol"], ["bob"]):
+            self.set_blocked("alice", *names)
+            got = self.expect(self.call("GET", path, user="alice"), 200, what="读屏蔽名单")
+            check(got == {"ignored_users": {self.uid(name): {} for name in names}}, f"读回来的名单不对：{got}")
+
+        self.set_blocked("alice")
+        room = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                     {"preset": "private_chat", "invite": [self.uid("bob"), self.uid("carol")]},
+                                     "alice"), 200, what="alice 建群")["room_id"]
+        for name in ("bob", "carol"):
+            self.expect(self.call("POST", f"/_matrix/client/v3/join/{q(room)}", {}, name), 200, what=f"{name} 加入")
+
+        def sync():
+            return self.expect(self.call(
+                "POST", "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync?timeout=0",
+                {"lists": {"all": {"ranges": [[0, 99]], "timeline_limit": 20,
+                                   "required_state": [["m.room.member", "$ME"]]}}}, "alice"), 200, what="alice 同步")
+
+        def texts():
+            return [e.get("content", {}).get("body") for e in sync()["rooms"][room].get("timeline", [])
+                    if e.get("type") == "m.room.message"]
+
+        self.send_text("bob", room, "拉黑前")
+        self.set_blocked("alice", "bob")
+        self.send_text("bob", room, "拉黑后")
+        self.send_text("carol", room, "别人发的")
+        check(texts() == ["别人发的"], f"拉黑的人发的不该同步下来：{texts()}")
+        back = self.expect(self.call("GET", f"/_matrix/client/v3/rooms/{q(room)}/messages?dir=b&limit=50", user="alice"),
+                           200, what="往前翻")
+        seen = [e["content"].get("body") for e in back["chunk"] if e.get("type") == "m.room.message"]
+        check(seen == ["别人发的"], f"往前翻也不该有拉黑的人发的：{seen}")
+        invite = self.expect(self.call("POST", "/_matrix/client/v3/createRoom",
+                                       {"preset": "trusted_private_chat", "is_direct": True, "invite": [self.uid("alice")]},
+                                       "bob"), 200, what="拉黑以后 bob 又邀请 alice")["room_id"]
+        check(invite not in sync()["rooms"], "拉黑的人发来的邀请不该同步下来")
+
+        self.set_blocked("alice")
+        self.send_text("bob", room, "取消以后")
+        check("取消以后" in texts(), f"取消拉黑以后新消息应收得到：{texts()}")
 
     def t_master_key_query(self):
         """确认对方换了的加密身份时直接问服务器（MatrixChatRoom.serverMasterKey）：POST /keys/query 带
@@ -1327,6 +1386,7 @@ class Suite:
             ("改群名和权限", self.t_room_name),
             ("成员列表排除已退出的", self.t_members_not_left),
             ("私聊的邀请和对方离开", self.t_direct_chat),
+            ("拉黑", self.t_blocked_users),
             ("问服务器对方的 master key", self.t_master_key_query),
             ("设备活跃 IP 和改名", self.t_devices),
             ("下载附件和缩略图", self.t_media_download),

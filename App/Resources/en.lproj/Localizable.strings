@@ -1063,6 +1063,7 @@
 "待恢复" = "Needs Recovery";
 "未设通行密钥" = "No Passkey";
 "没有屏蔽任何用户" = "No blocked users";
+"没读到屏蔽名单" = "Couldn't Load Blocked Users";
 "取消屏蔽" = "Unblock";
 "取消屏蔽后，对方可以再给你发消息和邀请。以前的消息不会回来。" = "After unblocking, this person can message and invite you again. Past messages won't return.";
 "无" = "None";

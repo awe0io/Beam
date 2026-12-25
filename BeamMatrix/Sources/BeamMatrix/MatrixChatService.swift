@@ -10,6 +10,8 @@ import Synchronization
 public actor MatrixChatService: ChatService {
     /// 记“我的设备”会话 ID 的账号数据（只有自己能看到，同一账号的每台设备共用）。
     static let myDevicesEventType = "io.awe0.beam.my_devices"
+    /// 屏蔽名单（Matrix 的忽略用户）的账号数据，同一账号的每台设备共用。
+    static let blockedUsersEventType = "m.ignored_user_list"
 
     private let credentials: MatrixCredentials
     private let paths: StorePaths
@@ -42,6 +44,8 @@ public actor MatrixChatService: ChatService {
     private var myDevicesKnown = false
     /// 正在找 / 建“我的设备”：两个窗口同时第一次打开时等同一个，不各建一个（#118）。
     private var myDevicesLookup: Task<String, Error>?
+    /// 最近一次改屏蔽名单，后来的排在它后面。
+    private var blockedUsersChange: Task<Void, Error>?
     private var client: Client?
     private var syncService: SyncService?
     private var roomListEntries: RoomListEntriesWithDynamicAdaptersResult?
@@ -53,7 +57,9 @@ public actor MatrixChatService: ChatService {
     private var starting: Task<Void, Error>?
     private var roomEntries: [Room] = []
     /// 和 `roomEntries` 下标一一对应的列表摘要（退出了的、读不到的是 nil）：只给新来、被替换的房间重算。
-    private var roomSummaries: [RoomSummary?] = []
+    private var roomRows: [RoomRow?] = []
+    /// 已经问过服务器都有谁的会话（见 `requestMissingMembers`），问过一次不再问。
+    private var membersRequested: Set<String> = []
     /// 聊天列表清空（退出、拆掉服务）一次加一：清空前还在算的那批摘要作废，不往新列表里套。
     private var roomListGeneration = 0
     private var myDevicesRoomID: String? {
@@ -470,7 +476,8 @@ public actor MatrixChatService: ChatService {
         syncService = nil
         self.client = nil
         roomEntries = []
-        roomSummaries = []
+        roomRows = []
+        membersRequested = []
         roomListGeneration += 1
         awaitingRoomList = true
         sending = []
@@ -557,7 +564,8 @@ public actor MatrixChatService: ChatService {
         syncService = nil
         client = nil
         roomEntries = []
-        roomSummaries = []
+        roomRows = []
+        membersRequested = []
         roomListGeneration += 1
         roomsBroadcast.send([])
         recoveryBroadcast.send(.unknown)
@@ -593,35 +601,59 @@ public actor MatrixChatService: ChatService {
         let userID = credentials.userID
         let diffs = batch.map { ListDiff<Room>($0) }
         let settings = await client?.getNotificationSettings()
-        var summaryDiffs: [ListDiff<RoomSummary?>] = []
+        var rowDiffs: [ListDiff<RoomRow?>] = []
         for diff in diffs {
-            summaryDiffs.append(await diff.asyncMap { await Self.summaryWithAvatar(of: $0, userID: userID, settings: settings) })
+            rowDiffs.append(await diff.asyncMap { await Self.rowWithAvatar(of: $0, userID: userID, settings: settings) })
         }
         guard generation == roomListGeneration else { return }
         roomEntries.apply(diffs)
-        roomSummaries.apply(summaryDiffs)
+        roomRows.apply(rowDiffs)
         awaitingRoomList = false
         publishRooms()
+        requestMissingMembers()
+    }
+
+    /// 没起名字、本机又不知道里面都有谁的会话（新登录的设备只同步到最后一条消息）：挨个问服务器要一次成员列表，
+    /// 要到了重算那一行的名字。没要到的，等它下次有变化再问。
+    private func requestMissingMembers() {
+        var rooms: [Room] = []
+        for (room, row) in zip(roomEntries, roomRows) where row?.needsMembers == true {
+            if membersRequested.insert(room.id()).inserted { rooms.append(room) }
+        }
+        guard !rooms.isEmpty else { return }
+        let generation = roomListGeneration
+        Task {
+            for room in rooms {
+                // 退出、退到后台放开了 Client：剩下的不问了，别攥着它不放。
+                guard generation == roomListGeneration else { return }
+                if (try? await room.members()) != nil {
+                    await refreshSummary(roomID: room.id())
+                } else if generation == roomListGeneration {
+                    membersRequested.remove(room.id())
+                }
+            }
+        }
     }
 
     /// 推给界面：“我的设备”不在列表里（它固定在顶上）。只用算好的摘要，不碰 SDK。
     private func publishRooms() {
-        if awaitingRoomList, roomSummaries.isEmpty { return }
-        roomsBroadcast.send(roomSummaries.compactMap { $0 }.filter { $0.id != myDevicesRoomID })
+        if awaitingRoomList, roomRows.isEmpty { return }
+        roomsBroadcast.send(roomRows.compactMap { $0?.summary }.filter { $0.id != myDevicesRoomID })
     }
 
     /// 摘要加上头像：群用群头像；私聊一般不设群头像，用对方的（Element X 也这样）。
     /// 静音不看 `RoomInfo` 里缓存的提醒方式（改了推送规则后不一定马上跟着变），直接问推送规则。
-    private static func summaryWithAvatar(of room: Room, userID: String, settings: NotificationSettings?) async -> RoomSummary? {
-        guard var summary = await summary(of: room, userID: userID) else { return nil }
-        summary.avatarURL = room.avatarUrl()
-        if summary.avatarURL == nil, summary.isDirect {
-            summary.avatarURL = await room.heroes().first { $0.userId != userID }?.avatarUrl
+    private static func rowWithAvatar(of room: Room, userID: String, settings: NotificationSettings?) async -> RoomRow? {
+        guard var row = await row(of: room, userID: userID) else { return nil }
+        if let avatar = room.avatarUrl() {
+            row.summary.avatarURL = avatar
+        } else if row.summary.avatarURL == nil, row.summary.isDirect {
+            row.summary.avatarURL = await room.heroes().first { $0.userId != userID }?.avatarUrl
         }
-        if let settings, let mode = try? await settings.getUserDefinedRoomNotificationMode(roomId: summary.id) {
-            summary.isMuted = mode == .mute
+        if let settings, let mode = try? await settings.getUserDefinedRoomNotificationMode(roomId: row.summary.id) {
+            row.summary.isMuted = mode == .mute
         }
-        return summary
+        return row
     }
 
     /// 置顶、静音、标为已读 / 未读之后马上重算这一个聊天的摘要推给界面：标签、推送规则的变化
@@ -630,15 +662,22 @@ public actor MatrixChatService: ChatService {
         guard let index = roomEntries.firstIndex(where: { $0.id() == roomID }) else { return }
         let generation = roomListGeneration
         let settings = await client?.getNotificationSettings()
-        let summary = await Self.summaryWithAvatar(of: roomEntries[index], userID: credentials.userID, settings: settings)
+        let row = await Self.rowWithAvatar(of: roomEntries[index], userID: credentials.userID, settings: settings)
         // 等的时候列表变了（退出、增量挪了位置）：这次作废，后面的增量会带上新状态。
         guard generation == roomListGeneration, index < roomEntries.count, roomEntries[index].id() == roomID,
-              index < roomSummaries.count else { return }
-        roomSummaries[index] = summary
+              index < roomRows.count else { return }
+        roomRows[index] = row
         publishRooms()
     }
 
-    private static func summary(of room: Room, userID: String) async -> RoomSummary? {
+    /// 列表里的一行。
+    private struct RoomRow: Sendable {
+        var summary: RoomSummary
+        /// 没起名字、本机又不知道里面都有谁：要问服务器才拼得出名字（见 `requestMissingMembers`）。
+        var needsMembers = false
+    }
+
+    private static func row(of room: Room, userID: String) async -> RoomRow? {
         guard let info = try? await room.roomInfo() else { return nil }
         let membership: RoomSummary.Membership
         switch info.membership {
@@ -670,23 +709,14 @@ public actor MatrixChatService: ChatService {
         case .none:
             break
         }
-        let inviterID = membership == .invited ? (try? await room.inviter())?.userId : nil
+        let inviter = membership == .invited ? (try? await room.inviter()) : nil
         // 标成私聊但实际不止两个人（别的客户端拉了人进来）：按群聊显示，名字照常显示。
         let isDirect = info.isDirect && info.activeMembersCount <= 2
-        var directUserID: String?
-        if isDirect, membership == .joined {
-            directUserID = info.heroes.first { $0.userId != userID }?.userId
-            if directUserID == nil, let iterator = try? await room.membersNoSync() {
-                while directUserID == nil, let chunk = iterator.nextChunk(chunkSize: 20) {
-                    directUserID = chunk.first {
-                        $0.userId != userID && ($0.membership == .join || $0.membership == .invite)
-                    }?.userId
-                }
-            }
-        }
-        return RoomSummary(
+        let people = membership == .joined && (isDirect || info.isUnnamed)
+            ? await ChatPeople(of: room, info: info, me: userID) : nil
+        var summary = RoomSummary(
             id: info.id,
-            name: info.displayName ?? room.displayName() ?? localized("未命名的聊天"),
+            name: title(of: room, info: info, people: people),
             preview: preview,
             lastSenderName: lastSenderName,
             lastMessageIsOwn: lastMessageIsOwn,
@@ -695,12 +725,22 @@ public actor MatrixChatService: ChatService {
             isDirect: isDirect,
             membership: membership,
             isServerConsole: RoomSummary.isServerConsoleAlias(info.canonicalAlias, userID: userID),
-            inviterID: inviterID,
-            directUserID: directUserID,
+            inviterID: inviter?.userId,
+            inviterName: inviter?.displayName,
+            // 走了的不算：再加他要另开一个聊天，不能认成“已经有了”。
+            directUserID: isDirect ? people?.present.first?.id : nil,
             isPinned: info.isFavourite,
             isMuted: info.cachedUserDefinedNotificationMode == .mute,
             isMarkedUnread: info.isMarkedUnread
         )
+        if isDirect { summary.avatarURL = people?.peer?.avatarURL }
+        return RoomRow(summary: summary, needsMembers: people?.isIncomplete ?? false)
+    }
+
+    /// 会话显示的名字。没起名字的按里面的人拼，不用 SDK 算的（写死了英文，见 `UnnamedChat`）。
+    private static func title(of room: Room, info: RoomInfo, people: ChatPeople?) -> String {
+        if info.isUnnamed, let people { return people.title ?? localized("未命名的聊天") }
+        return info.displayName ?? room.displayName() ?? localized("未命名的聊天")
     }
 
     // MARK: 会话
@@ -1164,10 +1204,11 @@ public actor MatrixChatService: ChatService {
             }
         }
         let isDirect = info.isDirect && info.activeMembersCount <= 2
-        let otherUser = isDirect ? members.first { $0.id != credentials.userID } : nil
+        let people = await ChatPeople(of: room, info: info, me: credentials.userID)
+        let peer = isDirect ? people.peer : nil
         var peerVerification: PeerVerification = .unverified
-        if let otherUser,
-           let identity = try? await client.encryption().userIdentity(userId: otherUser.id, fallbackToServer: false) {
+        if let peer,
+           let identity = try? await client.encryption().userIdentity(userId: peer.id, fallbackToServer: false) {
             if identity.isVerified() {
                 peerVerification = .verified
             } else if identity.hasVerificationViolation() {
@@ -1176,11 +1217,12 @@ public actor MatrixChatService: ChatService {
         }
         return RoomDetails(
             id: roomID,
-            name: info.displayName ?? room.displayName() ?? localized("未命名的聊天"),
+            name: Self.title(of: room, info: info, people: people),
             isDirect: isDirect,
             isEncrypted: await room.isEncrypted(),
             members: members,
-            otherUser: otherUser,
+            otherUser: peer.map { RoomDetails.Member(id: $0.id, name: $0.name) },
+            otherUserLeft: peer != nil && people.present.isEmpty,
             peerVerification: peerVerification,
             canRename: !isDirect && info.powerLevels?.canOwnUserSendState(stateEvent: .roomName) == true
         )
@@ -1246,21 +1288,48 @@ public actor MatrixChatService: ChatService {
     }
 
     public func block(userID: String) async throws {
-        let client = try await readyClient()
-        do { try await client.ignoreUser(userId: userID) } catch { throw ChatServiceError.failed(localized("没能拉黑，请稍后再试")) }
+        guard userID != credentials.userID else { throw ChatServiceError.failed(localized("没能拉黑，请稍后再试")) }
+        try await changeBlockedUsers(failure: localized("没能拉黑，请稍后再试")) { $0.insert(userID) }
         // 留着的会话里还有这个人的消息：都重新打开，按新的名单来。
         warmRooms.removeAll()
     }
 
     public func unblock(userID: String) async throws {
-        let client = try await readyClient()
-        do { try await client.unignoreUser(userId: userID) } catch { throw ChatServiceError.failed(localized("没能取消拉黑，请稍后再试")) }
+        try await changeBlockedUsers(failure: localized("没能取消拉黑，请稍后再试")) { $0.remove(userID) }
         warmRooms.removeAll()
     }
 
-    public func blockedUsers() async -> [String] {
-        guard let client = try? await readyClient() else { return [] }
-        return (try? await client.ignoredUsers()) ?? []
+    /// 直接问服务器。问不到就抛错，不当成“没有屏蔽任何人”。
+    public func blockedUsers() async throws -> [String] {
+        let client = try await readyClient()
+        do { return try await client.ignoredUsers() } catch { throw ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试")) }
+    }
+
+    /// 改屏蔽名单：问服务器现在的名单，改完整份写回去，一次只改一个。
+    /// 不用 SDK 的 `ignoreUser` / `unignoreUser`：它们照本机存的名单改，写完也不更新本机那份，要等同步回来才是新的。
+    /// 连着取消屏蔽两个人，第二次写回去的名单里还有第一个，他又被屏蔽了；别的设备刚拉黑的人也会这样被放出来。
+    private func changeBlockedUsers(
+        failure: String, _ change: @escaping @Sendable (inout Set<String>) -> Void
+    ) async throws {
+        let client = try await readyClient()
+        let previous = blockedUsersChange
+        let task = Task<Void, Error> {
+            _ = await previous?.result
+            var users = Set(try await client.ignoredUsers())
+            let current = users
+            change(&users)
+            guard users != current else { return }
+            try await client.setAccountData(
+                eventType: Self.blockedUsersEventType, content: try Self.blockedUsersContent(users))
+        }
+        blockedUsersChange = task
+        do { try await task.value } catch { throw ChatServiceError.failed(failure) }
+    }
+
+    /// 屏蔽名单写成账号数据的样子：`{"ignored_users": {"@amy:example.com": {}}}`。
+    static func blockedUsersContent(_ users: Set<String>) throws -> String {
+        let list = Dictionary(uniqueKeysWithValues: users.map { ($0, [String: String]()) })
+        return String(decoding: try JSONEncoder().encode(["ignored_users": list]), as: UTF8.self)
     }
 
     public func report(userID: String, reason: String) async throws {

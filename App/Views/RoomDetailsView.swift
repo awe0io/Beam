@@ -346,7 +346,7 @@ struct RoomDetailsView: View {
                                      color: details.isEncrypted ? StatusTone.success.color : Color.beamDanger)
                 } trailing: { EmptyView() }
                 .accessibilityElement(children: .combine)
-                if details.isEncrypted, let other = details.otherUser {
+                if details.isEncrypted, let other = details.otherUser, !details.otherUserLeft {
                     MeDivider()
                     let status: (String, StatusTone) = switch details.peerVerification {
                     case .verified: (String(localized: "已验证"), .success)
@@ -371,7 +371,7 @@ struct RoomDetailsView: View {
             Group {
                 if !details.isEncrypted {
                     Text("服务器能看到这里的内容。")
-                } else if let other = details.otherUser {
+                } else if let other = details.otherUser, !details.otherUserLeft {
                     Text(details.peerVerification == .verified
                          ? String(localized: "消息和文件只有你们能看到。你们已核对过表情，以后对方的加密身份要是变了会立刻提醒你。")
                          : String(localized: "消息和文件只有你们能看到。当面或语音比对一次 7 个表情，就能确认对面是 \(other.name) 本人。"))

@@ -294,7 +294,7 @@ final class FakeChatService: ChatService {
     func setRead(roomID: String, _ read: Bool, publicly: Bool) async throws {}
     func block(userID: String) async throws {}
     func unblock(userID: String) async throws {}
-    func blockedUsers() async -> [String] { [] }
+    func blockedUsers() async throws -> [String] { [] }
     func report(userID: String, reason: String) async throws {}
     func report(roomID: String, reason: String) async throws {}
     func recoveryStatus() -> AsyncStream<RecoveryStatus> { AsyncStream { $0.finish() } }

@@ -427,7 +427,8 @@ struct NewGroupSheet: View {
             do {
                 let roomID = try await chat.createGroup(name: trimmed.isEmpty ? nil : trimmed, members: members.map(\.user))
                 dismiss()
-                onCreated(roomID, trimmed.isEmpty ? members.map(\.name).joined(separator: String(localized: "、")) : trimmed)
+                onCreated(roomID, trimmed.isEmpty
+                    ? UnnamedChat.title(names: members.map(\.name), others: members.count) ?? "" : trimmed)
             } catch {
                 self.error = error.userMessage
             }
