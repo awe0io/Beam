@@ -13,6 +13,12 @@ public enum MessageText {
         jsonBytes(of: text) * (editing ? 2 : 1) <= maxBytes
     }
 
+    /// 带格式的字：纯文字和 HTML 各写一份。
+    public static func fits(_ text: FormattedText, editing: Bool = false) -> Bool {
+        let bytes = jsonBytes(of: text.plain) + (text.isPlain ? 0 : jsonBytes(of: text.html))
+        return bytes * (editing ? 2 : 1) <= maxBytes
+    }
+
     /// 写进 JSON 占多少字节：引号、反斜杠、换行、制表符这些前面要加一个反斜杠，别的控制字符写成 `\u001b` 这样的 6 个字节。
     static func jsonBytes(of text: String) -> Int {
         text.utf8.reduce(0) { total, byte in

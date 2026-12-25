@@ -31,4 +31,19 @@ struct QuietNotificationTests {
         #expect(preview("Unsupported Event Type: _Custom(\"io.awe0.beam.reaction.remove\")") != nil)
         #expect(preview("Unsupported Event Type: _Custom(\"com.example.other\")") == nil)
     }
+
+    /// 投票的回应、结束也只在报错里写类型：写枚举名还是协议里的名字都认。
+    @Test func pollEventsAreReadFromTheError() {
+        func load(_ type: String) throws -> TimelineEventContent {
+            throw ClientError.Generic(msg: "Unsupported Event Type: \(type)", details: nil)
+        }
+        for type in ["UnstablePollResponse", "org.matrix.msc3381.poll.response"] {
+            #expect(NotificationDecryptor.quietPreview { try load(type) } != nil)
+            #expect(NotificationDecryptor.pollEndPreview { try load(type) } == nil)
+        }
+        for type in ["UnstablePollEnd", "org.matrix.msc3381.poll.end"] {
+            #expect(NotificationDecryptor.quietPreview { try load(type) } != nil)
+            #expect(NotificationDecryptor.pollEndPreview { try load(type) } != nil)
+        }
+    }
 }

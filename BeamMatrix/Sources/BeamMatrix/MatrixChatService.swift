@@ -2373,43 +2373,102 @@ final class MatrixChatRoom: ChatRoom {
             : localized("文字太长，一条消息放不下（最多约 1.5 万字）。分几段发，或者存成文件再发"))
     }
 
+    private func ensureFits(_ text: FormattedText, editing: Bool = false) throws {
+        guard !text.isPlain else { return try ensureFits(text.plain, editing: editing) }
+        guard !MessageText.fits(text, editing: editing) else { return }
+        throw ChatServiceError.failed(localized("文字太长，一条消息放不下。分几段发，或者少用一点格式"))
+    }
+
+    private func content(of text: FormattedText) throws -> RoomMessageEventContentWithoutRelation {
+        try messageEventContentNew(msgtype: .text(content: TextMessageContent(
+            body: text.plain, formatted: text.isPlain ? nil : FormattedBody(format: .html, body: text.html))))
+    }
+
     func send(text: String) async throws {
+        try await send(text: FormattedText(text), replyingTo: nil)
+    }
+
+    func send(text: FormattedText, replyingTo messageID: String?) async throws {
         try ensureAllowedToSend()
         try ensureFits(text)
         do {
-            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
-            _ = try await timeline.send(msg: content)
+            let content = try content(of: text)
+            if let eventID = eventID(for: messageID) {
+                _ = try await timeline.sendReply(msg: content, eventId: eventID)
+            } else {
+                _ = try await timeline.send(msg: content)
+            }
         } catch {
             throw ChatServiceError.failed(localized("没发出去，请稍后再试"))
         }
     }
 
-    func send(text: String, replyingTo messageID: String) async throws {
+    /// 在回复的那条的事件 ID；还没有服务器给的 ID 就当普通的发。
+    private func eventID(for messageID: String?) -> String? {
+        guard let messageID, case .eventId(let eventID) = state.sendID(for: messageID) else { return nil }
+        return eventID
+    }
+
+    func send(location: SharedLocation, accuracy: Double?, replyingTo messageID: String?) async throws {
         try ensureAllowedToSend()
-        try ensureFits(text)
-        guard case .eventId(let eventID) = state.sendID(for: messageID) else { return try await send(text: text) }
+        let geoURI = location.geoURI(accuracy: accuracy)
         do {
-            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
-            _ = try await timeline.sendReply(msg: content, eventId: eventID)
+            // 正文给不认位置的客户端看。
+            try await timeline.sendLocation(
+                body: "\(location.title ?? "位置") \(geoURI)", // l10n: 不翻
+                geoUri: geoURI, description: location.title, zoomLevel: nil, assetType: .sender,
+                repliedToEventId: eventID(for: messageID))
         } catch {
-            throw ChatServiceError.failed(localized("没发出去，请稍后再试"))
+            throw ChatServiceError.failed(localized("位置没发出去，请稍后再试"))
         }
     }
 
-    func edit(messageID: String, text: String) async throws {
+    func send(poll: PollDraft) async throws {
+        try ensureAllowedToSend()
+        guard poll.canSend, poll.fits else { throw ChatServiceError.failed(localized("投票没发出去，请稍后再试")) }
+        let options = poll.cleanOptions
+        do {
+            try await timeline.createPoll(
+                question: poll.cleanQuestion, answers: options,
+                maxSelections: poll.allowsMultiple ? UInt8(clamping: options.count) : 1, pollKind: .disclosed)
+        } catch {
+            throw ChatServiceError.failed(localized("投票没发出去，请稍后再试"))
+        }
+    }
+
+    func vote(messageID: String, optionIDs: [String]) async throws {
+        try ensureAllowedToSend()
+        guard let eventID = eventID(for: messageID) else { throw ChatServiceError.failed(localized("没投上，请稍后再试")) }
+        do {
+            try await timeline.sendPollResponse(pollStartEventId: eventID, answers: optionIDs)
+        } catch {
+            throw ChatServiceError.failed(localized("没投上，请稍后再试"))
+        }
+    }
+
+    func endPoll(messageID: String) async throws {
+        try ensureAllowedToSend()
+        guard let eventID = eventID(for: messageID) else { throw ChatServiceError.failed(localized("没能结束投票，请稍后再试")) }
+        do {
+            try await timeline.endPoll(pollStartEventId: eventID, text: "投票结束了") // l10n: 不翻
+        } catch {
+            throw ChatServiceError.failed(localized("没能结束投票，请稍后再试"))
+        }
+    }
+
+    func edit(messageID: String, text: FormattedText) async throws {
         try ensureAllowedToSend()
         try ensureFits(text, editing: true)
         // 找不到也要说：静默返回的话界面当作改好了，改的字就丢了。
         guard let id = state.sendID(for: messageID) else { throw ChatServiceError.failed(localized("没改成，请稍后再试")) }
         do {
-            let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
-            try await timeline.edit(eventOrTransactionId: id, newContent: .roomMessage(content: content))
+            try await timeline.edit(eventOrTransactionId: id, newContent: .roomMessage(content: try content(of: text)))
         } catch {
             throw ChatServiceError.failed(localized("没改成，请稍后再试"))
         }
     }
 
-    func retryEdit(messageID: String, text: String?) async throws {
+    func retryEdit(messageID: String, text: FormattedText?) async throws {
         try ensureAllowedToSend()
         guard let id = state.sendID(for: messageID) else { throw ChatServiceError.failed(localized("没改成，请稍后再试")) }
         guard let text else {
@@ -2495,8 +2554,7 @@ final class MatrixChatRoom: ChatRoom {
         try await waitUntilMembersChecked()
         try ensureAllowedToSend()
         // 和文字回复一样：原消息还没有服务器给的 ID 就当普通的发。
-        var repliedEventID: String?
-        if let messageID, case .eventId(let eventID) = state.sendID(for: messageID) { repliedEventID = eventID }
+        let repliedEventID = eventID(for: messageID)
         if let size = file.size, let limit = try? await client.getMaxMediaUploadSize(), UInt64(max(0, size)) > limit {
             throw ChatServiceError.failed(
                 localized("这个文件 \(FileSize.string(bytes: size))，超过了服务器 \(FileSize.string(bytes: Int64(limit))) 的上限，发不了。"))
@@ -2536,8 +2594,12 @@ final class MatrixChatRoom: ChatRoom {
                     duration: file.duration, height: height, width: width, mimetype: file.mimeType, size: size,
                     thumbnailInfo: thumbnailInfo, thumbnailSource: nil, blurhash: nil, circle: false))
             case .audio:
-                handle = try timeline.sendAudio(params: params, audioInfo: AudioInfo(
-                    duration: file.duration, size: size, mimetype: file.mimeType))
+                let info = AudioInfo(duration: file.duration, size: size, mimetype: file.mimeType)
+                handle = if let waveform = file.waveform {
+                    try timeline.sendVoiceMessage(params: params, audioInfo: info, waveform: waveform)
+                } else {
+                    try timeline.sendAudio(params: params, audioInfo: info)
+                }
             case .file:
                 handle = try timeline.sendFile(params: params, fileInfo: FileInfo(
                     mimetype: file.mimeType, size: size, thumbnailInfo: nil, thumbnailSource: nil))
@@ -2745,7 +2807,7 @@ enum MessageMapping {
     }
 
     static func message(from item: TimelineItem, ownUserID: String, ids: inout TimelineIDs) -> ChatMessage? {
-        guard let event = item.asEvent(), var kind = kind(of: event.content) else { return nil }
+        guard let event = item.asEvent(), var kind = kind(of: event.content, ownUserID: ownUserID) else { return nil }
         // 图片消息看看是不是实况照片（自己刚发、还没回到服务器的本地回显读不到原始 JSON，先当静态图）。
         if case .attachment(var attachment) = kind, attachment.kind == .image,
            let json = event.lazyProvider.latestJson(), json.contains(LivePhotoContent.key) {
@@ -2775,7 +2837,10 @@ enum MessageMapping {
             // 改的那次是排进队列再发的，edit() 返回时还没到服务器；后来失败的只记在这里（Codex 审查）。
             if case .sendingFailed = event.editSendState { message.editFailed = true }
             // 只改文字（附件的说明 Beam 还不发）。
-            if case .text = content.msgType { message.canEdit = event.isOwn && event.isEditable }
+            if case .text(let text) = content.msgType {
+                message.canEdit = event.isOwn && event.isEditable
+                message.formatted = formatted(text)
+            }
         }
         // 读回执：每个人挂在他读到的最新一条上（主时间线默认就跟踪，见 `room.timeline()`）；自己的不算。
         message.readBy = Set(event.readReceipts.keys.filter { $0 != ownUserID })
@@ -2802,8 +2867,9 @@ enum MessageMapping {
     static let verificationRequestMsgType = "m.key.verification.request"
 
     /// 只认消息类的事件；进群退群、改名这些状态事件现在不显示。
-    /// 撤回的显示“消息已撤回”，贴纸、投票这些显示一行说明，不然会出现“有未读、点进去什么都没有”。
-    static func kind(of content: TimelineItemContent) -> ChatMessage.Kind? {
+    /// 撤回的显示“消息已撤回”，贴纸这些显示一行说明，不然会出现“有未读、点进去什么都没有”。
+    /// `ownUserID` 用来认投票里哪一项是自己选的；回复预览用不到，不传。
+    static func kind(of content: TimelineItemContent, ownUserID: String = "") -> ChatMessage.Kind? {
         guard case .msgLike(let like) = content else { return nil }
         switch like.kind {
         case .message(let message):
@@ -2822,7 +2888,8 @@ enum MessageMapping {
             case .audio(let audio):
                 return .attachment(Attachment(
                     kind: .audio, filename: audio.filename, mimeType: audio.info?.mimetype, size: int64(audio.info?.size),
-                    duration: audio.info?.duration, source: audio.source.toJson()))
+                    duration: audio.info?.duration ?? audio.audio?.duration, source: audio.source.toJson(),
+                    waveform: waveform(audio)))
             case .file(let file):
                 return .attachment(Attachment(
                     kind: .file, filename: file.filename, mimeType: file.info?.mimetype, size: int64(file.info?.size),
@@ -2845,15 +2912,31 @@ enum MessageMapping {
         case .sticker(let body, _, _):
             return .unsupported(body.isEmpty ? localized("贴纸") : localized("贴纸 \(body)"),
                                 report: body.isEmpty ? "贴纸" : "贴纸 \(body)") // l10n: 不翻
-        case .poll(let question, _, _, _, _, _, _):
-            return .unsupported(localized("投票 \(question)"),
-                                report: "投票 \(question)") // l10n: 不翻
+        case .poll(let question, let kind, let maxSelections, let answers, let votes, let endTime, _):
+            return .poll(Poll(
+                question: question, answers: answers.map { (id: $0.id, text: $0.text) }, votes: votes, ownUserID: ownUserID,
+                maxSelections: Int(clamping: maxSelections), showsResultsEarly: kind == .disclosed, isEnded: endTime != nil))
         case .liveLocation:
             return .unsupported(localized("实时位置"),
                                 report: "实时位置") // l10n: 不翻
         case .other:
             return nil
         }
+    }
+
+    /// 带格式的字；没有 HTML、读不出来、读出来没有一点格式的都是 nil，照纯文字显示。
+    static func formatted(_ text: TextMessageContent) -> FormattedText? {
+        guard let body = text.formatted, case .html = body.format,
+              let formatted = FormattedText(html: body.body), !formatted.isPlain else { return nil }
+        return formatted
+    }
+
+    /// 语音消息的波形换成 0…1（协议里是 0…1024，有的客户端写得更大）；普通音频文件是 nil。
+    static func waveform(_ audio: AudioMessageContent) -> [Float]? {
+        guard audio.voice != nil else { return nil }
+        let samples = audio.audio?.waveform ?? []
+        let top = Float(max(1024, samples.max() ?? 0))
+        return samples.map { Float($0) / top }
     }
 
     /// 发送失败的原因换成给人看的话。
