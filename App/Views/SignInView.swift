@@ -35,8 +35,9 @@ struct SignInView: View {
     @State private var showsSolidMark: Bool
     /// 首屏已经露全，可以联网了。
     @State private var isSettled = false
-    /// 没有键盘时这一页有多高：填写页的位置和图形大小按它算，各步键盘高矮不一，位置也不动。
-    @State private var fullHeight: CGFloat = 0
+    /// 标题到主按钮这一组、按钮下面的次要按钮和条款各有多高：剩下的空按它们分。
+    @State private var formHeight: CGFloat = 288
+    @State private var extrasHeight: CGFloat = 0
     /// 填写页的内容有多高：放得下就不滚，空白处的手指归粒子。
     @State private var stepHeight: CGFloat = 0
 
@@ -158,11 +159,6 @@ struct SignInView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background {
-            Color.clear
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                .ignoresSafeArea(.keyboard)
         }
         .background { dustLayer }
         .background(Color.beamChatBackground.ignoresSafeArea())
@@ -547,7 +543,7 @@ extension SignInView {
     /// 从上到下：粒子图形、标题、小条、输入框、规则、主按钮，中间不留大空；条款这类补充放在按钮下面，
     /// 字再多也不会把按钮推到键盘后面。
     private func stepStage(in proxy: GeometryProxy) -> some View {
-        let height = fullHeight > 0 ? fullHeight : proxy.size.height
+        let height = proxy.size.height
         let fits = stepHeight > 0 && stepHeight <= proxy.size.height + 0.5
 
         return ScrollView {
@@ -556,12 +552,15 @@ extension SignInView {
                 .frame(minHeight: proxy.size.height, alignment: .top)
                 .frame(maxWidth: .infinity)
                 .background {
-                    // 放不下要滚的时候，拖动归滚动。
-                    DustTouchSurface(field: dust)
+                    // 放不下要滚的时候，拖动归滚动。点一下空白处收起键盘。
+                    DustTouchSurface(field: dust, onTap: dismissKeyboard)
                         .allowsHitTesting(fits)
                 }
         }
         .scrollDisabled(fits)
+        // 键盘弹起、收起、换了高矮，整组跟着挪，不硬跳。
+        .animation(Motion.standard(reduceMotion), value: height)
+        .animation(Motion.standard(reduceMotion), value: extrasHeight)
         .overlay(alignment: .top) {
             backButton
                 .frame(maxWidth: 440, alignment: .leading)
@@ -576,7 +575,7 @@ extension SignInView {
     private static let stepTop: CGFloat = 4
 
     private func stepColumn(height: CGFloat) -> some View {
-        let (gap, figure) = Self.stepFigure(height: height)
+        let (top, figure, gap) = stepSpacing(height: height)
         return VStack(spacing: 0) {
             // 粒子聚在这一块；画布在最底下，这里只占位置。
             Color.clear
@@ -596,8 +595,8 @@ extension SignInView {
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                .padding(.top, gap)
-                .padding(.bottom, 10)
+                .padding(.top, top)
+                .padding(.bottom, gap)
 
             VStack(spacing: 0) {
                 stepHeader
@@ -623,6 +622,7 @@ extension SignInView {
                 submitButton
                     .padding(.top, 10)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 // 字后面不放星星。
                 if model.step != .mode { dust.keepClear(name: frame, legal: Self.nowhere) }
@@ -633,26 +633,23 @@ extension SignInView {
                 stepFootnote
             }
             .padding(.top, 4)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { extrasHeight = $0 }
         }
         .padding(.horizontal, Self.pageMargin)
-        .padding(.bottom, 12)
+        .padding(.bottom, 8)
         .frame(maxWidth: 440)
     }
 
     private static let nowhere = CGRect(x: -20_000, y: -20_000, width: 1, height: 1)
 
-    /// 图形上面空多少、图形多高。不跟着当时的键盘算（有没有候选栏差 30pt 左右，换一步就会跳）：
-    /// iPhone 一律按带候选栏的键盘（约 300pt）留位置，剩下的都给图形；iPad 和 Mac 页面高，整组放在偏上。
-    private static func stepFigure(height: CGFloat) -> (gap: CGFloat, figure: CGFloat) {
-        // 标题、小条、输入框、规则、按钮、次要小胶囊，加上中间的间距。
-        let group: CGFloat = 348
-        #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            return (stepTop, min(128, max(56, height - 300 - group - stepTop)))
-        }
-        #endif
-        let figure = min(150, max(72, height * 0.16))
-        return (min(110, max(12, (height - group - figure) * 0.25)), figure)
+    /// 键盘上面看得见多高就用多高（用户 2026-12-25：原来按固定的键盘高度留位置，“偏上”“不能灵活一点”）：
+    /// 空出来的大半给图形，剩下的上下分开，整组落在中间。键盘收起来图形就变大、整组往下挪。
+    private func stepSpacing(height: CGFloat) -> (top: CGFloat, figure: CGFloat, gap: CGFloat) {
+        // 图形大小按“下面有一颗次要小胶囊”算，换步骤时不忽大忽小。
+        let figure = min(210, max(56, (height - formHeight - 64) * 0.72))
+        let rest = max(0, height - formHeight - max(extrasHeight, 4) - 8 - figure)
+        let gap = min(28, max(8, rest * 0.2))
+        return (max(4, (rest - gap) * 0.48), figure, gap)
     }
 
     /// 返回上一步：有底色的圆按钮，一直在左上角（用户 2026-12-25：“没有按钮返回上一界面”）。

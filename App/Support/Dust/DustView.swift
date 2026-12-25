@@ -170,6 +170,8 @@ extension DustView: NSViewRepresentable {
 /// 单独一层：手指每动一下只重算这里，不重算整页。
 struct DustTouchSurface: View {
     let field: DustField
+    /// 只是点了一下，没有拖。
+    var onTap: () -> Void = {}
 
     @GestureState private var finger: CGPoint?
     @State private var presses = 0
@@ -180,6 +182,9 @@ struct DustTouchSurface: View {
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($finger) { value, finger, _ in finger = value.location }
+                    .onEnded { value in
+                        if hypot(value.translation.width, value.translation.height) < 8 { onTap() }
+                    }
             )
             // 手势被系统打断时没有“结束”，但 finger 一样会清空。
             .onChange(of: finger) { old, new in
