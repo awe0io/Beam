@@ -37,6 +37,12 @@ services:
       - /opt/beam/sygnal:/etc/sygnal:ro
     ports:
       - "127.0.0.1:5000:5000"
+    # 镜像自带的检查用 curl，可镜像里没装 curl，好好的也一直显示 unhealthy。
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=4)"]
+      interval: 1m
+      timeout: 5s
+      start_period: 25s
     logging:
       driver: json-file
       options:
