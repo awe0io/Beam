@@ -667,6 +667,7 @@
 // 扫码登录（手机这边）
 "确认是你本人，再让电脑登录你的账号" = "Confirm it's you before signing in your computer";
 "没成功，在电脑上重新生成二维码再扫一次" = "That didn't work. Generate a new QR code on your computer and scan again.";
+"没能打开聊天" = "Couldn't Open Chat";
 "先确认是你本人" = "Confirm It's You";
 "电脑登录后能看到你全部的聊天记录，所以要先验证面容或锁屏密码。" = "Once signed in, your computer can see all your chats, so Face ID or your passcode is required first.";
 "先给手机设置锁屏密码" = "Set a Passcode First";

@@ -2068,6 +2068,15 @@ final class MatrixChatRoom: ChatRoom {
         if let warning = gate.warning(for: id) { throw ChatServiceError.failed(warning) }
     }
 
+    /// 发文件前：刚回到前台、刚打开聊天时成员还在核对，等它核对完（最多 15 秒），不直接当失败。
+    /// 失败的文件会话页就删了，要重新选一遍；从系统分享来的只有这一份。
+    private func waitUntilMembersChecked() async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while gate.isChecking(id), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
     func send(text: String) async throws {
         try ensureAllowedToSend()
         do {
@@ -2184,6 +2193,7 @@ final class MatrixChatRoom: ChatRoom {
     }
 
     func send(file: OutgoingFile, replyingTo messageID: String?) async throws {
+        try await waitUntilMembersChecked()
         try ensureAllowedToSend()
         // 和文字回复一样：原消息还没有服务器给的 ID 就当普通的发。
         var repliedEventID: String?
@@ -2778,6 +2788,11 @@ final class MembershipGate: Sendable {
             if state.identity[roomID]?.values.contains(.blocked) == true { return Self.identityText }
             return nil
         }
+    }
+
+    /// 只是还没核对完（没有别的问题），等一下就有结果。
+    func isChecking(_ roomID: String) -> Bool {
+        state.withLock { $0.warnings[roomID] == nil && $0.watched[roomID]?.verified == false }
     }
 
     /// 新订阅的只给自己补一个当前值，不 `send`：拿到 current 和推出去之间核对回来了新结果的话，
