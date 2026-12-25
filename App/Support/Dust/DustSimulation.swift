@@ -28,7 +28,7 @@ struct DustKit: @unchecked Sendable {
     static let shared = DustKit()
 
     static func warmUp() {
-        Task.detached(priority: .utility) { _ = shared }
+        Task.detached(priority: .utility) { _ = DustForms.shared }
     }
 
     private init?() {
@@ -69,6 +69,28 @@ struct DustKit: @unchecked Sendable {
     }
 }
 
+/// 每个图形一份粒子的位置，只读，建好一直用。比 `DustKit` 慢（一共几百毫秒），单独建，首屏不等它；
+/// 换图形时在后台拿（`DustSimulation.show`），不卡界面。
+struct DustForms: @unchecked Sendable {
+    let buffers: [DustForm: any MTLBuffer]
+
+    static let shared = DustForms()
+
+    private init() {
+        guard let kit = DustKit.shared else { buffers = [:]; return }
+        let stars = Array(kit.grains.suffix(DustFigure.stars)).map { DustSpot(home: $0.home, look: $0.look) }
+        buffers = DustForm.allCases.reduce(into: [:]) { buffers, form in
+            guard form != .mark else { return }
+            buffers[form] = Self.buffer(DustFigure.spots(form, stars: stars), on: kit.device)
+        }
+    }
+
+    static func buffer(_ spots: [DustSpot], on device: any MTLDevice) -> (any MTLBuffer)? {
+        guard spots.count == DustFigure.count else { return nil }
+        return device.makeBuffer(bytes: spots, length: MemoryLayout<DustSpot>.stride * spots.count, options: .storageModeShared)
+    }
+}
+
 /// 每帧给着色器的数，和 `DustShaders.metal` 的 `Stage` 逐个字段对应。
 struct DustStage {
     typealias Three = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
@@ -92,6 +114,11 @@ final class DustSimulation {
 
     let kit: DustKit
     let grains: any MTLBuffer
+    /// 标志的那份位置，和现在照着走的那份。
+    private let mark: any MTLBuffer
+    private var spots: any MTLBuffer
+    /// 要拼成的图形；`spots` 可能还在后台准备。
+    private(set) var form = DustForm.mark
     private(set) var clock: Float = 0
     private(set) var stage = DustStage()
 
@@ -104,9 +131,6 @@ final class DustSimulation {
     var isDark = true
     /// 字占的地方，后面不放星星。
     var nameBox: CGRect?, legalBox: CGRect?
-    /// 整体露出多少，慢慢跟到 `shows`。
-    private(set) var opacity: Float = 1
-    var shows = true
 
     private var arrival: DustArrival
     private var isPlaced = false
@@ -114,6 +138,8 @@ final class DustSimulation {
     private var age: Float
     private var center = SIMD2<Float>(), side: Float = 0
     private var kick: Float = 0
+    /// 出错时染红多少，慢慢退到 0。
+    private var redness: Float = 0
     private var isHeld = false
     private var hand = SIMD2<Float>(), previousHand = SIMD2<Float>()
     private var pull: Float = 0
@@ -123,10 +149,14 @@ final class DustSimulation {
 
     init?(kit: DustKit, arrival: DustArrival) {
         let length = MemoryLayout<DustGrain>.stride * kit.grains.count
-        guard let buffer = kit.device.makeBuffer(bytes: kit.grains, length: length, options: .storageModeShared) else { return nil }
+        guard let buffer = kit.device.makeBuffer(bytes: kit.grains, length: length, options: .storageModeShared),
+              let mark = DustForms.buffer(kit.grains.map { DustSpot(home: $0.home, look: $0.look) }, on: kit.device)
+        else { return nil }
         self.kit = kit
         self.arrival = arrival
         grains = buffer
+        self.mark = mark
+        spots = mark
         age = switch arrival {
         case .sky: 0
         case .mark: -0.12
@@ -145,6 +175,37 @@ final class DustSimulation {
         if self.side > 0, (moved * moved).sum() > 40 * 40 { kick = 260 }
         self.center = new
         self.side = Float(side)
+    }
+
+    /// 换成另一个图形：散一下，再各自流到新的位置。
+    func show(_ form: DustForm) async {
+        guard form != self.form else { return }
+        self.form = form
+        let next: (any MTLBuffer)?
+        if form == .mark {
+            next = mark
+        } else {
+            next = await Task.detached(priority: .userInitiated) { DustForms.shared }.value.buffers[form]
+        }
+        // 等的时候可能又换了一个。
+        guard self.form == form, let next else { return }
+        spots = next
+        kick = max(kick, 240)
+        lastTouch = clock
+    }
+
+    /// 打了一个字：轻轻抖一下。
+    func nudge() {
+        kick = max(kick, 45)
+        lastTouch = clock
+    }
+
+    /// 没过校验：红一下、散一下，很快回来。
+    func alarm() {
+        guard !isStill else { return }
+        redness = 1
+        kick = max(kick, 130)
+        lastTouch = clock
     }
 
     func press(_ point: CGPoint) {
@@ -176,8 +237,6 @@ final class DustSimulation {
         let dt = min(max(elapsed, 0.0001), 1 / 24)
         clock += dt
         age += dt
-        opacity = isStill ? (shows ? 1 : 0) : opacity + ((shows ? 1 : 0) - opacity) * (1 - exp(-9 * dt))
-        if !shows, opacity < 0.01 { opacity = 0 }
 
         let (width, height) = (Float(size.width), Float(size.height))
         pull += ((isHeld ? 1 : 0) - pull) * (1 - exp(-8 * dt))
@@ -204,7 +263,7 @@ final class DustSimulation {
         stage.figure = SIMD4(center.x, center.y, side, dt)
         stage.turn = SIMD4(yaw, pitch, age, sweep)
         stage.hand = SIMD4(previousHand.x, previousHand.y, hand.x, hand.y)
-        stage.grip = SIMD4(isStill ? 0 : pull, speed.x, speed.y, opacity * appearing)
+        stage.grip = SIMD4(isStill ? 0 : pull, speed.x, speed.y, appearing)
         stage.name = Self.box(nameBox)
         stage.legal = Self.box(legalBox)
         stage.flags = SIMD4(isStill ? 1 : 0, kick, tilt.x, Float(count))
@@ -219,7 +278,8 @@ final class DustSimulation {
         }
         stage.waves = (wave(0), wave(1), wave(2))
         stage.force = (force(0), force(1), force(2))
-        (stage.deep, stage.mid, stage.ray) = palette.colors(isDark: isDark)
+        (stage.deep, stage.mid, stage.ray) = palette.colors(isDark: isDark, redness: min(1, redness * 1.6))
+        redness = redness < 0.01 ? 0 : redness * exp(-1.8 * dt)
         previousHand = hand
         kick = 0
 
@@ -227,6 +287,7 @@ final class DustSimulation {
         encoder.setComputePipelineState(kit.move)
         encoder.setBuffer(grains, offset: 0, index: 0)
         encoder.setBytes(&stage, length: MemoryLayout<DustStage>.stride, index: 1)
+        encoder.setBuffer(spots, offset: 0, index: 2)
         let group = kit.move.threadExecutionWidth
         encoder.dispatchThreadgroups(
             MTLSize(width: (count + group - 1) / group, height: 1, depth: 1),
@@ -235,7 +296,7 @@ final class DustSimulation {
     }
 
     func draw(with encoder: any MTLRenderCommandEncoder) {
-        guard isPlaced, opacity > 0 else { return }
+        guard isPlaced else { return }
         encoder.setRenderPipelineState(isDark ? kit.drawOnDark : kit.drawOnLight)
         encoder.setVertexBuffer(grains, offset: 0, index: 0)
         encoder.setVertexBytes(&stage, length: MemoryLayout<DustStage>.stride, index: 1)
@@ -281,10 +342,19 @@ final class DustSimulation {
 
 /// 粒子的颜色：深处、亮处、光束。深色底上叠加发光，浅色底上要深一点才看得清。
 struct DustPalette {
-    func colors(isDark: Bool) -> (deep: SIMD4<Float>, mid: SIMD4<Float>, ray: SIMD4<Float>) {
-        isDark
+    typealias Tones = (deep: SIMD4<Float>, mid: SIMD4<Float>, ray: SIMD4<Float>)
+
+    /// `redness`：没过校验时往红里偏多少。
+    func colors(isDark: Bool, redness: Float = 0) -> Tones {
+        let calm: Tones = isDark
             ? (Self.color(0x1266FF), Self.color(0x46B0FF), Self.color(0xF2FBFF))
             : (Self.color(0x0050E0), Self.color(0x0A78FF), Self.color(0x20B4FF))
+        guard redness > 0 else { return calm }
+        let red: Tones = isDark
+            ? (Self.color(0xD81E1E), Self.color(0xFF5A4A), Self.color(0xFFE9E4))
+            : (Self.color(0xB3150F), Self.color(0xE8382C), Self.color(0xFF7A5C))
+        func mix(_ from: SIMD4<Float>, _ to: SIMD4<Float>) -> SIMD4<Float> { from + (to - from) * redness }
+        return (mix(calm.deep, red.deep), mix(calm.mid, red.mid), mix(calm.ray, red.ray))
     }
 
     private static func color(_ hex: UInt32) -> SIMD4<Float> {

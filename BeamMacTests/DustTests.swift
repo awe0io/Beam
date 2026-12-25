@@ -7,9 +7,10 @@ import Testing
 extension AppTests {
     @MainActor
     @Suite struct DustTests {
-        /// `DustShaders.metal` 里两个结构是 5 个、17 个 float4。
+        /// `DustShaders.metal` 里三个结构是 5 个、2 个、17 个 float4。
         @Test func layoutMatchesShader() {
             #expect(MemoryLayout<DustGrain>.stride == 80)
+            #expect(MemoryLayout<DustSpot>.stride == 32)
             #expect(MemoryLayout<DustStage>.stride == 272)
         }
 
@@ -21,6 +22,27 @@ extension AppTests {
             let ys = body.map(\.home.y)
             let height = CGFloat((ys.max() ?? 0) - (ys.min() ?? 0))
             #expect(abs(height - DustFigure.heightRatio) < 0.03)
+        }
+
+        /// 换图形时第几颗是什么种类不变，都在方框里，上下大致居中。
+        @Test(arguments: DustForm.allCases)
+        func everyFormUsesTheSameGrains(form: DustForm) {
+            let stars = DustFigure.sky()
+            let mark = DustFigure.spots(.mark, stars: stars), spots = DustFigure.spots(form, stars: stars)
+            #expect(spots.count == DustFigure.count)
+            #expect(spots.map(\.home.w) == mark.map(\.home.w))
+            let drawn = spots.filter { $0.home.w != DustGrain.Kind.star.rawValue && $0.home.w != DustGrain.Kind.ray.rawValue }
+            #expect(drawn.allSatisfy { abs($0.home.x) < 0.5 && abs($0.home.y) < 0.5 })
+            let ys = drawn.map(\.home.y)
+            #expect(abs((ys.max() ?? 0) + (ys.min() ?? 0)) < 0.1)
+        }
+
+        /// 信封是横的：真的画出来了，不是一块方的。
+        @Test func theEnvelopeIsWide() {
+            let body = DustFigure.spots(.email, stars: DustFigure.sky()).filter { $0.home.w == DustGrain.Kind.body.rawValue }
+            let xs = body.map(\.home.x), ys = body.map(\.home.y)
+            #expect(abs((xs.max() ?? 0) - 0.383) < 0.01)
+            #expect(abs((ys.max() ?? 0) - 0.267) < 0.01)
         }
 
         /// 上下不能颠倒，也不能撒到轮廓外面。
@@ -36,7 +58,7 @@ extension AppTests {
         }
 
         /// 从写好的字出发，几秒后每颗都到了自己在标志里的位置附近。
-        @Test func gathersIntoTheMark() throws {
+        @Test func gathersIntoTheMark() async throws {
             guard MTLCreateSystemDefaultDevice() != nil else { return }
             let kit = try #require(DustKit.shared)
             let word = Path(CGRect(x: 60, y: 400, width: 280, height: 80))
@@ -66,6 +88,15 @@ extension AppTests {
             let settled = body()
             #expect(settled.allSatisfy { $0.motion.x.isFinite && $0.motion.y.isFinite })
             #expect(settled.filter { frame.contains(CGPoint(x: CGFloat($0.motion.x), y: CGFloat($0.motion.y))) }.count > settled.count * 98 / 100)
+
+            // 换成信封：同一批粒子流过去，上下各空出一截。
+            await simulation.show(.email)
+            simulation.nudge()
+            simulation.alarm()
+            try run(300)
+            let half = 0.267 * side + 24
+            let moved = body()
+            #expect(moved.filter { abs(CGFloat($0.motion.y) - center.y) < half }.count > moved.count * 98 / 100)
         }
     }
 }

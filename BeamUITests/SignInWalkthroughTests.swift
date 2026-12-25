@@ -19,7 +19,14 @@ final class SignInWalkthroughTests: XCTestCase {
         chooseServer(app, "register")
         app.buttons["signin-mode-email"].tap()
 
-        enter("used@example.com", into: "signin-email", app)
+        settle(app)
+        capture("register-0-empty", app)
+        // 域名打错了，点一下替他改。
+        enter("lin@gmial.com", into: "signin-email", app)
+        capture("register-0-typo", app)
+        app.buttons["signin-email-suggestion"].tap()
+        expectText("邮箱格式没问题", app)
+        replace("signin-email", with: "used@example.com", app)
         capture("register-1-email", app)
         submitWithReturn(app)
         XCTAssertTrue(field("signin-password", app).waitForExistence(timeout: 10), "a registered email did not go to the password")

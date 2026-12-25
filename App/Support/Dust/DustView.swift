@@ -37,11 +37,17 @@ final class DustField {
         set { canvas?.simulation.isBusy = newValue }
     }
 
-    /// 收起后画布停下来，不空转；再露出来接着动。
-    func show(_ shows: Bool) {
-        canvas?.simulation.shows = shows
-        canvas?.wake()
+    /// 拼成哪个图形。
+    func show(_ form: DustForm) {
+        guard let canvas else { return }
+        Task {
+            await canvas.simulation.show(form)
+            canvas.redrawIfStill()
+        }
     }
+
+    func nudge() { canvas?.simulation.nudge() }
+    func alarm() { canvas?.simulation.alarm() }
 
     private func local(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
 }
@@ -128,8 +134,7 @@ final class DustCanvas: MTKView {
         commands.commit()
 
         guard !simulation.isStill else { return }
-        // 收起来了就停；一阵子没人碰，省一半电。
-        if !simulation.shows, simulation.opacity == 0 { isPaused = true }
+        // 一阵子没人碰，省一半电。
         let rate = simulation.clock - simulation.lastTouch > 20 ? 30 : 60
         if preferredFramesPerSecond != rate { preferredFramesPerSecond = rate }
     }

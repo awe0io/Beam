@@ -101,6 +101,26 @@ extension AppTests {
 
         // MARK: 登录和注册一个入口
 
+        /// 边打边说还差什么，写对了打勾；域名像是打错了给一个改法，点了替他改。
+        @Test func theEmailIsCheckedWhileTyping() async throws {
+            let (_, app, model) = try start()
+            await model.continueWithEmail(with: app)
+            var states: [SignInModel.Rule.State] = []
+            for text in ["", "lin", "lin@", "lin@gmial.com", "lin @gmail.com"] {
+                model.emailText = text
+                states.append(try #require(model.rules.first).state)
+                #expect(!model.isInputVerified)
+            }
+            #expect(states == [.waiting, .waiting, .waiting, .met, .problem])
+            #expect(model.emailSuggestion == nil)
+            model.emailText = "lin@gmial.com"
+            #expect(model.emailSuggestion == "lin@gmail.com")
+            model.acceptEmailSuggestion()
+            #expect(model.emailText == "lin@gmail.com")
+            #expect(model.emailSuggestion == nil)
+            #expect(model.isInputVerified)
+        }
+
         /// 注册过的邮箱直接输密码，不发信；退回去换成没注册过的就建新账号，再换回来又是登录。
         @Test func theEmailDecidesBetweenSigningInAndRegistering() async throws {
             let (server, app, model) = try start()
@@ -124,7 +144,8 @@ extension AppTests {
             #expect(model.mode == .register)
             #expect(model.inviteFollows)
             #expect(model.password.isEmpty)
-            #expect(model.hint(for: .code).contains("lin@example.com"))
+            #expect(model.completed.map(\.value) == ["lin@example.com"])
+            #expect(model.rules.contains { $0.id == "new" })
             model.codeText = "246810"
             await model.submit(with: app)
             #expect(model.step == .password)
@@ -280,16 +301,20 @@ extension AppTests {
             await model.submit(with: app)
 
             #expect(model.step == .password)
+            #expect(model.rules.first?.state == .waiting)
             model.password = "1234"
-            #expect(model.inputProgress == 0.5)
+            #expect(model.rules.first?.state == .waiting)
+            #expect(model.rules.first?.text.contains("4") == true)
             await model.submit(with: app)
             #expect(model.step == .password)
             model.password = "password123"
             #expect(model.isInputVerified)
+            #expect(model.rules.first?.state == .met)
             await model.submit(with: app)
 
             #expect(model.step == .name)
             model.nameText = " 林 "
+            #expect(model.rules.first?.text.contains("林") == true)
             await model.submit(with: app)
 
             #expect(model.step == .username)
@@ -298,10 +323,10 @@ extension AppTests {
             await model.submit(with: app)
             #expect(model.step == .username)
             model.usernameText = "lin"
-            // 格式对了能继续，但还没查过有没有被占：不打勾，光也不填满。
+            // 格式对了能继续，但还没查过有没有被占：不打勾。
             #expect(model.currentInputIsValid)
             #expect(!model.isInputVerified)
-            #expect(model.inputProgress < 1)
+            #expect(model.rules.map(\.state) == [.met, .waiting, .info])
             await model.submit(with: app)
             #expect(model.step == .invite)
             #expect(model.completed.map(\.step) == [.email, .username])

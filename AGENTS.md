@@ -40,7 +40,7 @@
   - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，也链接 `BeamCore` 和 `BeamMatrix`（见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
-  - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，开源包 GlassIntroKit 用液态玻璃写一个“hello”，写完自己进登录页，没有按钮，放过一次记 `hasSeenWelcome`，做法见 docs/DESIGN.md“欢迎页”），没登录走分步登录（`SignInView` + `SignInBrandViews`，首屏是能拨动的粒子标志，25.6° 折射光束品牌动效与底部光束导轨分步填写，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
+  - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，开源包 GlassIntroKit 用液态玻璃写一个“hello”，写完自己进登录页，没有按钮，放过一次记 `hasSeenWelcome`，做法见 docs/DESIGN.md“欢迎页”），没登录走分步登录（`SignInView`，首屏是能拨动的粒子标志，填写页每一步粒子变成信封、锁这些图形；上浮标签的输入框、验证码格子、规则清单在 `SignInStepViews`，规则的内容在 `Models/SignInRules.swift`，没有显卡时的标志在 `SignInBrandViews`，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
   - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）；登录和注册共用一个入口（用户 2026-12-23 定），填了邮箱由服务器说注册过没有（`decidesByEmail`，靠注册发码接口的 `M_THREEPID_IN_USE`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名（必填）→（服务器要时）邀请码，账户 ID 随机给（`assignsID`）；不会用邮箱登录的自建服务器照旧分登录、注册两个按钮，用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））、`AccountIDs`（自己和别人的账户 ID：显示成什么、填的是谁、改）。
   - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`，2026-12-18 起照 Luma：顶上正中头像 + 名字玻璃胶囊，点了推进聊天详情 `RoomDetailsView`；消息气泡、日期分隔、自己最后一条下面“已读 / 已发送”、悬浮玻璃输入栏；左边相册按钮弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开；iPhone 上左滑气泡回复（`SwipeToReply`，只认往左横着拖，不抢列表滚动和返回手势））、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填账户 ID 开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，只列名字），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝；已加入的聊天左右滑：已读 / 未读、置顶、静音、删除（`RoomSwipeActions`）。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组，右上角菜单筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页默认放“我的设备”的，点标题换别的聊天。
   - `Views/RootHeader.swift`：聊天、文件两个一级页面的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
@@ -65,7 +65,7 @@
   - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。好友链接两个平台都直接弹这个人的主页。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/LineArt.swift`：自己画的线稿和动作（`LineClip` 解析 `Resources/TabIcons`、`Resources/EmptyArt` 里的 JSON），底栏图标和空白页大图标（`LineArtView`）共用。
-  - `Support/Dust/`：登录首屏的粒子标志（Metal）。`DustFigure` 把标志拆成粒子（照 `BrandBody` 描的坐标，换图标要跟着改），`DustSimulation` + `DustShaders.metal` 管物理（两边的结构逐个字段对应，改一边要改另一边，`DustTests` 核对大小），`DustView.swift` 是画布、坐标换算和接手指的那层。样子和省电的约定见 docs/DESIGN.md“登录首屏”。
+  - `Support/Dust/`：登录首屏和填写页的粒子（Metal）。`DustFigure` 把标志和每一步的图形（`DustForm`）拆成粒子（照 `BrandBody` 描的坐标，换图标要跟着改），`DustSimulation` + `DustShaders.metal` 管物理（两边的结构逐个字段对应，改一边要改另一边，`DustTests` 核对大小），`DustView.swift` 是画布、坐标换算和接手指的那层。样子和省电的约定见 docs/DESIGN.md“登录首屏”。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
   - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，欢迎页的 `WelcomeMark`、登录动效用的 `BrandBody`、`BrandBeam` 两层也由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；进主界面时画同一帧停 0.5 秒、气泡放大一点淡出，进欢迎页时放大到和欢迎页的标志一样大，直接进登录页时交由 `SignInView` 原位接手、化成粒子上移。
@@ -74,6 +74,7 @@
   - `BeamCore`：纯 Swift，两个平台都用。
     - 账号：`MatrixAccountClient`（URLSession 直接调 Matrix 接口：`.well-known` 发现、登录、注册（注册令牌 UIAA）、查用户名、whoami、退出，errcode 翻成人话）；`CredentialStore` / `KeychainCredentialStore`（服务器、用户 ID、设备 ID、访问令牌存钥匙串，不存密码）；`MatrixSession` 协议和实现 `RESTMatrixSession`。聊天层拿它存的 `MatrixCredentials` 去 matrix-rust-sdk 的 `restoreSession`。`PlaceholderMatrixSession` 只给 UI 测试的演示账号用。
     - 聊天：`Chat.swift` 里的 `ChatService` / `ChatRoom` 协议、`RoomSummary`、`ChatMessage`、SDK 增量的通用版 `ListDiff`（`Array.apply` 可测）、UI 测试用的 `UnavailableChatService`；`LocalNotificationPlanner`（Mac 本地通知规划器：基线去重、新消息/邀请判定、已读清理、应用锁隐藏内容）。
+    - `EmailDraft`：正在填的邮箱还差什么、错在哪、域名是不是打错了（登录填写页边打边看）。
     - `MessageText`：消息里的网址认成可点链接（只在本机认，不请求网页预览）。
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。

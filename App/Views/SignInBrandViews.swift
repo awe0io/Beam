@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Beam 品牌标志：拆成“无光蓝宝石气泡”与“内部折射光束”两层，配合 25.6° 光轴上的入射细线与出射散射光。
 ///
-/// 动画只表达真实状态，不做空闲常驻循环（`TimelineView` 在静止和减弱动态效果时完全暂停）：
-/// - 开场（没有显卡、首屏画不了粒子时）：一束细光从左下 25.6° 射入气泡左下亮点，点亮内部折射并从右上透出，气泡顺势轻弹。
+/// 登录页只在没有显卡、画不了粒子时用它。动画只表达真实状态，不做空闲常驻循环（`TimelineView` 在静止和减弱动态效果时完全暂停）：
+/// - 开场：一束细光从左下 25.6° 射入气泡左下亮点，点亮内部折射并从右上透出，气泡顺势轻弹。
 /// - 过一步：一道短促脉冲沿光轴穿过标志。
 /// - 等服务器：折射光束在气泡内平稳往返巡航，收到回应即填满停稳。
 /// - 没过校验：光在入口边缘被挡回，气泡轻微摇头。
@@ -14,8 +14,6 @@ struct BrandMarkView: View {
     var isWorking = false
     var strikeTrigger = 0
     var deflectTrigger = 0
-    /// 从粒子接过来时标志本来就在，不再播入场。
-    var playsEntrance = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -65,7 +63,7 @@ struct BrandMarkView: View {
         .frame(width: size, height: size)
         .accessibilityHidden(true)
         .onAppear {
-            guard playsEntrance, !hasPlayedEntrance else { return }
+            guard !hasPlayedEntrance else { return }
             hasPlayedEntrance = true
             trigger(.ignition, duration: 0.72)
         }
@@ -374,247 +372,5 @@ struct BrandMarkView: View {
     fileprivate static func easeOut(_ t: Double, from t0: Double, duration: Double) -> Double {
         let x = clamp((t - t0) / max(duration, 1e-4))
         return 1 - pow(1 - x, 3)
-    }
-}
-
-// MARK: - 输入框底部的光束导轨
-
-/// 嵌在输入框底边的光束导轨：把品牌标志里的那束光拉平，跟着输入和校验状态实时响应。
-///
-/// - 输入时：光束按进度铺展，每次按键前端微亮一下；格式合格即铺满锁定。
-/// - 等服务器：一团聚焦光束在导轨里平稳往返（不循环空转，一有结果即停）。
-/// - 报错时：光束染成危险红并弹回，用户一改字马上恢复蓝色。
-struct BeamConduitBar: View {
-    let progress: Double
-    let isValid: Bool
-    let isWorking: Bool
-    let hasError: Bool
-    let typingTrigger: Int
-    let advanceTrigger: Int
-    let errorTrigger: Int
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    private enum BurstKind { case keystroke, advance, rebound }
-
-    @State private var burst: (kind: BurstKind, start: Date, duration: TimeInterval)?
-    @State private var isBursting = false
-    @State private var burstTask: Task<Void, Never>?
-    @State private var displayedProgress: Double = 0
-
-    var body: some View {
-        TimelineView(.animation(paused: reduceMotion || (!isWorking && !isBursting))) { context in
-            Canvas { graphics, size in
-                drawConduit(in: &graphics, size: size, date: context.date)
-            }
-        }
-        .frame(height: 12)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onAppear { displayedProgress = progress }
-        .onChange(of: progress) { _, newValue in
-            withAnimation(Motion.snappy(reduceMotion)) {
-                displayedProgress = newValue
-            }
-        }
-        .onChange(of: typingTrigger) { old, new in
-            guard new > old else { return }
-            startBurst(.keystroke, duration: 0.28)
-        }
-        .onChange(of: advanceTrigger) { old, new in
-            guard new > old else { return }
-            startBurst(.advance, duration: 0.36)
-        }
-        .onChange(of: errorTrigger) { old, new in
-            guard new > old else { return }
-            startBurst(.rebound, duration: 0.42)
-        }
-        .onDisappear {
-            burstTask?.cancel()
-            burstTask = nil
-        }
-    }
-
-    private func startBurst(_ kind: BurstKind, duration: TimeInterval) {
-        guard !reduceMotion else { return }
-        burstTask?.cancel()
-        burst = (kind, .now, duration)
-        isBursting = true
-        burstTask = Task {
-            try? await Task.sleep(for: .seconds(duration + 0.04))
-            guard !Task.isCancelled else { return }
-            isBursting = false
-            burst = nil
-        }
-    }
-
-    private func drawConduit(in context: inout GraphicsContext, size: CGSize, date: Date) {
-        let width = size.width
-        guard width > 4 else { return }
-        let isDark = colorScheme == .dark
-        let barHeight: CGFloat = 2.5
-        let y = size.height - barHeight
-
-        // 底轨
-        let trackRect = CGRect(x: 0, y: size.height - 1.5, width: width, height: 1.5)
-        context.fill(Path(trackRect), with: .color(Color.beamSeparator.opacity(isDark ? 0.85 : 1)))
-
-        let coreBlue = isDark
-            ? Color(red: 0.32, green: 0.72, blue: 1.0)
-            : Color(red: 0.04, green: 0.48, blue: 1.0)
-        let tipBlue = isDark
-            ? Color(red: 0.86, green: 0.96, blue: 1.0)
-            : Color(red: 0.38, green: 0.74, blue: 1.0)
-        let danger = Color.beamDanger
-
-        // 减弱动态效果：只画静态进度或状态色，不跑动、不闪烁
-        if reduceMotion {
-            let fillRatio = hasError ? 1.0 : (isWorking ? 1.0 : max(0, min(1, displayedProgress)))
-            guard fillRatio > 0.01 else { return }
-            let tone = hasError ? danger : Color.accentColor
-            let rect = CGRect(x: 0, y: y, width: width * CGFloat(fillRatio), height: barHeight)
-            context.fill(Path(rect), with: .color(tone))
-            return
-        }
-
-        // 1. 等服务器：聚焦光团在导轨里往返巡航
-        if isWorking {
-            let t = date.timeIntervalSinceReferenceDate
-            let phase = CGFloat(0.5 - 0.5 * cos(t * .pi / 0.52))
-            let span = max(64, width * 0.36)
-            let center = span * 0.35 + (width - span * 0.7) * phase
-            let x0 = max(0, center - span * 0.5)
-            let x1 = min(width, center + span * 0.5)
-            guard x1 > x0 + 2 else { return }
-
-            let glowRect = CGRect(x: x0, y: size.height - 8, width: x1 - x0, height: 8)
-            context.fill(
-                Path(glowRect),
-                with: .linearGradient(
-                    Gradient(colors: [.clear, coreBlue.opacity(isDark ? 0.34 : 0.22), .clear]),
-                    startPoint: CGPoint(x: x0, y: y),
-                    endPoint: CGPoint(x: x1, y: y)
-                )
-            )
-            let barRect = CGRect(x: x0, y: y, width: x1 - x0, height: barHeight)
-            context.fill(
-                Path(barRect),
-                with: .linearGradient(
-                    Gradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: coreBlue, location: 0.3),
-                        .init(color: tipBlue, location: 0.5),
-                        .init(color: coreBlue, location: 0.7),
-                        .init(color: .clear, location: 1),
-                    ]),
-                    startPoint: CGPoint(x: x0, y: y),
-                    endPoint: CGPoint(x: x1, y: y)
-                )
-            )
-            return
-        }
-
-        // 2. 报错回弹：整条染成红色，亮点弹回左端后保持清晰红线提醒
-        if hasError {
-            var rebound: CGFloat = 1.0
-            if let burst, burst.kind == .rebound {
-                let u = max(0, date.timeIntervalSince(burst.start))
-                rebound = CGFloat(1 - 0.12 * exp(-u * 6) * sin(u * 20))
-            }
-            let w = min(width, max(24, width * rebound))
-            let glowRect = CGRect(x: 0, y: size.height - 7, width: w, height: 7)
-            // 底晕往上化开，不留一条硬边。
-            context.fill(
-                Path(glowRect),
-                with: .linearGradient(
-                    Gradient(colors: [.clear, danger.opacity(isDark ? 0.4 : 0.26)]),
-                    startPoint: CGPoint(x: 0, y: glowRect.minY),
-                    endPoint: CGPoint(x: 0, y: glowRect.maxY)
-                )
-            )
-            let barRect = CGRect(x: 0, y: y, width: w, height: barHeight)
-            context.fill(Path(barRect), with: .color(danger))
-            return
-        }
-
-        // 3. 过一步发射脉冲或正常输入充能
-        var spark: Double = 0
-        if let burst {
-            let u = max(0, date.timeIntervalSince(burst.start))
-            switch burst.kind {
-            case .keystroke:
-                spark = exp(-u * 10)
-            case .advance:
-                let sweep = BrandMarkView.easeOut(u, from: 0, duration: 0.26)
-                let head = width * CGFloat(0.25 + 0.9 * sweep)
-                let tail = width * CGFloat(max(0, sweep - 0.35))
-                if head > tail + 2, tail < width {
-                    let x0 = max(0, tail)
-                    let x1 = min(width, head)
-                    let rect = CGRect(x: x0, y: y, width: x1 - x0, height: barHeight + 0.5)
-                    context.fill(
-                        Path(rect),
-                        with: .linearGradient(
-                            Gradient(colors: [.clear, coreBlue, tipBlue]),
-                            startPoint: CGPoint(x: x0, y: y),
-                            endPoint: CGPoint(x: x1, y: y)
-                        )
-                    )
-                    return
-                }
-            case .rebound:
-                break
-            }
-        }
-
-        let clamped = CGFloat(max(0, min(1, displayedProgress)))
-        guard clamped > 0.005 else { return }
-        let litWidth = max(8, width * clamped)
-
-        // 柔和底晕
-        let glowAlpha = (isDark ? 0.24 : 0.15) + 0.16 * spark
-        let glowRect = CGRect(x: 0, y: size.height - 7, width: litWidth, height: 7)
-        context.fill(
-            Path(glowRect),
-            with: .linearGradient(
-                Gradient(colors: [.clear, coreBlue.opacity(glowAlpha * 1.5)]),
-                startPoint: CGPoint(x: 0, y: glowRect.minY),
-                endPoint: CGPoint(x: 0, y: glowRect.maxY)
-            )
-        )
-
-        // 主光芯
-        let barRect = CGRect(x: 0, y: y, width: litWidth, height: barHeight)
-        context.fill(
-            Path(barRect),
-            with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: coreBlue.opacity(isValid ? 0.92 : 0.72), location: 0),
-                    .init(color: coreBlue, location: 0.78),
-                    .init(color: spark > 0.05 ? tipBlue : coreBlue, location: 1),
-                ]),
-                startPoint: CGPoint(x: 0, y: y),
-                endPoint: CGPoint(x: litWidth, y: y)
-            )
-        )
-
-        // 前端焦点亮斑
-        if !isValid || spark > 0.05 {
-            let radius: CGFloat = 14 + CGFloat(spark) * 12
-            let x0 = max(0, litWidth - radius)
-            let x1 = min(width, litWidth + 4)
-            if x1 > x0 {
-                let tipRect = CGRect(x: x0, y: y - 0.5, width: x1 - x0, height: barHeight + 1)
-                context.fill(
-                    Path(tipRect),
-                    with: .linearGradient(
-                        Gradient(colors: [.clear, tipBlue.opacity(0.65 + 0.35 * spark)]),
-                        startPoint: CGPoint(x: x0, y: y),
-                        endPoint: CGPoint(x: litWidth, y: y)
-                    )
-                )
-            }
-        }
     }
 }

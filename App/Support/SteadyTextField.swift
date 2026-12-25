@@ -18,11 +18,12 @@ struct SteadyTextField: UIViewRepresentable {
         var returnKey: UIReturnKeyType = .next
     }
 
-    let placeholder: String
     @Binding var text: String
     let traits: Traits
     let isLocked: Bool
     var isActive = true
+    /// 字和光标都不画：验证码的格子自己画，这个框只管收字、粘贴和系统自动填。
+    var isConcealed = false
     /// 加一就把焦点放回来（没过校验、点了输入框）。
     let focusRequest: Int
     let label: String
@@ -73,11 +74,10 @@ struct SteadyTextField: UIViewRepresentable {
     }
 
     private func apply(to field: Field) {
-        field.placeholder = placeholder
         field.accessibilityLabel = label
         field.accessibilityIdentifier = identifier
-        field.textColor = isLocked ? .secondaryLabel : .label
-        field.tintColor = isLocked ? .clear : nil
+        field.textColor = isConcealed ? .clear : isLocked ? .secondaryLabel : .label
+        field.tintColor = isLocked || isConcealed ? .clear : nil
         let capitalization: UITextAutocapitalizationType = traits.capitalizesWords ? .words : .none
         if field.autocapitalizationType != capitalization { field.autocapitalizationType = capitalization }
         if field.textContentType != traits.contentType { field.textContentType = traits.contentType }

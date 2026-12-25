@@ -10,7 +10,7 @@ import Observation
 /// 登录和注册共用一个入口（用户 2026-12-23 定）：填了邮箱，服务器说注册过就输密码，没注册过就发验证码建新账号（`decidesByEmail`）。
 /// 不会用邮箱登录的服务器（自己搭的标准 Matrix）照旧分登录、注册两个入口：用户名 → 密码，注册也不问邮箱。
 /// 默认用 Beam 的服务器 beam.awe0.com，不提服务器；选“用自己的服务器”才多一步填域名：输入停下来就在后台找
-/// （`.well-known` + versions），找到了出绿勾并填满光束导轨，回车即过。
+/// （`.well-known` + versions），找到了出绿勾，回车即过。每一步的说明和当场打勾的规则在 `SignInRules.swift`。
 @MainActor
 @Observable
 final class SignInModel {
@@ -33,7 +33,7 @@ final class SignInModel {
 
         var id: Self { self }
 
-        /// 读屏念气泡、输入框占位用的名字。
+        /// 输入框里会上浮的标签、读屏念小条用的名字。
         var label: String {
             switch self {
             case .server: String(localized: "服务器")
@@ -116,7 +116,7 @@ final class SignInModel {
     /// 正在起新的用户名（用密码或用苹果注册），不是登录。
     var isNamingAccount: Bool { mode == .register || mode == .apple }
     /// 服务器核对过、还没关联账号的苹果身份：退回首页再点一次不用重新确认。
-    private var appleIdentity: AppleIdentity?
+    private(set) var appleIdentity: AppleIdentity?
     /// 苹果给的是转发地址，看不出这个人以前注册过没有：问一句有没有账号，免得一个人两个账号。
     var asksAppleAccount = false
     /// 苹果给了姓名就不再问。
@@ -186,48 +186,10 @@ final class SignInModel {
         }
     }
 
-    func hint(for step: Step) -> String {
-        switch step {
-        case .server: String(localized: "填你自己搭的 Matrix 服务器的域名")
-        case .mode: Self.modeHint
-        case .username: isNamingAccount
-            ? String(localized: "别人靠它找到你。小写字母、数字和 . _ = - / +，注册后不能改")
-            : String(localized: "不用带 @ 和服务器，例如 lin")
-        case .password:
-            switch mode {
-            case .register: String(localized: "至少 8 位，只发给你的服务器")
-            case .appleLink: appleIdentity?.emailTaken == true
-                ? String(localized: "\(appleIdentity?.email ?? "") 注册过 Beam。输登录密码关联上，以后点“通过 Apple 继续”就能登录")
-                : String(localized: "输登录密码关联上，以后点“通过 Apple 继续”就能登录")
-            default: String(localized: "密码只发给你的服务器")
-            }
-        case .newPassword: String(localized: "至少 8 位。通行密钥和加密聊天不受影响")
-        case .name where assignsID: String(localized: "别人在聊天里看到的名字，以后随时能改。找人用的账户 ID 先随机给一个，进去后能改")
-        case .name: String(localized: "别人在聊天里看到的名字，以后随时能改；空着就先显示用户名")
-        case .email:
-            switch mode {
-            case _ where decidesByEmail: String(localized: "注册过就直接登录，没注册过就建新账号")
-            case .appleLink: String(localized: "注册 Beam 时用的邮箱")
-            case .register: inviteFollows
-                ? String(localized: "登录和找回密码都用它，别的用户看不到；后面还要填邀请码")
-                : String(localized: "登录和找回密码都用它，别的用户看不到")
-            default: String(localized: "注册时用的邮箱")
-            }
-        // 先说清是在建新账号：老用户多半是邮箱打错了，看得到填的是哪个。
-        case .code where decidesByEmail && mode == .register: inviteFollows
-            ? String(localized: "\(emailCode.sent?.email ?? "") 还没注册过，验证码已发过去，10 分钟内有效；后面还要填邀请码")
-            : String(localized: "\(emailCode.sent?.email ?? "") 还没注册过，验证码已发过去，10 分钟内有效；没收到就看看垃圾邮件")
-        case .code: String(localized: "已发到 \(emailCode.sent?.email ?? "")，10 分钟内有效；没收到就看看垃圾邮件")
-        case .invite: String(localized: "邀请你的人会给你一串邀请码，整段消息粘贴进来也行")
-        }
-    }
-
     #if os(macOS)
     private static let modeQuestion = String(localized: "怎么登录")
-    private static let modeHint = String(localized: "手机上已经登录了 Beam 就扫码；注册要是需要邀请码，找邀请你的人要")
     #else
     private static let modeQuestion = String(localized: "登录还是注册")
-    private static let modeHint = String(localized: "注册要是需要邀请码，找邀请你的人要")
     #endif
 
     var submitTitle: String {
@@ -269,19 +231,20 @@ final class SignInModel {
         }
     }
 
-    /// 输入框旁的绿勾：真的核对过才打（找到了服务器、查过用户名没被占、新密码够长）。
-    /// 登录时的邮箱、用户名和密码、验证码、邀请码要交给服务器才知道对不对，不提前打勾。
+    /// 输入框旁的绿勾：真的核对过才打（找到了服务器、查过用户名没被占、新密码够长、邮箱写法没错）。
+    /// 登录时的用户名和密码、验证码、邀请码要交给服务器才知道对不对，不提前打勾。
     var isInputVerified: Bool {
         switch step {
         case .server: serverCheck.isFound
         case .username: isNamingAccount && isNameAvailable
         case .password: mode == .register && currentInputIsValid
         case .newPassword: currentInputIsValid
-        case .mode, .name, .email, .code, .invite: false
+        case .email: currentInputIsValid && emailSuggestion == nil
+        case .mode, .name, .code, .invite: false
         }
     }
 
-    private static let minPasswordLength = 8
+    static let minPasswordLength = 8
     static let maxNameLength = 64
     private var trimmedName: String {
         String(nameText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxNameLength))
@@ -297,7 +260,7 @@ final class SignInModel {
         return isVisible ? name : nil
     }
 
-    private var isNameAvailable: Bool {
+    var isNameAvailable: Bool {
         guard let server, let name = MatrixUserID.signInName(fromInput: usernameText)?.localpart else { return false }
         return nameCheck == .available(name: name, server: server)
     }
@@ -308,38 +271,6 @@ final class SignInModel {
         case .server: serverCheck == .checking
         case .username: nameCheck == .checking
         default: false
-        }
-    }
-
-    /// 输入框底部光束导轨的充能进度（0...1）：跟着输入和校验走，合格了就填满。
-    var inputProgress: Double {
-        // 注册的用户名格式对了还不算完，查过没被占才填满。
-        if step == .username, isNamingAccount, currentInputIsValid { return isNameAvailable ? 1 : 0.6 }
-        if step == .name { return trimmedName.isEmpty ? 0 : 1 }
-        if currentInputIsValid { return 1 }
-        switch step {
-        case .server:
-            let trimmed = serverText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { return 0 }
-            if serverCheck == .checking { return 0.72 }
-            if serverCheck == .failed { return 0.35 }
-            return min(0.55, Double(trimmed.count) * 0.04)
-        case .mode, .name:
-            return 0
-        case .username:
-            let trimmed = usernameText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? 0 : 0.3
-        case .password:
-            if password.isEmpty { return 0 }
-            return mode == .register ? min(1, Double(password.count) / Double(Self.minPasswordLength)) : 1
-        case .newPassword:
-            return min(1, Double(newPassword.count) / Double(Self.minPasswordLength))
-        case .email:
-            return emailText.isEmpty ? 0 : 0.3
-        case .code:
-            return min(1, Double(codeText.count) / Double(EmailCode.length))
-        case .invite:
-            return 0
         }
     }
 
@@ -365,7 +296,7 @@ final class SignInModel {
         var id: Step { step }
     }
 
-    private static func display(_ url: URL) -> String {
+    static func display(_ url: URL) -> String {
         url.absoluteString
             .replacingOccurrences(of: "https://", with: "")
             .replacingOccurrences(of: "http://", with: "")

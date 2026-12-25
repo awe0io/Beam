@@ -1,14 +1,20 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// 登录首屏的粒子（DustSimulation.swift）。两个结构和 Swift 那边逐个字段对应，都只用 float4，不会差对齐。
+// 登录页的粒子（DustSimulation.swift）。三个结构和 Swift 那边逐个字段对应，都只用 float4，不会差对齐。
 
 struct Grain {
-    float4 home;    // 在标志里的位置（边长的比例，中心为 0）x、y、z；w：0 气泡，1 光束，2 飘散的尘，3 星星
+    float4 home;    // 在图形里的位置（边长的比例，中心为 0）x、y、z；w：0 气泡，1 光束，2 飘散的尘，3 星星
     float4 look;    // 直径、亮度、色阶、在光束上的位置
     float4 seed;    // 两个 0–1 的随机数
     float4 motion;  // 位置、速度（星星存的是被推开多远）
     float4 shown;   // 这一帧画在哪、多大、多亮
+};
+
+// 一颗粒子在现在这个图形里的位置和样子，每个图形一份，只读。
+struct Spot {
+    float4 home;
+    float4 look;
 };
 
 struct Stage {
@@ -66,10 +72,13 @@ static float outside(float4 box, float2 p) {
 
 kernel void dustMove(device Grain *grains [[buffer(0)]],
                      constant Stage &stage [[buffer(1)]],
+                     const device Spot *spots [[buffer(2)]],
                      uint index [[thread_position_in_grid]]) {
     // 按整组派发（模拟器不支持零头），多出来的不算。
     if (index >= uint(stage.flags.w)) { return; }
     Grain g = grains[index];
+    g.home = spots[index].home;
+    g.look = spots[index].look;
     float time = stage.page.w, dt = stage.figure.w;
     float a = g.seed.x, b = g.seed.y, phase = a * 6.2832;
     bool still = stage.flags.x > 0.5;
