@@ -688,9 +688,9 @@ public actor MatrixChatService: ChatService {
         var modes: [String: Bool] = [:]
         for id in roomRows.compactMap({ $0?.summary.id }) {
             modes[id] = await Self.isMuted(roomID: id, pushRules: pushRules)
+            // 等的时候列表清空了（退出、退到后台）：作废，也别攥着 Client 不放。
+            guard generation == roomListGeneration else { return }
         }
-        // 等的时候列表清空了（退出、退到后台）：作废。
-        guard generation == roomListGeneration else { return }
         for index in roomRows.indices {
             guard let id = roomRows[index]?.summary.id, let muted = modes[id] else { continue }
             roomRows[index]?.summary.isMuted = muted
