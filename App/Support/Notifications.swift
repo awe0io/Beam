@@ -196,13 +196,15 @@ final class PushNotifications: NSObject {
 }
 
 extension PushNotifications: UNUserNotificationCenterDelegate {
-    /// 前台来通知：正在看的那个会话不弹，其他照常横幅。
+    /// 前台来通知：正在看的那个会话不弹，表情回应这类安静的不弹，其他照常横幅。
+    /// 角标不照推送里的写：那是服务器算的总数，App 开着时按聊天列表的未读走（`AppModel.updateBadge`）。
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         let roomID = PushPayload(userInfo: notification.request.content.userInfo).roomID
         let visible = await MainActor.run { roomID.map { self.isVisible($0) } ?? false }
-        return visible ? [] : [.banner, .list, .sound, .badge]
+        guard !visible, notification.request.content.interruptionLevel != .passive else { return [] }
+        return [.banner, .list, .sound]
     }
 
     /// 点了通知：是这次登录的推送/本地通知才进会话（旧账号的、伪造的只打开 App）。
