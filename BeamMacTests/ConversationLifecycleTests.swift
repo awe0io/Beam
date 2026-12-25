@@ -214,6 +214,56 @@ extension AppTests {
             page.close()
         }
 
+        // MARK: 滚到哪里
+
+        private func message(_ id: String, isOwn: Bool = false, replyTo: String? = nil) -> ChatMessage {
+            var message = ChatMessage(
+                id: id, senderID: isOwn ? "@me:x" : "@lin:x", senderName: "小林", isOwn: isOwn, kind: .text(id), date: .now,
+                replyTo: replyTo.map { ChatMessage.Reply(senderName: "小林", preview: "原消息", eventID: $0) })
+            message.eventID = "$" + id
+            return message
+        }
+
+        /// 往上翻着的时候数新来的几条（自己发的不算），回到底部清零。
+        @Test func countsNewMessagesWhileScrolledUp() async throws {
+            let room = FakeRoom()
+            let page = await open(FakeChatService(rooms: [room]))
+            room.pushMessages([message("1")])
+            #expect(await eventually { page.model.messages.count == 1 })
+            page.model.setAtBottom(true)
+            page.model.setAtBottom(false)
+            room.pushMessages([message("1"), message("2"), message("3", isOwn: true), message("4")])
+            #expect(await eventually { page.model.newBelow == 2 })
+            page.model.setAtBottom(true)
+            #expect(page.model.newBelow == 0)
+            page.close()
+        }
+
+        /// 原消息已经载入：点引用直接请列表滚过去。
+        @Test func jumpsToTheOriginal() async throws {
+            let room = FakeRoom()
+            let page = await open(FakeChatService(rooms: [room]))
+            let reply = message("2", replyTo: "$1")
+            room.pushMessages([message("1"), reply])
+            #expect(await eventually { page.model.messages.count == 2 })
+            page.model.jumpToOriginal(of: reply)
+            #expect(await eventually { page.model.scrollRequest?.target == .message("1") })
+            page.close()
+        }
+
+        /// 翻到头也没有：说一声，不一直翻。
+        @Test func missingOriginalSaysSo() async throws {
+            let room = FakeRoom(olderResult: true)
+            let page = await open(FakeChatService(rooms: [room]))
+            let reply = message("2", replyTo: "$gone")
+            room.pushMessages([reply])
+            #expect(await eventually { page.model.messages.count == 1 })
+            page.model.jumpToOriginal(of: reply)
+            #expect(await eventually { page.model.error != nil && page.model.findingOriginalOf == nil })
+            #expect(page.model.scrollRequest == nil)
+            page.close()
+        }
+
         // MARK: 下载（#185）
 
         private let document = BeamCore.Attachment(kind: .file, filename: "合同.pdf", source: "document")

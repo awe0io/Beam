@@ -158,10 +158,13 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public struct Reply: Sendable, Equatable, Hashable {
         public var senderName: String
         public var preview: String
+        /// 原消息的事件 ID（`ChatMessage.eventID`），点引用跳过去用。
+        public var eventID: String?
 
-        public init(senderName: String, preview: String) {
+        public init(senderName: String, preview: String, eventID: String? = nil) {
             self.senderName = senderName
             self.preview = preview
+            self.eventID = eventID
         }
     }
 
@@ -189,6 +192,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public var replyTo: Reply?
     /// 已经到了服务器（有事件 ID）：才能回复、撤回、举报。
     public var isOnServer: Bool
+    /// 服务器给的事件 ID；还没发到服务器时是 nil。重新打开会话也不变（`id` 会变）。
+    public var eventID: String?
     /// 改过（气泡下面写“已编辑”）。
     public var isEdited = false
     /// 最近一次修改服务器没收下（排进队列以后才失败的，比如权限变了）：气泡下面标红，长按能再改一次。
@@ -225,7 +230,7 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     }
 
     /// 长按菜单里那一排常用表情。
-    public static let quickReactions = ["👍", "❤️", "😂", "🙏"]
+    public static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
     public init(
         id: String, senderID: String, senderName: String, isOwn: Bool,

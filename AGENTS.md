@@ -54,6 +54,8 @@
   - `Support/ContactLink.swift`：系统相机扫好友二维码（`https://beam.awe0.com/u/<账户 ID>` 通用链接）、聊天里点好友链接的接住和确认页（`IncomingContactLinks` / `ContactLinkPrompt`）：锁屏、未登录时先暂存，解锁进入主界面后弹加好友确认，不静默建房间；退出登录清空。
   - `Support/SensitiveMedia.swift`：本机敏感图片 / 视频识别（`SensitiveMedia`、`SensitiveContentAnalysis`）：只在系统“敏感内容警告”开启且签名带能力时对别人发来的图片和视频运行，结果只放内存；判断完前只显示占位，敏感和检查失败分开遮盖，退后台、上锁重新盖上，退出登录清空。
   - `Views/Loading.swift`：全 App 等待的样子（骨架、三个小点、上传下载进度圈、0.3 秒后才出现的 `Delayed`），不用转圈的 `ProgressView()`（docs/DESIGN.md 硬规则 27）。
+  - `Models/UnreadTracker.swift`：打开会话时找到第一条没读的（按事件 ID，等列表上最后一条也载入了才数）。
+  - `Support/ShareSheet.swift`：系统分享面板（看图页、长按附件“分享”共用）。
   - `Support/ThumbnailCache.swift`：气泡和“照片和文件”的小图，所有会话共用的内存缓存，退出登录清空。
   - `Support/AvatarCache.swift`：聊天列表头像（`RoomAvatar`）的内存缓存，退出登录清空；下载和本机存储交给 SDK（`ChatService.avatarThumbnail`）。
   - `Support/OutgoingFiles.swift`：要发的原文件先拷进临时目录，读出类型、大小、宽高、时长（不转码不压缩）。

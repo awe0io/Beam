@@ -140,6 +140,9 @@ final class FakeRoom: ChatRoom {
     /// 退到后台放开了 SDK：消息流结束，会话页会重新打开会话。
     func endMessages() { stream.continuation.finish() }
 
+    /// 时间线推来一份消息。
+    func pushMessages(_ messages: [ChatMessage]) { stream.continuation.yield(messages) }
+
     func messages() -> AsyncStream<[ChatMessage]> { stream.stream }
     func membershipWarning() -> AsyncStream<String?> { AsyncStream { $0.finish() } }
     func identityChanges() -> AsyncStream<[IdentityChange]> { AsyncStream { $0.finish() } }
