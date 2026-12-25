@@ -173,11 +173,11 @@ final class SignInWalkthroughTests: XCTestCase {
         capture("welcome-9-signin", app)
     }
 
-    /// 欢迎页右上角“跳过”，直接到登录首屏。
+    /// 欢迎页底部“跳过”，直接到登录首屏。
     @MainActor
     private func skipWelcome(_ app: XCUIApplication) {
         let skip = app.buttons["welcome-skip"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 15), "no welcome page")
+        XCTAssertTrue(skip.waitForExistence(timeout: 40), "no welcome page")
         skip.tap()
     }
 

@@ -81,6 +81,7 @@
 - `ShareExtension/`：系统分享菜单里的 Beam（`io.awe0.beam.share`，只有 iPhone），做法见 `docs/APPLE_SERVICES.md` 第 2 项。只把东西原样存进 App Group 的收件箱（BeamCore 的 `ShareInbox`，按登录记号 `ShareSession` 隔开），不开聊天库、不拉起主程序；主程序回到前台、解锁后由 `App/Support/SharedItems.swift` 弹“发给谁”（`ShareTargetSheet`），选好交给会话页照常发。界面上的字在 BeamCore 的 `ShareText`。
 - `BeamMacTests/`：App 的单元测试（Swift Testing，挂在 Mac 版上跑，不开模拟器）：退出 / 失效 / 注销的先后、认证误报后重建、会话页关掉时的发送和下载、欢迎页的符号和标志轮廓。聊天服务、会话、账号接口用 `Support.swift` 里的桩。和 `BeamMatrix/Tests`（下载落盘、扫码审批页、通知扩展和退出抢着来）一起由 `BeamMac` 方案跑，PR 上的“Test macOS”那步就是。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它；`SignInWalkthroughTests` 登录注册走查，`scripts/record-signin.sh` 跑它并录屏。
+- `Vendor/GlassIntroKit/`：欢迎页用的开源包，收进来改过按钮位置和样子（Apache-2.0，改了什么、怎么升级见它的 README）。
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。

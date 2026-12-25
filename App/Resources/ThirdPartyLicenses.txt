@@ -10,7 +10,7 @@ The full text of the license is at the end.
   matrix-spec (verification emoji names)
   https://github.com/matrix-org/matrix-spec
 
-  GlassIntroKit 0.2.0, unmodified
+  GlassIntroKit 0.2.0, modified (see Vendor/GlassIntroKit/README.md in the Beam repository)
   https://github.com/Jiaxu-Li/GlassIntroKit
 
 ----------------------------------------------------------------------

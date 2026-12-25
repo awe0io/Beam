@@ -21,15 +21,15 @@ struct WelcomeView: View {
     @AppStorage(WelcomeView.playedKey) private var hasPlayed = false
     @State private var isPlaying = WelcomeView.playsIntro
     @State private var isOnScreen = false
-    @State private var showsSkip = false
+    @State private var hasDarkened = false
     /// 开场的画面已经盖满窗口。
     @State private var isCovered = false
     @State private var isLeaving = false
     @State private var hasContinued = false
     @State private var windowSize = CGSize.zero
 
-    /// 深色画面正在放：出“跳过”，收起状态栏（浅色外观下状态栏是黑字，压在深底上看不见）。
-    private var isDark: Bool { showsSkip && !hasPlayed && !isLeaving }
+    /// 深色画面正在放：收起状态栏（浅色外观下状态栏是黑字，压在深底上看不见）。
+    private var isDark: Bool { hasDarkened && !hasPlayed && !isLeaving }
 
     var body: some View {
         // 开头一段隔着毛玻璃能看到底下，标志先不放，不然会在上面那颗后面糊出一圈蓝影。
@@ -41,11 +41,7 @@ struct WelcomeView: View {
                 if isLeaving { resting(showsMark: true).transition(.opacity) }
             }
             .ignoresSafeArea()
-            .overlay(alignment: .topTrailing) {
-                if isDark {
-                    skipButton.transition(.opacity)
-                }
-            }
+            .glassIntroSkip(Text("跳过")) { skip() }
             .animation(Motion.standard(reduceMotion), value: isDark)
             // 库的标题是固定字号，说明跟着系统字号走又不能滚动，再大就把按钮挤出屏幕。
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -66,9 +62,9 @@ struct WelcomeView: View {
                 if !playing, isOnScreen { finish() }
             }
             .task {
-                // 前面 1.5 秒是标志在开屏底色上，等画面转暗了再出“跳过”。
+                // 前面 1.5 秒是标志在开屏底色上，之后画面才转暗。
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0.3 : 1.9))
-                showsSkip = true
+                hasDarkened = true
                 try? await Task.sleep(for: .seconds(1.6))
                 isCovered = true
             }
@@ -87,19 +83,6 @@ struct WelcomeView: View {
             }
         }
         .accessibilityHidden(true)
-    }
-
-    private var skipButton: some View {
-        Button("跳过") { skip() }
-            .foregroundStyle(.white)
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            // 欢迎页一直是深色画面，不跟系统外观走。
-            .environment(\.colorScheme, .dark)
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .accessibilityIdentifier("welcome-skip")
     }
 
     private func skip() {
