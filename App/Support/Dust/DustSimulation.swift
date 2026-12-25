@@ -119,6 +119,9 @@ final class DustSimulation {
     private var spots: any MTLBuffer
     /// 要拼成的图形；`spots` 可能还在后台准备。
     private(set) var form = DustForm.mark
+    /// 颜色从上一个图形的慢慢换成现在这个的。
+    private var previousForm = DustForm.mark
+    private var tint: Float = 1
     private(set) var clock: Float = 0
     private(set) var stage = DustStage()
 
@@ -180,7 +183,9 @@ final class DustSimulation {
     /// 换成另一个图形：散一下，再各自流到新的位置。
     func show(_ form: DustForm) async {
         guard form != self.form else { return }
+        previousForm = self.form
         self.form = form
+        tint = 0
         let next: (any MTLBuffer)?
         if form == .mark {
             next = mark
@@ -278,7 +283,9 @@ final class DustSimulation {
         }
         stage.waves = (wave(0), wave(1), wave(2))
         stage.force = (force(0), force(1), force(2))
-        (stage.deep, stage.mid, stage.ray) = palette.colors(isDark: isDark, redness: min(1, redness * 1.6))
+        tint = isStill ? 1 : tint + (1 - tint) * (1 - exp(-3.5 * dt))
+        (stage.deep, stage.mid, stage.ray) = palette.colors(
+            from: previousForm, to: form, progress: tint, isDark: isDark, redness: min(1, redness * 1.6))
         redness = redness < 0.01 ? 0 : redness * exp(-1.8 * dt)
         previousHand = hand
         kick = 0
@@ -341,23 +348,54 @@ final class DustSimulation {
 }
 
 /// 粒子的颜色：深处、亮处、光束。深色底上叠加发光，浅色底上要深一点才看得清。
+/// 标志是品牌蓝；填写页每一步有自己的颜色，不全是蓝的（用户 2026-12-25 定）。避开红和绿：那是出错和做到了。
 struct DustPalette {
-    typealias Tones = (deep: SIMD4<Float>, mid: SIMD4<Float>, ray: SIMD4<Float>)
+    struct Tones {
+        var deep: SIMD4<Float>, mid: SIMD4<Float>, ray: SIMD4<Float>
 
-    /// `redness`：没过校验时往红里偏多少。
-    func colors(isDark: Bool, redness: Float = 0) -> Tones {
-        let calm: Tones = isDark
-            ? (Self.color(0x1266FF), Self.color(0x46B0FF), Self.color(0xF2FBFF))
-            : (Self.color(0x0050E0), Self.color(0x0A78FF), Self.color(0x20B4FF))
-        guard redness > 0 else { return calm }
-        let red: Tones = isDark
-            ? (Self.color(0xD81E1E), Self.color(0xFF5A4A), Self.color(0xFFE9E4))
-            : (Self.color(0xB3150F), Self.color(0xE8382C), Self.color(0xFF7A5C))
-        func mix(_ from: SIMD4<Float>, _ to: SIMD4<Float>) -> SIMD4<Float> { from + (to - from) * redness }
-        return (mix(calm.deep, red.deep), mix(calm.mid, red.mid), mix(calm.ray, red.ray))
+        init(_ deep: UInt32, _ mid: UInt32, _ ray: UInt32) {
+            self.deep = Self.color(deep)
+            self.mid = Self.color(mid)
+            self.ray = Self.color(ray)
+        }
+
+        func mixed(with other: Tones, _ share: Float) -> Tones {
+            var tones = self
+            tones.deep += (other.deep - deep) * share
+            tones.mid += (other.mid - mid) * share
+            tones.ray += (other.ray - ray) * share
+            return tones
+        }
+
+        private static func color(_ hex: UInt32) -> SIMD4<Float> {
+            SIMD4(Float(hex >> 16 & 0xFF) / 255, Float(hex >> 8 & 0xFF) / 255, Float(hex & 0xFF) / 255, 1)
+        }
     }
 
-    private static func color(_ hex: UInt32) -> SIMD4<Float> {
-        SIMD4(Float(hex >> 16 & 0xFF) / 255, Float(hex >> 8 & 0xFF) / 255, Float(hex & 0xFF) / 255, 1)
+    static func tones(of form: DustForm, isDark: Bool) -> Tones {
+        switch form {
+        // 品牌蓝。
+        case .mark, .server, .invite: isDark ? Tones(0x1266FF, 0x46B0FF, 0xF2FBFF) : Tones(0x0050E0, 0x0A78FF, 0x20B4FF)
+        // 紫。
+        case .email: isDark ? Tones(0x6A3DFF, 0xA58BFF, 0xF6F2FF) : Tones(0x4A24D6, 0x7A55F5, 0xB49BFF)
+        // 青。
+        case .code: isDark ? Tones(0x009C9C, 0x4FE3D6, 0xEFFFFC) : Tones(0x007A7A, 0x00A39C, 0x3BCFC2)
+        // 琥珀。
+        case .password, .newPassword: isDark ? Tones(0xD98200, 0xFFC24A, 0xFFF8E8) : Tones(0xAD5F00, 0xDB8700, 0xFFB836)
+        // 品红。
+        case .person: isDark ? Tones(0xB534DB, 0xE58CFF, 0xFDF2FF) : Tones(0x9420B8, 0xBF48E0, 0xE097F8)
+        }
+    }
+
+    /// `redness`：没过校验时往红里偏多少。
+    func colors(
+        from old: DustForm, to new: DustForm, progress: Float, isDark: Bool, redness: Float = 0
+    ) -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
+        var tones = Self.tones(of: old, isDark: isDark).mixed(with: Self.tones(of: new, isDark: isDark), progress)
+        if redness > 0 {
+            let red = isDark ? Tones(0xD81E1E, 0xFF5A4A, 0xFFE9E4) : Tones(0xB3150F, 0xE8382C, 0xFF7A5C)
+            tones = tones.mixed(with: red, redness)
+        }
+        return (tones.deep, tones.mid, tones.ray)
     }
 }
