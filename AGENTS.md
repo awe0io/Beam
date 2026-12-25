@@ -40,7 +40,7 @@
   - `BeamMac`：macOS 26 应用，同一个 bundle id、同一份 `App/` 源码，也链接 `BeamCore` 和 `BeamMatrix`（见 `docs/ARCHITECTURE.md`“Mac 端的 Matrix SDK”）。
   - `BeamUITests`：iPhone 上截图用的 UI 测试。
 - `App/`：iOS + macOS 共用的 SwiftUI 源码，平台差异用 `#if os(...)`。
-  - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，开源包 GlassIntroKit 画的七页液态玻璃开场，页的顺序不能动，看完或跳过记 `hasSeenWelcome`，做法见 docs/DESIGN.md“欢迎页”），没登录走分步登录（`SignInView` + `SignInBrandViews`，25.6° 折射光束品牌动效与底部光束导轨分步填写，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
+  - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，开源包 GlassIntroKit 用液态玻璃写一个“hello”，写完自己进登录页，看完或跳过记 `hasSeenWelcome`，做法见 docs/DESIGN.md“欢迎页”），没登录走分步登录（`SignInView` + `SignInBrandViews`，首屏是能拨动的粒子标志，25.6° 折射光束品牌动效与底部光束导轨分步填写，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏三栏，一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
   - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）；登录和注册共用一个入口（用户 2026-12-23 定），填了邮箱由服务器说注册过没有（`decidesByEmail`，靠注册发码接口的 `M_THREEPID_IN_USE`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名（必填）→（服务器要时）邀请码，账户 ID 随机给（`assignsID`）；不会用邮箱登录的自建服务器照旧分登录、注册两个按钮，用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））、`AccountIDs`（自己和别人的账户 ID：显示成什么、填的是谁、改）。
   - `Views/`：欢迎页、聊天 / 文件 / 我 三页、登录页、会话页（`ConversationView`，2026-12-18 起照 Luma：顶上正中头像 + 名字玻璃胶囊，点了推进聊天详情 `RoomDetailsView`；消息气泡、日期分隔、自己最后一条下面“已读 / 已发送”、悬浮玻璃输入栏；左边相册按钮弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开；iPhone 上左滑气泡回复（`SwipeToReply`，只认往左横着拖，不抢列表滚动和返回手势））、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填账户 ID 开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，只列名字），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝；已加入的聊天左右滑：已读 / 未读、置顶、静音、删除（`RoomSwipeActions`）。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组，右上角菜单筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，文件页默认放“我的设备”的，点标题换别的聊天。
   - `Views/RootHeader.swift`：聊天、文件两个一级页面的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
@@ -65,9 +65,10 @@
   - `Support/InAppBrowser.swift`：`.opensWebLinksInApp()`，这一页点到的网页链接在系统的应用内浏览器（SFSafariViewController）里打开；会话页用。Mac 照常用默认浏览器。好友链接两个平台都直接弹这个人的主页。
   - `Support/DayClock.swift`：本地的“今天”，跨午夜、换时区、回到前台时更新；写“今天 / 昨天”的地方把它的 `today` 传给 `RelativeDay`，过了零点跟着重画。
   - `Support/LineArt.swift`：自己画的线稿和动作（`LineClip` 解析 `Resources/TabIcons`、`Resources/EmptyArt` 里的 JSON），底栏图标和空白页大图标（`LineArtView`）共用。
+  - `Support/Dust/`：登录首屏的粒子标志（Metal）。`DustFigure` 把标志拆成粒子（照 `BrandBody` 描的坐标，换图标要跟着改），`DustSimulation` + `DustShaders.metal` 管物理（两边的结构逐个字段对应，改一边要改另一边，`DustTests` 核对大小），`DustView.swift` 是画布、坐标换算和接手指的那层。样子和省电的约定见 docs/DESIGN.md“登录首屏”。
   - `Support/Theme.swift`：动效参数（snappy / standard / gentle）、页面底色和表面色、状态色。
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
-  - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，欢迎页的 `WelcomeMark`、登录动效用的 `BrandBody`、`BrandBeam` 两层也由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；进主界面时画同一帧停 0.5 秒、气泡放大一点淡出，进欢迎页时放大到和欢迎页的标志一样大，直接进登录页时交由 `SignInView` 原位接手点亮并上移。
+  - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，欢迎页的 `WelcomeMark`、登录动效用的 `BrandBody`、`BrandBeam` 两层也由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；进主界面时画同一帧停 0.5 秒、气泡放大一点淡出，进欢迎页时放大到和欢迎页的标志一样大，直接进登录页时交由 `SignInView` 原位接手、化成粒子上移。
   - `Views/ImageViewer.swift`：iPhone 上点开图片的看图页（不用快速查看），左右滑看同一个聊天里的其他图片，能原样存进相册（实况照片存成实况照片）。
 - `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
   - `BeamCore`：纯 Swift，两个平台都用。
@@ -79,9 +80,9 @@
 - `BeamMatrix/`：连 Matrix 的那一层，单独一个 Swift Package，iOS 和 Mac 都用。`MatrixChatService`（actor）：拿账号层的凭据 `restoreSession`，每个账号 + 设备一份 SQLite 库（Application Support / Caches 下的 `Matrix/<用户>-<设备>`，不进 iCloud 备份），SyncService 同步（第一次问服务器用哪种 Sliding Sync 并记下），RoomListService 出列表，Timeline 出会话；没起名字的会话（私聊、没填群名的群）由 `ChatPeople` 按里面的人拼名字，不用 SDK 算的（写死了英文，还会数错人数），通知扩展也用它；消息编号（`ChatMessage.id`）由 `MessageIDs` 给，退到后台重建时间线后同一条消息还是同一个号，不直接用 SDK 的 `uniqueId`；“我的设备”会话的 ID 记在账号数据 `io.awe0.beam.my_devices`，第一次用时建。依赖公开分支 `awe0io/matrix-rust-components-swift`（模块 `MatrixRustSDK`，静态库，版本钉在它的 `Package.swift` 的 `matrixSDK`）。不要并回 BeamKit：BeamKit 的 `swift test` 不用拉 SDK 的二进制。
 - `NotificationService/`：iOS 通知服务扩展（`io.awe0.beam.notification`），推送到了在本机解密再显示（`BeamMatrix` 的 `NotificationDecryptor`，只读开库、多进程锁、不刷新令牌），做法见 `docs/M4.md`。和主程序共用 App Group `group.io.awe0.beam`。推送里的字一律不用（网关不可信）：认不出这次登录的记号（`PushSession`）、解不开、开了应用锁、超时都只显示“新消息”。推送的约定（网关、appID、`default_payload`、显示的字）在 BeamCore 的 `Push.swift`。通知上的发信人头像走通信通知（`Communication.swift`），不捐赠给系统。
 - `ShareExtension/`：系统分享菜单里的 Beam（`io.awe0.beam.share`，只有 iPhone），做法见 `docs/APPLE_SERVICES.md` 第 2 项。只把东西原样存进 App Group 的收件箱（BeamCore 的 `ShareInbox`，按登录记号 `ShareSession` 隔开），不开聊天库、不拉起主程序；主程序回到前台、解锁后由 `App/Support/SharedItems.swift` 弹“发给谁”（`ShareTargetSheet`），选好交给会话页照常发。界面上的字在 BeamCore 的 `ShareText`。
-- `BeamMacTests/`：App 的单元测试（Swift Testing，挂在 Mac 版上跑，不开模拟器）：退出 / 失效 / 注销的先后、认证误报后重建、会话页关掉时的发送和下载、欢迎页的符号和标志轮廓。聊天服务、会话、账号接口用 `Support.swift` 里的桩。和 `BeamMatrix/Tests`（下载落盘、扫码审批页、通知扩展和退出抢着来）一起由 `BeamMac` 方案跑，PR 上的“Test macOS”那步就是。
+- `BeamMacTests/`：App 的单元测试（Swift Testing，挂在 Mac 版上跑，不开模拟器）：退出 / 失效 / 注销的先后、认证误报后重建、会话页关掉时的发送和下载、欢迎页的标志轮廓、登录首屏的粒子。聊天服务、会话、账号接口用 `Support.swift` 里的桩。和 `BeamMatrix/Tests`（下载落盘、扫码审批页、通知扩展和退出抢着来）一起由 `BeamMac` 方案跑，PR 上的“Test macOS”那步就是。
 - `BeamUITests/`：UI 测试。`ScreenshotTests` 逐页截图，`scripts/screenshots.sh` 跑它；`SignInWalkthroughTests` 登录注册走查，`scripts/record-signin.sh` 跑它并录屏。
-- `Vendor/GlassIntroKit/`：欢迎页用的开源包，收进来改过按钮位置和样子（Apache-2.0，改了什么、怎么升级见它的 README）。
+- `Vendor/GlassIntroKit/`：欢迎页用的开源包，收进来改过按钮位置和样子、加了只写 hello 的 `GlassGreeting`（Apache-2.0，改了什么、怎么升级见它的 README）。
 - `engine/`：Rust 传输引擎（附加功能，聊天上架以后再说）。
 - `desktop/`：Windows 端 Tauri（M7 起）。
 - `server/`：tuwunel、tusd、Caddy 的配置和部署脚本；`server/README.md` 写了本机临时 tuwunel 的用法和核实结果。**不要在正式服 beam.awe0.com 上注册测试账号**（第一个注册的成为管理员），协议用本机 tuwunel 核实。

@@ -5,7 +5,7 @@ import SwiftUI
 /// Beam 品牌标志：拆成“无光蓝宝石气泡”与“内部折射光束”两层，配合 25.6° 光轴上的入射细线与出射散射光。
 ///
 /// 动画只表达真实状态，不做空闲常驻循环（`TimelineView` 在静止和减弱动态效果时完全暂停）：
-/// - 开场 / 进首屏：一束细光从左下 25.6° 射入气泡左下亮点，点亮内部折射并从右上透出，气泡顺势轻弹。
+/// - 开场（没有显卡、首屏画不了粒子时）：一束细光从左下 25.6° 射入气泡左下亮点，点亮内部折射并从右上透出，气泡顺势轻弹。
 /// - 过一步：一道短促脉冲沿光轴穿过标志。
 /// - 等服务器：折射光束在气泡内平稳往返巡航，收到回应即填满停稳。
 /// - 没过校验：光在入口边缘被挡回，气泡轻微摇头。
@@ -14,14 +14,14 @@ struct BrandMarkView: View {
     var isWorking = false
     var strikeTrigger = 0
     var deflectTrigger = 0
-    /// 从系统开屏原位接手时，先把原有的静态光束往前收走再重新射入。
-    var clearsBeforeFirstStrike = false
+    /// 从粒子接过来时标志本来就在，不再播入场。
+    var playsEntrance = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     private enum EventKind {
-        case ignition(clearFirst: Bool)
+        case ignition
         case pulse
         case deflect
     }
@@ -65,9 +65,9 @@ struct BrandMarkView: View {
         .frame(width: size, height: size)
         .accessibilityHidden(true)
         .onAppear {
-            guard !hasPlayedEntrance else { return }
+            guard playsEntrance, !hasPlayedEntrance else { return }
             hasPlayedEntrance = true
-            trigger(.ignition(clearFirst: clearsBeforeFirstStrike), duration: clearsBeforeFirstStrike ? 0.95 : 0.72)
+            trigger(.ignition, duration: 0.72)
         }
         .onChange(of: strikeTrigger) { old, new in
             guard new > old else { return }
@@ -174,16 +174,9 @@ struct BrandMarkView: View {
         guard elapsed >= 0, elapsed <= event.duration + 0.04 else { return s }
 
         switch event.kind {
-        case .ignition(let clearFirst):
-            let hit: Double = clearFirst ? 0.34 : 0.14
-            if clearFirst, elapsed < hit {
-                // 先把开屏原有的静态光束顺着光轴收出去
-                let p = Self.smooth(elapsed, from: 0.04, duration: 0.22)
-                s.tail = -0.25 + 1.25 * p
-                s.head = 1.10
-            } else if elapsed < hit {
-                s.innerOpacity = 0
-            }
+        case .ignition:
+            let hit = 0.14
+            if elapsed < hit { s.innerOpacity = 0 }
 
             let u = elapsed - hit
             // 左下射入的细光线

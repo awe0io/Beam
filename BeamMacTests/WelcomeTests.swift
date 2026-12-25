@@ -1,29 +1,10 @@
-import AppKit
 import SwiftUI
 import Testing
 @testable import Beam
 
-/// 欢迎页（GlassIntroKit）：用到的符号能不能用，标志的玻璃轮廓对不对。
+/// 欢迎页（GlassIntroKit）：许可带没带，标志的玻璃轮廓对不对。
 extension AppTests {
     @Suite struct WelcomeTests {
-        @Test func symbolsExist() {
-            for name in WelcomeView.fileSymbols + WelcomeView.deviceSymbols + WelcomeView.lockSymbols {
-                #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "没有符号 \(name)")
-            }
-        }
-
-        /// 散开的符号会被描成玻璃，苹果只许指代自家产品的那些不能改形状。名单是 macOS 自带的。
-        @Test func scatteredSymbolsAreUnrestricted() throws {
-            let url = URL(fileURLWithPath:
-                "/System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/symbol_restrictions.strings")
-            let list = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
-            let restrictions = try #require(list as? [String: String])
-            #expect(restrictions["apple.logo"] != nil)
-            for name in WelcomeView.fileSymbols {
-                #expect(restrictions[name] == nil, "\(name) 有使用限制")
-            }
-        }
-
         /// 许可全文要随 App 带着（“我 → 高级 → 开源致谢 → 许可全文”）。
         @Test func licenseTextIsBundled() throws {
             let url = try #require(Bundle.main.url(forResource: "ThirdPartyLicenses", withExtension: "txt"))

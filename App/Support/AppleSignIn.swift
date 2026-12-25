@@ -106,17 +106,29 @@ extension AppleSignIn: ASAuthorizationControllerPresentationContextProviding {
 /// 系统画的“通过 Apple 继续”按钮（苹果要求用官方样式），默认 220×44，登录页首屏放大到和旁边的按钮一样。
 struct AppleContinueButton: View {
     var size = CGSize(width: 220, height: 44)
+    /// 上面还有一颗实心的主按钮时用描边的，轻一档：浅色白底黑边，深色黑底加一圈细边。
+    var isSecondary = false
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        SystemButton(style: colorScheme == .dark ? .white : .black, size: size, action: action)
+        SystemButton(style: style, size: size, action: action)
             // 样式只能在建的时候定，换深浅色就重建。
             .id(colorScheme)
             .frame(width: size.width, height: size.height)
+            .overlay {
+                if isSecondary, colorScheme == .dark {
+                    Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 1).allowsHitTesting(false)
+                }
+            }
             .opacity(isEnabled ? 1 : 0.45)
             .accessibilityIdentifier("apple-continue")
+    }
+
+    private var style: ASAuthorizationAppleIDButton.Style {
+        if isSecondary { return colorScheme == .dark ? .black : .whiteOutline }
+        return colorScheme == .dark ? .white : .black
     }
 
     private struct SystemButton: UIViewRepresentable {

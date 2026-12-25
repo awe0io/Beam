@@ -9,5 +9,6 @@
 - “跳过”：放在按钮正下方，单手够得着（原来在右上角）；最后一页和结尾不显示。由 App 用 `.glassIntroSkip(_:action:)` 给。
 - 写“hello”：每一帧少描三分之二的点，看着一样，算得快。
 - 读屏的页码等补了中文；整个开场是一个读屏容器，不然“跳过”的框会变成整块画面。
+- 新增 `API/GlassGreeting.swift`：只放“hello”这一页，写完自己结束，把写出来的轮廓交给 App。Beam 现在只用它，七页的那套没在用。用到库里的 `GreetingPlan`、`GreetingMotion`、`IntroFrameView`、`WelcomeBackdrop`，升级时一起核对。
 
 升级原包时把这几处重新合一遍。

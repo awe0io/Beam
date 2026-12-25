@@ -6,16 +6,16 @@ import UIKit
 /// 登录 / 注册：走干净克制的简洁路线，靠精准的位置、留白档位和字号深浅拉开主次，
 /// 把全部品牌动效集中在 Beam 图标那道“25.6° 折射光束”与输入框底边的“光束导轨”上。
 ///
-/// - 首屏（`.mode`）：`160pt` 双层动态标志 + `44pt Bold` 名字 + `17pt` 二级定位语 + 定宽 `280×52` 的“登录或注册”和苹果登录，
-///   底部 `13pt` 细边小胶囊放明显弱一级的“用自己的服务器”；整组按视觉稳态比例排布，中间不扯空。
+/// - 首屏（`.mode`）：照 elory.ai 的等候页排（用户 2026-12-25 定）：粒子拼的标志（`Support/Dust`，手指能拨动）、名字、一句话、
+///   `320×50` 的主按钮、苹果登录、条款，最下面是弱一级的“用自己的服务器”；整组竖直居中，间距跟着屏幕高度走。
+///   点登录，粒子飞到填写页标志的位置聚成小标志，再换成 `BrandMarkView`。
 /// - 分步填写（有哪些步、先后见 `SignInModel.flow`）：照 Muse 的登录页排（用户 2026-12-22 定）：
 ///   标志在标题正上方，标题居中，下面紧跟输入框、说明/报错和居中的 `220×44` 提交胶囊，一组落在上半屏；
 ///   各步同一个高度，换步骤不跳，提交按钮始终在键盘上面。
 /// - iOS 上换步骤、等服务器、报错时键盘全程不掉（`SteadyTextField`）；退回首屏或登录成功时当场收起键盘。
 struct SignInView: View {
-    /// 从开屏（132pt）或欢迎页接手时，屏幕正中那颗标志的边长：标志先停在同一帧，点亮光束后再平滑收拢上移到首屏位置。
-    /// nil 就直接显示首屏。
-    let launchMarkSize: CGFloat?
+    /// 从开屏或欢迎页接手时，粒子从那颗标志、那个字的位置出发；nil 就从四周聚过来，字和按钮直接在。
+    private let arrival: DustArrival?
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -30,9 +30,13 @@ struct SignInView: View {
     @State private var shakes = 0
     @State private var typingPulse = 0
     @State private var focusRequests = 0
-    /// 开屏接手时的两段节奏：先在正中点亮光束，再上移并展开首屏内容。
-    @State private var launchSettled = true
-    @State private var landingRevealed = true
+    @State private var dust: DustField
+    /// 接手时名字和按钮晚一点出来，先看粒子聚成标志。
+    @State private var landingRevealed: Bool
+    /// 开屏正中那颗实心标志还盖在粒子上面，马上化开。
+    @State private var showsSolidMark: Bool
+    /// 填写页上粒子已经聚好，换成会报状态的 `BrandMarkView`。
+    @State private var isMarkSolid = false
     /// 没有键盘时这一页有多高：填写页的位置和标志大小按它算，各步键盘高矮不一，位置也不动。
     @State private var fullHeight: CGFloat = 0
 
@@ -41,17 +45,16 @@ struct SignInView: View {
     #endif
 
     private static let pageMargin: CGFloat = 24
-    /// 首屏内容少，标志、字、按钮都比填写页大一档，不然四周太空（用户 2026-12-23 定）。
-    private static let heroMarkSize: CGFloat = 160
-    private static let landingButtonSize = CGSize(width: 280, height: 52)
+    private static let landingButtonSize = CGSize(width: 320, height: 50)
     private static let landingButtonSpacing: CGFloat = 12
     /// 系统开屏上标志的边长（`LaunchLogo`）。
     static let splashMarkSize: CGFloat = 132
 
-    init(launchMarkSize: CGFloat? = nil) {
-        self.launchMarkSize = launchMarkSize
-        _launchSettled = State(initialValue: launchMarkSize == nil)
-        _landingRevealed = State(initialValue: launchMarkSize == nil)
+    init(arrival: DustArrival? = nil) {
+        self.arrival = arrival
+        _dust = State(initialValue: DustField(arrival: arrival ?? .sky))
+        _landingRevealed = State(initialValue: arrival == nil)
+        _showsSolidMark = State(initialValue: if case .mark = arrival { true } else { false })
     }
 
     private var isServerBusy: Bool {
@@ -66,12 +69,13 @@ struct SignInView: View {
             .onAppear {
                 model.serverTextChanged(using: app)
                 Task { await app.refreshAppleOffer() }
-                if launchMarkSize != nil {
+                if arrival != nil {
                     Task { await playLaunchHandoff() }
                 }
             }
             .onChange(of: model.step) { _, newStep in
                 showsPassword = false
+                markStepChanged(to: newStep)
                 if newStep == .mode {
                     dismissKeyboard()
                 } else {
@@ -80,6 +84,7 @@ struct SignInView: View {
                     #endif
                 }
             }
+            .onChange(of: model.isWorking) { _, working in dust.isBusy = working }
             .onChange(of: app.session != nil) { _, signedIn in
                 if signedIn {
                     dismissKeyboard()
@@ -158,8 +163,50 @@ struct SignInView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
                 .ignoresSafeArea(.keyboard)
         }
+        .background { dustLayer }
         .background(Color.beamChatBackground.ignoresSafeArea())
+        .overlay {
+            if showsSolidMark, case .mark(let side) = arrival, !reduceMotion {
+                Image("LaunchLogo")
+                    .resizable()
+                    .frame(width: side, height: side)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }
         .animation(Motion.brand(reduceMotion), value: model.step == .mode)
+    }
+
+    /// 粒子画布铺满整个窗口：从开屏、欢迎页飞过来，被手指带走，都不会被裁掉。
+    @ViewBuilder
+    private var dustLayer: some View {
+        if let canvas = dust.canvas {
+            DustView(canvas: canvas)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { dust.canvasMoved(to: $0) }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// 进填写页：粒子飞到小标志的位置聚好，再换成画出来的标志，画布停下。退回首屏反过来。
+    private func markStepChanged(to step: SignInModel.Step) {
+        guard step != .mode else {
+            isMarkSolid = false
+            dust.show(true)
+            return
+        }
+        guard !isMarkSolid else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(reduceMotion ? 0 : 0.85))
+            // 等的时候可能已经退回首屏了。
+            guard model.step != .mode else { return }
+            withAnimation(.easeOut(duration: 0.25)) { isMarkSolid = true }
+            dust.show(false)
+        }
     }
 
     /// 首屏与分步页切换：退场 0.10 秒先走完，进场延迟 0.09 秒再出来，新旧两屏文字绝不叠在一起。
@@ -174,15 +221,11 @@ struct SignInView: View {
     }
 
     private func playLaunchHandoff() async {
-        // 先和系统开屏（或欢迎页最后）保持同一帧并触发光束射入，随后平滑上移展开首屏。
-        try? await Task.sleep(for: .milliseconds(340))
-        withAnimation(Motion.brand(reduceMotion)) {
-            launchSettled = true
-        }
-        try? await Task.sleep(for: .milliseconds(100))
-        withAnimation(Motion.standard(reduceMotion)) {
-            landingRevealed = true
-        }
+        // 实心标志先盖住一小会儿，等画布画出第一帧再化开。
+        try? await Task.sleep(for: .milliseconds(120))
+        withAnimation(.easeOut(duration: 0.35)) { showsSolidMark = false }
+        try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 780))
+        withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.5)) { landingRevealed = true }
     }
 
     private func inputEdited() {
@@ -202,93 +245,97 @@ struct SignInView: View {
 
 extension SignInView {
     private func landingStage(in proxy: GeometryProxy) -> some View {
-        let markSize = Self.heroMarkSize
-        let noticeAllowance: CGFloat = app.signInNotice == nil ? 0 : 60
-        let buttons = CGFloat(landingButtonCount)
-        // 标志、名字、定位语、服务器入口，加上中间的间距，再加几颗按钮。
-        let estimatedHeight: CGFloat = markSize + 235 + noticeAllowance
-            + buttons * Self.landingButtonSize.height + (buttons - 1) * Self.landingButtonSpacing
-        // 按 0.38 : 0.62 落在视觉稳态中心：既不顶天立地扯出大空白，也不下坠。
-        let heroTop = max(24, (proxy.size.height - estimatedHeight) * 0.38)
-        // 系统开屏的几何中心（换算到安全区局部坐标），让第 0 帧与 UILaunchScreen 严丝合缝。
-        let fullScreenMidY = (proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom) * 0.5
-            - proxy.safeAreaInsets.top
-        let restingMarkMidY = heroTop + noticeAllowance + markSize * 0.5
-        let launchOffset = (launchSettled || reduceMotion) ? 0 : (fullScreenMidY - restingMarkMidY)
-        let launchScale = (launchSettled || reduceMotion) ? 1 : ((launchMarkSize ?? markSize) / markSize)
-
-        return ScrollView {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: heroTop)
-
-                if let notice = app.signInNotice {
-                    noticeBanner(notice)
-                        .padding(.bottom, 16)
-                        .opacity(landingRevealed ? 1 : 0)
-                }
-
-                // 1. 品牌主体组（组内紧：标志 → 12pt → 44pt 标题 → 8pt → 17pt 定位语）
-                BrandMarkView(
-                    size: markSize,
-                    isWorking: model.isWorking,
-                    strikeTrigger: model.confirmations,
-                    deflectTrigger: shakes,
-                    clearsBeforeFirstStrike: launchMarkSize != nil
-                )
-                .scaleEffect(launchScale)
-                .offset(y: launchOffset)
-                .zIndex(1)
-
-                VStack(spacing: 8) {
-                    Text(verbatim: "Beam")
-                        .font(.system(size: 44, weight: .bold))
-                        .foregroundStyle(.primary)
-                    Text("端到端加密聊天，原画质互传")
-                        .font(.system(size: 17))
-                        .foregroundStyle(.beamSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.top, 12)
-                .opacity(landingRevealed ? 1 : 0)
-                .offset(y: landingRevealed || reduceMotion ? 0 : 10)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-
-                // 2. 入口按钮组（组间松：40pt；定宽 280×52 对齐，组内 12pt）
-                modeActions
-                    .padding(.top, 40)
-                    .opacity(landingRevealed ? 1 : 0)
-                    .offset(y: landingRevealed || reduceMotion ? 0 : 14)
-
-                if let error = model.error {
-                    Label(error, systemImage: "exclamationmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(Color.beamDanger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 12)
-                        .transition(.opacity)
-                        .accessibilityIdentifier("signin-error")
-                }
-
-                // 点一下苹果登录可能就注册好了，条款要在这儿就看得到。
-                LegalLinksText(prefix: String(localized: "继续即表示同意"), alignment: .center)
-                    .padding(.top, 14)
-                    .opacity(landingRevealed ? 1 : 0)
-
-                // 3. 第三层级入口（再松 20pt，13pt 细边小胶囊，视觉权重明显弱一级）
-                serverEntryFooter
-                    .padding(.top, 20)
-                    .padding(.bottom, 24)
-                    .opacity(landingRevealed ? 1 : 0)
-                    .offset(y: landingRevealed || reduceMotion ? 0 : 14)
+        ZStack {
+            DustTouchSurface(field: dust)
+                .ignoresSafeArea()
+            // 放得下就不用滚动容器，手指拖动全归粒子；字号调大放不下了才滚。
+            ViewThatFits(in: .vertical) {
+                landingColumn(in: proxy)
+                ScrollView { landingColumn(in: proxy).padding(.vertical, 16) }
+                    .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, Self.pageMargin)
-            .frame(maxWidth: 440)
-            .frame(maxWidth: .infinity)
-            .animation(Motion.standard(reduceMotion), value: landingButtonCount)
-            .animation(Motion.standard(reduceMotion), value: model.error)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 从填写页退回来时键盘还在收，排版不跟着它挪。
+        .ignoresSafeArea(.keyboard)
+    }
+
+    /// 间距照 elory.ai 量的：标志图形高占窗口的 26%，下面几段都跟着窗口高度走。
+    private func landingColumn(in proxy: GeometryProxy) -> some View {
+        let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+        let width = min(proxy.size.width, 440) - Self.pageMargin * 2
+        func scaled(_ share: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(height * share, low), high) }
+        let figureHeight = min(scaled(0.26, 88, 264), width * DustFigure.heightRatio)
+        let markSize = figureHeight / DustFigure.heightRatio
+
+        return VStack(spacing: 0) {
+            if let notice = app.signInNotice {
+                noticeBanner(notice)
+                    .padding(.bottom, 16)
+                    .opacity(landingRevealed ? 1 : 0)
+            }
+
+            Color.clear
+                .frame(width: min(markSize, width), height: figureHeight)
+                .overlay {
+                    if dust.canvas == nil {
+                        BrandMarkView(
+                            size: markSize,
+                            isWorking: model.isWorking,
+                            strikeTrigger: model.confirmations,
+                            deflectTrigger: shakes
+                        )
+                    }
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    if model.step == .mode { dust.aim(at: frame, side: markSize) }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            VStack(spacing: 8) {
+                Text(verbatim: "Beam")
+                    .font(.system(size: 44, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text("端到端加密聊天，原画质互传")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.beamSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { dust.keepClear(name: $0) }
+            .padding(.top, scaled(0.03, 10, 30))
+            .opacity(landingRevealed ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            modeActions(width: min(Self.landingButtonSize.width, width))
+                .padding(.top, scaled(0.034, 18, 32))
+                .opacity(landingRevealed ? 1 : 0)
+
+            if let error = model.error {
+                Label(error, systemImage: "exclamationmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.beamDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("signin-error")
+            }
+
+            // 点一下苹果登录可能就注册好了，条款要在这儿就看得到。
+            LegalLinksText(prefix: String(localized: "继续即表示同意"), alignment: .center)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { dust.keepClear(legal: $0) }
+                .padding(.top, scaled(0.02, 12, 18))
+                .opacity(landingRevealed ? 1 : 0)
+
+            serverEntryFooter
+                .padding(.top, 8)
+                .opacity(landingRevealed ? 1 : 0)
+        }
+        .frame(width: width)
+        .animation(Motion.standard(reduceMotion), value: landingButtonCount)
+        .animation(Motion.standard(reduceMotion), value: model.error)
     }
 
     /// “通过 Apple 继续”：只在用 Beam 的服务器时有。
@@ -297,8 +344,8 @@ extension SignInView {
     }
 
     /// 首屏的入口，放在同一个定宽列里，一样大：登录和注册合成一个按钮，填了邮箱再分（用户 2026-12-23 定）；
-    /// 不会用邮箱登录的自建服务器才分成两个，主按钮实心强调色，次按钮浅灰纯色胶囊（硬规则 1、2、19）。
-    private var modeActions: some View {
+    /// 不会用邮箱登录的自建服务器才分成两个，主按钮深色底上是白的、浅色底上是黑的（照 elory.ai），次按钮浅灰纯色胶囊。
+    private func modeActions(width: CGFloat) -> some View {
         VStack(spacing: Self.landingButtonSpacing) {
             #if os(macOS)
             primaryLandingButton(
@@ -341,13 +388,13 @@ extension SignInView {
                 registerButton
             }
             if showsApple {
-                AppleContinueButton(size: Self.landingButtonSize) { perform { await model.continueWithApple(with: app) } }
+                AppleContinueButton(size: CGSize(width: width, height: Self.landingButtonSize.height), isSecondary: true) { perform { await model.continueWithApple(with: app) } }
                     .disabled(model.isWorking)
                     .transition(.opacity)
             }
             #endif
         }
-        .frame(width: Self.landingButtonSize.width)
+        .frame(width: width)
     }
 
     private var registerButton: some View {
@@ -359,7 +406,7 @@ extension SignInView {
         }
     }
 
-    /// 首屏现在有几颗按钮，算整组高度用。
+    /// 首屏现在有几颗按钮，多一颗少一颗时整组跟着挪。
     private var landingButtonCount: Int {
         #if os(macOS)
         model.mergesEntries ? 2 : 3
@@ -372,13 +419,15 @@ extension SignInView {
         Button(action: action) {
             Text(title)
                 .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.beamChatBackground)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                // 玻璃按钮自己上下各加 6pt 左右，合起来和旁边的一样高。
-                .frame(maxWidth: .infinity, minHeight: Self.landingButtonSize.height - 12)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: Self.landingButtonSize.height)
+                .background(Color.primary, in: Capsule())
+                .contentShape(Capsule())
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(CapsulePressStyle())
         .disabled(model.isWorking)
         .accessibilityIdentifier(identifier)
     }
@@ -505,8 +554,13 @@ extension SignInView {
                         size: markSize,
                         isWorking: isServerBusy,
                         strikeTrigger: model.confirmations,
-                        deflectTrigger: shakes
+                        deflectTrigger: shakes,
+                        playsEntrance: dust.canvas == nil
                     )
+                    .opacity(isMarkSolid || dust.canvas == nil ? 1 : 0)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        if model.step != .mode { dust.aim(at: frame, side: markSize) }
+                    }
                     .accessibilityHidden(true)
                     .padding(.bottom, 12)
 

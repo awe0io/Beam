@@ -155,32 +155,27 @@ final class SignInWalkthroughTests: XCTestCase {
         return app
     }
 
-    /// 欢迎页从头看到尾，每页停一会儿，录屏里看前后接不接得上，最后落到登录首屏。
+    /// 欢迎页从头看到尾：玻璃写“hello”，写完自己落到登录首屏，粒子聚成标志。
     @MainActor
     func testWelcome() {
         let app = launch("light")
-        for (index, page) in [
-            ("欢迎使用 Beam", "继续"), ("端到端加密", "继续"), ("什么都能发", "继续"), ("原画质，不压缩", "继续"),
-            ("手机电脑互通", "继续"), ("消息稳稳送到", "继续"), ("聊天可以上锁", "继续"), ("准备好了", "开始"),
-        ].enumerated() {
-            XCTAssertTrue(app.staticTexts[page.0].waitForExistence(timeout: 20), "no welcome page \(index + 1)")
-            Thread.sleep(forTimeInterval: 5)
-            capture("welcome-\(index + 1)", app)
-            app.buttons[page.1].firstMatch.tap()
-        }
+        XCTAssertTrue(app.buttons["welcome-skip"].waitForExistence(timeout: 40), "no welcome page")
+        Thread.sleep(forTimeInterval: 4.5)
+        capture("welcome-1", app)
         XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 30), "the welcome did not end at sign-in")
-        Thread.sleep(forTimeInterval: 1)
-        capture("welcome-9-signin", app)
+        Thread.sleep(forTimeInterval: 4)
+        capture("welcome-2-signin", app)
     }
 
-    /// 欢迎页底部“跳过”，直接到登录首屏。
+    /// 欢迎页底部“跳过”，直接到登录首屏。它自己几秒就走完，慢的机器上可能已经进去了。
     @MainActor
     private func skipWelcome(_ app: XCUIApplication, byTouch: Bool = false) {
-        let skip = app.buttons["welcome-skip"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 40), "no welcome page")
+        let skip = app.buttons["welcome-skip"], entry = app.buttons["signin-mode-email"]
         // 开头一直在但没显示、点不了，等它亮出来。
-        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: skip)
-        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 40), .completed, "skip never came up")
+        func isUp() -> Bool { skip.exists && skip.isEnabled }
+        let deadline = Date.now.addingTimeInterval(40)
+        while Date.now < deadline, !isUp(), !entry.exists { Thread.sleep(forTimeInterval: 0.2) }
+        guard isUp() else { return XCTAssertTrue(entry.exists, "no welcome page") }
         // 手指按看到的位置点（底部往上 34 + 22），不看系统报的框。
         if byTouch {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -56)).tap()
