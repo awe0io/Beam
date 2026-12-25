@@ -54,7 +54,8 @@ struct SignInView: View {
         self.arrival = arrival
         _dust = State(initialValue: DustField(arrival: arrival ?? .sky))
         _landingRevealed = State(initialValue: arrival == nil)
-        _showsSolidMark = State(initialValue: if case .mark = arrival { true } else { false })
+        let startsFromMark = if case .mark = arrival { true } else { false }
+        _showsSolidMark = State(initialValue: startsFromMark)
     }
 
     private var isServerBusy: Bool {

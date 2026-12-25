@@ -9,7 +9,7 @@ final class DustField {
     /// 没有显卡时是 nil，登录首屏画普通标志。用到才建：`@State` 的初值每次重算上一层都会再建一遍这个对象。
     private(set) lazy var canvas: DustCanvas? = DustKit.shared
         .flatMap { DustSimulation(kit: $0, arrival: arrival) }
-        .map(DustCanvas.init)
+        .map { DustCanvas(simulation: $0) }
     private var origin = CGPoint.zero
 
     init(arrival: DustArrival) { self.arrival = arrival }
