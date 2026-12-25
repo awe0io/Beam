@@ -237,7 +237,14 @@ public actor MatrixChatService: ChatService {
         }
 
         // 离线模式：断网时 SDK 进 offline 并自己探测网络，回来了自动回到 running。
-        let syncService = try await client.syncService().withOfflineMode().finish()
+        // 每个聊天一次最多带几条新消息：SDK 默认只带最新一条，未读数和预览又只按带来的算，所以切到后台再回来，来了五条
+        // 只写“1”；最后一条要是表情回应、撤回、改字，前面那条新消息在列表上就完全看不出来（实测）。带 100 条，够到列表的
+        // “99+”；只下漏掉的，平常不多花流量。这台设备第一次同步时每个聊天都要带，少带些。
+        // 不开 SDK 的“自动往前翻”（enableAutomaticBackPagination）来补：刚登录、还没恢复聊天记录时它会把每个聊天的历史
+        // 全翻一遍，找一条解得开的；正在翻的时候切到后台，关数据库要多等 5 秒（都是实测）。
+        let syncService = try await client.syncService().withOfflineMode()
+            .withRoomListTimelineLimit(limit: client.rooms().isEmpty ? 20 : 100)
+            .finish()
         try checkAlive()
         let roomListService = syncService.roomListService()
         let roomList = try await roomListService.allRooms()

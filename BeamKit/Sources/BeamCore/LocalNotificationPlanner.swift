@@ -28,22 +28,25 @@ public struct LocalNotificationPlan: Sendable, Equatable {
 ///
 /// 根据同步推来的 `RoomSummary` 列表判断哪些房间来了新消息或新邀请、哪些房间已读或离开该收掉旧通知：
 /// - 启动或换账号后先处于未武装（`isArmed == false`），只建基线快照、不弹窗，避免冷启动把历史未读全弹一遍。
-/// - `arm(at:)` 之后才开始产出通知；武装后新冒出来的房间（比如滑到底分页加载出几周前的历史未读）如果
-///   `lastActivity` 早于武装时刻之前 `newRoomRecencyWindow`，也当作历史房间静默纳入快照。
+/// - `arm(at:)` 之后才开始产出通知；之后才补上来的旧消息（滑到底分页加载出几周前的未读，或者第一轮同步慢、
+///   把没开着时来的晚几秒带回来）早于武装时刻之前 `historyWindow` 的，也静默记下，不弹。
+/// - 只认“最新一条换成了更新的”，不看未读数涨没涨：来一条消息时 SDK 先推未读数、约 10 毫秒后才推最新一条（实测），
+///   看未读数会拿上一条的内容先弹一次；会话里往前翻、补回漏掉的消息时，未读数也会自己往上涨。
 /// - 系统休眠/唤醒不调 `reset()`，保持基线，醒来后同步到休眠期间别人发且未读的消息照常提醒；
 ///   若已在其他设备读过（`unreadCount == 0`），不会弹并清掉旧通知。
 /// - 开启应用锁时（`hideDetails == true`）一律用 `NotificationText.fallback`（只显示“新消息”），不露发送者、群名和正文。
 public struct LocalNotificationPlanner: Sendable {
-    /// 武装之后首次出现的房间，最新活动时间早于武装时刻超过这个窗口的，视为分页或首轮补齐的历史房间，不弹通知。
-    public static let newRoomRecencyWindow: TimeInterval = 120
+    /// 最新活动时间早于武装时刻超过这个窗口的，是分页或首轮同步补回来的历史，不弹通知。
+    public static let historyWindow: TimeInterval = 120
 
     private struct Snapshot: Equatable {
         var membership: RoomSummary.Membership
         var unreadCount: Int
-        var lastActivity: Date?
     }
 
     private var snapshots: [String: Snapshot] = [:]
+    /// 每个房间里提醒过的、或者不用提醒的（武装前就在、静音时来的）最新一条的时间：比它新的才弹。
+    private var announced: [String: Date] = [:]
     public private(set) var isArmed = false
     private var armedAt: Date?
     private var sequence = 0
@@ -53,6 +56,7 @@ public struct LocalNotificationPlanner: Sendable {
     /// 退出登录、换账号、重建聊天服务时重置：回到未武装状态，重新建基线。
     public mutating func reset() {
         snapshots = [:]
+        announced = [:]
         isArmed = false
         armedAt = nil
     }
@@ -73,6 +77,7 @@ public struct LocalNotificationPlanner: Sendable {
 
         if !isArmed {
             snapshots = Self.makeSnapshots(visible)
+            for room in visible { _ = isNewMessage(in: room) }
             return LocalNotificationPlan()
         }
 
@@ -108,28 +113,16 @@ public struct LocalNotificationPlanner: Sendable {
                     }
                     continue
                 }
-                guard !room.lastMessageIsOwn else { continue }
-                // 静音了的聊天不弹（推送那边服务器也不推）。
-                guard !room.isMuted else { continue }
+                // 静音了的聊天不弹（推送那边服务器也不推），但要记下来：取消静音后不把静音时来的再弹出来。
+                guard isNewMessage(in: room), !room.isMuted,
+                      isRecentEnough(room.lastActivity, defaultWhenNil: false, now: now) else { continue }
 
-                let shouldNotify: Bool
-                if let previous {
-                    // 已在快照里：未读数增加，或最后活动时间前进（如读完又立刻来新消息、或未读计数封顶）。
-                    shouldNotify = room.unreadCount > previous.unreadCount
-                        || isNewer(room.lastActivity, than: previous.lastActivity)
-                } else {
-                    // 武装后新出现的房间：要求有较新的活动时间，防分页加载历史未读刷屏。
-                    shouldNotify = isRecentEnough(room.lastActivity, defaultWhenNil: false, now: now)
-                }
-
-                if shouldNotify {
-                    let text = hideDetails ? NotificationText.fallback : Self.messageText(for: room)
-                    post.append(LocalNotificationItem(
-                        identifier: nextIdentifier(prefix: "beam.msg", roomID: room.id),
-                        roomID: room.id,
-                        text: text
-                    ))
-                }
+                let text = hideDetails ? NotificationText.fallback : Self.messageText(for: room)
+                post.append(LocalNotificationItem(
+                    identifier: nextIdentifier(prefix: "beam.msg", roomID: room.id),
+                    roomID: room.id,
+                    text: text
+                ))
             }
         }
 
@@ -137,16 +130,19 @@ public struct LocalNotificationPlanner: Sendable {
         return LocalNotificationPlan(post: post, clearRoomIDs: clearRoomIDs)
     }
 
+    /// 最新一条是别人发的、比记着的那条新；是的话记下来，同一条不会再算第二次。
+    /// 自己发的不记：还没发出去的那条用的是这台 Mac 的时钟，快了会把对方紧接着发来的盖过去。
+    private mutating func isNewMessage(in room: RoomSummary) -> Bool {
+        guard !room.lastMessageIsOwn, let activity = room.lastActivity else { return false }
+        if let known = announced[room.id], activity <= known { return false }
+        announced[room.id] = activity
+        return true
+    }
+
     private func isRecentEnough(_ activity: Date?, defaultWhenNil: Bool, now: Date) -> Bool {
         guard let activity else { return defaultWhenNil }
         let reference = armedAt ?? now
-        return activity >= reference.addingTimeInterval(-Self.newRoomRecencyWindow)
-    }
-
-    private func isNewer(_ lhs: Date?, than rhs: Date?) -> Bool {
-        guard let lhs else { return false }
-        guard let rhs else { return true }
-        return lhs > rhs
+        return activity >= reference.addingTimeInterval(-Self.historyWindow)
     }
 
     private mutating func nextIdentifier(prefix: String, roomID: String) -> String {
@@ -156,7 +152,7 @@ public struct LocalNotificationPlanner: Sendable {
 
     private static func makeSnapshots(_ rooms: [RoomSummary]) -> [String: Snapshot] {
         Dictionary(rooms.map {
-            ($0.id, Snapshot(membership: $0.membership, unreadCount: $0.unreadCount, lastActivity: $0.lastActivity))
+            ($0.id, Snapshot(membership: $0.membership, unreadCount: $0.unreadCount))
         }, uniquingKeysWith: { _, latest in latest })
     }
 

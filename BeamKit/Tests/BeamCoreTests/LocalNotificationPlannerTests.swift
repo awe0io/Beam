@@ -130,6 +130,107 @@ import Testing
         #expect(plan.post[0].text.body == "第二条")
     }
 
+    /// 来一条消息，SDK 先推未读数（这时最新一条还是上一条），约 10 毫秒后才推最新一条（实测）：
+    /// 只弹一次，写的是新来的那条。
+    @Test func oneMessageNotifiesOnceWithItsOwnContent() {
+        var planner = LocalNotificationPlanner()
+        var room = RoomSummary(
+            id: "!r:b", name: "小林", preview: "旧消息", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 0, isDirect: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        var posted: [String] = []
+        for (index, text) in ["第一条", "第二条"].enumerated() {
+            room.unreadCount = index + 1
+            posted += planner.process(rooms: [room], hideDetails: false).post.map(\.text.body)
+            room.preview = text
+            room.lastActivity = baseTime.addingTimeInterval(Double(index + 1) * 10)
+            posted += planner.process(rooms: [room], hideDetails: false).post.map(\.text.body)
+        }
+        #expect(posted == ["第一条", "第二条"])
+
+        // 会话里往前翻，补回漏掉的几条，未读数自己往上涨：都是弹过的那条之前的，不再弹。
+        room.unreadCount = 9
+        #expect(planner.process(rooms: [room], hideDetails: false).post.isEmpty)
+    }
+
+    /// 反过来，最新一条先到、未读数后到：也照样弹一次。
+    @Test func notifiesWhenCountArrivesAfterTheMessage() {
+        var planner = LocalNotificationPlanner()
+        var room = RoomSummary(
+            id: "!r:b", name: "小林", preview: "旧消息", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 0, isDirect: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        room.preview = "新消息"
+        room.lastActivity = baseTime.addingTimeInterval(10)
+        #expect(planner.process(rooms: [room], hideDetails: false).post.isEmpty)
+        room.unreadCount = 1
+        #expect(planner.process(rooms: [room], hideDetails: false).post.map(\.text.body) == ["新消息"])
+    }
+
+    /// 取消静音，不把静音时来的那条再弹出来。
+    @Test func unmutingDoesNotNotifyOldMessages() {
+        var planner = LocalNotificationPlanner()
+        var room = RoomSummary(
+            id: "!m:b", name: "群", preview: "早", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 0, isMuted: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+        room.unreadCount = 1
+        room.lastActivity = baseTime.addingTimeInterval(5)
+        #expect(planner.process(rooms: [room], hideDetails: false).post.isEmpty)
+        room.isMuted = false
+        #expect(planner.process(rooms: [room], hideDetails: false).post.isEmpty)
+    }
+
+    /// 自己刚发、还没到服务器的那条用的是这台 Mac 的时钟：快了几分钟，也不能把对方接着发来的盖过去。
+    @Test func ownPendingMessageDoesNotHideTheReply() {
+        var planner = LocalNotificationPlanner()
+        var room = RoomSummary(
+            id: "!r:b", name: "小林", preview: "旧消息", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime, unreadCount: 0, isDirect: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        room.preview = "在吗"
+        room.lastMessageIsOwn = true
+        room.lastActivity = baseTime.addingTimeInterval(300)
+        #expect(planner.process(rooms: [room], hideDetails: false).post.isEmpty)
+        room.preview = "在"
+        room.lastMessageIsOwn = false
+        room.lastActivity = baseTime.addingTimeInterval(20)
+        room.unreadCount = 1
+        #expect(planner.process(rooms: [room], hideDetails: false).post.map(\.text.body) == ["在"])
+    }
+
+    /// 第一轮同步慢，没开着时来的晚几秒才带回来：算历史未读，不弹。
+    @Test func messagesFromBeforeLaunchStaySilentWhenSyncIsSlow() {
+        var planner = LocalNotificationPlanner()
+        var room = RoomSummary(
+            id: "!r:b", name: "小林", preview: "昨天的", lastSenderName: "小林",
+            lastMessageIsOwn: false, lastActivity: baseTime.addingTimeInterval(-86_400), unreadCount: 0, isDirect: true
+        )
+        _ = planner.process(rooms: [room], hideDetails: false, now: baseTime)
+        planner.arm(at: baseTime)
+
+        room.preview = "一小时前的"
+        room.lastActivity = baseTime.addingTimeInterval(-3600)
+        room.unreadCount = 4
+        #expect(planner.process(rooms: [room], hideDetails: false).post.isEmpty)
+        // 之后真来了新的照常弹。
+        room.preview = "刚发的"
+        room.lastActivity = baseTime.addingTimeInterval(8)
+        room.unreadCount = 5
+        #expect(planner.process(rooms: [room], hideDetails: false).post.map(\.text.body) == ["刚发的"])
+    }
+
     @Test func suppressesOldPaginatedRoomsButNotifiesBrandNewRooms() {
         var planner = LocalNotificationPlanner()
         _ = planner.process(rooms: [], hideDetails: false, now: baseTime)
