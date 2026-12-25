@@ -169,7 +169,7 @@ final class SignInWalkthroughTests: XCTestCase {
             app.buttons[page.1].firstMatch.tap()
         }
         XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 30), "the welcome did not end at sign-in")
-        settle(app)
+        Thread.sleep(forTimeInterval: 1)
         capture("welcome-9-signin", app)
     }
 
