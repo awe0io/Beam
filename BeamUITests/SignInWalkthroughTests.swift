@@ -155,6 +155,24 @@ final class SignInWalkthroughTests: XCTestCase {
         return app
     }
 
+    /// 欢迎页从头看到尾，每页停一会儿，录屏里看前后接不接得上，最后落到登录首屏。
+    @MainActor
+    func testWelcome() {
+        let app = launch("light")
+        for (index, page) in [
+            ("欢迎使用 Beam", "继续"), ("端到端加密", "继续"), ("什么都能发", "继续"), ("原画质，不压缩", "继续"),
+            ("手机电脑互通", "继续"), ("消息稳稳送到", "继续"), ("聊天可以上锁", "继续"), ("准备好了", "开始"),
+        ].enumerated() {
+            XCTAssertTrue(app.staticTexts[page.0].waitForExistence(timeout: 20), "no welcome page \(index + 1)")
+            Thread.sleep(forTimeInterval: 5)
+            capture("welcome-\(index + 1)", app)
+            app.buttons[page.1].firstMatch.tap()
+        }
+        XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 30), "the welcome did not end at sign-in")
+        settle(app)
+        capture("welcome-9-signin", app)
+    }
+
     /// 欢迎页右上角“跳过”，直接到登录首屏。
     @MainActor
     private func skipWelcome(_ app: XCUIApplication) {

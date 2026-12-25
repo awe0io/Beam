@@ -7,7 +7,7 @@ import Testing
 extension AppTests {
     @Suite struct WelcomeTests {
         @Test func symbolsExist() {
-            for name in WelcomeView.fileSymbols + WelcomeView.deviceSymbols {
+            for name in WelcomeView.fileSymbols + WelcomeView.deviceSymbols + WelcomeView.lockSymbols {
                 #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "没有符号 \(name)")
             }
         }

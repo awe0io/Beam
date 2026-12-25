@@ -5,8 +5,9 @@ import SwiftUI
 /// （用户 2026-12-25 定，换掉原来照 Apple 系统 App 的三行功能页）。看过或跳过一次就不再出现（`hasSeenWelcome`），
 /// 退出登录后直接进登录页。
 ///
-/// 三页各讲一件事：Beam 的标志化成玻璃（端到端加密）→ 散开照片和文件（原画质）→ 手机、锁、电脑连成一线（互通），
-/// 最后标志填回颜色，在屏幕正中化开。
+/// 七页是一条连着的玻璃，每一页都从上一页的画面直接长出来：标志收成笔写“hello” → 翻回标志 → 散开照片和文件 →
+/// 收成一个立体方块 → 抽出线连起手机、锁、电脑 → 掉下来落稳 → 聚成一把锁，最后是玻璃大字，标志填回颜色化开。
+/// 顺序是库定的，少一页或换个位置，前后两页之间就断开（2026-12-25 只留三页，用户一眼看出“不连贯”）。
 ///
 /// 前后用同一颗标志接上，中间不跳：开屏 `LaunchSplash` 的气泡放大到它的大小，结束时底下露出的是同样大、
 /// 同一个位置的标志，登录页从那里接手、点亮光束、滑到首屏上方（`SignInView.launchMarkSize`）。
@@ -135,23 +136,27 @@ struct WelcomeView: View {
     static let fileSymbols = [
         "photo.fill", "doc.fill", "music.note", "film.fill", "folder.fill",
         "waveform", "paperclip", "camera.fill", "doc.text.fill", "play.rectangle.fill",
-        "archivebox.fill", "mic.fill",
+        "archivebox.fill", "mic.fill", "bubble.left.fill", "person.2.fill", "heart.fill", "star.fill",
     ]
-    /// 手机 → 加密 → 电脑。这几个原样画在玻璃上，不改形状。
+    /// 手机 → 加密 → 电脑。这几个原样画在玻璃上，不改形状。下一页掉下来的也是它们。
     static let deviceSymbols = ["iphone", "lock.fill", "laptopcomputer"]
+    static let lockSymbols = ["lock.fill", "checkmark"]
 
+    /// 每页的光用库给这一页配的，跟着画面一起变。
     private static let intro = GlassIntro(
         appName: "Beam",
         mark: WelcomeMark.glass,
         pages: [
-            .mark("欢迎使用 Beam", message: "消息和文件端到端加密，只有你和对方能看到。")
-                .background(.color(.ownBubble)),
-            .symbols("原画质发送", message: "照片、视频、文件原样传送，一个像素都不压缩。", symbols: fileSymbols)
-                .background(.color(.ownBubble)),
-            .graph("手机电脑互通", message: "自己的手机和电脑之间，随手互传。", graph: .chain(deviceSymbols))
-                .background(.color(.ownBubble)),
+            .greeting("欢迎使用 Beam", message: "和在意的人安心聊天。"),
+            .mark("端到端加密", message: "消息和文件，只有你和对方能看到。"),
+            .symbols("什么都能发", message: "照片、视频、文件，选好就发。", symbols: fileSymbols),
+            .scene("原画质，不压缩", message: "收到的和你发的一模一样。拖一下，转着看看。"),
+            .graph("手机电脑互通", message: "自己的手机和电脑之间，随手互传。", graph: .chain(deviceSymbols)),
+            .physics("消息稳稳送到", message: "对方不在线也没关系，上线就能收到。", nodes: deviceSymbols),
+            .icon("聊天可以上锁", message: "在“我”里打开，看聊天前先验证面容或指纹。",
+                  symbol: lockSymbols[0], badge: lockSymbols[1]),
         ],
-        finale: [],
+        finale: [String(localized: "欢迎来到"), "Beam"],
         startTitle: Text("准备好了"),
         startButton: Text("开始"),
         continueButton: Text("继续"),

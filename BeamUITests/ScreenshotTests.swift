@@ -42,9 +42,10 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
-        // 欢迎页一页页走完：每页等字出来、画面停稳再截（散开那页要 4 秒多）。
+        // 欢迎页一页页走完：每页等字出来、画面停稳再截（写字、散开那两页要 4 秒多）。
         for (index, page) in [
-            ("欢迎使用 Beam", "继续"), ("原画质发送", "继续"), ("手机电脑互通", "继续"), ("准备好了", "开始"),
+            ("欢迎使用 Beam", "继续"), ("端到端加密", "继续"), ("什么都能发", "继续"), ("原画质，不压缩", "继续"),
+            ("手机电脑互通", "继续"), ("消息稳稳送到", "继续"), ("聊天可以上锁", "继续"), ("准备好了", "开始"),
         ].enumerated() {
             wait(for: app.staticTexts[page.0], "welcome page \(index + 1)", in: appearance)
             Thread.sleep(forTimeInterval: 4)
