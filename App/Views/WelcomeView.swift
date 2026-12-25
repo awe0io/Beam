@@ -1,151 +1,217 @@
+import GlassIntroKit
 import SwiftUI
 
-/// 第一次打开、还没登录时的欢迎页，照 Apple 系统 App 首次打开的样子（股票、天气）：
-/// 大标题、三行功能、底部一句说明和“继续”。看过一次就不再出现（`hasSeenWelcome`），
+/// 第一次打开、还没登录时的欢迎页：开源的 GlassIntroKit（Jiaxu Li，Apache-2.0）画的液态玻璃开场
+/// （用户 2026-12-25 定，换掉原来照 Apple 系统 App 的三行功能页）。看过或跳过一次就不再出现（`hasSeenWelcome`），
 /// 退出登录后直接进登录页。
 ///
-/// 动画只表达出场、不循环，节奏和版式照 welcome-login 规范（取自 WelcomeKit / UIOnboarding）：
-/// 停 0.12 秒 → 标题淡入上移 14pt → 三行间隔 0.1 秒依次上移 18pt → 按钮上移 16pt、从 94% 放大。
-/// 出场完之前按钮不能点（没看清就跳过）。减弱动态效果时同样的顺序只淡入。
+/// 三页各讲一件事：Beam 的标志化成玻璃（端到端加密）→ 散开照片和文件（原画质）→ 手机、锁、电脑连成一线（互通），
+/// 最后标志填回颜色，在屏幕正中化开。
+///
+/// 前后用同一颗标志接上，中间不跳：开屏 `LaunchSplash` 的气泡放大到它的大小，结束时底下露出的是同样大、
+/// 同一个位置的标志，登录页从那里接手、点亮光束、滑到首屏上方（`SignInView.launchMarkSize`）。
 struct WelcomeView: View {
     static let seenKey = "hasSeenWelcome"
 
-    let onContinue: () -> Void
+    /// 看完或跳过。带上这时屏幕正中标志的边长，登录页从这么大接手。
+    let onContinue: (_ markSize: CGFloat) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isTitleVisible = false
-    @State private var visibleFeatureCount = 0
-    @State private var isActionVisible = false
-    @State private var continued = 0
-
-    private struct Feature: Identifiable {
-        let systemImage: String
-        let title: String
-        let detail: String
-        var id: String { title }
-    }
-
-    private let features = [
-        Feature(systemImage: "lock.shield", title: String(localized: "端到端加密"), detail: String(localized: "消息和文件只有你和对方能看到，服务器也看不到。")),
-        Feature(systemImage: "photo.on.rectangle.angled", title: String(localized: "原画质互传"), detail: String(localized: "照片、视频、文件原样传送，一个像素都不压缩。")),
-        Feature(systemImage: "laptopcomputer.and.iphone", title: String(localized: "手机电脑互通"), detail: String(localized: "聊天列表顶上就是“我的设备”，自己的手机和电脑之间随手互传。")),
-    ]
+    @AppStorage(WelcomeView.playedKey) private var hasPlayed = false
+    @State private var isPlaying = true
+    @State private var showsSkip = false
+    @State private var isLeaving = false
+    @State private var hasContinued = false
+    @State private var windowSize = CGSize.zero
 
     var body: some View {
-        GeometryReader { proxy in
-            // 宽于 500（iPad、Mac）：内容最宽 520，顶部 64、左右 44；手机顶部 72、左右 42。
-            let isWide = proxy.size.width > 500
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    title
-                        .reveal(isTitleVisible, rise: 14, reduceMotion: reduceMotion,
-                                animation: .easeOut(duration: 0.34))
-                    Color.clear.frame(height: 28)
-                    VStack(alignment: .leading, spacing: 20) {
-                        ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
-                            row(feature)
-                                .reveal(index < visibleFeatureCount, rise: 18, reduceMotion: reduceMotion,
-                                        animation: .spring(response: 0.58, dampingFraction: 0.86))
-                        }
-                    }
+        resting
+            .glassIntro(Self.intro, isPresented: $isPlaying)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
+            .overlay {
+                // 跳过：库自带的跳过是一帧硬切（深蓝直接变白），自己盖上底色和标志，淡过去再走。
+                if isLeaving { resting.transition(.opacity) }
+            }
+            .ignoresSafeArea()
+            .overlay(alignment: .topTrailing) {
+                if showsSkip, !hasPlayed, !isLeaving {
+                    skipButton.transition(.opacity)
                 }
-                .padding(.top, isWide ? 64 : 72)
-                .padding(.horizontal, isWide ? 44 : 42)
-                .frame(maxWidth: 520, alignment: .leading)
-                .frame(maxWidth: .infinity)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .safeAreaInset(edge: .bottom) {
-                footer
-                    .padding(.horizontal, isWide ? 44 : 42)
-                    .padding(.bottom, 8)
-                    .frame(maxWidth: 520)
-                    .frame(maxWidth: .infinity)
-                    .reveal(isActionVisible, rise: 16, scale: 0.94, reduceMotion: reduceMotion,
-                            animation: .spring(response: 0.56, dampingFraction: 0.84))
+            .animation(Motion.standard(reduceMotion), value: showsSkip)
+            .animation(Motion.standard(reduceMotion), value: hasPlayed)
+            .sensoryFeedback(.selection, trigger: isLeaving)
+            .sensoryFeedback(.success, trigger: hasPlayed) { _, played in played }
+            .onAppear {
+                Self.storage.hasSeenWelcome = false
+                if !isPlaying { isPlaying = true }
             }
-        }
-        // 开屏、欢迎页、登录页同一个底色，中间不跳。
-        .background(Color.beamChatBackground.ignoresSafeArea())
-        .sensoryFeedback(.impact(weight: .medium), trigger: isTitleVisible) { _, visible in visible }
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: visibleFeatureCount) { old, new in new > old }
-        .sensoryFeedback(.success, trigger: isActionVisible) { _, visible in visible }
-        .sensoryFeedback(.selection, trigger: continued)
-        .task { await playEntrance() }
+            .onChange(of: isPlaying) { _, playing in
+                // 看完、按 Esc、旁白的退出手势，库都会记下看过；窗口中途关掉不记，下次从头放。
+                if !playing, Self.storage.hasSeenWelcome { finish() }
+            }
+            .task {
+                // 前面 1.5 秒是标志在开屏底色上，等画面转暗了再出“跳过”。
+                try? await Task.sleep(for: .seconds(reduceMotion ? 0.3 : 1.9))
+                showsSkip = true
+            }
     }
 
-    /// 按顺序推进出场的几个状态；离开页面时任务取消，停在哪就是哪。
-    private func playEntrance() async {
-        guard !isActionVisible else { return }
-        try? await Task.sleep(for: .seconds(0.12))
-        isTitleVisible = true
-        try? await Task.sleep(for: .seconds(0.34))
-        for count in 1...features.count {
-            guard !Task.isCancelled else { return }
-            visibleFeatureCount = count
-            try? await Task.sleep(for: .seconds(0.10))
-        }
-        try? await Task.sleep(for: .seconds(0.10))
-        guard !Task.isCancelled else { return }
-        isActionVisible = true
-    }
-
-    private var title: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("欢迎使用")
-            Text("Beam")
-                .foregroundStyle(Color.accentColor)
-        }
-        .font(.largeTitle.bold())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private func row(_ feature: Feature) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: feature.systemImage)
-                .font(.title)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 42)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(feature.title)
-                    .font(.headline)
-                Text(feature.detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.beamSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    /// 开场底下垫的一层：页面底色，正中一颗静止的标志，和登录页接手的第一帧一样。
+    /// 减弱动态效果时登录页不从正中接手，这里也就不放标志。
+    private var resting: some View {
+        ZStack {
+            Color.beamChatBackground
+            if !reduceMotion {
+                let side = WelcomeMark.side(in: windowSize)
+                Image("WelcomeMark")
+                    .resizable()
+                    .frame(width: side, height: side)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityHidden(true)
     }
 
-    private var footer: some View {
-        VStack(spacing: 16) {
-            // 加密那句第一行功能里已经说了，这里只留条款。
-            LegalLinksText()
-            // 引导流程里唯一的提交按钮：居中的玻璃胶囊，不整宽（硬规则 19）。
-            Button {
-                continued += 1
-                onContinue()
-            } label: {
-                OnboardingButtonLabel(title: String(localized: "继续"))
-            }
-            .buttonStyle(.glassProminent)
+    private var skipButton: some View {
+        Button("跳过") { skip() }
+            .foregroundStyle(.white)
+            .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
-            // 出场完之前不能点，没看清就跳过（UIOnboarding 的做法）。
-            .disabled(!isActionVisible)
-            .accessibilityIdentifier("welcome-continue")
+            .controlSize(.large)
+            // 欢迎页一直是深色画面，不跟系统外观走。
+            .environment(\.colorScheme, .dark)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .accessibilityIdentifier("welcome-skip")
+    }
+
+    private func skip() {
+        guard !isLeaving else { return }
+        withAnimation(Motion.launch(reduceMotion)) {
+            isLeaving = true
+        } completion: {
+            finish()
         }
     }
+
+    private func finish() {
+        guard !hasContinued else { return }
+        hasContinued = true
+        onContinue(WelcomeMark.side(in: windowSize))
+    }
+
+    // MARK: 内容
+
+    /// 库在标志化开之前就记“看过”，所以不能和 `seenKey` 用同一个，不然最后一段还没放完就切走了。
+    private static let playedKey = "welcomeIntroPlayed"
+    private static let storage = GlassIntroStorage(key: playedKey)
+
+    /// 散开的符号会被描成玻璃，等于改了形状：只能用苹果没有限制用途的（`WelcomeTests` 对着系统名单核对）。
+    static let fileSymbols = [
+        "photo.fill", "doc.fill", "music.note", "film.fill", "folder.fill",
+        "waveform", "paperclip", "camera.fill", "doc.text.fill", "play.rectangle.fill",
+        "archivebox.fill", "mic.fill",
+    ]
+    /// 手机 → 加密 → 电脑。这几个原样画在玻璃上，不改形状。
+    static let deviceSymbols = ["iphone", "lock.fill", "laptopcomputer"]
+
+    private static let intro = GlassIntro(
+        appName: "Beam",
+        mark: WelcomeMark.glass,
+        pages: [
+            .mark("欢迎使用 Beam", message: "消息和文件端到端加密，只有你和对方能看到。")
+                .background(.color(.ownBubble)),
+            .symbols("原画质互传", message: "照片、视频、文件原样传送，一个像素都不压缩。", symbols: fileSymbols)
+                .background(.color(.ownBubble)),
+            .graph("手机电脑互通", message: "自己的手机和电脑之间，随手互传。", graph: .chain(deviceSymbols))
+                .background(.color(.ownBubble)),
+        ],
+        finale: [],
+        startTitle: Text("准备好了"),
+        startButton: Text("开始"),
+        continueButton: Text("继续"),
+        showsSkipButton: false,
+        background: .beamChatBackground,
+        welcome: .everyLaunch,
+        storage: storage
+    )
 }
 
-private extension View {
-    /// 出场：从下方淡入上移（可带一点放大）；减弱动态效果时只淡入，不位移、不缩放。
-    func reveal(_ visible: Bool, rise: CGFloat, scale: CGFloat = 1, reduceMotion: Bool, animation: Animation) -> some View {
-        opacity(visible ? 1 : 0)
-            .offset(y: visible || reduceMotion ? 0 : rise)
-            .scaleEffect(visible || reduceMotion ? 1 : scale)
-            .animation(reduceMotion ? .easeInOut(duration: 0.2) : animation, value: visible)
+/// 欢迎页用的 Beam 标志：彩色的是从图标抠出来的 `WelcomeMark`（和开屏标志同一裁切，`scripts/launch-logo.py`），
+/// 玻璃的是下面照着它描的轮廓。坐标都是标志方框里的比例，换了图标要跟着改。
+enum WelcomeMark {
+    /// 标志方框的边长。和 GlassIntroKit 0.2.0 的 `OpeningStage.markDimension` 一样算，升级时核对。
+    static func side(in window: CGSize) -> CGFloat {
+        min(200, max(min(window.width, window.height), 1) * 0.45)
+    }
+
+    /// 库要一个圆的主体（写字、收成一滴玻璃都用它）：取整个落在气泡里面的最大的正中圆，彩色时被气泡盖住看不见。
+    static let bodyRatio: CGFloat = 0.565
+
+    @MainActor static var glass: GlassIntroMark {
+        .custom(
+            bodyDiameterRatio: bodyRatio,
+            bodyColor: Color(red: 0.105, green: 0.526, blue: 0.963),
+            light: UnitPoint(x: 0.1825, y: 0.606),
+            outline: { rect, opening in outline(in: rect, opening: opening) }
+        ) {
+            Image("WelcomeMark").resizable()
+        }
+    }
+
+    /// 玻璃轮廓：`opening` 从 0 到 1，正中的圆舒展成气泡、长出小尾巴，再沿 25.6° 光轴挖出那道光。
+    static func outline(in rect: CGRect, opening: CGFloat) -> Path {
+        let side = min(rect.width, rect.height)
+        let opening = min(max(opening, 0), 1)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.midX + (x - 0.5) * side, y: rect.midY + (y - 0.5) * side)
+        }
+        func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * opening }
+
+        let center = point(mix(0.5, 0.504), mix(0.5, 0.4625))
+        let width = mix(bodyRatio, 0.754) * side
+        let height = mix(bodyRatio, 0.64) * side
+        let bubble = Path(ellipseIn: CGRect(
+            x: center.x - width / 2, y: center.y - height / 2, width: width, height: height))
+        guard opening > 0.001 else { return bubble }
+
+        // 小尾巴：从气泡里面的一点长出来，一路都连着。
+        var tail = Path()
+        tail.move(to: point(0.30, 0.62))
+        tail.addLine(to: point(0.140, 0.570))
+        tail.addLine(to: point(0.192, 0.678))
+        tail.addQuadCurve(to: point(0.1235, 0.812), control: point(0.172, 0.762))
+        tail.addQuadCurve(to: point(0.140, 0.838), control: point(0.108, 0.840))
+        tail.addQuadCurve(to: point(0.310, 0.736), control: point(0.232, 0.822))
+        tail.closeSubpath()
+
+        // 光束：从左下的亮点往右上收尖。
+        let entry = point(0.1825, 0.606)
+        let tip = point(0.80, 0.310)
+        let length = hypot(tip.x - entry.x, tip.y - entry.y)
+        let along = CGVector(dx: (tip.x - entry.x) / length, dy: (tip.y - entry.y) / length)
+        func beamPoint(_ distance: CGFloat, _ offset: CGFloat) -> CGPoint {
+            CGPoint(
+                x: entry.x + along.dx * length * distance - along.dy * side * offset,
+                y: entry.y + along.dy * length * distance + along.dx * side * offset
+            )
+        }
+        var beam = Path()
+        beam.move(to: entry)
+        beam.addQuadCurve(to: beamPoint(0.34, 0.0285), control: beamPoint(0.05, 0.030))
+        beam.addQuadCurve(to: tip, control: beamPoint(0.62, 0.024))
+        beam.addQuadCurve(to: beamPoint(0.34, -0.0285), control: beamPoint(0.62, -0.024))
+        beam.addQuadCurve(to: entry, control: beamPoint(0.05, -0.030))
+        beam.closeSubpath()
+
+        return bubble
+            .union(tail.applying(scaling(opening, around: point(0.30, 0.62))))
+            .subtracting(beam.applying(scaling(opening, around: entry)))
+    }
+
+    private static func scaling(_ scale: CGFloat, around anchor: CGPoint) -> CGAffineTransform {
+        CGAffineTransform(translationX: anchor.x, y: anchor.y)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -anchor.x, y: -anchor.y)
     }
 }

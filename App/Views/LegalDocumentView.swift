@@ -223,7 +223,7 @@ struct LegalDocumentView: View {
     }
 }
 
-/// 欢迎页、注册页底部弹出查看隐私政策 / 用户协议的原生 Sheet。
+/// 登录首屏、注册页底部弹出查看隐私政策 / 用户协议的原生 Sheet。
 struct LegalDocumentSheet: View {
     let document: LegalDocument
     #if os(macOS)

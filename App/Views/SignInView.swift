@@ -13,8 +13,9 @@ import UIKit
 ///   各步同一个高度，换步骤不跳，提交按钮始终在键盘上面。
 /// - iOS 上换步骤、等服务器、报错时键盘全程不掉（`SteadyTextField`）；退回首屏或登录成功时当场收起键盘。
 struct SignInView: View {
-    /// 启动直接落到登录页时为 true：标志先停在系统开屏正中同一帧（132pt），点亮光束后再平滑收拢上移到首屏位置。
-    var startsFromLaunchScreen = false
+    /// 从开屏（132pt）或欢迎页接手时，屏幕正中那颗标志的边长：标志先停在同一帧，点亮光束后再平滑收拢上移到首屏位置。
+    /// nil 就直接显示首屏。
+    let launchMarkSize: CGFloat?
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,12 +45,13 @@ struct SignInView: View {
     private static let heroMarkSize: CGFloat = 160
     private static let landingButtonSize = CGSize(width: 280, height: 52)
     private static let landingButtonSpacing: CGFloat = 12
-    private static let launchMarkSize: CGFloat = 132
+    /// 系统开屏上标志的边长（`LaunchLogo`）。
+    static let splashMarkSize: CGFloat = 132
 
-    init(startsFromLaunchScreen: Bool = false) {
-        self.startsFromLaunchScreen = startsFromLaunchScreen
-        _launchSettled = State(initialValue: !startsFromLaunchScreen)
-        _landingRevealed = State(initialValue: !startsFromLaunchScreen)
+    init(launchMarkSize: CGFloat? = nil) {
+        self.launchMarkSize = launchMarkSize
+        _launchSettled = State(initialValue: launchMarkSize == nil)
+        _landingRevealed = State(initialValue: launchMarkSize == nil)
     }
 
     private var isServerBusy: Bool {
@@ -64,7 +66,7 @@ struct SignInView: View {
             .onAppear {
                 model.serverTextChanged(using: app)
                 Task { await app.refreshAppleOffer() }
-                if startsFromLaunchScreen {
+                if launchMarkSize != nil {
                     Task { await playLaunchHandoff() }
                 }
             }
@@ -172,7 +174,7 @@ struct SignInView: View {
     }
 
     private func playLaunchHandoff() async {
-        // 先和系统开屏保持同一帧并触发光束射入，随后平滑上移展开首屏。
+        // 先和系统开屏（或欢迎页最后）保持同一帧并触发光束射入，随后平滑上移展开首屏。
         try? await Task.sleep(for: .milliseconds(340))
         withAnimation(Motion.brand(reduceMotion)) {
             launchSettled = true
@@ -213,7 +215,7 @@ extension SignInView {
             - proxy.safeAreaInsets.top
         let restingMarkMidY = heroTop + noticeAllowance + markSize * 0.5
         let launchOffset = (launchSettled || reduceMotion) ? 0 : (fullScreenMidY - restingMarkMidY)
-        let launchScale = (launchSettled || reduceMotion) ? 1 : (Self.launchMarkSize / markSize)
+        let launchScale = (launchSettled || reduceMotion) ? 1 : ((launchMarkSize ?? markSize) / markSize)
 
         return ScrollView {
             VStack(spacing: 0) {
@@ -231,7 +233,7 @@ extension SignInView {
                     isWorking: model.isWorking,
                     strikeTrigger: model.confirmations,
                     deflectTrigger: shakes,
-                    clearsBeforeFirstStrike: startsFromLaunchScreen
+                    clearsBeforeFirstStrike: launchMarkSize != nil
                 )
                 .scaleEffect(launchScale)
                 .offset(y: launchOffset)

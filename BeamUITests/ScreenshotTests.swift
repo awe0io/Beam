@@ -42,13 +42,15 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
-        let welcome = app.buttons["welcome-continue"]
-        wait(for: welcome, "the welcome page", in: appearance)
-        // 出场动画播完按钮才能点（也才截得到完整的页面）。
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: welcome)
-        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed, "welcome button never enabled (\(appearance))")
-        capture("4-welcome", appearance)
-        welcome.tap()
+        // 欢迎页一页页走完：每页等字出来、画面停稳再截（散开那页要 4 秒多）。
+        for (index, page) in [
+            ("欢迎使用 Beam", "继续"), ("原画质互传", "继续"), ("手机电脑互通", "继续"), ("准备好了", "开始"),
+        ].enumerated() {
+            wait(for: app.staticTexts[page.0], "welcome page \(index + 1)", in: appearance)
+            Thread.sleep(forTimeInterval: 3)
+            capture("4-welcome-\(index + 1)", appearance)
+            app.buttons[page.1].firstMatch.tap()
+        }
         // 默认用 Beam 的服务器、不提服务器，首屏是“登录或注册”一个入口。
         wait(for: app.buttons["signin-mode-email"], "the sign-in mode step", in: appearance)
         // 等品牌光束开场动画播完停稳。

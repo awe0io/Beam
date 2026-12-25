@@ -198,12 +198,14 @@
 "存好了" = "Yes, I Saved It";
 "没存，换一个新的" = "No, Get a New One";
 "注册时给了你一串恢复密码，但还没点“我已经存好了”。存好了就不用管；没存就换一个新的，旧的那串作废。" = "You got a recovery key when you registered but never tapped “I've Saved It”. If you saved it, you're all set. If not, get a new one and the old one stops working.";
-"消息和文件只有你和对方能看到，服务器也看不到。" = "Only you and the people you chat with can see messages and files. Not even the server can.";
+"欢迎使用 Beam" = "Welcome to Beam";
+"消息和文件端到端加密，只有你和对方能看到。" = "Messages and files are end-to-end encrypted. Only you and the people you chat with can see them.";
 "原画质互传" = "Original Quality";
 "照片、视频、文件原样传送，一个像素都不压缩。" = "Photos, videos and files are sent as they are, without compressing a single pixel.";
 "手机电脑互通" = "Phone and Computer";
-"聊天列表顶上就是“我的设备”，自己的手机和电脑之间随手互传。" = "My Devices sits at the top of your chats, so you can send files between your own phone and computer.";
-"欢迎使用" = "Welcome to";
+"自己的手机和电脑之间，随手互传。" = "Send files between your own phone and computer anytime.";
+"准备好了" = "You're All Set";
+"开始" = "Start";
 
 // 聊天列表
 "没连上服务器" = "Can't Reach the Server";
@@ -467,6 +469,7 @@
 "matrix-rust-sdk 的 Swift 包" = "Swift package for matrix-rust-sdk";
 "验证表情的中文名" = "Chinese names of verification emoji";
 "Matrix 规范" = "Matrix specification";
+"欢迎页的玻璃开场" = "Glass welcome intro";
 "头像吸进灵动岛" = "Avatar morphing into the Dynamic Island";
 "参照 Telegram iOS" = "Based on Telegram iOS";
 "“我”页头部结构" = "Me page header layout";

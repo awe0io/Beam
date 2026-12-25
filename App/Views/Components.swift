@@ -140,7 +140,7 @@ struct StatusCard: View {
     }
 }
 
-/// 引导流程（欢迎页、登录注册）唯一的提交按钮：玻璃胶囊，居中，宽 220、高约 44。
+/// 引导流程（登录注册）唯一的提交按钮：玻璃胶囊，居中，宽 220、高约 44。
 /// 不做整宽，用户嫌整宽 50 高的按钮太大（2026-12-13）。
 struct OnboardingButtonLabel: View {
     let title: String

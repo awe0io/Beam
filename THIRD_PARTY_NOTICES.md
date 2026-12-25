@@ -26,6 +26,33 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
+## GlassIntroKit（Jiaxu Li）
+
+欢迎页的液态玻璃开场（`App/Views/WelcomeView.swift`）用 [GlassIntroKit](https://github.com/Jiaxu-Li/GlassIntroKit) 0.2.0，
+原样引用、没有修改，静态链接进 App。以 Apache License 2.0 发布，许可全文：<https://www.apache.org/licenses/LICENSE-2.0>。
+它的 NOTICE 里和我们用到的部分有关的内容（演示 App 的森林图、文档里的设备外框我们没有用）：
+
+```
+GlassIntroKit
+Copyright (c) 2026 Jiaxu Li
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full text.
+
+Original works
+--------------
+The following are the author's own works and are included under the same
+license:
+
+  - The "hello" handwriting stroke.
+  - The default mark design.
+
+SF Symbols
+----------
+SF Symbols are Apple's and are subject to Apple's terms. GlassIntroKit uses
+them through the system and does not redistribute them.
+```
+
 ## Yohaku（Innei）
 
 “我”页头像被吸进灵动岛的效果（`App/Views/IslandAvatarView.swift`）移植自 Innei 的

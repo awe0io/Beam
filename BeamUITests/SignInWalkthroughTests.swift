@@ -135,11 +135,7 @@ final class SignInWalkthroughTests: XCTestCase {
     func testAppleButton() {
         for appearance in ["light", "dark"] {
             let app = launch(appearance, apple: true)
-            let welcome = app.buttons["welcome-continue"]
-            XCTAssertTrue(welcome.waitForExistence(timeout: 15), "no welcome page")
-            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: welcome)
-            XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "welcome button never enabled")
-            welcome.tap()
+            skipWelcome(app)
             XCTAssertTrue(app.descendants(matching: .any)["apple-continue"].firstMatch.waitForExistence(timeout: 10), "no Apple button")
             Thread.sleep(forTimeInterval: 1)
             capture("apple-\(appearance)", app)
@@ -159,14 +155,18 @@ final class SignInWalkthroughTests: XCTestCase {
         return app
     }
 
-    /// 欢迎页 → 继续 → 用自己的服务器，填假服务器的地址，回到首屏。
+    /// 欢迎页右上角“跳过”，直接到登录首屏。
+    @MainActor
+    private func skipWelcome(_ app: XCUIApplication) {
+        let skip = app.buttons["welcome-skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 15), "no welcome page")
+        skip.tap()
+    }
+
+    /// 欢迎页 → 跳过 → 用自己的服务器，填假服务器的地址，回到首屏。
     @MainActor
     private func chooseServer(_ app: XCUIApplication, _ name: String) {
-        let welcome = app.buttons["welcome-continue"]
-        XCTAssertTrue(welcome.waitForExistence(timeout: 15), "no welcome page")
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: welcome)
-        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "welcome button never enabled")
-        welcome.tap()
+        skipWelcome(app)
         let own = app.buttons["signin-mode-own-server"]
         XCTAssertTrue(own.waitForExistence(timeout: 10), "no sign-in page")
         Thread.sleep(forTimeInterval: 1)

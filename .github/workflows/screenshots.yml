@@ -39,6 +39,9 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      # GlassIntroKit 带一个 Metal 着色器；Xcode 26 起 Metal 工具链是另外下载的，镜像里没有才下。
+      - name: Metal toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate the project

@@ -867,6 +867,8 @@ private struct Acknowledgement: Identifiable {
                         url: URL(string: "https://github.com/awe0io/matrix-rust-components-swift")!),
         Acknowledgement(what: String(localized: "验证表情的中文名"), who: String(localized: "Matrix 规范"), license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-spec")!),
+        Acknowledgement(what: String(localized: "欢迎页的玻璃开场"), who: "Jiaxu Li / GlassIntroKit", license: "Apache-2.0",
+                        url: URL(string: "https://github.com/Jiaxu-Li/GlassIntroKit")!),
         Acknowledgement(what: String(localized: "头像吸进灵动岛"), who: "Innei / Yohaku", license: String(localized: "参照 Telegram iOS"),
                         url: URL(string: "https://github.com/Innei/Yohaku")!),
         Acknowledgement(what: String(localized: "“我”页头部结构"), who: "Konstantin Stolyarenko", license: "MIT",
