@@ -24,6 +24,14 @@ extension AppTests {
             }
         }
 
+        /// 许可全文要随 App 带着（“我 → 高级 → 开源致谢 → 许可全文”）。
+        @Test func licenseTextIsBundled() throws {
+            let url = try #require(Bundle.main.url(forResource: "ThirdPartyLicenses", withExtension: "txt"))
+            let text = try String(contentsOf: url, encoding: .utf8)
+            #expect(text.contains("Copyright (c) 2026 Jiaxu Li"))
+            #expect(text.contains("END OF TERMS AND CONDITIONS"))
+        }
+
         /// 库从一个正圆开始长；轮廓一开始不是这个圆，画面就会跳。
         @Test func markGrowsFromItsRoundBody() {
             let rect = CGRect(x: 0, y: 0, width: 200, height: 200)

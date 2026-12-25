@@ -29,7 +29,7 @@ limitations under the License.
 ## GlassIntroKit（Jiaxu Li）
 
 欢迎页的液态玻璃开场（`App/Views/WelcomeView.swift`）用 [GlassIntroKit](https://github.com/Jiaxu-Li/GlassIntroKit) 0.2.0，
-原样引用、没有修改，静态链接进 App。以 Apache License 2.0 发布，许可全文：<https://www.apache.org/licenses/LICENSE-2.0>。
+原样引用、没有修改，静态链接进 App。以 Apache License 2.0 发布，许可全文和完整的 NOTICE 随 App 一起带着（`App/Resources/ThirdPartyLicenses.txt`，“我 → 高级 → 开源致谢 → 许可全文”）。
 它的 NOTICE 里和我们用到的部分有关的内容（演示 App 的森林图、文档里的设备外框我们没有用）：
 
 ```

@@ -975,7 +975,42 @@ private struct AcknowledgementsView: View {
             } footer: {
                 Text("Beam 以 GPL-3.0 开源。完整声明见仓库里的 THIRD_PARTY_NOTICES.md。")
             }
+
+            MeSection {
+                NavigationLink {
+                    LicenseTextView()
+                        .hidesTabBarWithTransition()
+                } label: {
+                    MeRow { Text("许可全文") } trailing: { MeChevron() }
+                }
+                .buttonStyle(MeRowButtonStyle())
+            }
         }
+    }
+}
+
+/// Apache-2.0 的许可全文和各家的 NOTICE（许可要求随 App 一起给到用户，只放链接不够）。
+private struct LicenseTextView: View {
+    private static let text: String = {
+        guard let url = Bundle.main.url(forResource: "ThirdPartyLicenses", withExtension: "txt") else { return "" }
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }()
+
+    var body: some View {
+        ScrollView {
+            Text(verbatim: Self.text)
+                .font(.footnote)
+                .textSelection(.enabled)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .background(Color.beamBackground)
+        .navigationTitle("许可全文")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
 

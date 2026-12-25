@@ -18,7 +18,8 @@ struct WelcomeView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WelcomeView.playedKey) private var hasPlayed = false
-    @State private var isPlaying = true
+    @State private var isPlaying = WelcomeView.playsIntro
+    @State private var isOnScreen = false
     @State private var showsSkip = false
     /// 开场的画面已经盖满窗口。
     @State private var isCovered = false
@@ -53,12 +54,15 @@ struct WelcomeView: View {
             .sensoryFeedback(.selection, trigger: isLeaving)
             .sensoryFeedback(.success, trigger: hasPlayed) { _, played in played }
             .onAppear {
+                isOnScreen = true
                 Self.storage.hasSeenWelcome = false
-                if !isPlaying { isPlaying = true }
+                if !isPlaying { isPlaying = Self.playsIntro }
             }
+            .onDisappear { isOnScreen = false }
             .onChange(of: isPlaying) { _, playing in
-                // 看完、按 Esc、旁白的退出手势，库都会记下看过；窗口中途关掉不记，下次从头放。
-                if !playing, Self.storage.hasSeenWelcome { finish() }
+                // 看完、按 Esc、旁白的退出手势都算过了；窗口中途关掉不算，下次从头放。
+                // 不看库记没记“看过”：开头 1.5 秒里按 Esc 它停了却不记，会卡在这一页。
+                if !playing, isOnScreen { finish() }
             }
             .task {
                 // 前面 1.5 秒是标志在开屏底色上，等画面转暗了再出“跳过”。
@@ -117,6 +121,15 @@ struct WelcomeView: View {
     /// 库在标志化开之前就记“看过”，所以不能和 `seenKey` 用同一个，不然最后一段还没放完就切走了。
     private static let playedKey = "welcomeIntroPlayed"
     private static let storage = GlassIntroStorage(key: playedKey)
+
+    /// 跑单元测试时 App 只当宿主，不放开场，免得占着主线程和显卡。
+    private static var playsIntro: Bool {
+        #if DEBUG
+        !UITestLaunch.isUnitTest
+        #else
+        true
+        #endif
+    }
 
     /// 散开的符号会被描成玻璃，等于改了形状：只能用苹果没有限制用途的（`WelcomeTests` 对着系统名单核对）。
     static let fileSymbols = [

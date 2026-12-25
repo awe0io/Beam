@@ -469,6 +469,7 @@
 "matrix-rust-sdk 的 Swift 包" = "Swift package for matrix-rust-sdk";
 "验证表情的中文名" = "Chinese names of verification emoji";
 "Matrix 规范" = "Matrix specification";
+"许可全文" = "License Texts";
 "欢迎页的玻璃开场" = "Glass welcome intro";
 "头像吸进灵动岛" = "Avatar morphing into the Dynamic Island";
 "参照 Telegram iOS" = "Based on Telegram iOS";

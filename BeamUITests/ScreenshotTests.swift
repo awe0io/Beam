@@ -47,7 +47,7 @@ final class ScreenshotTests: XCTestCase {
             ("欢迎使用 Beam", "继续"), ("原画质发送", "继续"), ("手机电脑互通", "继续"), ("准备好了", "开始"),
         ].enumerated() {
             wait(for: app.staticTexts[page.0], "welcome page \(index + 1)", in: appearance)
-            Thread.sleep(forTimeInterval: 3)
+            Thread.sleep(forTimeInterval: 4)
             capture("4-welcome-\(index + 1)", appearance)
             app.buttons[page.1].firstMatch.tap()
         }
