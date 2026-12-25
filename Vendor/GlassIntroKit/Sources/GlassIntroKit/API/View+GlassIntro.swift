@@ -1,3 +1,4 @@
+// Modified by Beam: the intro is an accessibility container, so what is in it keeps its own frame.
 //===--- View+GlassIntro.swift - GlassIntroKit ------------------------------===//
 //
 // This source file is part of the GlassIntroKit open source project
@@ -103,6 +104,10 @@ private struct GlassIntroModifier: ViewModifier {
                         .id(run.id)
                     }
                     .ignoresSafeArea()
+                    // A container of its own: without one the action below is
+                    // merged into the only element showing, Skip, which then
+                    // reports the whole stage's frame.
+                    .accessibilityElement(children: .contain)
                     // VoiceOver's escape gesture skips, as Escape does on a
                     // Mac.
                     .accessibilityAction(.escape) {

@@ -135,7 +135,7 @@ final class SignInWalkthroughTests: XCTestCase {
     func testAppleButton() {
         for appearance in ["light", "dark"] {
             let app = launch(appearance, apple: true)
-            skipWelcome(app)
+            skipWelcome(app, byTouch: true)
             XCTAssertTrue(app.descendants(matching: .any)["apple-continue"].firstMatch.waitForExistence(timeout: 10), "no Apple button")
             Thread.sleep(forTimeInterval: 1)
             capture("apple-\(appearance)", app)
@@ -175,12 +175,17 @@ final class SignInWalkthroughTests: XCTestCase {
 
     /// 欢迎页底部“跳过”，直接到登录首屏。
     @MainActor
-    private func skipWelcome(_ app: XCUIApplication) {
+    private func skipWelcome(_ app: XCUIApplication, byTouch: Bool = false) {
         let skip = app.buttons["welcome-skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 40), "no welcome page")
         // 开头一直在但没显示、点不了，等它亮出来。
         let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: skip)
         XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 40), .completed, "skip never came up")
+        // 手指按看到的位置点（底部往上 34 + 22），不看系统报的框。
+        if byTouch {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -56)).tap()
+            return
+        }
         // 旁白和测试按这个框点：要在屏幕底部，拇指够得着的地方。
         XCTAssertGreaterThan(skip.frame.minY, app.frame.height * 0.8, "skip is not at the bottom: \(skip.frame)")
         skip.tap()

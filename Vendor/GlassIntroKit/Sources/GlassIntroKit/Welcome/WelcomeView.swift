@@ -124,8 +124,7 @@ struct WelcomeView: View {
             )
 
             // In the welcome from the start, like the pages' own buttons, and
-            // only faded: put in while the picture moves, it is reported to
-            // accessibility with the picture's frame rather than its own.
+            // only faded.
             if let skip {
                 WelcomeSkipButton(skip: skip, isRevealed: blackOpacity > 0 && currentPage < content.readyIndex)
                     .padding(.bottom, WelcomeBottom.skipPadding)
