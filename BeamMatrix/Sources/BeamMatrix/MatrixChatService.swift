@@ -48,6 +48,9 @@ public actor MatrixChatService: ChatService {
     private var myDevicesLookup: Task<String, Error>?
     /// 最近一次改屏蔽名单，后来的排在它后面。
     private var blockedUsersChange: Task<Void, Error>?
+    /// 正在核对“这是私聊”记上了没有，和这次运行里接受过的私聊邀请（会话 → 对方），见 `keepDirect`。
+    private var directChange: Task<Void, Never>?
+    private var acceptedDirects: [String: String] = [:]
     private var client: Client?
     private var syncService: SyncService?
     /// 推送规则，聊天静音没有只看它；变了（哪台设备上静音、取消静音都算）会叫 `pushRulesChanged`。跟着 `client` 一起建、
@@ -96,6 +99,9 @@ public actor MatrixChatService: ChatService {
     private var suspending: Task<Void, Never>?
     /// 发送队列里正在发的本地消息（事务 ID）。退到后台先等它们发完：Client 一 pause 发送就停了。
     private var sending = Set<String>()
+    /// 发送被 SDK 停掉、等着再开的会话，和连着没发成几次（见 `resendLater`）。
+    private var resendTasks: [String: Task<Void, Never>] = [:]
+    private var resendAttempts: [String: Int] = [:]
     /// 打开着的会话：放开 Client 时结束它们的消息流，界面回到前台重新打开。
     private var openChats: [WeakChat] = []
     /// 最近看过的几个会话不关：时间线留在内存里接着收更新，再进去马上就是最新的（消息 ID 不变，撤回也照样生效），
@@ -230,8 +236,8 @@ public actor MatrixChatService: ChatService {
         // 发送队列：订阅错误。
         handles.append(client.subscribeToSendQueueStatus(listener: SendQueueErrors()))
         // 正在发的（退到后台先等它们发完再放开 Client）。
-        if let handle = try? await client.subscribeToSendQueueUpdates(listener: SendQueueTracker { [weak self] update in
-            Task { await self?.track(update) }
+        if let handle = try? await client.subscribeToSendQueueUpdates(listener: SendQueueTracker { [weak self] roomID, update in
+            Task { await self?.track(update, in: roomID) }
         }) {
             handles.append(handle)
         }
@@ -506,6 +512,7 @@ public actor MatrixChatService: ChatService {
         roomListGeneration += 1
         awaitingRoomList = true
         sending = []
+        cancelResends()
         verificationSetupTask?.cancel()
         verificationSetupTask = nil
         verificationController?.setDelegate(delegate: nil)
@@ -523,16 +530,47 @@ public actor MatrixChatService: ChatService {
         suspended = true
     }
 
-    /// 发送队列的变化：记下正在发的。
-    private func track(_ update: RoomSendQueueUpdate) {
+    /// 发送队列的变化：记下正在发的；一时没发出去的过一会儿接着发。
+    private func track(_ update: RoomSendQueueUpdate, in roomID: String) {
         switch update {
         case .newLocalEvent(let id), .retryEvent(let id):
             sending.insert(id)
-        case .cancelledLocalEvent(let id), .sentEvent(let id, _), .sendError(let id, _, _):
+        case .cancelledLocalEvent(let id):
             sending.remove(id)
+        case .sentEvent(let id, _):
+            sending.remove(id)
+            resendAttempts[roomID] = nil
+        case .sendError(let id, _, let isRecoverable):
+            sending.remove(id)
+            if isRecoverable { resendLater(in: roomID) }
         default:
             break
         }
+    }
+
+    /// 断网、服务器一时出错：SDK 试三次（一两秒）不行就把这个会话的发送停掉，自己不会再开。断网了有重连后的
+    /// `refreshSendQueues` 接着；只有发送抖了一下、同步没断的话谁也不开，那条停在“没发出去”，后面的一直“发送中”
+    /// （实测）；表情回应、撤回没发成的，界面上连红色感叹号都没有。隔 2、4、8……60 秒再开，最多 6 次：传到一半断掉的
+    /// 大文件每次都要从头传，不没完没了地试。
+    private func resendLater(in roomID: String) {
+        let attempt = resendAttempts[roomID, default: 0]
+        guard syncedSinceReconnect, resendTasks[roomID] == nil, attempt < 6 else { return }
+        resendAttempts[roomID] = attempt + 1
+        resendTasks[roomID] = Task {
+            try? await Task.sleep(for: .seconds(min(60, 2 << attempt)))
+            guard !Task.isCancelled else { return }
+            resendTasks[roomID] = nil
+            guard !tornDown, syncedSinceReconnect, let room = try? client?.getRoom(roomId: roomID) else { return }
+            // 人数不对、有人换了身份没确认的照样不开。
+            gate.enableIfAllowed(room)
+        }
+    }
+
+    /// 断线、放开 Client、退出登录：不用自己再开了，重连后 `refreshSendQueues` 一起开。
+    private func cancelResends() {
+        for task in resendTasks.values { task.cancel() }
+        resendTasks = [:]
+        resendAttempts = [:]
     }
 
     /// 打开的会话记下来（弱引用），顺手清掉已经关了的。
@@ -580,6 +618,7 @@ public actor MatrixChatService: ChatService {
         await syncService?.stop()
         for handle in handles { handle.cancel() }
         handles = []
+        cancelResends()
         gate.stopAll()
         // 留着的会话拿着 Client，不放手数据库就关不掉、删不干净。
         warmRooms.removeAll()
@@ -833,6 +872,7 @@ public actor MatrixChatService: ChatService {
     /// 断线、出错、退到后台：本机的成员列表可能要过时了。要核对的会话先停住，等收到新数据再核对。
     private func markStale() {
         syncedSinceReconnect = false
+        cancelResends()
         gate.markStale()
     }
 
@@ -1028,7 +1068,7 @@ public actor MatrixChatService: ChatService {
         for room in client.rooms() where room.membership() == .invited {
             guard await room.isDirect(), (try? await room.inviter())?.userId == userID, room.activeMembersCount() <= 2,
                   await room.isEncrypted(), await Self.onlyMembers([credentials.userID, userID], in: room) else { continue }
-            do { try await room.join() } catch { throw ChatServiceError.failed(localized("没能加入和对方的聊天，请稍后再试")) }
+            guard await join(room, client: client) else { throw ChatServiceError.failed(localized("没能加入和对方的聊天，请稍后再试")) }
             return room.id()
         }
         do {
@@ -1183,18 +1223,8 @@ public actor MatrixChatService: ChatService {
     /// （本来就在里面，服务器当成已加入），再按“只有自己”核对。
     private func serverMyDevicesRoom(_ client: Client) async throws -> String? {
         let unreachable = ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试"))
-        guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { throw unreachable }
-        // 用户 ID、事件类型各当一段整体转义（和 BeamCore 的接口、server/tests 的 q() 一样）。
-        var request = URLRequest(url: base.appending(path: "_matrix/client/v3/user")
-            .appending(component: session.userId).appending(path: "account_data").appending(component: Self.myDevicesEventType))
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 15
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let status = (response as? HTTPURLResponse)?.statusCode
-        else { throw unreachable }
-        if status == 404 { return nil }
-        guard status == 200,
-              let object = try? JSONDecoder().decode([String: String].self, from: data),
+        guard let data = try await serverAccountData(Self.myDevicesEventType, client: client) else { return nil }
+        guard let object = try? JSONDecoder().decode([String: String].self, from: data),
               let id = object["room_id"]
         else { throw unreachable }
         let room: Room
@@ -1213,6 +1243,23 @@ public actor MatrixChatService: ChatService {
         rememberMyDevices(id)
         guard await Self.onlyMe(in: room, userID: credentials.userID) != false else { return nil }
         return id
+    }
+
+    /// 直接问服务器账号数据（SDK 的 `accountData` 只读本机，晚一步才同步到）。没写过（404）是 nil；连不上、出错就抛。
+    private func serverAccountData(_ type: String, client: Client) async throws -> Data? {
+        let unreachable = ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试"))
+        guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { throw unreachable }
+        // 用户 ID、事件类型各当一段整体转义（和 BeamCore 的接口、server/tests 的 q() 一样）。
+        var request = URLRequest(url: base.appending(path: "_matrix/client/v3/user")
+            .appending(component: session.userId).appending(path: "account_data").appending(component: type))
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let status = (response as? HTTPURLResponse)?.statusCode
+        else { throw unreachable }
+        if status == 404 { return nil }
+        guard status == 200 else { throw unreachable }
+        return data
     }
 
     /// 加入失败是不是因为这个房间确实进不去了（服务器回了 M_FORBIDDEN 或 M_NOT_FOUND）。
@@ -1244,7 +1291,46 @@ public actor MatrixChatService: ChatService {
     public func acceptInvite(roomID: String) async throws {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
-        do { try await room.join() } catch { throw ChatServiceError.failed(localized("没能加入，请稍后再试")) }
+        guard await join(room, client: client) else { throw ChatServiceError.failed(localized("没能加入，请稍后再试")) }
+    }
+
+    /// 接受邀请。私聊的邀请接受以后确认它还算私聊（见 `keepDirect`）。
+    private func join(_ room: Room, client: Client) async -> Bool {
+        // 加入以后就看不到邀请上写的“这是私聊”和是谁邀请的了，先记下来。
+        let inviter = await room.isDirect() ? (try? await room.inviter())?.userId : nil
+        do {
+            try await room.join()
+        } catch {
+            // SDK 加入以后还要把它记成私聊，那一步没成也会抛错：人已经进去了就算成功，私聊由下面补记。
+            guard room.membership() == .joined else { return false }
+        }
+        if let inviter { keepDirect(room.id(), with: inviter, client: client) }
+        return true
+    }
+
+    /// 接受私聊邀请以后，确认服务器的 `m.direct` 里记着它，没有就补上；不然它在自己这边从此是群聊。会漏的两种情况（都是实测）：
+    /// SDK 等加入的回应回来了才看“这是不是私聊邀请”，同步先带回“已加入”它就不记了（HTTP/1.1 的服务器上常见）；
+    /// 它又是照本机那份改完整份写回去，本机那份要等同步才更新，连着接受两个，后一个会把前一个盖掉。所以这次运行里接受过的一起核对。
+    /// 放在后台做，不耽误打开聊天；一次只改一个，免得互相盖掉。
+    private func keepDirect(_ roomID: String, with userID: String, client: Client) {
+        acceptedDirects[roomID] = userID
+        let previous = directChange
+        directChange = Task {
+            await previous?.value
+            for attempt in 0..<3 {
+                if attempt > 0 { try? await Task.sleep(for: .seconds(2 << attempt)) }
+                guard !tornDown, self.client === client else { return }
+                let chats = acceptedDirects.filter { (try? client.getRoom(roomId: $0.key))?.membership() == .joined }
+                do {
+                    let current = try await serverAccountData(DirectChats.eventType, client: client)
+                    guard let content = DirectChats.adding(chats, to: current) else { return }
+                    try await client.setAccountData(eventType: DirectChats.eventType, content: content)
+                    return
+                } catch {
+                    continue
+                }
+            }
+        }
     }
 
     public func declineInvite(roomID: String) async throws {
@@ -1308,6 +1394,7 @@ public actor MatrixChatService: ChatService {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         do { try await room.leave() } catch { throw ChatServiceError.failed(localized("没能退出，请稍后再试")) }
+        acceptedDirects[roomID] = nil
         warmRooms.remove(roomID)
         // 退出后再“忘掉”，列表里就不再有它；失败了也只是还留着一条已退出的记录。
         try? await room.forget()
@@ -2197,8 +2284,8 @@ final class MatrixChatRoom: ChatRoom {
         }
         publishViolations()
         guard violations.withLock({ $0.isEmpty }) else { return }
-        for id in state.identityBlockedSendIDs() {
-            _ = try? await timeline.retrySend(itemId: id, target: .event)
+        for (id, target) in state.identityBlockedSends() {
+            _ = try? await timeline.retrySend(itemId: id, target: target)
         }
         gate.enableIfAllowed(room)
     }
@@ -2222,8 +2309,18 @@ final class MatrixChatRoom: ChatRoom {
         }
     }
 
+    /// 太长的字服务器不收，排进队列以后重发多少次都一样，还把这个会话后面的消息全堵住（SDK 按顺序发，实测）：
+    /// 没排进去就先说，字还留在输入框里。
+    private func ensureFits(_ text: String, editing: Bool = false) throws {
+        guard !MessageText.fits(text, editing: editing) else { return }
+        throw ChatServiceError.failed(editing
+            ? localized("改后的文字太长，一条消息放不下（最多约 7500 字）。多出来的另发一条")
+            : localized("文字太长，一条消息放不下（最多约 1.5 万字）。分几段发，或者存成文件再发"))
+    }
+
     func send(text: String) async throws {
         try ensureAllowedToSend()
+        try ensureFits(text)
         do {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
             _ = try await timeline.send(msg: content)
@@ -2234,6 +2331,7 @@ final class MatrixChatRoom: ChatRoom {
 
     func send(text: String, replyingTo messageID: String) async throws {
         try ensureAllowedToSend()
+        try ensureFits(text)
         guard case .eventId(let eventID) = state.sendID(for: messageID) else { return try await send(text: text) }
         do {
             let content = try messageEventContentNew(msgtype: .text(content: TextMessageContent(body: text, formatted: nil)))
@@ -2245,6 +2343,7 @@ final class MatrixChatRoom: ChatRoom {
 
     func edit(messageID: String, text: String) async throws {
         try ensureAllowedToSend()
+        try ensureFits(text, editing: true)
         // 找不到也要说：静默返回的话界面当作改好了，改的字就丢了。
         guard let id = state.sendID(for: messageID) else { throw ChatServiceError.failed(localized("没改成，请稍后再试")) }
         do {
@@ -2268,10 +2367,10 @@ final class MatrixChatRoom: ChatRoom {
             }
             return
         }
-        // 先扔掉卡住的那次修改（已经发出去了就返回 false，不要紧），再按新的字改。
+        // 先扔掉卡住的那次修改（已经发出去了就返回 false，不要紧），再按新的字改。新的没改成，后面排着的消息也照样接着发。
         _ = try? await timeline.abortSend(itemId: id, target: .edit)
+        defer { gate.enableIfAllowed(room) }
         try await edit(messageID: messageID, text: text)
-        gate.enableIfAllowed(room)
     }
 
     func toggleReaction(_ key: String, messageID: String) async throws {
@@ -2553,13 +2652,22 @@ private final class TimelineState: TimelineListener {
         broadcast.send(messages)
     }
 
-    /// 因为对方身份变了没发出去的消息（确认后自动重发）。
-    func identityBlockedSendIDs() -> [EventOrTransactionId] {
-        snapshot.withLock { snapshot in
-            snapshot.items.compactMap { item in
-                guard let event = item.asEvent(),
-                      case .some(.sendingFailed(.identityViolations(_), _)) = event.localSendState else { return nil }
-                return event.eventOrTransactionId
+    /// 因为对方身份变了没发出去的消息、修改和表情回应（确认后自动重发）。
+    /// 哪一样漏了，它都会一直堵着这个会话后面的消息，修改和表情回应在界面上还没有“重发”可点。
+    func identityBlockedSends() -> [(EventOrTransactionId, SendTarget)] {
+        func isBlocked(_ sendState: EventSendState?) -> Bool {
+            if case .some(.sendingFailed(.identityViolations(_), _)) = sendState { true } else { false }
+        }
+        return snapshot.withLock { snapshot in
+            snapshot.items.flatMap { item -> [(EventOrTransactionId, SendTarget)] in
+                guard let event = item.asEvent() else { return [] }
+                var targets: [SendTarget] = []
+                if isBlocked(event.localSendState) { targets.append(.event) }
+                if isBlocked(event.editSendState) { targets.append(.edit) }
+                for reaction in event.reactions where reaction.senders.contains(where: { isBlocked($0.sendState) }) {
+                    targets.append(.reaction(key: reaction.key))
+                }
+                return targets.map { (event.eventOrTransactionId, $0) }
             }
         }
     }
@@ -2703,15 +2811,23 @@ enum MessageMapping {
         case .expiredAccessToken: localized("登录过期了，重新登录后再重发")
         case .missingMediaContent: localized("要发的文件已经不在了，只能删掉重新选")
         case .invalidMimeType: localized("这个文件类型发不了")
+        case .genericApiError where isTooLarge(error): localized("内容太大，服务器收不下，只能删掉")
         case .genericApiError: localized("没发出去，可以重发")
         }
     }
 
-    /// 文件已经不在了，重发也是失败，只给“删除”。
+    /// 文件已经不在了、服务器嫌太大：重发也是失败，只给“删除”。
     static func canRetry(_ error: QueueWedgeError) -> Bool {
         if case .missingMediaContent = error { return false }
         if case .invalidMimeType = error { return false }
-        return true
+        return !isTooLarge(error)
+    }
+
+    /// 服务器回了 413。SDK 只给一句英文：`the server returned an error: [413 / M_TOO_LARGE] …`，
+    /// 前面的反向代理自己拦下的是 `[413] <non-json bytes>`（自己的服务器上常见：nginx 默认只收 1 MB）。
+    static func isTooLarge(_ error: QueueWedgeError) -> Bool {
+        guard case .genericApiError(let message) = error else { return false }
+        return message.contains("[413")
     }
 
     static func fraction(_ progress: MediaUploadProgress) -> Double {
@@ -3397,14 +3513,14 @@ private final class SendQueueErrors: SendQueueRoomErrorListener {
 }
 
 private final class SendQueueTracker: SendQueueRoomUpdateListener {
-    private let handler: @Sendable (RoomSendQueueUpdate) -> Void
+    private let handler: @Sendable (String, RoomSendQueueUpdate) -> Void
 
-    init(_ handler: @escaping @Sendable (RoomSendQueueUpdate) -> Void) {
+    init(_ handler: @escaping @Sendable (String, RoomSendQueueUpdate) -> Void) {
         self.handler = handler
     }
 
     func onUpdate(roomId: String, update: RoomSendQueueUpdate) {
-        handler(update)
+        handler(roomId, update)
     }
 }
 

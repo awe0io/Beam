@@ -25,4 +25,26 @@ import Testing
         #expect(linked.first?.0 == "https://example.com")
         #expect(linked.first?.1 == URL(string: "https://example.com"))
     }
+
+    /// 写进 JSON 要转义的多占一个字节，汉字占三个；别的控制字符写成 `\u001b` 占六个。
+    @Test func countsBytesAsWrittenIntoJSON() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        for text in ["hello", "你好", "第一行\n第二行", #"他说 "行" \ 不行"#, "a\tb\r\nc", "\u{1b}[0m", "👍🏽"] {
+            // 去掉前后的引号。
+            let encoded = try encoder.encode(text).count - 2
+            #expect(MessageText.jsonBytes(of: text) == encoded, "\(text)")
+        }
+    }
+
+    /// 太长的服务器不收，还会堵住后面的消息：发之前就拦下。改消息时新的字要带两份，只能装一半。
+    @Test func refusesTextThatDoesNotFitInOneMessage() {
+        #expect(MessageText.fits(String(repeating: "a", count: 45_000)))
+        #expect(!MessageText.fits(String(repeating: "a", count: 45_001)))
+        #expect(MessageText.fits(String(repeating: "中", count: 15_000)))
+        #expect(!MessageText.fits(String(repeating: "中", count: 15_001)))
+        #expect(!MessageText.fits(String(repeating: "\n", count: 23_000)))
+        #expect(MessageText.fits(String(repeating: "中", count: 7_500), editing: true))
+        #expect(!MessageText.fits(String(repeating: "中", count: 7_501), editing: true))
+    }
 }
