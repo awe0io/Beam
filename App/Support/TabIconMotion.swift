@@ -1,7 +1,7 @@
 #if os(iOS)
 import UIKit
 
-/// 底栏“聊天”“文件”被选中时，图标的几个部件各自动一下（矢量逐帧，不是整个图标跳一下）。
+/// 底栏“聊天”被选中时，图标的几个部件各自动一下（矢量逐帧，不是整个图标跳一下）。
 ///
 /// 移植自用户自己的 Tempo（`apps/apple/iOS/TempoTabBarMotion.swift`）：线稿和动作写在
 /// `BeamTab-<图标>.json` 里（24×24 画板，只描边，解析见 `LineClip`），每帧画成模板图（颜色跟底栏走），
@@ -14,7 +14,7 @@ import UIKit
 @MainActor
 final class TabIconMotion {
     enum Icon: String, CaseIterable {
-        case chats, files
+        case chats
     }
 
     private static let artboard = CGRect(x: 0, y: 0, width: 24, height: 24)
