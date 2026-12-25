@@ -178,6 +178,11 @@ final class SignInWalkthroughTests: XCTestCase {
     private func skipWelcome(_ app: XCUIApplication) {
         let skip = app.buttons["welcome-skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 40), "no welcome page")
+        // 开头一直在但没显示、点不了，等它亮出来。
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: skip)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 40), .completed, "skip never came up")
+        // 旁白和测试按这个框点：要在屏幕底部，拇指够得着的地方。
+        XCTAssertGreaterThan(skip.frame.minY, app.frame.height * 0.8, "skip is not at the bottom: \(skip.frame)")
         skip.tap()
     }
 

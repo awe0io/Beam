@@ -35,6 +35,7 @@ extension View {
 /// Plain text, quieter than the button above it, with a full-size target.
 struct WelcomeSkipButton: View {
     let skip: GlassIntroSkip
+    let isRevealed: Bool
 
     var body: some View {
         Button(action: skip.action) {
@@ -45,6 +46,10 @@ struct WelcomeSkipButton: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .opacity(isRevealed ? 1 : 0)
+        .allowsHitTesting(isRevealed)
+        .disabled(!isRevealed)
+        .accessibilityHidden(!isRevealed)
         .accessibilityIdentifier("welcome-skip")
     }
 }
