@@ -85,6 +85,9 @@
 "要发的文件已经不在了，只能删掉重新选" = "The file is no longer available. Delete this message and choose the file again.";
 "这个文件类型发不了" = "This file type can't be sent.";
 "没发出去，可以重发" = "Not sent. You can resend it.";
+"内容太大，服务器收不下，只能删掉" = "It's too large for the server. You can only delete it.";
+"文字太长，一条消息放不下（最多约 1.5 万字）。分几段发，或者存成文件再发" = "The text is too long for one message (about 45,000 characters at most). Send it in parts, or as a file.";
+"改后的文字太长，一条消息放不下（最多约 7500 字）。多出来的另发一条" = "The edited text is too long for one message (about 22,000 characters at most). Send the rest as another message.";
 
 // 会话里有谁（发送前的核对）
 "正在核对这个会话里有谁，稍等一下再发。" = "Checking who's in this chat. Wait a moment before sending.";
