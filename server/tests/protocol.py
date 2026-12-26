@@ -941,6 +941,14 @@ class Suite:
         left = [e.get("state_key") for e in body.get("chunk", [])]
         check(left == [self.uid("alice")], f"成员列表应只剩自己：{left}")
 
+        # 自己在别的设备上删掉（退出再忘掉）：App 靠这几样说“你已经不在这个聊天里了”，不说成没核对清楚。
+        members = f"/_matrix/client/v3/rooms/{q(room)}/members?not_membership=leave"
+        self.expect(self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/leave", {}, "alice"), 200, what="alice 退出")
+        body = self.expect(self.call("GET", members, user="alice"), 200, what="退出后的 /members")
+        check(self.uid("alice") not in [e.get("state_key") for e in body.get("chunk", [])], f"退出后列表里不该有自己：{body}")
+        self.expect(self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/forget", {}, "alice"), 200, what="alice 忘掉")
+        self.expect(self.call("GET", members, user="alice"), 403, "M_FORBIDDEN", what="忘掉后的 /members")
+
     def set_blocked(self, user, *blocked):
         """写屏蔽名单（账号数据 m.ignored_user_list，整份覆盖），和 App 的 changeBlockedUsers 一样。"""
         self.expect(self.call("PUT", f"/_matrix/client/v3/user/{q(self.uid(user))}/account_data/m.ignored_user_list",

@@ -7,9 +7,10 @@ import urllib.error
 import urllib.request
 from email.message import EmailMessage
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
 import mailcode
-from mailcode import Codes, Limits, Rejected, Relay, code_mail, parse_link
+from mailcode import Codes, Limits, Mailer, NotSent, Rejected, Relay, code_mail, parse_link
 
 FROM = "noreply@beam.test"
 
@@ -158,6 +159,92 @@ class Limit(Base):
             self.deliver(to="b@example.com")
         self.clock.now += 86400
         self.deliver(to="b@example.com")
+
+    def fail(self, error, times):
+        def broken(_):
+            raise error
+        working, self.relay.mailer = self.relay.mailer, broken
+        for _ in range(times):
+            with self.assertRaises(Rejected) as caught:
+                self.relay.handle(FROM, ["a@example.com"], tuwunel_mail())
+            self.assertEqual(caught.exception.code, "451 4.4.0")
+        self.relay.mailer = working
+
+    def test_mail_that_never_left_does_not_count(self):
+        self.deliver()
+        self.fail(NotSent(), 9)
+        for _ in range(4):
+            self.deliver()
+        with self.assertRaises(Rejected):
+            self.deliver()
+        self.assertEqual(len(self.relay.limits.total), 5)
+
+    def test_unclear_or_refused_address_still_counts(self):
+        self.fail(smtplib.SMTPServerDisconnected(), 2)
+        self.fail(smtplib.SMTPRecipientsRefused({}), 3)
+        with self.assertRaises(Rejected) as caught:
+            self.deliver()
+        self.assertEqual(caught.exception.code, "450 4.7.1")
+
+    def test_give_back_after_it_expired(self):
+        limits = Limits(clock=self.clock)
+        taken = limits.take("a@example.com")
+        self.clock.now += 86400
+        limits.take("b@example.com")
+        limits.give_back(taken)
+        self.assertEqual((len(limits.total), len(limits.addresses)), (1, 1))
+
+
+class FakeServer:
+    """按 fail 里写的在某一步出错的 smtplib.SMTP。"""
+
+    def __init__(self, **fail):
+        self.fail, self.closed = fail, False
+
+    def __call__(self, *_, **__):
+        self.step("connect")
+        return self
+
+    def step(self, name):
+        if name in self.fail:
+            raise self.fail[name]
+
+    def login(self, *_):
+        self.step("login")
+
+    def send_message(self, _):
+        self.step("send")
+
+    def quit(self):
+        self.step("quit")
+
+    def close(self):
+        self.closed = True
+
+
+class Send(unittest.TestCase):
+    def send(self, **fail):
+        server = FakeServer(**fail)
+        with mock.patch.object(smtplib, "SMTP", server):
+            try:
+                Mailer("mail.test", 25, "none", "user", "password")(EmailMessage())
+            finally:
+                self.assertEqual(server.closed, "connect" not in fail)
+
+    def test_knows_when_nothing_was_sent(self):
+        for fail in ({"connect": ConnectionRefusedError()}, {"login": smtplib.SMTPAuthenticationError(535, b"no")},
+                     {"send": smtplib.SMTPSenderRefused(451, b"later", FROM)}, {"send": smtplib.SMTPDataError(451, b"later")}):
+            with self.subTest(fail), self.assertRaises(NotSent):
+                self.send(**fail)
+
+    def test_other_failures_are_not_called_unsent(self):
+        for error in (smtplib.SMTPServerDisconnected(), TimeoutError(), smtplib.SMTPDataError(554, b"spam"),
+                      smtplib.SMTPRecipientsRefused({})):
+            with self.subTest(error), self.assertRaises(type(error)):
+                self.send(send=error)
+
+    def test_trouble_saying_goodbye_is_not_a_failure(self):
+        self.send(quit=smtplib.SMTPResponseException(451, b"bye"))
 
 
 class Http(Base):

@@ -3206,6 +3206,7 @@ final class MembershipGate: Sendable {
     static let myDevicesText = localized("“我的设备”里有了别人，发的东西他们也能看到，先不让发。回到聊天列表重新打开“我的设备”会换一个新的。")
     static let crowdText = localized("这个对话里不止你们两个人了，发的东西其他人也能看到，先不让发。")
     static let aloneText = localized("对方已经不在这个聊天里了，发了也收不到。想接着聊，重新添加好友会开一个新的。")
+    static let leftText = localized("你已经不在这个聊天里了，可能是在别的设备上删掉的，发不出去。想接着聊，重新添加好友会开一个新的。")
     static let swappedText = localized("这个对话里的人换了，不是原来那位，先不让发。")
     static let identityText = localized("有人的加密身份变了，先在上面确认是本人再发。")
     /// 没有订阅撑着的“有人没确认”：窗口没确认就关了，或者上次 App 被杀掉前记在文件里的。
@@ -3529,7 +3530,7 @@ final class MembershipGate: Sendable {
         state.withLock { $0.active = true }
     }
 
-    /// 会话信息一直在变（未读数等），人数或成员变了才重新核对。
+    /// 会话信息一直在变（未读数等），人数、成员变了，或者自己不在里面了才重新核对。
     private func infoChanged(_ id: String, fingerprint: [String]) {
         let changed = state.withLock { state -> Bool in
             guard var watched = state.watched[id], watched.fingerprint != fingerprint else { return false }
@@ -3540,8 +3541,9 @@ final class MembershipGate: Sendable {
         if changed { verify(id) }
     }
 
+    /// 自己的状态也算：在别的设备上删掉聊天时，服务器只说“你退出了”，不带新的人数。
     static func fingerprint(of info: RoomInfo) -> [String] {
-        [String(info.activeMembersCount), String(info.joinedMembersCount), String(info.invitedMembersCount)]
+        [String(describing: info.membership), String(info.activeMembersCount), String(info.joinedMembersCount), String(info.invitedMembersCount)]
             + info.heroes.map(\.userId).sorted()
     }
 
@@ -3603,17 +3605,28 @@ final class MembershipGate: Sendable {
     /// `server` 时只认服务器的 `/members`（绕过 SDK 的成员缓存：缓存拉过一次就不会再拉）：问不到就算没核对清楚，
     /// 不退回本机缓存（#118 第二轮：排在后面的私聊离线时多了人，旧缓存人数照样对得上）。
     private static func check(_ watched: Watched, server: Bool = false) async -> String? {
+        // 同步已经说了自己不在里面（在别的设备上删掉了、被移出）：不用再问，问了也只会被拒绝。
+        switch watched.room.membership() {
+        case .left, .banned: return leftText
+        case .joined, .invited, .knocked: break
+        }
         var result: Set<String>?
-        if server {
-            result = await serverOthers(in: watched)
-        } else {
+        if !server {
             result = await others(in: watched, network: false)
             // 本机的成员列表可能不全（有自己、但少了别人）：和会话报的人数（已加入 + 被邀请）对不上就问服务器。
             if let cached = result, UInt64(cached.count + 1) != watched.room.activeMembersCount() { result = nil }
             if result == nil { result = await others(in: watched, network: true) }
+            // 私聊里只剩自己：说“对方不在了”之前问一次服务器。刚建好的聊天，邀请可能还没同步下来。
+            if watched.limit > 1, result?.isEmpty == true { result = nil }
         }
-        // 私聊里只剩自己：说“对方不在了”之前问一次服务器。刚建好的聊天，邀请可能还没同步下来。
-        if watched.limit > 1, !server, result?.isEmpty == true { result = await serverOthers(in: watched) }
+        // SDK 拿不到时也直接问一次：分得出是没连上，还是自己已经不在里面（离线期间在别的设备上删掉的，同步不会再提它）。
+        if result == nil {
+            switch await askServer(watched) {
+            case .others(let users): result = users
+            case .notMember: return leftText
+            case .unknown: break
+            }
+        }
         guard let others = result else { return unknownText }
         if watched.limit == 1 { return others.isEmpty ? nil : myDevicesText }
         if others.count > 1 { return crowdText }
@@ -3624,10 +3637,9 @@ final class MembershipGate: Sendable {
         return rooms.contains { $0.id() == watched.room.id() } ? nil : swappedText
     }
 
-    /// 直接问服务器（`GET /rooms/{id}/members?not_membership=leave`）：除了自己以外已加入或被邀请的人。
-    /// 拿不到（断网、令牌过期）或者里面没有自己时是 nil（算没核对清楚，过一会儿再问）。
-    private static func serverOthers(in watched: Watched) async -> Set<String>? {
-        guard let session = try? watched.client.session(), let base = URL(string: session.homeserverUrl) else { return nil }
+    /// 直接问服务器（`GET /rooms/{id}/members?not_membership=leave`）。
+    private static func askServer(_ watched: Watched) async -> ServerMembers {
+        guard let session = try? watched.client.session(), let base = URL(string: session.homeserverUrl) else { return .unknown }
         var url = base.appending(path: "_matrix/client/v3/rooms").appending(component: watched.room.id())
             .appending(path: "members")
         url.append(queryItems: [URLQueryItem(name: "not_membership", value: "leave")])
@@ -3635,20 +3647,9 @@ final class MembershipGate: Sendable {
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 15
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let chunk = body["chunk"] as? [[String: Any]]
-        else { return nil }
-        var others: Set<String> = []
-        var sawMe = false
-        for event in chunk where event["type"] as? String == "m.room.member" {
-            guard let user = event["state_key"] as? String,
-                  let membership = (event["content"] as? [String: Any])?["membership"] as? String,
-                  membership == "join" || membership == "invite"
-            else { continue }
-            if user == watched.me { sawMe = true } else { others.insert(user) }
-        }
-        return sawMe ? others : nil
+              let status = (response as? HTTPURLResponse)?.statusCode
+        else { return .unknown }
+        return ServerMembers(status: status, body: data, me: watched.me)
     }
 
     /// 除了自己以外，已加入或被邀请的人。拿不到、或者列表里没有自己（不完整）时是 nil。
@@ -3670,6 +3671,41 @@ final class MembershipGate: Sendable {
         let broadcast = Broadcast<String?>()
         state.broadcasts[roomID] = broadcast
         return broadcast
+    }
+}
+
+/// 服务器对“这个会话里有谁”的回答。
+enum ServerMembers: Equatable {
+    /// 除了自己以外已加入或被邀请的人。
+    case others(Set<String>)
+    /// 自己已经不在里面了。
+    case notMember
+    /// 没问到（断网、令牌过期、服务器出错），过一会儿再问。
+    case unknown
+
+    /// 退出后服务器照样给成员列表，只是里面没有自己；退出又忘掉（Beam 删聊天就是这样）之后回 403 `M_FORBIDDEN`。
+    /// 两种都在 tuwunel 上核实过（server/tests/protocol.py 的 t_direct_chat）。
+    /// 403 要认 errcode：中间的代理也可能回 403，那不算。
+    init(status: Int, body: Data, me: String) {
+        let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        if status == 403, json?["errcode"] as? String == "M_FORBIDDEN" {
+            self = .notMember
+            return
+        }
+        guard status == 200, let chunk = json?["chunk"] as? [[String: Any]] else {
+            self = .unknown
+            return
+        }
+        var others: Set<String> = []
+        var sawMe = false
+        for event in chunk where event["type"] as? String == "m.room.member" {
+            guard let user = event["state_key"] as? String,
+                  let membership = (event["content"] as? [String: Any])?["membership"] as? String,
+                  membership == "join" || membership == "invite"
+            else { continue }
+            if user == me { sawMe = true } else { others.insert(user) }
+        }
+        self = sawMe ? .others(others) : .notMember
     }
 }
 
