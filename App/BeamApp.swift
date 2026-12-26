@@ -16,7 +16,10 @@ struct BeamApp: App {
             UserDefaults.standard.removeObject(forKey: WelcomeView.seenKey)
             UserDefaults.standard.removeObject(forKey: AppAppearance.storageKey)
         }
+        if UITestLaunch.isUnitTest { return }
         #endif
+        // 没登录就要用到登录首屏的粒子，编译着色器先在后台做。
+        if app.session == nil { DustKit.warmUp() }
     }
 
     private var resolvedColorScheme: ColorScheme? {
@@ -76,8 +79,8 @@ struct RootView: View {
     /// 启动第一屏是不是直接落在登录页：是的话登录页从开屏正中的标志直接接续动画；
     /// 只要先经过了欢迎页、主界面或钥匙串恢复页，之后再进登录页都不走开屏位移。
     @State private var canHandOffFromLaunch = true
-    /// 刚看完欢迎页：屏幕正中留着多大的标志，登录页就从多大接手。进过别的页面就作废。
-    @State private var welcomeMarkSize: CGFloat?
+    /// 刚看完欢迎页：登录页在它底下就位，粒子从写好的那个字散开。进过别的页面就作废。
+    @State private var welcomeWord: Path?
     #if os(iOS)
     /// 刚启动或刚从后台回来：开着应用锁就自动弹一次 Face ID。验证弹窗本身也会让窗口
     /// 变成非活跃再回来，只认从后台回来的那次，取消了就等用户点“解锁”，不反复弹。
@@ -103,14 +106,14 @@ struct RootView: View {
         #endif
     }
 
-    /// 登录页接手时屏幕正中的标志有多大：刚看完欢迎页是欢迎页的，启动直接进登录页是开屏的，其余没有。
-    private var signInLaunchMarkSize: CGFloat? {
-        if let welcomeMarkSize { return welcomeMarkSize }
+    /// 登录首屏的粒子从哪儿来：刚看完欢迎页是那个字，启动直接进登录页是开屏的标志，其余没有。
+    private var signInArrival: DustArrival? {
+        if let welcomeWord { return reduceMotion ? nil : .word(welcomeWord) }
         #if os(iOS)
         #if DEBUG
         if UITestLaunch.isActive { return nil }
         #endif
-        return canHandOffFromLaunch ? SignInView.splashMarkSize : nil
+        return canHandOffFromLaunch ? .mark(SignInView.splashMarkSize) : nil
         #else
         return nil
         #endif
@@ -118,7 +121,7 @@ struct RootView: View {
 
     private func endLaunchHandOff() {
         canHandOffFromLaunch = false
-        welcomeMarkSize = nil
+        welcomeWord = nil
     }
 
     var body: some View {
@@ -138,24 +141,24 @@ struct RootView: View {
                     .transition(.opacity)
                     .onAppear { endLaunchHandOff() }
             } else if !hasSeenWelcome {
-                // 看完或跳过时，欢迎页最后一帧和登录页第一帧是同一个画面（正中一颗标志），直接换，不做转场；
-                // 减弱动态效果时没有这颗标志，淡过去。
-                WelcomeView { markSize in
-                    withAnimation(reduceMotion ? Motion.standard(true) : nil) {
-                        welcomeMarkSize = reduceMotion ? nil : markSize
-                        hasSeenWelcome = true
-                    }
+                // 放完了：欢迎页盖在已经就位的登录页上淡掉，玻璃字化开时底下同一个位置就是粒子。
+                WelcomeView { word in
+                    welcomeWord = word
+                    hasSeenWelcome = true
                 }
                 .transition(.opacity)
+                .zIndex(2)
                 .onAppear { canHandOffFromLaunch = false }
             } else {
                 // 登录成功：键盘当场收起，整页有确定终点地放大一点淡出（不拖弹簧长尾），露出下面的主界面。
-                SignInView(launchMarkSize: signInLaunchMarkSize)
+                SignInView(arrival: signInArrival)
                     .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.04))))
+                        insertion: welcomeWord == nil ? .opacity : .identity,
+                        removal: .opacity.combined(with: .scale(scale: 1.04))))
                     .zIndex(1)
             }
         }
+        .animation(.easeInOut(duration: reduceMotion ? 0.25 : 0.6), value: hasSeenWelcome)
         .animation(Motion.launch(reduceMotion), value: app.session)
         .animation(Motion.standard(reduceMotion), value: app.restoreProblem)
         .animation(Motion.standard(reduceMotion), value: app.accountLocked)
@@ -166,8 +169,6 @@ struct RootView: View {
         .accessibilityHidden(showsLock)
         #endif
         .task { await app.validateSession() }
-        // 看欢迎页的时候就先问好，进登录页时按钮已经在了。
-        .task { if app.session == nil { await app.refreshAppleOffer() } }
         // 系统相机扫好友二维码（https://beam.awe0.com/u/<账户 ID>）：未登录或锁着时先暂存，进主界面解锁后弹确认。
         .onOpenURL { IncomingContactLinks.shared.handle($0) }
         #if os(macOS)

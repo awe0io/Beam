@@ -51,6 +51,9 @@ xcodebuild test-without-building \
 kill -INT "$recorder" 2>/dev/null || true
 wait "$recorder" || true
 recorder=""
+# 输入框什么时候拿到、丢掉焦点，是谁收的（SteadyTextField 只在 UI 测试里记）。
+xcrun simctl spawn "$udid" log show --last 30m --style compact \
+  --predicate 'subsystem == "io.awe0.beam" AND category == "focus"' > "$OUT/focus.log" 2>&1 || true
 [[ ! -d "$result" ]] || export_screenshots "$result" "$OUT"
 
 exit "$status"

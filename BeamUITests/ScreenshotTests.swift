@@ -56,20 +56,13 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func signIn(_ appearance: String) {
         let app = launch(appearance, signedIn: false)
-        // 欢迎页一页页走完：每页等字出来、画面停稳再截（写字、散开那两页要 4 秒多）。
-        for (index, page) in [
-            ("欢迎使用 Beam", "继续"), ("端到端加密", "继续"), ("什么都能发", "继续"), ("原画质，不压缩", "继续"),
-            ("手机电脑互通", "继续"), ("消息稳稳送到", "继续"), ("聊天可以上锁", "继续"), ("准备好了", "开始"),
-        ].enumerated() {
-            wait(for: app.staticTexts[page.0], "welcome page \(index + 1)", in: appearance)
-            Thread.sleep(forTimeInterval: 4)
-            capture("4-welcome-\(index + 1)", appearance)
-            app.buttons[page.1].firstMatch.tap()
-        }
+        // 欢迎页：玻璃写“hello”，写完自己进登录首屏。
+        Thread.sleep(forTimeInterval: 5)
+        capture("4-welcome", appearance)
         // 默认用 Beam 的服务器、不提服务器，首屏是“登录或注册”一个入口。
         wait(for: app.buttons["signin-mode-email"], "the sign-in mode step", in: appearance)
-        // 等品牌光束开场动画播完停稳。
-        Thread.sleep(forTimeInterval: 1)
+        // 等粒子聚成标志。
+        Thread.sleep(forTimeInterval: 4)
         capture("5-signin", appearance)
         app.terminate()
     }

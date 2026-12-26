@@ -3,23 +3,22 @@ import SwiftUI
 import UIKit
 #endif
 
-/// 登录 / 注册：走干净克制的简洁路线，靠精准的位置、留白档位和字号深浅拉开主次，
-/// 把全部品牌动效集中在 Beam 图标那道“25.6° 折射光束”与输入框底边的“光束导轨”上。
+/// 登录 / 注册。首屏和每一步共用背后一块粒子画布（`Support/Dust`，手指能拨动），粒子一直在，只是换图形。
 ///
-/// - 首屏（`.mode`）：`160pt` 双层动态标志 + `44pt Bold` 名字 + `17pt` 二级定位语 + 定宽 `280×52` 的“登录或注册”和苹果登录，
-///   底部 `13pt` 细边小胶囊放明显弱一级的“用自己的服务器”；整组按视觉稳态比例排布，中间不扯空。
-/// - 分步填写（有哪些步、先后见 `SignInModel.flow`）：照 Muse 的登录页排（用户 2026-12-22 定）：
-///   标志在标题正上方，标题居中，下面紧跟输入框、说明/报错和居中的 `220×44` 提交胶囊，一组落在上半屏；
-///   各步同一个高度，换步骤不跳，提交按钮始终在键盘上面。
+/// - 首屏（`.mode`）：照 elory.ai 的等候页排（用户 2026-12-25 定）：粒子拼的标志、名字、一句话、
+///   `320×50` 的主按钮、苹果登录、条款，最下面是弱一级的“用自己的服务器”；整组竖直居中，间距跟着屏幕高度走。
+/// - 分步填写（有哪些步、先后见 `SignInModel.flow`）：粒子变成这一步的样子（用户 2026-12-25 选的）：邮箱是信封，
+///   验证码是纸飞机，密码是锁，姓名是人像。下面依次是标题、做完的小条、标签会上浮的输入框、当场打勾的规则（`SignInRules.swift`）、
+///   和首屏一样的 `320×50` 主按钮；各步同一个高度，换步骤不跳。左上角有底色的返回键一直在，从屏幕左边往右划也能返回。
 /// - iOS 上换步骤、等服务器、报错时键盘全程不掉（`SteadyTextField`）；退回首屏或登录成功时当场收起键盘。
 struct SignInView: View {
-    /// 从开屏（132pt）或欢迎页接手时，屏幕正中那颗标志的边长：标志先停在同一帧，点亮光束后再平滑收拢上移到首屏位置。
-    /// nil 就直接显示首屏。
-    let launchMarkSize: CGFloat?
+    /// 从开屏或欢迎页接手时，粒子从那颗标志、那个字的位置出发；nil 就从四周聚过来，字和按钮直接在。
+    private let arrival: DustArrival?
 
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var model = SignInModel()
     /// 密码框右侧的小眼睛：换步骤时自动收起，不把明文留在屏幕上。
@@ -28,30 +27,36 @@ struct SignInView: View {
     @State private var isShowingQRSignIn = false
 
     @State private var shakes = 0
-    @State private var typingPulse = 0
     @State private var focusRequests = 0
-    /// 开屏接手时的两段节奏：先在正中点亮光束，再上移并展开首屏内容。
-    @State private var launchSettled = true
-    @State private var landingRevealed = true
-    /// 没有键盘时这一页有多高：填写页的位置和标志大小按它算，各步键盘高矮不一，位置也不动。
-    @State private var fullHeight: CGFloat = 0
+    @State private var dust: DustField
+    /// 接手时名字和按钮晚一点出来，先看粒子聚成标志。
+    @State private var landingRevealed: Bool
+    /// 开屏正中那颗实心标志还盖在粒子上面，马上化开。
+    @State private var showsSolidMark: Bool
+    /// 首屏已经露全，可以联网了。
+    @State private var isSettled = false
+    /// 标题到主按钮这一组、按钮下面的次要按钮和条款各有多高：剩下的空按它们分。
+    @State private var formHeight: CGFloat = 288
+    @State private var extrasHeight: CGFloat = 0
+    /// 填写页的内容有多高：放得下就不滚，空白处的手指归粒子。
+    @State private var stepHeight: CGFloat = 0
 
     #if os(macOS)
     @FocusState private var focusedStep: SignInModel.Step?
     #endif
 
     private static let pageMargin: CGFloat = 24
-    /// 首屏内容少，标志、字、按钮都比填写页大一档，不然四周太空（用户 2026-12-23 定）。
-    private static let heroMarkSize: CGFloat = 160
-    private static let landingButtonSize = CGSize(width: 280, height: 52)
+    private static let landingButtonSize = CGSize(width: 320, height: 50)
     private static let landingButtonSpacing: CGFloat = 12
     /// 系统开屏上标志的边长（`LaunchLogo`）。
     static let splashMarkSize: CGFloat = 132
 
-    init(launchMarkSize: CGFloat? = nil) {
-        self.launchMarkSize = launchMarkSize
-        _launchSettled = State(initialValue: launchMarkSize == nil)
-        _landingRevealed = State(initialValue: launchMarkSize == nil)
+    init(arrival: DustArrival? = nil) {
+        self.arrival = arrival
+        _dust = State(initialValue: DustField(arrival: arrival ?? .sky))
+        _landingRevealed = State(initialValue: arrival == nil)
+        let startsFromMark = if case .mark = arrival { true } else { false }
+        _showsSolidMark = State(initialValue: startsFromMark)
     }
 
     private var isServerBusy: Bool {
@@ -63,23 +68,25 @@ struct SignInView: View {
             .sensoryFeedback(.success, trigger: model.confirmations)
             .sensoryFeedback(.warning, trigger: shakes)
             .sensoryFeedback(.selection, trigger: model.step)
-            .onAppear {
-                model.serverTextChanged(using: app)
-                Task { await app.refreshAppleOffer() }
-                if launchMarkSize != nil {
-                    Task { await playLaunchHandoff() }
-                }
-            }
+            .task { await settle() }
+            // 国行 iPhone 上刚点了“允许联网”：弹窗收起、网络通了，各再问一次。
+            .onChange(of: scenePhase) { _, phase in if phase == .active { askServer() } }
+            .onReceive(NotificationCenter.default.publisher(for: NetworkStatus.didReconnect)) { _ in askServer() }
             .onChange(of: model.step) { _, newStep in
                 showsPassword = false
+                dust.show(newStep.form)
                 if newStep == .mode {
                     dismissKeyboard()
                 } else {
+                    // 首屏看过了，填写页不再占一行。
+                    app.dismissSignInNotice()
                     #if os(macOS)
                     focusedStep = newStep
                     #endif
                 }
             }
+            .onChange(of: isServerBusy) { _, busy in dust.isBusy = busy }
+            .onChange(of: shakes) { dust.alarm() }
             .onChange(of: app.session != nil) { _, signedIn in
                 if signedIn {
                     dismissKeyboard()
@@ -116,7 +123,7 @@ struct SignInView: View {
     private var watchingInputs: some View {
         stages
             .onChange(of: model.serverText) {
-                typingPulse += 1
+                if model.step == .server { dust.nudge() }
                 app.dismissSignInNotice()
                 model.serverTextChanged(using: app)
             }
@@ -153,13 +160,33 @@ struct SignInView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background {
-            Color.clear
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                .ignoresSafeArea(.keyboard)
-        }
+        .background { dustLayer }
         .background(Color.beamChatBackground.ignoresSafeArea())
+        .overlay {
+            if showsSolidMark, case .mark(let side) = arrival, !reduceMotion {
+                Image("LaunchLogo")
+                    .resizable()
+                    .frame(width: side, height: side)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }
         .animation(Motion.brand(reduceMotion), value: model.step == .mode)
+    }
+
+    /// 粒子画布铺满整个窗口：从开屏、欢迎页飞过来，被手指带走，都不会被裁掉。
+    @ViewBuilder
+    private var dustLayer: some View {
+        if let canvas = dust.canvas {
+            DustView(canvas: canvas)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { dust.canvasMoved(to: $0) }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     /// 首屏与分步页切换：退场 0.10 秒先走完，进场延迟 0.09 秒再出来，新旧两屏文字绝不叠在一起。
@@ -173,27 +200,42 @@ struct SignInView: View {
         )
     }
 
+    /// 首屏露全、粒子聚好以后才第一次联网：国行 iPhone 的联网权限弹窗跟着第一次请求弹，
+    /// 不能盖在开屏和 hello 上（用户 2026-12-25 定）。在这之前别的地方也不许联网。
+    private func settle() async {
+        guard !isSettled else { return }
+        if arrival != nil { await playLaunchHandoff() }
+        try? await Task.sleep(for: .seconds(arrival == nil || reduceMotion ? 0.6 : 1.2))
+        guard !Task.isCancelled else { return }
+        isSettled = true
+        NetworkStatus.shared.start()
+        askServer()
+    }
+
+    /// 后台先问好服务器用不用邮箱登录、有没有苹果登录。问到了就不再问。
+    private func askServer() {
+        guard isSettled, model.step == .mode, !model.isWorking, !model.serverCheck.isFound else { return }
+        model.serverTextChanged(using: app)
+        Task { await app.refreshAppleOffer() }
+    }
+
     private func playLaunchHandoff() async {
-        // 先和系统开屏（或欢迎页最后）保持同一帧并触发光束射入，随后平滑上移展开首屏。
-        try? await Task.sleep(for: .milliseconds(340))
-        withAnimation(Motion.brand(reduceMotion)) {
-            launchSettled = true
-        }
-        try? await Task.sleep(for: .milliseconds(100))
-        withAnimation(Motion.standard(reduceMotion)) {
-            landingRevealed = true
-        }
+        // 实心标志先盖住一小会儿，等画布画出第一帧再化开。
+        try? await Task.sleep(for: .milliseconds(120))
+        withAnimation(.easeOut(duration: 0.35)) { showsSolidMark = false }
+        try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 780))
+        withAnimation(.easeOut(duration: reduceMotion ? 0.2 : 0.5)) { landingRevealed = true }
     }
 
     private func inputEdited() {
-        typingPulse += 1
+        dust.nudge()
         model.inputChanged()
         app.dismissSignInNotice()
     }
 
     private func dismissKeyboard() {
         #if os(iOS)
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        SteadyTextField.dismissKeyboard()
         #endif
     }
 }
@@ -202,93 +244,97 @@ struct SignInView: View {
 
 extension SignInView {
     private func landingStage(in proxy: GeometryProxy) -> some View {
-        let markSize = Self.heroMarkSize
-        let noticeAllowance: CGFloat = app.signInNotice == nil ? 0 : 60
-        let buttons = CGFloat(landingButtonCount)
-        // 标志、名字、定位语、服务器入口，加上中间的间距，再加几颗按钮。
-        let estimatedHeight: CGFloat = markSize + 235 + noticeAllowance
-            + buttons * Self.landingButtonSize.height + (buttons - 1) * Self.landingButtonSpacing
-        // 按 0.38 : 0.62 落在视觉稳态中心：既不顶天立地扯出大空白，也不下坠。
-        let heroTop = max(24, (proxy.size.height - estimatedHeight) * 0.38)
-        // 系统开屏的几何中心（换算到安全区局部坐标），让第 0 帧与 UILaunchScreen 严丝合缝。
-        let fullScreenMidY = (proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom) * 0.5
-            - proxy.safeAreaInsets.top
-        let restingMarkMidY = heroTop + noticeAllowance + markSize * 0.5
-        let launchOffset = (launchSettled || reduceMotion) ? 0 : (fullScreenMidY - restingMarkMidY)
-        let launchScale = (launchSettled || reduceMotion) ? 1 : ((launchMarkSize ?? markSize) / markSize)
-
-        return ScrollView {
-            VStack(spacing: 0) {
-                Color.clear.frame(height: heroTop)
-
-                if let notice = app.signInNotice {
-                    noticeBanner(notice)
-                        .padding(.bottom, 16)
-                        .opacity(landingRevealed ? 1 : 0)
-                }
-
-                // 1. 品牌主体组（组内紧：标志 → 12pt → 44pt 标题 → 8pt → 17pt 定位语）
-                BrandMarkView(
-                    size: markSize,
-                    isWorking: model.isWorking,
-                    strikeTrigger: model.confirmations,
-                    deflectTrigger: shakes,
-                    clearsBeforeFirstStrike: launchMarkSize != nil
-                )
-                .scaleEffect(launchScale)
-                .offset(y: launchOffset)
-                .zIndex(1)
-
-                VStack(spacing: 8) {
-                    Text(verbatim: "Beam")
-                        .font(.system(size: 44, weight: .bold))
-                        .foregroundStyle(.primary)
-                    Text("端到端加密聊天，原画质互传")
-                        .font(.system(size: 17))
-                        .foregroundStyle(.beamSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.top, 12)
-                .opacity(landingRevealed ? 1 : 0)
-                .offset(y: landingRevealed || reduceMotion ? 0 : 10)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-
-                // 2. 入口按钮组（组间松：40pt；定宽 280×52 对齐，组内 12pt）
-                modeActions
-                    .padding(.top, 40)
-                    .opacity(landingRevealed ? 1 : 0)
-                    .offset(y: landingRevealed || reduceMotion ? 0 : 14)
-
-                if let error = model.error {
-                    Label(error, systemImage: "exclamationmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(Color.beamDanger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 12)
-                        .transition(.opacity)
-                        .accessibilityIdentifier("signin-error")
-                }
-
-                // 点一下苹果登录可能就注册好了，条款要在这儿就看得到。
-                LegalLinksText(prefix: String(localized: "继续即表示同意"), alignment: .center)
-                    .padding(.top, 14)
-                    .opacity(landingRevealed ? 1 : 0)
-
-                // 3. 第三层级入口（再松 20pt，13pt 细边小胶囊，视觉权重明显弱一级）
-                serverEntryFooter
-                    .padding(.top, 20)
-                    .padding(.bottom, 24)
-                    .opacity(landingRevealed ? 1 : 0)
-                    .offset(y: landingRevealed || reduceMotion ? 0 : 14)
+        ZStack {
+            DustTouchSurface(field: dust)
+                .ignoresSafeArea()
+            // 放得下就不用滚动容器，手指拖动全归粒子；字号调大放不下了才滚。
+            ViewThatFits(in: .vertical) {
+                landingColumn(in: proxy)
+                ScrollView { landingColumn(in: proxy).padding(.vertical, 16) }
+                    .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, Self.pageMargin)
-            .frame(maxWidth: 440)
-            .frame(maxWidth: .infinity)
-            .animation(Motion.standard(reduceMotion), value: landingButtonCount)
-            .animation(Motion.standard(reduceMotion), value: model.error)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 从填写页退回来时键盘还在收，排版不跟着它挪。
+        .ignoresSafeArea(.keyboard)
+    }
+
+    /// 间距照 elory.ai 量的：标志图形高占窗口的 26%，下面几段都跟着窗口高度走。
+    private func landingColumn(in proxy: GeometryProxy) -> some View {
+        let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+        let width = min(proxy.size.width, 440) - Self.pageMargin * 2
+        func scaled(_ share: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(height * share, low), high) }
+        let figureHeight = min(scaled(0.26, 88, 264), width * DustFigure.heightRatio)
+        let markSize = figureHeight / DustFigure.heightRatio
+
+        return VStack(spacing: 0) {
+            if let notice = app.signInNotice {
+                noticeBanner(notice)
+                    .padding(.bottom, 16)
+                    .opacity(landingRevealed ? 1 : 0)
+            }
+
+            Color.clear
+                .frame(width: min(markSize, width), height: figureHeight)
+                .overlay {
+                    if dust.canvas == nil {
+                        BrandMarkView(
+                            size: markSize,
+                            isWorking: model.isWorking,
+                            strikeTrigger: model.confirmations,
+                            deflectTrigger: shakes
+                        )
+                    }
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    if model.step == .mode { dust.aim(at: frame, side: markSize) }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            VStack(spacing: 8) {
+                Text(verbatim: "Beam")
+                    .font(.system(size: 44, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text("端到端加密聊天，原画质互传")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.beamSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { dust.keepClear(name: $0) }
+            .padding(.top, scaled(0.03, 10, 30))
+            .opacity(landingRevealed ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            modeActions(width: min(Self.landingButtonSize.width, width))
+                .padding(.top, scaled(0.034, 18, 32))
+                .opacity(landingRevealed ? 1 : 0)
+
+            if let error = model.error {
+                Label(error, systemImage: "exclamationmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.beamDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("signin-error")
+            }
+
+            // 点一下苹果登录可能就注册好了，条款要在这儿就看得到。
+            LegalLinksText(prefix: String(localized: "继续即表示同意"), alignment: .center)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { dust.keepClear(legal: $0) }
+                .padding(.top, scaled(0.02, 12, 18))
+                .opacity(landingRevealed ? 1 : 0)
+
+            serverEntryFooter
+                .padding(.top, 8)
+                .opacity(landingRevealed ? 1 : 0)
+        }
+        .frame(width: width)
+        .animation(Motion.standard(reduceMotion), value: landingButtonCount)
+        .animation(Motion.standard(reduceMotion), value: model.error)
     }
 
     /// “通过 Apple 继续”：只在用 Beam 的服务器时有。
@@ -297,8 +343,8 @@ extension SignInView {
     }
 
     /// 首屏的入口，放在同一个定宽列里，一样大：登录和注册合成一个按钮，填了邮箱再分（用户 2026-12-23 定）；
-    /// 不会用邮箱登录的自建服务器才分成两个，主按钮实心强调色，次按钮浅灰纯色胶囊（硬规则 1、2、19）。
-    private var modeActions: some View {
+    /// 不会用邮箱登录的自建服务器才分成两个，主按钮深色底上是白的、浅色底上是黑的（照 elory.ai），次按钮浅灰纯色胶囊。
+    private func modeActions(width: CGFloat) -> some View {
         VStack(spacing: Self.landingButtonSpacing) {
             #if os(macOS)
             primaryLandingButton(
@@ -341,13 +387,13 @@ extension SignInView {
                 registerButton
             }
             if showsApple {
-                AppleContinueButton(size: Self.landingButtonSize) { perform { await model.continueWithApple(with: app) } }
+                AppleContinueButton(size: CGSize(width: width, height: Self.landingButtonSize.height), isSecondary: true) { perform { await model.continueWithApple(with: app) } }
                     .disabled(model.isWorking)
                     .transition(.opacity)
             }
             #endif
         }
-        .frame(width: Self.landingButtonSize.width)
+        .frame(width: width)
     }
 
     private var registerButton: some View {
@@ -359,7 +405,7 @@ extension SignInView {
         }
     }
 
-    /// 首屏现在有几颗按钮，算整组高度用。
+    /// 首屏现在有几颗按钮，多一颗少一颗时整组跟着挪。
     private var landingButtonCount: Int {
         #if os(macOS)
         model.mergesEntries ? 2 : 3
@@ -372,13 +418,15 @@ extension SignInView {
         Button(action: action) {
             Text(title)
                 .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.beamChatBackground)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                // 玻璃按钮自己上下各加 6pt 左右，合起来和旁边的一样高。
-                .frame(maxWidth: .infinity, minHeight: Self.landingButtonSize.height - 12)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: Self.landingButtonSize.height)
+                .background(Color.primary, in: Capsule())
+                .contentShape(Capsule())
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(CapsulePressStyle())
         .disabled(model.isWorking)
         .accessibilityIdentifier(identifier)
     }
@@ -476,140 +524,165 @@ extension SignInView {
 
 // MARK: - 分步填写页
 
+extension SignInModel.Step {
+    /// 这一步粒子拼成什么。
+    var form: DustForm {
+        switch self {
+        case .mode: .mark
+        case .email: .email
+        case .code: .code
+        case .password: .password
+        case .newPassword: .newPassword
+        case .name, .username: .person
+        case .invite: .invite
+        case .server: .server
+        }
+    }
+}
+
 extension SignInView {
-    /// 顶栏下面依次是标志、标题、输入框、说明、提交按钮，中间不留大空；条款这类补充文字放在按钮下面，
+    /// 从上到下：粒子图形、标题、小条、输入框、规则、主按钮，中间不留大空；条款这类补充放在按钮下面，
     /// 字再多也不会把按钮推到键盘后面。
     private func stepStage(in proxy: GeometryProxy) -> some View {
-        let height = fullHeight > 0 ? fullHeight : proxy.size.height
-        let markSize: CGFloat = height < 660 ? 44 : 72
+        let height = proxy.size.height
+        let fits = stepHeight > 0 && stepHeight <= proxy.size.height + 0.5
 
-        return VStack(spacing: 0) {
-            stepTopBar
-                .padding(.horizontal, Self.pageMargin)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-                .frame(maxWidth: 440)
+        return ScrollView {
+            stepColumn(height: height)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stepHeight = $0 }
+                .frame(minHeight: proxy.size.height, alignment: .top)
                 .frame(maxWidth: .infinity)
-
-            ScrollView {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: topGap(height: height, markSize: markSize))
-
-                    if let notice = app.signInNotice {
-                        noticeBanner(notice)
-                            .padding(.bottom, 16)
-                    }
-
-                    // 标志换步骤时不动，光束跟着等待、成功、报错走。
-                    BrandMarkView(
-                        size: markSize,
-                        isWorking: isServerBusy,
-                        strikeTrigger: model.confirmations,
-                        deflectTrigger: shakes
-                    )
-                    .accessibilityHidden(true)
-                    .padding(.bottom, 12)
-
-                    stepHeader
-                        .padding(.bottom, 20)
-
-                    opticalInputBox
-
-                    // 和输入框里的字对齐。
-                    statusSlot
-                        .padding(.top, 8)
-                        .padding(.horizontal, 16)
-
-                    submitCapsule
-                        .padding(.top, 12)
-
-                    VStack(spacing: 6) {
-                        secondaryAction
-                        stepFootnote
-                    }
-                    .padding(.top, 10)
+                .background {
+                    // 放不下要滚的时候，拖动归滚动。点一下空白处收起键盘。
+                    DustTouchSurface(field: dust, onTap: dismissKeyboard)
+                        .allowsHitTesting(fits)
                 }
-                .padding(.horizontal, Self.pageMargin)
-                .padding(.bottom, 20)
-                .frame(maxWidth: 440)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize)
         }
-    }
-
-    /// 标志上面空多少。不跟着当时的键盘算（有没有候选栏差 30pt 左右，换一步就会跳）：
-    /// iPhone 一律按带候选栏的键盘（约 300pt）留位置，贴着顶栏往下一点；iPad 和 Mac 页面高，整组放在偏上三分之一。
-    private func topGap(height: CGFloat, markSize: CGFloat) -> CGFloat {
-        let topBar: CGFloat = 56
-        // 标志、标题、输入框、两行说明、按钮，加上中间的间距。
-        let group: CGFloat = markSize + 226
+        .scrollDisabled(fits)
+        // 键盘弹起、收起、换了高矮，整组跟着挪，不硬跳。
+        .animation(Motion.standard(reduceMotion), value: height)
+        .animation(Motion.standard(reduceMotion), value: extrasHeight)
+        .overlay(alignment: .top) {
+            backButton
+                .frame(maxWidth: 440, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, Self.stepTop)
+        }
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            return min(24, max(0, (height - 300 - topBar - group) * 0.3))
-        }
+        .simultaneousGesture(edgeSwipe)
         #endif
-        return min(140, max(8, (height - topBar - group) * 0.25))
     }
 
-    /// 顶栏：左边返回圆按钮，右边做完的步骤小条（硬规则 18）。
-    private var stepTopBar: some View {
-        HStack(spacing: 8) {
-            Button {
-                model.goBack()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: Circle())
-            .verticalHitPadding(4)
-            .disabled(model.isWorking)
-            .accessibilityLabel(String(localized: "上一步"))
-            .accessibilityIdentifier("signin-back")
+    private static let stepTop: CGFloat = 4
 
-            // 放不下就各自缩短成省略号，不横着滚、不被返回键切掉半截。
-            HStack(spacing: 6) {
-                ForEach(model.completed) { item in
-                    completedChip(item)
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .animation(Motion.snappy(reduceMotion), value: model.completed.map(\.id))
-        }
-        // 第一步没有小条也一样高，下面的标题不跟着动。
-        .frame(minHeight: 44)
-    }
-
-    /// 做完的步骤小条：13pt Medium 中性胶囊，点击直接退回那一步修改。
-    private func completedChip(_ item: SignInModel.CompletedStep) -> some View {
-        Button {
-            model.edit(item.step)
-        } label: {
-            Text(item.value)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.beamSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 11)
-                .frame(minHeight: 30)
-                .background(Color.incomingBubble, in: Capsule())
+    private func stepColumn(height: CGFloat) -> some View {
+        let (top, figure, gap) = stepSpacing(height: height)
+        return VStack(spacing: 0) {
+            // 粒子聚在这一块；画布在最底下，这里只占位置。
+            Color.clear
+                .frame(width: 220, height: figure)
                 .overlay {
-                    Capsule()
-                        .strokeBorder(Color.beamSeparator, lineWidth: 1 / max(displayScale, 1))
+                    if dust.canvas == nil {
+                        BrandMarkView(
+                            size: figure,
+                            isWorking: isServerBusy,
+                            strikeTrigger: model.confirmations,
+                            deflectTrigger: shakes
+                        )
+                    }
                 }
-                .padding(.vertical, 7)
-                .contentShape(.rect)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    if model.step != .mode { dust.aim(at: frame, side: figure / DustFigure.heightRatio) }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .padding(.top, top)
+                .padding(.bottom, gap)
+
+            VStack(spacing: 0) {
+                stepHeader
+                contextLine
+                    .padding(.bottom, 10)
+
+                inputBox
+                    .onTapGesture { focusRequests += 1 }
+                    .modifier(Shake(trigger: reduceMotion ? 0 : shakes))
+
+                RuleList(
+                    rules: model.rules,
+                    error: model.isWorking ? nil : model.error,
+                    suggestion: model.isWorking ? nil : model.emailSuggestion,
+                    acceptSuggestion: {
+                        model.acceptEmailSuggestion()
+                        focusRequests += 1
+                    }
+                )
+                .padding(.top, 12)
+                .padding(.horizontal, 14)
+
+                submitButton
+                    .padding(.top, 10)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                // 字后面不放星星。
+                if model.step != .mode { dust.keepClear(name: frame, legal: Self.nowhere) }
+            }
+
+            VStack(spacing: 2) {
+                secondaryAction
+                stepFootnote
+            }
+            .padding(.top, 4)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { extrasHeight = $0 }
+        }
+        .padding(.horizontal, Self.pageMargin)
+        .padding(.bottom, 8)
+        .frame(maxWidth: 440)
+    }
+
+    private static let nowhere = CGRect(x: -20_000, y: -20_000, width: 1, height: 1)
+
+    /// 键盘上面看得见多高就用多高（用户 2026-12-25：原来按固定的键盘高度留位置，“偏上”“不能灵活一点”）：
+    /// 空出来的大半给图形，剩下的上下分开，整组落在中间。键盘收起来图形就变大、整组往下挪。
+    private func stepSpacing(height: CGFloat) -> (top: CGFloat, figure: CGFloat, gap: CGFloat) {
+        // 图形大小按“下面有一颗次要小胶囊”算，换步骤时不忽大忽小。
+        let figure = min(210, max(56, (height - formHeight - 64) * 0.72))
+        let rest = max(0, height - formHeight - max(extrasHeight, 4) - 8 - figure)
+        let gap = min(28, max(8, rest * 0.2))
+        return (max(4, (rest - gap) * 0.48), figure, gap)
+    }
+
+    /// 返回上一步：有底色的圆按钮，一直在左上角（用户 2026-12-25：“没有按钮返回上一界面”）。
+    private var backButton: some View {
+        Button {
+            model.goBack()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .background(Color.incomingBubble, in: Circle())
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1) }
+                .contentShape(Circle())
         }
         .buttonStyle(CapsulePressStyle())
         .disabled(model.isWorking)
-        .accessibilityLabel("\(item.step.label)：\(item.value)")
-        .accessibilityHint(String(localized: "回去修改"))
+        .accessibilityLabel(String(localized: "上一步"))
+        .accessibilityIdentifier("signin-back")
     }
+
+    #if os(iOS)
+    /// 从屏幕左边往右划，和系统的返回一样。
+    private var edgeSwipe: some Gesture {
+        DragGesture(minimumDistance: 24, coordinateSpace: .global)
+            .onEnded { value in
+                let moved = value.translation
+                guard value.startLocation.x < 28, moved.width > 70, abs(moved.height) < moved.width else { return }
+                model.goBack()
+            }
+    }
+    #endif
 
     /// 当前步骤标题（30pt Bold，居中）：退场 0.08 秒先散掉、进场延迟 0.07 秒按方向滑入，绝不叠字。
     private var stepHeader: some View {
@@ -637,27 +710,88 @@ extension SignInView {
         .animation(Motion.standard(reduceMotion), value: model.step)
     }
 
-    /// 纯色输入框（17pt 正文字号，从属于 30pt 标题）+ 底边 2.5pt 光束导轨（硬规则 3）。
-    private var opticalInputBox: some View {
-        let borderColor: Color = if model.error != nil && !model.isWorking {
-            Color.beamDanger.opacity(0.6)
-        } else {
-            Color.beamSeparator
-        }
-
-        return HStack(spacing: 8) {
-            ZStack(alignment: .leading) {
-                inputField(for: model.step)
-                    .id(model.step)
-                    .transition(
-                        .asymmetric(
-                            insertion: .opacity.animation(.easeOut(duration: 0.12).delay(0.06)),
-                            removal: .opacity.animation(.easeOut(duration: 0.06))
-                        )
-                    )
+    /// 标题下面固定高的一行：做完的项收成小条（服务器、邮箱、用户名），点了回去改；还没有就写一句话。
+    private var contextLine: some View {
+        ZStack {
+            if !model.completed.isEmpty {
+                // 放不下就各自缩短成省略号，不横着滚。
+                HStack(spacing: 6) {
+                    ForEach(model.completed) { completedChip($0) }
+                }
+                .transition(.opacity)
+            } else if let subtitle = model.subtitle {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.beamSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .id(subtitle)
+                    .transition(.opacity)
             }
-            .animation(Motion.snappy(reduceMotion), value: model.step)
+        }
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .animation(Motion.snappy(reduceMotion), value: model.completed.map(\.id))
+        .animation(Motion.snappy(reduceMotion), value: model.subtitle)
+    }
 
+    /// 做完的小条：值后面一支笔，看得出点了能改。
+    private func completedChip(_ item: SignInModel.CompletedStep) -> some View {
+        Button {
+            model.edit(item.step)
+        } label: {
+            HStack(spacing: 6) {
+                Text(item.value)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "pencil")
+                    .font(.caption.weight(.semibold))
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.beamSecondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 28)
+            .background(Color.incomingBubble, in: Capsule())
+            .verticalHitPadding(8)
+        }
+        .buttonStyle(CapsulePressStyle())
+        .disabled(model.isWorking)
+        .accessibilityLabel("\(item.step.label)：\(item.value)")
+        .accessibilityHint(String(localized: "回去修改"))
+    }
+
+    private var hasError: Bool { !model.isWorking && model.error != nil }
+
+    /// 换步骤时旧的那个还在淡出，焦点才接得过来，键盘不掉。
+    private var inputBox: some View {
+        ZStack {
+            #if os(iOS)
+            if model.step == .code {
+                CodeCells(
+                    code: model.codeText, length: EmailCode.length, isLocked: model.isWorking, hasError: hasError
+                ) {
+                    steadyField
+                }
+                .transition(.opacity)
+            } else {
+                floatingField
+                    .transition(.opacity)
+            }
+            #else
+            floatingField
+            #endif
+        }
+        .animation(Motion.snappy(reduceMotion), value: model.step)
+    }
+
+    private var floatingField: some View {
+        let isVerified = model.isInputVerified && !model.isWorking && model.error == nil
+        return FloatingField(
+            label: model.step.label,
+            isFloating: !text(for: model.step).wrappedValue.isEmpty,
+            tone: hasError ? .bad : isVerified ? .good : .idle
+        ) {
+            steadyField
+        } trailing: {
             if Self.isPassword(model.step) {
                 Button {
                     showsPassword.toggle()
@@ -672,35 +806,25 @@ extension SignInView {
                 .disabled(model.isWorking)
                 .accessibilityLabel(showsPassword ? String(localized: "隐藏密码") : String(localized: "显示密码"))
             }
-
             trailingValidationIcon
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .frame(minHeight: 52)
-        .background(Color.incomingBubble, in: .beamMedium)
-        .overlay(alignment: .bottom) {
-            BeamConduitBar(
-                progress: model.inputProgress,
-                isValid: model.inputProgress >= 1,
-                isWorking: isServerBusy,
-                hasError: !model.isWorking && model.error != nil,
-                typingTrigger: typingPulse,
-                advanceTrigger: model.confirmations,
-                errorTrigger: shakes
-            )
-        }
-        .clipShape(.beamMedium)
-        .overlay {
-            RoundedRectangle.beamMedium
-                .strokeBorder(borderColor, lineWidth: model.error == nil ? 1 / max(displayScale, 1) : 1)
-        }
-        .contentShape(.beamMedium)
-        .onTapGesture { focusRequests += 1 }
-        .modifier(Shake(trigger: reduceMotion ? 0 : shakes))
         .animation(Motion.snappy(reduceMotion), value: model.isInputVerified)
         .animation(Motion.snappy(reduceMotion), value: model.isCheckingInput)
-        .animation(Motion.snappy(reduceMotion), value: model.error != nil)
+    }
+
+    /// 每一步是一个新的框，焦点直接从旧的接过来，键盘不掉。
+    private var steadyField: some View {
+        ZStack(alignment: .leading) {
+            inputField(for: model.step)
+                .id(model.step)
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.12).delay(0.06)),
+                        removal: .opacity.animation(.easeOut(duration: 0.06))
+                    )
+                )
+        }
+        .animation(Motion.snappy(reduceMotion), value: model.step)
     }
 
     @ViewBuilder
@@ -708,12 +832,12 @@ extension SignInView {
         if model.isCheckingInput {
             WaitingDots()
                 .foregroundStyle(.beamSecondary)
-                .padding(.trailing, 4)
+                .padding(.trailing, 6)
                 .transition(.opacity)
                 .accessibilityLabel(model.step == .server ? String(localized: "正在找服务器") : String(localized: "正在查用户名"))
         } else if model.isInputVerified, !model.isWorking, model.error == nil {
             Image(systemName: "checkmark.circle.fill")
-                .font(.subheadline.weight(.semibold))
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(StatusTone.success.color)
                 .padding(.trailing, 4)
                 .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
@@ -729,51 +853,12 @@ extension SignInView {
         }
     }
 
-    /// 说明与报错槽位（13pt 说明级，与 30pt 标题、17pt 输入拉开三级层次）：
-    /// 错开淡出/淡入时间（60ms 先退完、70ms 再进），彻底杜绝红字和灰字叠在一起。
-    private var statusSlot: some View {
-        let activeError = model.isWorking ? nil : model.error
-        let statusKey = activeError.map { "err:\($0)" } ?? "hint:\(model.hint(for: model.step))"
-
-        return ZStack(alignment: .topLeading) {
-            Group {
-                if let activeError {
-                    Label(activeError, systemImage: "exclamationmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(Color.beamDanger)
-                        .accessibilityIdentifier("signin-error")
-                } else {
-                    Text(model.hint(for: model.step))
-                        .font(.footnote)
-                        .foregroundStyle(.beamSecondary)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .id(statusKey)
-            .transition(
-                .asymmetric(
-                    insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.07)),
-                    removal: .opacity.animation(.easeOut(duration: 0.06))
-                )
-            )
-        }
-        .frame(minHeight: 34, alignment: .topLeading)
-        .animation(.linear(duration: 0.2), value: statusKey)
-    }
-
     /// 按钮下面的补充文字（条款、忘了密码、跨服邀请提醒），统一 13pt 次要层级、居中。
     @ViewBuilder
     private var stepFootnote: some View {
         switch model.step {
         case .username where model.isNamingAccount, .name where model.assignsID, .invite:
             LegalLinksText(prefix: String(localized: "注册即表示同意"), alignment: .center)
-        case .password where model.mode == .signIn && !model.canResetPassword:
-            Text("忘了密码：这台服务器不能自己找回，请它的管理员帮你重置。")
-                .font(.footnote)
-                .foregroundStyle(.beamSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
         default:
             EmptyView()
         }
@@ -835,20 +920,30 @@ extension SignInView {
         }
     }
 
-    /// 主提交胶囊（居中，宽 220、高 44；不做横跨整屏的大按钮，硬规则 19）。
-    /// 未填合格时仍允许点按以触发当场校验提示与轻晃；等服务器时就地转圈并锁定防重交。
-    private var submitCapsule: some View {
+    /// 主按钮，和首屏那颗一样大、一样的黑白。没填好时变淡，仍然点得动：点了说清还差什么。
+    private var submitButton: some View {
         let isReady = model.currentInputIsValid || model.isWorking
         return Button(action: submit) {
-            ButtonLabel(title: model.submitTitle, width: nil, isWorking: model.isWorking)
+            ZStack {
+                Text(model.submitTitle)
+                    .opacity(model.isWorking ? 0 : 1)
+                if model.isWorking { WaitingDots(size: 7) }
+            }
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(Color.beamChatBackground)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: Self.landingButtonSize.width, minHeight: Self.landingButtonSize.height)
+            .background(Color.primary.opacity(isReady ? 1 : 0.38), in: Capsule())
+            .contentShape(Capsule())
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
-        .tint(isReady ? Color.accentColor : Color.secondary.opacity(0.45))
+        .buttonStyle(SubmitPressStyle())
         .disabled(model.isWorking)
+        .animation(Motion.snappy(reduceMotion), value: isReady)
         .accessibilityLabel(model.submitTitle)
+        .accessibilityValue(model.isWorking ? String(localized: "正在处理") : "")
         .accessibilityIdentifier("signin-submit")
-        .frame(width: 220)
     }
 
     /// 登录已失效等提醒：彩色圆点 + 蓝色提醒字，点一下收起（硬规则 15、21）。
@@ -899,15 +994,6 @@ extension SignInView {
         }
     }
 
-    private func placeholder(for step: SignInModel.Step) -> String {
-        switch step {
-        case .server: "matrix.example.com"
-        case .username, .password, .newPassword, .name, .invite, .code: step.label
-        case .email: "name@example.com"
-        case .mode: ""
-        }
-    }
-
     private static func isPassword(_ step: SignInModel.Step) -> Bool { step == .password || step == .newPassword }
 
     private func isSecure(_ step: SignInModel.Step) -> Bool {
@@ -932,22 +1018,22 @@ extension SignInView {
     private func inputField(for step: SignInModel.Step) -> some View {
         #if os(iOS)
         SteadyTextField(
-            placeholder: placeholder(for: step),
             text: text(for: step),
             traits: traits(for: step),
             isLocked: model.isWorking,
             isActive: app.session == nil && model.step != .mode,
+            isConcealed: step == .code,
             focusRequest: focusRequests,
-            label: "\(model.question(for: step))，\(model.hint(for: step))", // l10n: 不翻
+            label: step.label,
             identifier: identifier(for: step),
             onSubmit: submit
         )
         #else
         Group {
             if isSecure(step) {
-                SecureField(placeholder(for: step), text: text(for: step))
+                SecureField("", text: text(for: step))
             } else {
-                TextField(placeholder(for: step), text: text(for: step))
+                TextField("", text: text(for: step))
             }
         }
         // Mac 默认的带框样式会在自画底色里再套一圈框（DESIGN.md 平台落地）。
@@ -959,8 +1045,7 @@ extension SignInView {
         .disabled(model.isWorking)
         .opacity(model.isWorking ? 0.6 : 1)
         .onAppear { focusedStep = step }
-        .accessibilityLabel(model.question(for: step))
-        .accessibilityHint(model.hint(for: step))
+        .accessibilityLabel(step.label)
         .accessibilityIdentifier(identifier(for: step))
         #endif
     }
@@ -1029,6 +1114,13 @@ private struct CapsulePressStyle: ButtonStyle {
             configuration.label
                 .opacity(!isEnabled ? 0.45 : (configuration.isPressed ? 0.68 : 1))
         }
+    }
+}
+
+/// 主按钮的按下反馈。等服务器时不变淡：三个点就在上面走。
+private struct SubmitPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.68 : 1)
     }
 }
 

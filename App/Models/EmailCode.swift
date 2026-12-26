@@ -65,14 +65,8 @@ final class EmailCode {
         resendAt = nil
     }
 
-    /// 只挡明显写错的（没有 @、域名没有点、带空格），别的交给服务器：太严会误伤 a+b@ 这类真邮箱。
-    nonisolated static func email(from input: String) -> String? {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = text.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, !text.contains(where: \.isWhitespace),
-              parts[1].contains("."), !parts[1].hasPrefix("."), !parts[1].hasSuffix(".") else { return nil }
-        return text
-    }
+    /// 写法没问题的邮箱（去掉两头空白）；缺了什么、错在哪见 `EmailDraft`。
+    nonisolated static func email(from input: String) -> String? { EmailDraft(input).address }
 
     /// 只留数字；粘了整段邮件就挑出里面的 6 位码。
     nonisolated static func code(from input: String) -> String {

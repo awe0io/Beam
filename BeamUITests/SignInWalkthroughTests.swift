@@ -19,7 +19,20 @@ final class SignInWalkthroughTests: XCTestCase {
         chooseServer(app, "register")
         app.buttons["signin-mode-email"].tap()
 
-        enter("used@example.com", into: "signin-email", app)
+        settle(app)
+        capture("register-0-empty", app)
+        // 点空白处收起键盘，图形变大、整组往下挪；点输入框再弹回来。
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.12)).tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "tapping the background did not hide the keyboard")
+        capture("register-0-no-keyboard", app)
+        field("signin-email", app).tap()
+        // 域名打错了，点一下替他改。
+        enter("lin@gmial.com", into: "signin-email", app)
+        capture("register-0-typo", app)
+        app.buttons["signin-email-suggestion"].tap()
+        expectText("邮箱格式没问题", app)
+        replace("signin-email", with: "used@example.com", app)
         capture("register-1-email", app)
         submitWithReturn(app)
         XCTAssertTrue(field("signin-password", app).waitForExistence(timeout: 10), "a registered email did not go to the password")
@@ -135,7 +148,7 @@ final class SignInWalkthroughTests: XCTestCase {
     func testAppleButton() {
         for appearance in ["light", "dark"] {
             let app = launch(appearance, apple: true)
-            skipWelcome(app, byTouch: true)
+            waitForLanding(app)
             XCTAssertTrue(app.descendants(matching: .any)["apple-continue"].firstMatch.waitForExistence(timeout: 10), "no Apple button")
             Thread.sleep(forTimeInterval: 1)
             capture("apple-\(appearance)", app)
@@ -155,46 +168,27 @@ final class SignInWalkthroughTests: XCTestCase {
         return app
     }
 
-    /// 欢迎页从头看到尾，每页停一会儿，录屏里看前后接不接得上，最后落到登录首屏。
+    /// 欢迎页从头看到尾：玻璃写“hello”，写完自己落到登录首屏，粒子聚成标志。
     @MainActor
     func testWelcome() {
         let app = launch("light")
-        for (index, page) in [
-            ("欢迎使用 Beam", "继续"), ("端到端加密", "继续"), ("什么都能发", "继续"), ("原画质，不压缩", "继续"),
-            ("手机电脑互通", "继续"), ("消息稳稳送到", "继续"), ("聊天可以上锁", "继续"), ("准备好了", "开始"),
-        ].enumerated() {
-            XCTAssertTrue(app.staticTexts[page.0].waitForExistence(timeout: 20), "no welcome page \(index + 1)")
-            Thread.sleep(forTimeInterval: 5)
-            capture("welcome-\(index + 1)", app)
-            app.buttons[page.1].firstMatch.tap()
-        }
-        XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 30), "the welcome did not end at sign-in")
-        Thread.sleep(forTimeInterval: 1)
-        capture("welcome-9-signin", app)
+        Thread.sleep(forTimeInterval: 5)
+        capture("welcome-1", app)
+        waitForLanding(app)
+        Thread.sleep(forTimeInterval: 4)
+        capture("welcome-2-signin", app)
     }
 
-    /// 欢迎页底部“跳过”，直接到登录首屏。
+    /// 欢迎页没有按钮，写完自己进登录首屏。
     @MainActor
-    private func skipWelcome(_ app: XCUIApplication, byTouch: Bool = false) {
-        let skip = app.buttons["welcome-skip"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 40), "no welcome page")
-        // 开头一直在但没显示、点不了，等它亮出来。
-        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: skip)
-        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 40), .completed, "skip never came up")
-        // 手指按看到的位置点（底部往上 34 + 22），不看系统报的框。
-        if byTouch {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -56)).tap()
-            return
-        }
-        // 旁白和测试按这个框点：要在屏幕底部，拇指够得着的地方。
-        XCTAssertGreaterThan(skip.frame.minY, app.frame.height * 0.8, "skip is not at the bottom: \(skip.frame)")
-        skip.tap()
+    private func waitForLanding(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["signin-mode-email"].waitForExistence(timeout: 60), "the welcome did not end at sign-in")
     }
 
-    /// 欢迎页 → 跳过 → 用自己的服务器，填假服务器的地址，回到首屏。
+    /// 欢迎页 → 用自己的服务器，填假服务器的地址，回到首屏。
     @MainActor
     private func chooseServer(_ app: XCUIApplication, _ name: String) {
-        skipWelcome(app)
+        waitForLanding(app)
         let own = app.buttons["signin-mode-own-server"]
         XCTAssertTrue(own.waitForExistence(timeout: 10), "no sign-in page")
         Thread.sleep(forTimeInterval: 1)

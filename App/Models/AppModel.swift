@@ -95,7 +95,8 @@ final class AppModel {
     private(set) var isSigningOut = false
     /// Beam 的服务器开了苹果登录、这个包也签上了：登录页显示“通过 Apple 继续”。
     /// 上次问到的记在本机，首屏一开始就有，不会过一会儿才跳出来。
-    private(set) var offersApple = AppleSignIn.isSupported && UserDefaults.standard.bool(forKey: AppModel.offersAppleKey)
+    private(set) var offersApple = AppleSignIn.isSupported
+        && (UserDefaults.standard.object(forKey: AppModel.offersAppleKey) as? Bool ?? true)
     /// 现在的账号关联了苹果没有；还没问到、服务器没开是 nil。
     private(set) var appleLinked: Bool?
     private static let offersAppleKey = "apple.offered"
@@ -224,7 +225,6 @@ final class AppModel {
             Task { await self?.reconcilePush() }
         }
         // 断网又连上时，把没传成的姓名再传一次（同步自己会重连，但不经过这里）。
-        _ = NetworkStatus.shared
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: NetworkStatus.didReconnect) {
                 // 网络回来了：按当前平台同步条件马上重连（iPhone 有前台窗口才连；Mac 未休眠时即使最小化/关窗也连），再补传姓名。
@@ -420,6 +420,7 @@ final class AppModel {
     func startChat() async {
         // 正在退出时（凭据已经清了、聊天服务正在删库）回到前台，不能再建服务。
         guard session != nil, !isSigningOut, !needsPassword else { return }
+        NetworkStatus.shared.start()
         if chat == nil {
             guard let credentials = await matrix.credentials(), session != nil, !isSigningOut, chat == nil else {
                 // 演示账号（UI 测试）没有凭据，聊天列表是空的。真账号没凭据就什么也不建，下次登录再建。
