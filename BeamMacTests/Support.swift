@@ -113,6 +113,8 @@ final class FakeRoom: ChatRoom {
         var downloadsFinished: [String: Bool] = [:]
         /// 往前翻了几次。
         var olderLoads = 0
+        /// 标了几次已读。
+        var reads = 0
     }
 
     let id = "!room:beam.example.com"
@@ -123,11 +125,15 @@ final class FakeRoom: ChatRoom {
     let failingSources: Set<String>
     /// 往前翻的结果：到头了没有；nil 是翻失败。
     let olderResult: Bool?
+    /// 前几次 `send(file:)` 没交给 SDK 就报错。
+    private let failingSends: Mutex<Int>
     private let state = Mutex(State())
     private let stream = AsyncStream.makeStream(of: [ChatMessage].self)
 
     init(limitGate: TestGate = TestGate(isOpen: true), sendGate: TestGate = TestGate(isOpen: true),
-         downloadGate: TestGate = TestGate(isOpen: true), failingSources: Set<String> = [], olderResult: Bool? = true) {
+         downloadGate: TestGate = TestGate(isOpen: true), failingSources: Set<String> = [], olderResult: Bool? = true,
+         failingSends: Int = 0) {
+        self.failingSends = Mutex(failingSends)
         self.limitGate = limitGate
         self.sendGate = sendGate
         self.downloadGate = downloadGate
@@ -139,6 +145,9 @@ final class FakeRoom: ChatRoom {
 
     /// 退到后台放开了 SDK：消息流结束，会话页会重新打开会话。
     func endMessages() { stream.continuation.finish() }
+
+    /// 同步来一份消息。
+    func push(_ messages: [ChatMessage]) { stream.continuation.yield(messages) }
 
     func messages() -> AsyncStream<[ChatMessage]> { stream.stream }
     func membershipWarning() -> AsyncStream<String?> { AsyncStream { $0.finish() } }
@@ -153,6 +162,11 @@ final class FakeRoom: ChatRoom {
     func send(file: OutgoingFile, replyingTo messageID: String?) async throws {
         state.withLock { $0.sending.append(file.filename) }
         await sendGate.wait()
+        let fails = failingSends.withLock { left in
+            defer { left = max(0, left - 1) }
+            return left > 0
+        }
+        if fails { throw ChatServiceError.failed("还没核对清楚") }
         // 和 MatrixChatRoom 一样：交给 SDK 之前看一眼取消没有。
         try Task.checkCancellation()
         state.withLock {
@@ -190,7 +204,10 @@ final class FakeRoom: ChatRoom {
         guard let olderResult else { throw ChatServiceError.failed("没能加载更早的消息") }
         return olderResult
     }
-    func markAsRead(publicly: Bool) async -> Bool { true }
+    func markAsRead(publicly: Bool) async -> Bool {
+        state.withLock { $0.reads += 1 }
+        return true
+    }
     func close() {}
 }
 

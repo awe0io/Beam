@@ -276,6 +276,66 @@ extension AppTests {
             page.close()
         }
 
+        // MARK: 语音、投票
+
+        private func recording() throws -> OutgoingFile {
+            let url = try OutgoingFiles.stagingFolder().appending(path: "\(prefix)-voice.m4a")
+            try Data("录音".utf8).write(to: url)
+            return OutgoingFile(url: url, kind: .audio, filename: url.lastPathComponent, mimeType: "audio/mp4", size: 6,
+                                duration: 3, waveform: [0.2, 0.8])
+        }
+
+        /// 录音没交出去就放回录音条，能再发一次；不像照片那样删掉让人重选。
+        @Test func unsentRecordingIsKept() async throws {
+            let room = FakeRoom(failingSends: 1)
+            let page = await open(FakeChatService(rooms: [room]))
+            #expect(page.model.recorder.restore(try recording()))
+            page.model.sendVoice()
+            #expect(await eventually { page.model.error == "还没核对清楚" })
+            #expect(page.model.recorder.phase == .stopped)
+            #expect(page.model.recorder.duration == 3)
+            #expect(staged == 1)
+
+            page.model.sendVoice()
+            #expect(await eventually { room.log.sent.count == 1 && staged == 0 })
+            #expect(page.model.recorder.phase == .idle)
+            page.close()
+        }
+
+        /// 页面关了没人能再发：录音删掉。
+        @Test func closingDiscardsTheRecording() async throws {
+            let room = FakeRoom(sendGate: TestGate(), failingSends: 1)
+            let page = await open(FakeChatService(rooms: [room]))
+            #expect(page.model.recorder.restore(try recording()))
+            page.model.sendVoice()
+            #expect(await eventually { !room.log.sending.isEmpty })
+            page.close()
+            room.sendGate.open()
+            #expect(await eventually { staged == 0 })
+            #expect(room.log.sent.isEmpty)
+        }
+
+        /// 开着的聊天里有人结束了投票：服务器多算一条未读，最后一条消息却没变，也要再标一次已读。
+        @Test func endingAPollMarksReadAgain() async throws {
+            func poll(isEnded: Bool) -> ChatMessage {
+                ChatMessage(id: "$poll", senderID: "@lin:beam.example.com", senderName: "小林", isOwn: false,
+                            kind: .poll(Poll(question: "去哪", isEnded: isEnded)), date: .now)
+            }
+            let room = FakeRoom()
+            let page = await open(FakeChatService(rooms: [room]))
+            page.model.setOnScreen(true)
+            page.model.setSceneActive(true)
+            page.model.setAtBottom(true)
+            room.push([poll(isEnded: false)])
+            #expect(await eventually { room.log.reads == 1 })
+            room.push([poll(isEnded: false)])
+            await settle()
+            #expect(room.log.reads == 1)
+            room.push([poll(isEnded: true)])
+            #expect(await eventually { room.log.reads == 2 })
+            page.close()
+        }
+
         // MARK: 往前翻
 
         /// 退到后台放开了 SDK、回来重新打开：要再触发一次翻页，不然顶上（“照片和文件”的底部）一直停在等待。

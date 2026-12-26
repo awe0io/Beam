@@ -1291,3 +1291,4 @@
 "发送语音" = "Send voice message";
 "语音消息，%@" = "Voice message, %@";
 "正在播放" = "Playing";
+"语音没发出去：聊天没重新连上。录音还留着，请稍后再发" = "Your voice message wasn't sent because the chat didn't reconnect. The recording is still here, so try again later";

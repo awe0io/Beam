@@ -128,6 +128,16 @@ final class VoiceRecorder {
         return file
     }
 
+    /// 交出去的没发成：放回来，和刚录好一样等人决定。已经在录别的、不是录音的不收。
+    func restore(_ file: OutgoingFile) -> Bool {
+        guard phase == .idle, let waveform = file.waveform else { return false }
+        url = file.url
+        levels = waveform
+        duration = file.duration ?? 0
+        phase = .stopped
+        return true
+    }
+
     private static let mimeType = "audio/mp4"
 
     private func reset() {

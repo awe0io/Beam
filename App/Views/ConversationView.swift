@@ -900,8 +900,12 @@ final class ConversationModel {
 
     @ObservationIgnored private var room: (any ChatRoom)?
     @ObservationIgnored private var isLoadingOlder = false
-    /// 上一次成功标成已读的那条（别人发的最后一条）。
-    @ObservationIgnored private var lastReadID: String?
+    /// 上一次成功标成已读时看到的：别人的最后一条，和结束了的投票有几个。
+    private struct ReadMark: Equatable {
+        var messageID: String
+        var endedPolls: Int
+    }
+    @ObservationIgnored private var lastRead: ReadMark?
     /// 用户看得到最后一条：滑到了底、窗口在前台、页面没被盖住或切走。都满足才发已读。
     @ObservationIgnored private var isAtBottom = false
     @ObservationIgnored private var isSceneActive = false
@@ -1304,6 +1308,8 @@ final class ConversationModel {
     func startVoice() {
         guard canReply else { return }
         if let lastSent, ContinuousClock.now - lastSent < .milliseconds(600) { return }
+        // 点了还在下的那条，下好也不放了：录着的时候放声音，系统会把录音停掉。
+        voiceWaiting = nil
         Task {
             if let message = await recorder.start() { error = message }
         }
@@ -1317,6 +1323,12 @@ final class ConversationModel {
         var item = PreparedFile(file: file, lostVideo: false)
         item.reply = takeReply()
         trackPreparing(Task { await send([item], removingLocation: false) })
+    }
+
+    /// 语音没交出去：放回录音条，由用户再发或者删。照片、文件能重新选，录音删了就再也没有了。
+    /// 页面关了、已经在录下一条的留不了。
+    private func keepVoice(_ file: OutgoingFile) -> Bool {
+        !isClosed && recorder.restore(file)
     }
 
     /// 点语音气泡：没下过先下，下好就放；正在放的暂停，正在下的取消。
@@ -1344,7 +1356,8 @@ final class ConversationModel {
             }
             do {
                 let url = try await room.download(attachment, progress: progressReporter(for: messageID))
-                guard !Task.isCancelled, voiceWaiting == messageID, isOnScreen, isSceneActive, !isAppLocked else { return }
+                guard !Task.isCancelled, voiceWaiting == messageID, !recorder.isActive,
+                      isOnScreen, isSceneActive, !isAppLocked else { return }
                 do {
                     try player.play(url, messageID: messageID)
                     playingVoice = messageID
@@ -1639,10 +1652,14 @@ final class ConversationModel {
         // 准备期间退到后台、聊天服务放开了 SDK：会话回到前台重新打开前 room 是 nil，等它回来再发，
         // 不把选好的文件悄悄删掉（Codex 审查）。等不回来（页面关了、打不开了）就说一声。
         guard let room = await reopenedRoom(), !isClosed else {
-            prepared.forEach { OutgoingFiles.discard($0.file) }
             restoreReply(prepared.first?.reply)
             // 用户自己取消的不提示。
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return prepared.forEach { OutgoingFiles.discard($0.file) } }
+            if prepared.count == 1, keepVoice(prepared[0].file) {
+                error = String(localized: "语音没发出去：聊天没重新连上。录音还留着，请稍后再发")
+                return
+            }
+            prepared.forEach { OutgoingFiles.discard($0.file) }
             error = prepared.count == 1
                 ? String(localized: "“\(prepared[0].file.filename)”没发出去：聊天没重新连上，请重新选择")
                 : String(localized: "\(prepared.count) 个文件没发出去：聊天没重新连上，请重新选择")
@@ -1673,11 +1690,14 @@ final class ConversationModel {
             if membershipWarning != nil || generation != sendGeneration {
                 if let membershipWarning { failures.append((item.file.filename, membershipWarning)) }
                 queuedCount -= prepared.count - index
-                prepared[index...].forEach { OutgoingFiles.discard($0.file) }
+                // 用户自己取消的不留；是人不对才没发的，录音留着。
+                let isCancelled = generation != sendGeneration
+                for item in prepared[index...] where isCancelled || !keepVoice(item.file) { OutgoingFiles.discard(item.file) }
                 break
             }
             queuedCount -= 1
-            defer { OutgoingFiles.discard(item.file) }
+            var isKept = false
+            defer { if !isKept { OutgoingFiles.discard(item.file) } }
             /// 交给 SDK 时的取消计数（去位置时失败的是 nil：那是真失败）。
             var epoch: Int?
             do {
@@ -1698,6 +1718,7 @@ final class ConversationModel {
                 if generation != sendGeneration { continue }
                 if let epoch, epoch != cancelEpoch { continue }
                 failures.append((item.file.filename, error.userMessage))
+                isKept = keepVoice(item.file)
             }
         }
         if let failure = failures.first {
@@ -2203,14 +2224,17 @@ final class ConversationModel {
     /// 没发成（断网）不记下，下次来消息、滑到底、回到前台或解锁时再发。
     private func markReadIfNeeded() {
         guard isAtBottom, isSceneActive, isOnScreen, !isAppLocked, !isMarkingRead, let room,
-              let last = messages.last(where: { !$0.isOwn }), last.id != lastReadID else { return }
+              let last = messages.last(where: { !$0.isOwn }) else { return }
+        // 投票结束也算一条未读，但它改的是原来那条投票，最后一条消息没变：一起看，不然看着它结束了，退出来还标着未读。
+        let mark = ReadMark(messageID: last.id, endedPolls: messages.count(where: \.hasEndedPoll))
+        guard mark != lastRead else { return }
         isMarkingRead = true
         Task { [weak self] in
             let marked = await room.markAsRead(publicly: ReadReceipts.sendsPublicly)
             guard let self else { return }
             isMarkingRead = false
             guard marked else { return }
-            lastReadID = last.id
+            lastRead = mark
             // 发的时候又来了新消息：再看一次。
             markReadIfNeeded()
         }
@@ -2887,6 +2911,11 @@ private struct MessageBubble: View {
 }
 
 private extension ChatMessage {
+    var hasEndedPoll: Bool {
+        guard case .poll(let poll) = kind else { return false }
+        return poll.isEnded
+    }
+
     /// 自己发起、还没结束的投票。
     var canEndPoll: Bool {
         guard isOwn, case .poll(let poll) = kind else { return false }
