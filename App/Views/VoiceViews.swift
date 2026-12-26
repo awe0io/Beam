@@ -101,7 +101,8 @@ struct VoiceBubble: View {
     let downloadProgress: Double?
     let onTap: () -> Void
 
-    @State private var dragging: Double?
+    /// 用 `@GestureState`：拖到一半列表滚起来、那条放完了，手势被系统取消，不会有 `onEnded`，得自己还原。
+    @GestureState private var dragging: Double?
 
     private static let barCount = 32
     private static let barsWidth: CGFloat = 140
@@ -174,11 +175,8 @@ struct VoiceBubble: View {
 
     private var scrub: some Gesture {
         DragGesture(minimumDistance: 6)
-            .onChanged { dragging = min(1, max(0, $0.location.x / Self.barsWidth)) }
-            .onEnded { value in
-                player.seek(to: value.location.x / Self.barsWidth)
-                dragging = nil
-            }
+            .updating($dragging) { value, dragging, _ in dragging = min(1, max(0, value.location.x / Self.barsWidth)) }
+            .onEnded { player.seek(to: $0.location.x / Self.barsWidth) }
     }
 
     private var accessibilityState: String {
