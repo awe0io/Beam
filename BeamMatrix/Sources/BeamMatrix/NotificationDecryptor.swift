@@ -140,9 +140,22 @@ public actor NotificationDecryptor {
             }
         } catch ClientError.Generic(let message, _) where message.contains(reactionRemoveType) {
             return localized("取消了表情回应")
+        } catch ClientError.Generic(let message, _) where isPollResponse(message) {
+            return localized("投了票")
+        } catch ClientError.Generic(let message, _) where isPollEnd(message) {
+            return localized("结束了投票")
         } catch {
             return nil
         }
+    }
+
+    /// 投票的回应和结束，SDK 也只在报错里写类型（`Unsupported Event Type: …`，写枚举名还是协议里的名字看版本）。
+    private static func isPollResponse(_ message: String) -> Bool {
+        message.contains("PollResponse") || message.contains("poll.response")
+    }
+
+    private static func isPollEnd(_ message: String) -> Bool {
+        message.contains("PollEnd") || message.contains("poll.end")
     }
 
     /// 加密的取消表情回应（docs/ARCHITECTURE.md“加密表情回应的代价”）。
@@ -224,11 +237,26 @@ public actor NotificationDecryptor {
             if case .messageLike(.roomMessage(.other(MessageMapping.verificationRequestMsgType, _), _))? = try? event.content() {
                 return .message(sender: sender, room: room, isDirect: isDirect, preview: localized("想和你核对身份"))
             }
+            // 投票结束按推送规则要提醒，但它不是一条消息，SDK 读不出内容。
+            if let ended = pollEndPreview(of: { try event.content() }) {
+                return .message(sender: sender, room: room, isDirect: isDirect, preview: ended)
+            }
             let preview: ChatMessage.Kind? = switch try? event.content() {
             case .messageLike(let content)?: Self.kind(of: content)
             default: nil
             }
             return .message(sender: sender, room: room, isDirect: isDirect, kind: preview)
+        }
+    }
+
+    static func pollEndPreview(of load: () throws -> TimelineEventContent) -> String? {
+        do {
+            _ = try load()
+            return nil
+        } catch ClientError.Generic(let message, _) where isPollEnd(message) {
+            return localized("结束了投票")
+        } catch {
+            return nil
         }
     }
 
@@ -243,7 +271,7 @@ public actor NotificationDecryptor {
             case .image(let image): return attachment(.image, image.filename)
             case .gallery: return attachment(.image, "")
             case .video(let video): return attachment(.video, video.filename)
-            case .audio(let audio): return attachment(.audio, audio.filename)
+            case .audio(let audio): return attachment(.audio, audio.filename, waveform: MessageMapping.waveform(audio))
             case .file(let file): return attachment(.file, file.filename)
             case .location(let location):
                 return SharedLocation(geoURI: location.geoUri, title: location.description).map { .location($0) }
@@ -252,14 +280,16 @@ public actor NotificationDecryptor {
             case .other(_, let body): return body.isEmpty ? nil : .text(body)
             }
         case .sticker: return .unsupported(localized("贴纸"), report: "")
-        case .poll(let question): return .unsupported(localized("投票 \(question)"), report: "")
+        case .poll(let question): return .poll(Poll(question: question))
         case .roomRedaction: return .redacted
         default: return nil
         }
     }
 
-    private static func attachment(_ kind: ChatMessage.AttachmentKind, _ filename: String) -> ChatMessage.Kind {
-        .attachment(Attachment(kind: kind, filename: filename, source: ""))
+    private static func attachment(
+        _ kind: ChatMessage.AttachmentKind, _ filename: String, waveform: [Float]? = nil
+    ) -> ChatMessage.Kind {
+        .attachment(Attachment(kind: kind, filename: filename, source: "", waveform: waveform))
     }
 }
 

@@ -173,6 +173,7 @@ struct ConversationView: View {
             // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
             .sheet(isPresented: $isAttaching) {
                 AttachmentSheet(
+                    model: model, showsPoll: route != .myDevices,
                     onPaste: { model.sendFromClipboard() },
                     onPhotos: { model.send(photos: $0) },
                     onLibraryPhotos: { model.send(libraryPhotos: $0) },
@@ -187,6 +188,7 @@ struct ConversationView: View {
                 LivePhotoViewer(files: files)
             }
             .modifier(SensitiveOpenConfirmation(model: model))
+            .modifier(FormattedEditSheet(model: model))
             .sheet(isPresented: $isListingIdentityChanges) {
                 IdentityChangesSheet(model: model)
             }
@@ -610,8 +612,8 @@ struct ConversationView: View {
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: Circle())
                     // 会话还没打开时附件没处可发；字可以先打着。
-                    .disabled(model.phase != .ready)
-                    .accessibilityLabel("发送照片或文件")
+                    .disabled(model.phase != .ready || model.recorder.isActive)
+                    .accessibilityLabel("发送照片、文件、位置或投票")
                     .accessibilityIdentifier("conversation-attach")
                 } else {
                     // 管理房间不发文件：同一个位置放“管理”，弹出底部面板发邀请码、收回（硬规则 24：不用贴着输入栏的菜单）。
@@ -630,42 +632,66 @@ struct ConversationView: View {
                     .accessibilityLabel("管理：发邀请码")
                     .accessibilityIdentifier("conversation-admin")
                 }
-                // 输入框和发送键在同一块玻璃里（照 Luma）：发送键是框里右端的小圆，没字灰、有字蓝。
-                HStack(alignment: .bottom, spacing: 4) {
-                    TextField("消息…", text: $model.draft, axis: .vertical)
-                        // Mac 默认的带框样式会在玻璃里再画一圈框。
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...6)
-                        .focused($inputFocused)
-                        .sendsOnReturn(model.send)
-                        .padding(.vertical, 11)
-                        .accessibilityIdentifier("conversation-input")
-                    Button(action: model.send) {
-                        Image(systemName: model.editing == nil ? "arrow.up" : "checkmark")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                            .background(model.canSend ? Color.ownBubble : Color.secondary.opacity(0.25), in: Circle())
-                            .frame(width: 38, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!model.canSend)
-                    .animation(Motion.snappy(reduceMotion), value: model.canSend)
-                    .accessibilityLabel(model.editing == nil ? String(localized: "发送") : String(localized: "保存修改"))
-                    .accessibilityIdentifier("conversation-send")
+                if model.recorder.isActive {
+                    VoiceRecordingBar(recorder: model.recorder, canSend: model.canReply, onSend: model.sendVoice)
+                        .glassEffect(.regular, in: .beamInput)
+                } else {
+                    composer
                 }
-                .padding(.leading, 16)
-                .padding(.trailing, 4)
-                .frame(minHeight: 44)
-                .glassEffect(.regular.interactive(), in: .beamInput)
-                .contentShape(.beamInput)
-                .onTapGesture { inputFocused = true }
             }
         }
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+    }
+
+    /// 输入框和发送键在同一块玻璃里（照 Luma）：发送键是框里右端的小圆，没字灰、有字蓝。
+    /// 没字也不在改消息时，发送键换成话筒，点一下开始录语音（服务器管理没有）。
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 4) {
+            TextField("消息…", text: $model.draft, axis: .vertical)
+                // Mac 默认的带框样式会在玻璃里再画一圈框。
+                .textFieldStyle(.plain)
+                .lineLimit(1...6)
+                .focused($inputFocused)
+                .sendsOnReturn(model.send)
+                .padding(.vertical, 11)
+                .accessibilityIdentifier("conversation-input")
+            if model.offersVoice, !isServerConsole {
+                Button(action: model.startVoice) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(.beamSecondary)
+                        .frame(width: 38, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canReply)
+                .accessibilityLabel("录语音")
+                .accessibilityIdentifier("conversation-voice")
+            } else {
+                Button(action: model.send) {
+                    Image(systemName: model.editing == nil ? "arrow.up" : "checkmark")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(model.canSend ? Color.ownBubble : Color.secondary.opacity(0.25), in: Circle())
+                        .frame(width: 38, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canSend)
+                .animation(Motion.snappy(reduceMotion), value: model.canSend)
+                .accessibilityLabel(model.editing == nil ? String(localized: "发送") : String(localized: "保存修改"))
+                .accessibilityIdentifier("conversation-send")
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 4)
+        .frame(minHeight: 44)
+        .glassEffect(.regular.interactive(), in: .beamInput)
+        .contentShape(.beamInput)
+        .onTapGesture { inputFocused = true }
     }
 }
 
@@ -747,6 +773,14 @@ final class ConversationModel {
     /// 用户点过、允许下载的图片（不受“自动下载”设置限制）。
     private(set) var allowedImages: Set<String> = []
     var draft = ""
+    /// 正在录的语音。
+    let recorder = VoiceRecorder()
+    /// “文字格式”那一页写了、还没发的（字同时放回输入框）。输入框里的字没再动过，发送时格式照样带上。
+    @ObservationIgnored private var formattedDraft: FormattedText?
+    /// 正在改的带格式的消息：弹出“文字格式”那一页改，不进输入框（会丢格式）。
+    var formattedEdit: FormattedEdit?
+    /// 自己的投票长按选了“结束投票”，等确认。
+    var endingPoll: ChatMessage?
     /// 正在回复的那条（输入栏上面显示）。
     var replyingTo: ChatMessage?
     /// 正在改的那条（输入栏上面显示“编辑消息”，输入框里是原文，发送就是改它）。
@@ -785,6 +819,8 @@ final class ConversationModel {
         isOnScreen = false
         if let shownRoomID { PushNotifications.shared.setVisible(shownRoomID, false) }
         shownRoomID = nil
+        recorder.discard()
+        stopOwnVoice()
         cancelPreparing()
         sendGeneration += 1
         sendTasks.values.forEach { $0.cancel() }
@@ -920,6 +956,11 @@ final class ConversationModel {
         canReply && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// 输入框空着、也不在改消息：右端是话筒。改消息时把字删光了不换，那颗还是“保存修改”。
+    var offersVoice: Bool {
+        editing == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// 第一次先打开会话，之后一直接收消息，直到页面离开（task 取消）。
     /// 现在的会话；退到后台时放开了（room 是 nil）就等它重新打开，最多两分钟，打开失败了不等。
     private func reopenedRoom() async -> (any ChatRoom)? {
@@ -1000,6 +1041,8 @@ final class ConversationModel {
         for await messages in room.messages() {
             animatesMessageChanges = !self.messages.isEmpty && self.messages.first?.id == messages.first?.id
             self.messages = messages
+            stopVoiceIfGone()
+            settleVotes()
             markReadIfNeeded()
         }
     }
@@ -1040,6 +1083,10 @@ final class ConversationModel {
     /// 长按“编辑”：原文放进输入框改。
     func startEditing(_ message: ChatMessage) {
         guard message.canEdit, case .text(let body) = message.kind else { return }
+        if let formatted = message.formatted {
+            formattedEdit = FormattedEdit(message: message, text: formatted)
+            return
+        }
         if editing == nil { draftBeforeEdit = draft }
         replyingTo = nil
         editing = message
@@ -1071,9 +1118,9 @@ final class ConversationModel {
         Task {
             do {
                 if message.editFailed {
-                    try await room.retryEdit(messageID: message.id, text: unchanged ? nil : text)
+                    try await room.retryEdit(messageID: message.id, text: unchanged ? nil : FormattedText(text))
                 } else {
-                    try await room.edit(messageID: message.id, text: text)
+                    try await room.edit(messageID: message.id, text: FormattedText(text))
                 }
             } catch {
                 // 没改成：改好的字放回去接着改，原来打了一半的字照样收着（这时又在打别的就不动，只报错）。
@@ -1099,16 +1146,17 @@ final class ConversationModel {
         if let editing { return saveEdit(editing) }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let room, !text.isEmpty, membershipWarning == nil else { return }
+        // 在“文字格式”里写好、回到输入框没再改过的：格式带上。
+        let formatted = formattedDraft?.trimmed()
+        let content = formatted?.plain == text ? formatted ?? FormattedText(text) : FormattedText(text)
+        formattedDraft = nil
         draft = ""
+        lastSent = .now
         let reply = replyingTo
         replyingTo = nil
         Task {
             do {
-                if let reply {
-                    try await room.send(text: text, replyingTo: reply.id)
-                } else {
-                    try await room.send(text: text)
-                }
+                try await room.send(text: content, replyingTo: reply?.id)
             } catch {
                 // 没进发送队列：原文放回输入框。已经在打下一条了就放在前面，两条都不丢（#70）。
                 // 这时正在改别的消息：放进收起来的草稿，改完再回到输入框，不混进正在改的字（Codex 审查）。
@@ -1118,11 +1166,215 @@ final class ConversationModel {
                 } else {
                     let typing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft = typing.isEmpty ? text : text + "\n" + draft
+                    if typing.isEmpty, !content.isPlain { formattedDraft = content }
                 }
                 if replyingTo == nil { replyingTo = reply }
                 self.error = error.userMessage
             }
         }
+    }
+
+    // MARK: 位置、投票、文字格式、语音（docs/RICH_MESSAGES.md）
+
+    /// 刚发完一条的时间：发送键马上变成话筒，手快多点一下别就录起来了。
+    @ObservationIgnored private var lastSent: ContinuousClock.Instant?
+
+    /// 改带格式的消息：`text` 是现在的字，没改成时换成改好的那份再打开。
+    struct FormattedEdit: Identifiable {
+        let id = UUID()
+        let message: ChatMessage
+        var text: FormattedText
+    }
+
+    /// 几页附件里发东西共用：返回 nil 是交出去了，否则是一句给人看的原因，那一页留着不关。
+    private func attempt(_ work: @MainActor (any ChatRoom) async throws -> Void) async -> String? {
+        if let membershipWarning { return membershipWarning }
+        guard let room, canReply else { return String(localized: "现在发不了，请稍后再试") }
+        do {
+            try await work(room)
+            return nil
+        } catch {
+            return error.userMessage
+        }
+    }
+
+    func send(location: SharedLocation, accuracy: Double) async -> String? {
+        let reply = takeReply()
+        let failure = await attempt { try await $0.send(location: location, accuracy: accuracy, replyingTo: reply?.id) }
+        if failure != nil { restoreReply(reply) }
+        return failure
+    }
+
+    func send(poll: PollDraft) async -> String? {
+        await attempt { try await $0.send(poll: poll) }
+    }
+
+    /// “文字格式”打开时的内容：上次没发的（输入框没再动过），或者输入框里打了一半的字。
+    var formattedStart: FormattedText {
+        if let formattedDraft, formattedDraft.plain == draft { return formattedDraft }
+        return FormattedText(draft)
+    }
+
+    /// 没发就关了：字放回输入框，格式记着。
+    func keepFormatted(_ text: FormattedText) {
+        guard editing == nil else { return }
+        draft = text.plain
+        formattedDraft = text.isPlain ? nil : text
+    }
+
+    func send(formatted text: FormattedText) async -> String? {
+        let reply = takeReply()
+        let failure = await attempt { try await $0.send(text: text, replyingTo: reply?.id) }
+        if failure == nil {
+            draft = ""
+            formattedDraft = nil
+        } else {
+            restoreReply(reply)
+        }
+        return failure
+    }
+
+    func save(_ edit: FormattedEdit, text: FormattedText) async -> String? {
+        let message = edit.message
+        let unchanged = text == edit.text.trimmed()
+        guard !unchanged || message.editFailed else { return nil }
+        return await attempt { room in
+            if message.editFailed {
+                try await room.retryEdit(messageID: message.id, text: unchanged ? nil : text)
+            } else {
+                try await room.edit(messageID: message.id, text: text)
+            }
+        }
+    }
+
+    func vote(_ optionIDs: [String], on message: ChatMessage) {
+        guard canReply else { return }
+        let id = message.id
+        pendingVotes[id] = optionIDs
+        guard !votingMessages.contains(id) else { return }
+        votingMessages.insert(id)
+        Task {
+            defer { votingMessages.remove(id) }
+            // 一次发一个：发的时候又改了，发完再发最后那次的。
+            var sent: [String]?
+            while let wanted = pendingVotes[id], wanted != sent {
+                do {
+                    guard let room else { throw ChatServiceError.unavailable }
+                    try await room.vote(messageID: id, optionIDs: wanted)
+                    sent = wanted
+                } catch {
+                    pendingVotes[id] = nil
+                    self.error = error.userMessage
+                    return
+                }
+            }
+            // 服务器收下了，一般马上就同步回来（settleVotes）；一直没回来也不留着假的。
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, !self.votingMessages.contains(id), self.pendingVotes[id] == sent else { return }
+                self.pendingVotes[id] = nil
+            }
+        }
+    }
+
+    /// 点了、还没从服务器同步回来的选择：先按它显示。
+    private var pendingVotes: [String: [String]] = [:]
+    @ObservationIgnored private var votingMessages: Set<String> = []
+
+    func shown(_ poll: Poll, messageID: String) -> Poll {
+        pendingVotes[messageID].map(poll.selecting) ?? poll
+    }
+
+    /// 自己的票同步回来了：不用再盖着。
+    private func settleVotes() {
+        guard !pendingVotes.isEmpty else { return }
+        for message in messages {
+            guard case .poll(let poll) = message.kind, let pending = pendingVotes[message.id],
+                  poll.isEnded || poll.ownSelection == Set(pending) else { continue }
+            if poll.isEnded || !votingMessages.contains(message.id) { pendingVotes[message.id] = nil }
+        }
+    }
+
+    func endPoll(_ message: ChatMessage) {
+        guard let room else { return }
+        Task {
+            do { try await room.endPoll(messageID: message.id) } catch { self.error = error.userMessage }
+        }
+    }
+
+    func startVoice() {
+        guard canReply else { return }
+        if let lastSent, ContinuousClock.now - lastSent < .milliseconds(600) { return }
+        Task {
+            if let message = await recorder.start() { error = message }
+        }
+    }
+
+    func sendVoice() {
+        guard room != nil else { return }
+        if let membershipWarning { error = membershipWarning; return }
+        guard let file = recorder.take() else { return }
+        lastSent = .now
+        var item = PreparedFile(file: file, lostVideo: false)
+        item.reply = takeReply()
+        trackPreparing(Task { await send([item], removingLocation: false) })
+    }
+
+    /// 点语音气泡：没下过先下，下好就放；正在放的暂停，正在下的取消。
+    func toggleVoice(_ attachment: Attachment, messageID: String) {
+        guard let room, !isClosed, !recorder.isActive else { return }
+        let player = VoicePlayer.shared
+        if player.messageID == messageID { return player.toggle() }
+        if downloading.contains(messageID) {
+            downloadTasks.removeValue(forKey: messageID)?.cancel()
+            downloading.remove(messageID)
+            downloadProgress[messageID] = nil
+            return
+        }
+        player.stop()
+        // 同时只等一条：又点了别的，前一条下好也不放了。
+        voiceWaiting = messageID
+        downloading.insert(messageID)
+        downloadTasks[messageID] = Task {
+            defer {
+                if !Task.isCancelled {
+                    downloading.remove(messageID)
+                    downloadTasks[messageID] = nil
+                    downloadProgress[messageID] = nil
+                }
+            }
+            do {
+                let url = try await room.download(attachment, progress: progressReporter(for: messageID))
+                guard !Task.isCancelled, voiceWaiting == messageID, isOnScreen, isSceneActive, !isAppLocked else { return }
+                do {
+                    try player.play(url, messageID: messageID)
+                    playingVoice = messageID
+                } catch {
+                    self.error = String(localized: "这段语音的格式放不了")
+                }
+            } catch {
+                if !Task.isCancelled, !(error is CancellationError) { self.error = error.userMessage }
+            }
+        }
+    }
+
+    @ObservationIgnored private var voiceWaiting: String?
+    /// 这个会话里最近放的那条。
+    @ObservationIgnored private var playingVoice: String?
+
+    /// 离开会话、上锁：只停自己这个会话里的。
+    private func stopOwnVoice() {
+        voiceWaiting = nil
+        guard let playingVoice, VoicePlayer.shared.messageID == playingVoice else { return }
+        VoicePlayer.shared.stop()
+    }
+
+    /// 正在放的那条被撤回了：停下。
+    private func stopVoiceIfGone() {
+        guard let id = playingVoice, VoicePlayer.shared.messageID == id,
+              let message = messages.last(where: { $0.id == id }) else { return }
+        if case .attachment = message.kind { return }
+        VoicePlayer.shared.stop()
     }
 
     /// 撤回自己的一条。
@@ -1920,12 +2172,21 @@ final class ConversationModel {
 
     func setOnScreen(_ onScreen: Bool) {
         isOnScreen = onScreen
+        // 推进了详情页、离开了会话：录音停下留着，放着的停掉。
+        if !onScreen {
+            recorder.stop()
+            stopOwnVoice()
+        }
         updateVisibility()
         markReadIfNeeded()
     }
 
     func setAppLocked(_ locked: Bool) {
         isAppLocked = locked
+        if locked {
+            recorder.stop()
+            stopOwnVoice()
+        }
         updateVisibility()
         markReadIfNeeded()
     }
@@ -1963,6 +2224,8 @@ final class ConversationModel {
 /// 气泡跟着手走，右边露出回复箭头；拖过 56pt 箭头变蓝、轻震一下，这时松手就回复这条，没过就弹回去。
 private struct SwipeToReply: ViewModifier {
     let isEnabled: Bool
+    /// 暂时让给别的横拖（正在放的语音拖波形）。
+    let isPaused: Bool
     let onReply: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
@@ -1977,7 +2240,7 @@ private struct SwipeToReply: ViewModifier {
             content
                 .offset(x: offset)
                 .background(alignment: .trailing) { arrow }
-                .gesture(LeftPan(onChange: dragged, onEnd: released))
+                .gesture(LeftPan(isPaused: isPaused, onChange: dragged, onEnd: released))
                 .sensoryFeedback(.impact(weight: .light), trigger: isArmed) { _, armed in armed }
         } else {
             content
@@ -2015,6 +2278,7 @@ private struct SwipeToReply: ViewModifier {
 /// 只在往左、横向速度明显大于竖向、而且横着够快时才开始的拖动；别的方向交给列表滚动和系统返回手势。
 /// 竖着滑列表时手指走弧线，刚起手那一下横向速度可能比竖向大，但很慢：加个最小横向速度挡掉（第二轮审查）。
 private struct LeftPan: UIGestureRecognizerRepresentable {
+    let isPaused: Bool
     let onChange: (CGFloat) -> Void
     let onEnd: (Bool) -> Void
 
@@ -2024,6 +2288,10 @@ private struct LeftPan: UIGestureRecognizerRepresentable {
         let pan = UIPanGestureRecognizer()
         pan.delegate = context.coordinator
         return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = !isPaused
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
@@ -2235,6 +2503,23 @@ private struct MessageBubble: View {
         return false
     }
 
+    /// 自己画卡片的（附件、位置）：引用单独放在卡片上面。
+    private var isCard: Bool {
+        if case .location = message.kind { return true }
+        return isAttachment
+    }
+
+    private var isPoll: Bool {
+        if case .poll = message.kind { return true }
+        return false
+    }
+
+    /// 正在放的语音：横着拖是调进度，不是回复。
+    private var isPlayingVoice: Bool {
+        guard case .attachment(let attachment) = message.kind, attachment.isVoiceMessage else { return false }
+        return VoicePlayer.shared.messageID == message.id
+    }
+
     @State private var isShowingFailure = false
     @State private var isConfirmingCancel = false
 
@@ -2287,7 +2572,7 @@ private struct MessageBubble: View {
                         .padding(.horizontal, 12)
                 }
                 // 附件自己占满气泡，引用单独一块放在上面。
-                if isAttachment, let reply = message.replyTo {
+                if isCard, let reply = message.replyTo {
                     quote(reply, onAccent: false)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -2327,12 +2612,13 @@ private struct MessageBubble: View {
             // 宽窗口（Mac、横屏）里一行字太长不好读。
             .cappedWidth(ReadingWidth.bubble)
             // 发送人和气泡读成一条；发送失败的感叹号单独一个元素，读屏能分别点到“处理失败”和“打开”。
-            .accessibilityElement(children: .combine)
+            // 投票里每个选项要能单独点，不合成一条。
+            .accessibilityElement(children: isPoll ? .contain : .combine)
             if !message.isOwn { Spacer(minLength: 56) }
         }
         .accessibilityElement(children: .contain)
         #if os(iOS)
-        .modifier(SwipeToReply(isEnabled: canSwipeToReply) { model.startReplying(to: message) })
+        .modifier(SwipeToReply(isEnabled: canSwipeToReply, isPaused: isPlayingVoice) { model.startReplying(to: message) })
         #endif
     }
 
@@ -2404,6 +2690,12 @@ private struct MessageBubble: View {
             }
             .accessibilityLabel(mediaLabel(attachment))
             .accessibilityValue(transferValue(uploadProgress))
+        case .attachment(let attachment) where attachment.isVoiceMessage:
+            VoiceBubble(messageID: message.id, attachment: attachment, isOwn: message.isOwn, isSending: isSending,
+                        progress: uploadProgress, isDownloading: model.downloading.contains(message.id),
+                        downloadProgress: model.downloadProgress[message.id]) {
+                if message.isOwn, isSending { isConfirmingCancel = true } else { model.toggleVoice(attachment, messageID: message.id) }
+            }
         case .attachment(let attachment):
             Button {
                 tapAttachment(attachment)
@@ -2428,11 +2720,18 @@ private struct MessageBubble: View {
                 ReportCard(report: report, model: model)
             } else {
                 // 网址可点（只在本机认，不请求网页预览）。自己的蓝底气泡里链接用白字加下划线，看得出又看得清。
-                textBubble(Text(Self.linkified(body)).textSelection(.enabled)
-                    .tint(message.isOwn ? Color.white : Color.accentColor))
+                textBubble(Group {
+                    if let formatted = message.formatted {
+                        FormattedTextView(text: formatted, isOwn: message.isOwn)
+                    } else {
+                        Text(Self.linkified(body))
+                    }
+                }
+                .textSelection(.enabled)
+                .tint(message.isOwn ? Color.white : Color.accentColor))
             }
         case .location(let location):
-            // 别的客户端分享的位置：只显示地点和坐标，不在本机请求地图（不把位置发给地图服务）；点了交给“地图”打开。
+            // 分享的位置：只显示地点和坐标，不在本机请求地图（不把位置发给地图服务）；点了交给“地图”打开。
             Button { openURL(location.mapsURL) } label: {
                 LocationCardView(location: location, isOwn: message.isOwn)
                     .padding(.horizontal, 12)
@@ -2446,6 +2745,10 @@ private struct MessageBubble: View {
             .accessibilityLabel(location.title.map { String(localized: "位置 \($0)") } ?? String(localized: "位置"))
             .accessibilityHint("在“地图”里打开")
             .accessibilityAddTraits(.isButton)
+        case .poll(let poll):
+            PollBubble(poll: model.shown(poll, messageID: message.id), isOwn: message.isOwn, isEnabled: message.isOnServer && model.canReply) {
+                model.vote($0, on: message)
+            }
         case .undecryptable:
             // 点了看为什么、怎么办：这台设备没验证就去验证，没输恢复密码就去输，都好了就是对方还没把钥匙给过来（#39）。
             Button { model.explainUndecryptable() } label: {
@@ -2568,6 +2871,9 @@ private struct MessageBubble: View {
         if canAct, model.canReply {
             Button("回复", systemImage: "arrowshape.turn.up.left") { model.startReplying(to: message) }
         }
+        if canAct, model.canReply, message.canEndPoll {
+            Button("结束投票", systemImage: "checkmark.circle") { model.endingPoll = message }
+        }
         if canAct, message.isOwn {
             Button("撤回", systemImage: "arrow.uturn.backward", role: .destructive) { model.redact(message) }
         }
@@ -2577,6 +2883,63 @@ private struct MessageBubble: View {
         // 群聊里拉黑发消息的人（审核要求聊天里能拉黑；群成员不像私聊有详情页可去）。
         if !message.isOwn, model.isGroup {
             Button("拉黑 \(message.senderName)", systemImage: "hand.raised", role: .destructive) { model.blocking = message }
+        }
+    }
+}
+
+private extension ChatMessage {
+    /// 自己发起、还没结束的投票。
+    var canEndPoll: Bool {
+        guard isOwn, case .poll(let poll) = kind else { return false }
+        return !poll.isEnded
+    }
+}
+
+/// 带格式的字：引用的几段左边一道竖线，别的连着写。
+private struct FormattedTextView: View {
+    let text: FormattedText
+    let isOwn: Bool
+    /// 字号跟系统设置走：改了要重画（`RichText` 里的字体是算好的）。
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                if block.isQuote {
+                    HStack(spacing: 8) {
+                        Rectangle()
+                            .fill(isOwn ? Color.white.opacity(0.7) : Color.accentColor)
+                            .frame(width: 2)
+                        Text(RichText.display(block.runs, isOwn: isOwn)).opacity(0.9)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(RichText.display(block.runs, isOwn: isOwn))
+                }
+            }
+        }
+        .id(dynamicTypeSize)
+    }
+
+    private struct Block {
+        var isQuote: Bool
+        var runs: [FormattedText.Run]
+    }
+
+    /// 按是不是引用切开；切开的地方已经换了行，头尾的空行去掉。
+    private var blocks: [Block] {
+        var blocks: [Block] = []
+        for run in text.displayed.runs {
+            let isQuote = run.style.contains(.quote)
+            if blocks.last?.isQuote == isQuote {
+                blocks[blocks.count - 1].runs.append(run)
+            } else {
+                blocks.append(Block(isQuote: isQuote, runs: [run]))
+            }
+        }
+        return blocks.compactMap { block in
+            let trimmed = FormattedText(runs: block.runs).trimmed().runs
+            return trimmed.isEmpty ? nil : Block(isQuote: block.isQuote, runs: trimmed)
         }
     }
 }
@@ -2601,6 +2964,16 @@ private struct MessageConfirmations: ViewModifier {
                 }
             } message: {
                 Text("消息是加密的，服务器看不到。举报时会把这条消息的文字一起交给服务器管理员。")
+            }
+            .confirmationDialog(
+                String(localized: "结束投票？"),
+                isPresented: Binding(
+                    get: { model.endingPoll?.id == message.id }, set: { if !$0 { model.endingPoll = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("结束投票") { model.endPoll(message) }
+            } message: {
+                Text("结束后大家不能再投，也不能重新打开。")
             }
             .confirmationDialog(
                 String(localized: "拉黑 \(message.senderName)？"),
@@ -2674,6 +3047,9 @@ private struct MessageAccessibilityActions: ViewModifier {
                         model.toggleReaction(key, on: message)
                     }
                 }
+            }
+            if canAct, model.canReply, message.canEndPoll {
+                Button("结束投票") { model.endingPoll = message }
             }
             if canAct, message.isOwn {
                 Button("撤回") { model.redact(message) }
@@ -2936,13 +3312,15 @@ private extension ChatMessage.AttachmentKind {
     }
 }
 
-/// 附件面板：相册网格嵌在里面，选了以后“发送”出现在底部，拇指够得着；右上角“文件”从“文件”App 里选。
+/// 附件面板：最上面一排文件、位置、投票、文字格式；下面嵌着相册网格，选了以后“发送”出现在底部，拇指够得着。
 /// 中等高度，往上拉看更多；半屏时网格直接能滑、能选（拉面板顶部的横条或标题栏展开）。
 ///
 /// iPhone 上的网格是自己画的（`PhotoGrid`）：系统的内嵌相册是另一个进程画的，半屏 ↔ 全屏时会卡住
 /// （2026-12-15 诊断包 #59 对比证实）。没给相册权限时改用系统的照片选择器（全屏弹出）。
 /// Mac 上没有这个问题，照旧用系统的内嵌相册。照片都按原始格式取（HEIC、ProRes 原样），不转码。
 private struct AttachmentSheet: View {
+    let model: ConversationModel
+    let showsPoll: Bool
     let onPaste: () -> Void
     /// 系统选择器选的（Mac 的内嵌相册、iPhone 没权限时的全屏选择器）。
     let onPhotos: ([PhotosPickerItem]) -> Void
@@ -2955,6 +3333,8 @@ private struct AttachmentSheet: View {
     @State private var selection: [PhotosPickerItem] = []
     @State private var isImportingFiles = false
     @State private var hasClipboardImage = false
+    @State private var page: AttachmentPage?
+    @State private var detent: PresentationDetent = .medium
     #if os(iOS)
     @State private var library = PhotoGridModel()
     @State private var picked: [String] = []
@@ -2970,12 +3350,12 @@ private struct AttachmentSheet: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
+                .navigationDestination(item: $page) { page in
+                    destination(page)
+                }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("文件", action: pickFiles)
                     }
                     #if os(macOS)
                     ToolbarItem(placement: .confirmationAction) {
@@ -3016,7 +3396,9 @@ private struct AttachmentSheet: View {
             onPhotos(items)
             dismiss()
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
+        // 位置、投票、文字格式要地方：点进去拉满，退回来还是半屏。
+        .onChange(of: page) { _, page in detent = page == nil ? .medium : .large }
         // 半屏时手指在网格上滑就是滑网格（和以前的系统相册一样），不是把面板拉高。
         .presentationContentInteraction(.scrolls)
         #else
@@ -3032,8 +3414,25 @@ private struct AttachmentSheet: View {
         #endif
     }
 
+    @ViewBuilder private func destination(_ page: AttachmentPage) -> some View {
+        switch page {
+        case .location:
+            LocationShareView(onSend: { await model.send(location: $0, accuracy: $1) }, onDone: { dismiss() })
+        case .poll:
+            PollComposer(onSend: { await model.send(poll: $0) }, onDone: { dismiss() })
+        case .formatted:
+            FormattedComposer(initial: model.formattedStart, onSend: { await model.send(formatted: $0) },
+                              onLeave: { model.keepFormatted($0) }, onDone: { dismiss() })
+        }
+    }
+
     @ViewBuilder private var photos: some View {
         VStack(spacing: 0) {
+            AttachmentActions(showsPoll: showsPoll, onFiles: pickFiles) { chosen in
+                // 正在改别的消息：先不改了，不然改的字会当成新消息发出去。
+                if chosen == .formatted { model.cancelEditing() }
+                page = chosen
+            }
             if hasClipboardImage {
                 Button {
                     onPaste()
@@ -3092,6 +3491,28 @@ private struct AttachmentSheet: View {
         onPhotos(selection)
         #endif
         dismiss()
+    }
+}
+
+/// 改带格式的消息：弹出“文字格式”那一页。
+private struct FormattedEditSheet: ViewModifier {
+    @Bindable var model: ConversationModel
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $model.formattedEdit) { edit in
+            NavigationStack {
+                FormattedComposer(initial: edit.text, isEditing: true, onSend: { await model.save(edit, text: $0) },
+                                  onLeave: { _ in }, onDone: { model.formattedEdit = nil })
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { model.formattedEdit = nil }
+                        }
+                    }
+            }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 320)
+            #endif
+        }
     }
 }
 

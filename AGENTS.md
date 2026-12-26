@@ -19,6 +19,7 @@
 - `docs/ARCHITECTURE.md`：整体方案（选型、传输路径、安全、iOS 的坑、里程碑）。动架构前先看，定了新东西补进去。
 - `docs/DESIGN.md`：界面规范。
 - `docs/APPLE_SERVICES.md`：付费开发者账号能用的苹果服务怎么接（#203），做哪项先看哪项。
+- `docs/RICH_MESSAGES.md`、`docs/CALLS.md`：位置、投票、文字格式、语音消息；一对一通话的方案。
 - `docs/EXPORT_COMPLIANCE.md`：出口合规（加密）走哪条豁免、为什么、通知邮件。动加密相关的依赖或仓库可见性前先看。
 - `docs/SERVER.md`：服务端方案（优先级、运维底座、协议测试、推送 / 举报 / 邀请码等组件怎么做）。动服务器前先看。
 
@@ -43,6 +44,7 @@
   - `BeamApp.swift`：入口；第一次打开先看欢迎页（`WelcomeView`，开源包 GlassIntroKit 用液态玻璃写一个“hello”，写完自己进登录页，没有按钮，放过一次记 `hasSeenWelcome`，做法见 docs/DESIGN.md“欢迎页”），没登录走分步登录（`SignInView`，首屏是能拨动的粒子标志，填写页每一步粒子变成信封、锁这些图形；上浮标签的输入框、验证码格子、规则清单在 `SignInStepViews`，规则的内容在 `Models/SignInRules.swift`，没有显卡时的标志在 `SignInBrandViews`，iOS 输入框是 `Support/SteadyTextField.swift`），登录后进 `MainView`（iOS 底栏两栏（聊天、我），一直完整显示、不随滚动收起；Mac 用 `NavigationSplitView` 侧边栏）。启动和回到前台时后台核对令牌。
   - `Models/`：`AppModel`（当前账号、聊天列表，界面只通过它碰 `MatrixSession` 和 `ChatService`；钥匙串有令牌就先进主界面，服务器说令牌失效才退回登录页；登录后建聊天服务开始同步，回到前台重新开始、退到后台停；退出登录删掉本机聊天库；每个会话没发的字记在 `drafts`，只放内存不落盘，因为聊天库是加密的、UserDefaults 是明文）、`SignInModel`（一次一项，走哪几步按模式和服务器算（`flow`）；登录和注册共用一个入口（用户 2026-12-23 定），填了邮箱由服务器说注册过没有（`decidesByEmail`，靠注册发码接口的 `M_THREEPID_IN_USE`）：登录是邮箱 → 密码，能用验证码重置密码；注册是邮箱 → 验证码 → 密码 → 姓名（必填）→（服务器要时）邀请码，账户 ID 随机给（`assignsID`）；不会用邮箱登录的自建服务器照旧分登录、注册两个按钮，用用户名。注册先不带邀请码调一次，要了再填。默认用 Beam 的服务器 beam.awe0.com、界面上不提服务器，“用自己的服务器”单独一行，选了才多一步填域名（用户 2026-12-16 定的））、`AccountIDs`（自己和别人的账户 ID：显示成什么、填的是谁、改）。
   - `Views/`：欢迎页、聊天 / 我 两页、登录页、会话页（`ConversationView`，2026-12-18 起照 Luma：顶上正中头像 + 名字玻璃胶囊，点了推进聊天详情 `RoomDetailsView`；消息气泡、日期分隔、自己最后一条下面“已读 / 已发送”、悬浮玻璃输入栏；左边相册按钮弹出附件面板发相册原图原视频和“文件”里的文件（iPhone 上相册网格是自己用 PhotoKit 画的 `PhotoGrid`，原文件由 `Support/PhotoLibrary.swift` 的 `PhotoOriginals` 拿；系统内嵌相册半屏 ↔ 全屏会卡，见 docs/DESIGN.md 硬规则 24），照片直接显示在气泡里，点附件下载原文件用快速查看打开；iPhone 上左滑气泡回复（`SwipeToReply`，只认往左横着拖，不抢列表滚动和返回手势））、共用组件（空状态、状态卡片、分隔线）。聊天页的“添加好友”填账户 ID 开加密私聊；“新建群聊”（`NewGroupView.swift`）填群名、一个个加人（当场问服务器核对，只列名字），建加密私有群；群聊详情右上角“邀请成员”用同一套加人组件；别人的邀请在列表里点一下接受或拒绝；已加入的聊天左右滑：已读 / 未读、置顶、静音、删除（`RoomSwipeActions`）。“照片和文件”（`MediaBrowserView`）：SDK 只留附件的时间线（`ChatService.openMedia`），按天分组，右上角菜单筛选 全部 / 照片 / 视频 / 文档；聊天详情里进，“我的设备”没有详情页、点顶上的头像或名字直接进；不单独占底栏一栏（用户 2026-12-25 定）。
+  - 位置、投票、文字格式、语音消息（做法见 `docs/RICH_MESSAGES.md`）：入口 `Views/AttachmentActions.swift`；`Views/LocationShareView.swift`（定位 `Support/LocationFinder.swift`）、`Views/PollViews.swift`、`Views/FormattedComposer.swift`（和 `AttributedString` 互换 `Support/RichText.swift`）、`Views/VoiceViews.swift`（`Support/VoiceRecorder.swift` 录、`Support/VoicePlayer.swift` 放，全 App 一次一条）。
   - `Views/RootHeader.swift`：聊天页（一级页面）的顶栏（照 Luma）：保留系统导航栏、拿掉系统标题，左上只放标题（不放头像）。
   - `Views/CardList.swift`：浅灰底白卡片列表的行和卡片（`MeGroup` / `MeRow` / `SettingsRowLabel` 等），“我”页和聊天详情共用；“我”的二级页面用 `MePage` + `MeSection`，和首页一个样（docs/DESIGN.md 硬规则 28）。
   - `Views/PrivacyAndSecurityView.swift`：“隐私和安全”页（分组参考 Telegram 隐私和安全页，图标和“我”首页一样是单色线稿）：集中放已屏蔽的用户、面容 ID / 触控 ID 锁、通行密钥、登录密码、邮箱登录和 Apple 登录。
@@ -75,6 +77,7 @@
     - 账号：`MatrixAccountClient`（URLSession 直接调 Matrix 接口：`.well-known` 发现、登录、注册（注册令牌 UIAA）、查用户名、whoami、退出，errcode 翻成人话）；`CredentialStore` / `KeychainCredentialStore`（服务器、用户 ID、设备 ID、访问令牌存钥匙串，不存密码）；`MatrixSession` 协议和实现 `RESTMatrixSession`。聊天层拿它存的 `MatrixCredentials` 去 matrix-rust-sdk 的 `restoreSession`。`PlaceholderMatrixSession` 只给 UI 测试的演示账号用。
     - 聊天：`Chat.swift` 里的 `ChatService` / `ChatRoom` 协议、`RoomSummary`、`ChatMessage`、SDK 增量的通用版 `ListDiff`（`Array.apply` 可测）、UI 测试用的 `UnavailableChatService`；`LocalNotificationPlanner`（Mac 本地通知规划器：基线去重、新消息/邀请判定、已读清理、应用锁隐藏内容）。
     - `EmailDraft`：正在填的邮箱还差什么、错在哪、域名是不是打错了（登录填写页边打边看）。
+    - `FormattedText`（带格式的字 ⇄ `formatted_body` 的 HTML，自己的小解析器）、`Poll`（票数、点一下选成什么）、`VoiceNote`（波形、时长）。
     - `MessageText`：消息里的网址认成可点链接（只在本机认，不请求网页预览）。
     - `MatrixUserID`（含“添加好友”输入的解析 `contact(fromInput:defaultServer:)`）、服务器地址校验 `HomeserverAddress`、文件大小 `FileSize`、日期分组标题 `RelativeDay`。
   - `Tests/BeamCoreTests`：单元测试（Swift Testing）。账号接口用 URLProtocol 桩，响应格式照本机 tuwunel 实际返回的抄。

@@ -172,9 +172,13 @@ final class FakeRoom: ChatRoom {
 
     func acceptIdentityChanges(_ changes: [IdentityChange]) async throws {}
     func send(text: String) async throws {}
-    func send(text: String, replyingTo messageID: String) async throws {}
-    func edit(messageID: String, text: String) async throws {}
-    func retryEdit(messageID: String, text: String?) async throws {}
+    func send(text: FormattedText, replyingTo messageID: String?) async throws {}
+    func edit(messageID: String, text: FormattedText) async throws {}
+    func retryEdit(messageID: String, text: FormattedText?) async throws {}
+    func send(location: SharedLocation, accuracy: Double?, replyingTo messageID: String?) async throws {}
+    func send(poll: PollDraft) async throws {}
+    func vote(messageID: String, optionIDs: [String]) async throws {}
+    func endPoll(messageID: String) async throws {}
     func toggleReaction(_ key: String, messageID: String) async throws {}
     func redact(messageID: String) async throws {}
     func report(messageID: String, reason: String) async throws {}
