@@ -48,12 +48,14 @@ public enum MediaLibrary {
         public var id: String { messageID }
     }
 
-    /// 发送中、没发出去的不算（还不在服务器上）；撤回的、解不开的本来就不是附件。
+    /// 语音消息不算；发送中、没发出去的不算（还不在服务器上）；撤回的、解不开的本来就不是附件。
     public static func sections(_ messages: [ChatMessage], filter: Filter, now: Date = .now,
                                 calendar: Calendar = .current, locale: Locale? = nil) -> [Section] {
         var sections: [Section] = []
         for message in messages.reversed() {
             guard case .attachment(let attachment) = message.kind, message.sendState == .sent,
+                  // 录的语音是说的话，不是文件。
+                  !attachment.isVoiceMessage,
                   filter.includes(attachment.kind) else { continue }
             let item = Item(messageID: message.id, attachment: attachment, date: message.date,
                             senderName: message.senderName, isOwn: message.isOwn)
