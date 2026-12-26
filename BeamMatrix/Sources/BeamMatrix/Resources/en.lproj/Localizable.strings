@@ -81,7 +81,6 @@
 "原消息" = "Original message";
 "贴纸" = "Sticker";
 "贴纸 %@" = "Sticker %@";
-"投票 %@" = "Poll: %@";
 "实时位置" = "Live location";
 "位置" = "Location";
 "对方的加密身份变了，为了安全先没发。在顶上确认后可以重发" = "Not sent because their encryption identity changed. Confirm it at the top, then resend.";
@@ -133,3 +132,13 @@
 "没能取消静音，请稍后再试" = "Couldn't unmute. Try again later.";
 "没能标为已读，请稍后再试" = "Couldn't mark as read. Try again later.";
 "没能标为未读，请稍后再试" = "Couldn't mark as unread. Try again later.";
+
+// 位置、投票、文字格式
+"文字太长，一条消息放不下。分几段发，或者少用一点格式" = "This is too long for one message. Split it up or use less formatting";
+"位置没发出去，请稍后再试" = "Couldn't send your location. Try again later";
+"投票没发出去，请稍后再试" = "Couldn't send the poll. Try again later";
+"没投上，请稍后再试" = "Couldn't vote. Try again later";
+"没能结束投票，请稍后再试" = "Couldn't end the poll. Try again later";
+"投了票" = "Voted in a poll";
+"结束了投票" = "Ended a poll";
+"正在核对聊天里的成员，请稍后再试" = "Checking who's in this chat. Try again in a moment";

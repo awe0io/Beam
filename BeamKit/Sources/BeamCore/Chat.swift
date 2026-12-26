@@ -143,13 +143,14 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         case text(String)
         /// 照片、视频、文件、语音。原文件，不压缩。
         case attachment(Attachment)
-        /// 别的客户端分享的位置（Beam 自己不发）。
+        /// 分享的位置。
         case location(SharedLocation)
+        case poll(Poll)
         /// 收到了但解不开（缺密钥）。
         case undecryptable
         /// 撤回了的消息（自己或对方撤回）。
         case redacted
-        /// Beam 还显示不了的消息（别的客户端发的贴纸、投票这类）：界面上的一句说明（跟界面语言，比如“贴纸”/“Sticker”），
+        /// Beam 还显示不了的消息（别的客户端发的贴纸这类）：界面上的一句说明（跟界面语言，比如“贴纸”/“Sticker”），
         /// 和举报时交给服务器的固定中文说明（`report`，不随语言变）。
         case unsupported(String, report: String)
     }
@@ -195,6 +196,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
     public var editFailed = false
     /// 自己发的文字、SDK 说还能改：长按菜单里有“编辑”。
     public var canEdit = false
+    /// 带格式的字（粗体、链接这些）；普通文字是 nil，照 `kind` 里的显示。
+    public var formatted: FormattedText?
     /// 表情回应，按第一次出现的先后。
     public var reactions: [Reaction] = []
     /// 读到这一条为止的别人（读回执挂在每个人读到的最新一条上，不含自己）。
@@ -266,6 +269,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             }
         case .location:
             return localized("[位置]", locale: locale)
+        case .poll(let poll):
+            return localized("[投票] \(poll.question)", locale: locale)
         case .undecryptable:
             return localized("无法解密的消息", locale: locale)
         case .redacted:
@@ -288,6 +293,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             case .file: "[文件] \(attachment.filename)" // l10n: 不翻
             }
         case .location(let location): "[位置] \(location.coordinateText)" // l10n: 不翻
+        case .poll(let poll):
+            "[投票] \(poll.question)：\(poll.options.map(\.text).joined(separator: "、"))" // l10n: 不翻
         case .undecryptable: "无法解密的消息" // l10n: 不翻
         case .redacted: "消息已撤回" // l10n: 不翻
         case .unsupported(_, let report): "[\(report)]"
@@ -324,6 +331,14 @@ public struct SharedLocation: Sendable, Equatable, Hashable {
         self.title = note?.isEmpty == false ? note : nil
     }
 
+    /// 发出去的 geo URI，带精度（米）时写 `;u=`。
+    public func geoURI(accuracy: Double? = nil) -> String {
+        let posix = Locale(identifier: "en_US_POSIX")
+        let point = String(format: "geo:%.6f,%.6f", locale: posix, latitude, longitude)
+        guard let accuracy, accuracy > 0, accuracy.isFinite else { return point }
+        return point + String(format: ";u=%.0f", locale: posix, accuracy.rounded(.up))
+    }
+
     /// “30.72281, 111.30551”：小数点后 5 位（约 1 米），不随界面语言变。
     public var coordinateText: String {
         String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
@@ -356,12 +371,15 @@ public struct Attachment: Sendable, Equatable, Hashable {
     public var livePhotoVideo: LivePhotoVideo?
     /// 预览小图的媒体来源（JSON），照片、视频才有；旧消息和别的客户端发的可能没有。
     public var thumbnailSource: String?
+    /// 语音消息的波形（0…1，可能是空的）；普通音频文件是 nil。
+    public var waveform: [Float]?
 
     public init(
         kind: ChatMessage.AttachmentKind, filename: String, mimeType: String? = nil, size: Int64? = nil,
         width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, source: String,
-        livePhotoVideo: LivePhotoVideo? = nil, thumbnailSource: String? = nil
+        livePhotoVideo: LivePhotoVideo? = nil, thumbnailSource: String? = nil, waveform: [Float]? = nil
     ) {
+        self.waveform = waveform
         self.thumbnailSource = thumbnailSource
         self.kind = kind
         self.filename = filename
@@ -373,6 +391,8 @@ public struct Attachment: Sendable, Equatable, Hashable {
         self.source = source
         self.livePhotoVideo = livePhotoVideo
     }
+
+    public var isVoiceMessage: Bool { kind == .audio && waveform != nil }
 
     /// 能不能直接显示成图片（气泡里的画面、文件库的格子）：照片用小图或原图；视频只有带预览小图才行，
     /// 没有小图的视频（旧消息、别的客户端发的）不能拿原视频当图片下（最大 100 MiB），显示成视频占位，点开再下。
@@ -403,11 +423,15 @@ public struct OutgoingFile: Sendable, Equatable {
     public var duration: TimeInterval?
     /// 实况照片配对的视频（.mov），和照片一起发。
     public var livePhotoVideo: URL?
+    /// 录的语音消息的波形（0…1）；别的文件是 nil。
+    public var waveform: [Float]?
 
     public init(
         url: URL, kind: ChatMessage.AttachmentKind, filename: String, mimeType: String? = nil, size: Int64? = nil,
-        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, livePhotoVideo: URL? = nil
+        width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, livePhotoVideo: URL? = nil,
+        waveform: [Float]? = nil
     ) {
+        self.waveform = waveform
         self.livePhotoVideo = livePhotoVideo
         self.url = url
         self.kind = kind
@@ -630,14 +654,21 @@ public protocol ChatRoom: AnyObject, Sendable {
     /// 传界面上显示的那几条（带 `round`）：之后对方又变了（round 不一样）就不认，让用户再确认一次。
     func acceptIdentityChanges(_ changes: [IdentityChange]) async throws
     func send(text: String) async throws
-    /// 回复某条消息（`messageID` 是 `ChatMessage.id`）。
-    func send(text: String, replyingTo messageID: String) async throws
+    /// 发可能带格式的字；`messageID` 是在回复的那条（`ChatMessage.id`），不是回复就是 nil。
+    func send(text: FormattedText, replyingTo messageID: String?) async throws
     /// 改自己发的一条文字（`ChatMessage.canEdit`）。
-    func edit(messageID: String, text: String) async throws
+    func edit(messageID: String, text: FormattedText) async throws
     /// 上次改没改成（`ChatMessage.editFailed`）的那条再改一次：`text` 是 nil 就按原样重发卡住的那次修改，
     /// 否则先扔掉卡住的那次再按新的字改。改失败时 SDK 在本机已经把气泡换成新字了，
     /// 所以“和气泡上一样”不代表没改，不能当成没改动直接收起（第二轮审查）。
-    func retryEdit(messageID: String, text: String?) async throws
+    func retryEdit(messageID: String, text: FormattedText?) async throws
+    /// 发一个位置。`accuracy` 是精度（米）。
+    func send(location: SharedLocation, accuracy: Double?, replyingTo messageID: String?) async throws
+    func send(poll: PollDraft) async throws
+    /// 投票：`optionIDs` 是现在选着的全部选项，空的就是撤掉自己的票。
+    func vote(messageID: String, optionIDs: [String]) async throws
+    /// 结束自己发起的投票，不能再打开。
+    func endPoll(messageID: String) async throws
     /// 点一个表情回应：没点过就加上，点过就撤掉。
     func toggleReaction(_ key: String, messageID: String) async throws
     /// 撤回一条消息（自己的；对方看到“消息已撤回”）。
