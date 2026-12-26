@@ -17,6 +17,7 @@
 #   - 已停用账号的文件：维护令牌没配当场报；最近一次失败、而且 3 小时内没成功过就报（每小时跑，偶尔一次失败不报）；
 #     超过 26 小时没清成功也报（隐私政策写“一般一天之内”）
 #   - 服务器上盯 GitHub 的定时器（watch-github.sh）超过 1 小时没成功（gh 登录失效、定时器停了）
+#   - 通话的转发服务（coturn，3478/UDP）从外面连不上
 #   - 通行密钥要的 apple-app-site-association 不是 200 或内容不对
 #   - 媒体 24 小时涨了 5 GB 以上（有人刷上传）；磁盘到 92% 服务器自己暂停上传，也报
 #   - 有新举报：报一次（发一封邮件），提醒去 Beam 里的管理员房间看。上次见过的最新举报时间记在
@@ -70,7 +71,7 @@ alert_name() { # 键的前半截 → 恢复通知里怎么叫它
         matrix-api) echo "Matrix 接口" ;; cert) echo "证书" ;; aasa) echo "apple-app-site-association" ;;
         health) echo "健康数据" ;; unreadable-*) echo "健康数据里的 ${1#unreadable-}" ;;
         tuwunel) echo "tuwunel 容器" ;; sygnal) echo "推送网关" ;; mailcode) echo "邮箱验证码服务" ;;
-        disk) echo "磁盘空间" ;; media-growth) echo "媒体增长" ;; uploads-paused) echo "暂停上传" ;;
+        turn) echo "通话转发服务" ;; disk) echo "磁盘空间" ;; media-growth) echo "媒体增长" ;; uploads-paused) echo "暂停上传" ;;
         drill) echo "恢复演练" ;; media-cleanup) echo "清理已停用账号的文件" ;; watch-github) echo "盯 GitHub 的定时器" ;;
         backup) echo "备份" ;; offsite-config) echo "异地备份配置" ;; *) echo "$1" ;;
     esac
@@ -119,6 +120,23 @@ else
     days=$(( ($(date -u -d "$end" +%s) - $(date -u +%s)) / 86400 ))
     if [ "$days" -lt 14 ]; then fail cert:expiring "证书还剩 $days 天就过期（$end），自动续期可能坏了"; else ok "证书还剩 $days 天"; fi
 fi
+
+# 2a. 通话的转发服务（coturn）：从外面发一个 STUN 请求，回了才说明容器在、云上和本机的端口都开着。
+# UDP 会丢包，试 3 次。只看 3478 通不通，不登录、不占转发口。
+stun() {
+    python3 - "$HOST" <<'PY'
+import os, socket, struct, sys
+request = struct.pack("!HHI", 1, 0, 0x2112A442) + os.urandom(12)
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.settimeout(5)
+    sock.sendto(request, (sys.argv[1], 3478))
+    reply = sock.recv(1500)
+sys.exit(0 if reply[:2] == b"\x01\x01" and reply[4:20] == request[4:20] else 1)
+PY
+}
+turn=false
+for i in 1 2 3; do stun 2>/dev/null && turn=true && break; sleep 3; done
+if $turn; then ok "通话转发服务正常"; else fail turn "通话转发服务（coturn）没有响应：$HOST 的 3478/UDP（连试 3 次），不在同一个网络的两个人会打不通"; fi
 
 # 2b. 通行密钥：iPhone 按 apple-app-site-association 认 beam.awe0.com 和 Beam 的关系，坏了就存不了、用不了通行密钥。
 aasa=$(curl -sf --max-time 15 "https://$HOST/.well-known/apple-app-site-association") || aasa=""

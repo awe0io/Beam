@@ -7,6 +7,9 @@ struct PrivacyAndSecurityView: View {
     var highlightAppLock = false
 
     @Environment(AppModel.self) private var app
+    #if os(iOS)
+    @AppStorage(CallCenter.relayOnlyKey) private var relaysCalls = false
+    #endif
     @State private var blockedCount: Int?
     @State private var appLockProblem: String?
     @State private var highlightedRow: String?
@@ -18,6 +21,9 @@ struct PrivacyAndSecurityView: View {
     var body: some View {
         MePage(String(localized: "隐私和安全")) {
             securityGroup
+            #if os(iOS)
+            callsGroup
+            #endif
             if app.boundEmail != nil || showsApple {
                 signInMethodsGroup
             }
@@ -125,6 +131,21 @@ struct PrivacyAndSecurityView: View {
             }
         }
     }
+
+    #if os(iOS)
+    private var callsGroup: some View {
+        MeSection {
+            MeRow {
+                SettingsRowLabel(String(localized: "通话经服务器转发"), systemImage: "phone.connection")
+            } trailing: {
+                Toggle("通话经服务器转发", isOn: $relaysCalls).labelsHidden()
+            }
+            .accessibilityIdentifier("privacy-relay-calls")
+        } footer: {
+            Text("平时两台手机直接连，对方能看到你的 IP 地址。打开后都从 Beam 的服务器转，对方看不到，延迟会高一点。通话内容始终端到端加密。")
+        }
+    }
+    #endif
 
     private var signInMethodsGroup: some View {
         MeSection {

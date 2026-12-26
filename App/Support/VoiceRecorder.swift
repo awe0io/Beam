@@ -39,6 +39,7 @@ final class VoiceRecorder {
     /// 返回 nil 是开始了（或者等权限时又不要了），否则是一句给人看的原因。
     func start() async -> String? {
         guard phase == .idle else { return nil }
+        guard !VoicePlayer.isInCall else { return Self.inCall }
         generation += 1
         let current = generation
         phase = .starting
@@ -48,6 +49,11 @@ final class VoiceRecorder {
         guard isAllowed else {
             phase = .idle
             return String(localized: "没有麦克风权限。在系统设置里允许 Beam 使用麦克风，就能发语音。")
+        }
+        // 等权限的时候来了电话。
+        guard !VoicePlayer.isInCall else {
+            phase = .idle
+            return Self.inCall
         }
         do {
             #if os(iOS)
@@ -138,6 +144,7 @@ final class VoiceRecorder {
         return true
     }
 
+    private static var inCall: String { String(localized: "正在通话，打完再录语音。") }
     private static let mimeType = "audio/mp4"
 
     private func reset() {
@@ -163,7 +170,7 @@ final class VoiceRecorder {
 
     private func observe() {
         #if os(iOS)
-        for name in [AVAudioSession.interruptionNotification, UIApplication.didEnterBackgroundNotification] {
+        for name in [AVAudioSession.interruptionNotification, UIApplication.didEnterBackgroundNotification, .callWillStart] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.stop() }
             })

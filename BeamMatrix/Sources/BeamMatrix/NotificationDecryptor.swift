@@ -88,7 +88,11 @@ public actor NotificationDecryptor {
             if sender != nil, let url = avatarURL(for: item, room: room) {
                 sender?.avatar = await cachedAvatar(url, client: client)
             }
-            return DecryptedNotification(text: text(for: item, room: room), sender: sender)
+            let record = callRecord(of: item)
+            // 只有没接到的才算新消息；接过、拒过的安静地记一笔。
+            return DecryptedNotification(
+                text: text(for: item, room: room), sender: sender,
+                isQuiet: record.map { !$0.isMissed(isOwn: false) } ?? false, call: record == nil ? nil : .over)
         } catch {
             return nil
         }
@@ -101,8 +105,10 @@ public actor NotificationDecryptor {
         roomID: String, eventID: String, client: Client, me: String, preview: String? = nil
     ) async -> DecryptedNotification? {
         guard let room = try? client.getRoom(roomId: roomID),
-              let event = try? await room.loadOrFetchEvent(eventId: eventID),
-              let preview = preview ?? quietPreview(of: { try event.content() }),
+              let event = try? await room.loadOrFetchEvent(eventId: eventID)
+        else { return nil }
+        let ring = callRing(of: { try event.content() })
+        guard let preview = preview ?? ring.map({ CallRing.title(isVideo: $0) }) ?? quietPreview(of: { try event.content() }),
               let info = try? await room.roomInfo()
         else { return nil }
         let userID = event.senderId()
@@ -117,9 +123,29 @@ public actor NotificationDecryptor {
         if let url = name.isEmpty ? person.avatarURL : room.avatarUrl() {
             sender.avatar = await cachedAvatar(url, client: client)
         }
+        // 群里没有通话；手机离线很久才收到的也不响了。
+        let isRinging = ring != nil && isDirect && CallAlert.isRinging(sentAt: MessageMapping.date(event.timestamp()))
         return DecryptedNotification(
             text: .message(sender: person.name, room: name, isDirect: isDirect, preview: preview),
-            sender: sender, isQuiet: true)
+            sender: sender, isQuiet: !isRinging, call: isRinging ? .ringing : nil)
+    }
+
+    /// 是不是来电（自定义事件，SDK 只在报错里写类型）；返回是不是视频。
+    static func callRing(of load: () throws -> TimelineEventContent) -> Bool? {
+        do {
+            _ = try load()
+            return nil
+        } catch ClientError.Generic(let message, _) {
+            return CallRing.isVideo(in: message)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func callRecord(of item: NotificationItem) -> CallRecord? {
+        guard case .timeline(let event) = item.event,
+              case .messageLike(.roomMessage(.other(let msgtype, _), _))? = try? event.content() else { return nil }
+        return CallRecord(msgtype: msgtype)
     }
 
     /// 被推送规则滤掉的是什么。取消回应是 Beam 自己的事件，SDK 不认识，只在报错里写了类型。
@@ -240,6 +266,9 @@ public actor NotificationDecryptor {
             // 投票结束按推送规则要提醒，但它不是一条消息，SDK 读不出内容。
             if let ended = pollEndPreview(of: { try event.content() }) {
                 return .message(sender: sender, room: room, isDirect: isDirect, preview: ended)
+            }
+            if let record = callRecord(of: item) {
+                return .message(sender: sender, room: room, isDirect: isDirect, preview: record.title(isOwn: false))
             }
             let preview: ChatMessage.Kind? = switch try? event.content() {
             case .messageLike(let content)?: Self.kind(of: content)

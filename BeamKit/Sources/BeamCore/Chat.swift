@@ -16,6 +16,8 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var lastSenderName: String?
     /// 最后一条消息是不是自己发的（群聊里展示“你：消息”）。
     public var lastMessageIsOwn: Bool
+    /// 最后一条是通话记录。
+    public var lastMessageIsCall = false
     public var lastActivity: Date?
     public var unreadCount: Int
     public var isDirect: Bool
@@ -146,6 +148,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         /// 分享的位置。
         case location(SharedLocation)
         case poll(Poll)
+        /// 打过的一次语音、视频通话。
+        case call(CallRecord)
         /// 收到了但解不开（缺密钥）。
         case undecryptable
         /// 撤回了的消息（自己或对方撤回）。
@@ -271,6 +275,8 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
             return localized("[位置]", locale: locale)
         case .poll(let poll):
             return localized("[投票] \(poll.question)", locale: locale)
+        case .call(let record):
+            return record.preview(locale: locale)
         case .undecryptable:
             return localized("无法解密的消息", locale: locale)
         case .redacted:
@@ -295,6 +301,7 @@ public struct ChatMessage: Identifiable, Sendable, Equatable, Hashable {
         case .location(let location): "[位置] \(location.coordinateText)" // l10n: 不翻
         case .poll(let poll):
             "[投票] \(poll.question)：\(poll.options.map(\.text).joined(separator: "、"))" // l10n: 不翻
+        case .call(let record): record.reportText
         case .undecryptable: "无法解密的消息" // l10n: 不翻
         case .redacted: "消息已撤回" // l10n: 不翻
         case .unsupported(_, let report): "[\(report)]"

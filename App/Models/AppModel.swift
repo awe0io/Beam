@@ -121,6 +121,8 @@ final class AppModel {
     @ObservationIgnored private var consoleRetry: Task<Void, Never>?
     /// 聊天连不上时的一句话（聊天页顶部显示），连上了是 nil。
     private(set) var chatProblem: String?
+    /// 通话没打成的原因（没给麦克风权限这类），主界面顶上说一声。
+    var callNotice: String?
     /// 自己的姓名和头像（“我”页顶部）。
     private(set) var profile = OwnProfile()
     /// 改了但还没传到服务器的姓名（没网、服务器没回）：界面先显示它，连上后自动重试。
@@ -441,6 +443,9 @@ final class AppModel {
             prebuiltChat = nil
             storeUnencrypted = credentials.storeKey == nil
             chat = service
+            #if os(iOS)
+            CallCenter.shared.start(app: self, service: service, credentials: credentials)
+            #endif
             #if os(macOS)
             localNotifications.reset()
             armNotificationsTask?.cancel()
@@ -1190,11 +1195,20 @@ final class AppModel {
     /// iPhone 上向系统要一段后台时间做完这些（最多等 20 秒发送，系统一般给 30 秒）。
     func pauseChat() async {
         #if os(iOS)
+        // 正在通话：信令还要靠同步收，打完再停（`callEnded`）。
+        guard !CallCenter.shared.isBusy else { return }
         let background = BackgroundTime(name: "Beam.suspendChat")
         defer { background.end() }
         #endif
         await chat?.suspend()
     }
+
+    #if os(iOS)
+    /// 通话打完了：人已经不在 App 里，补停同步。
+    func callEnded() async {
+        if !hasActiveScene { await pauseChat() }
+    }
+    #endif
 
     private static func makeChatService(_ credentials: MatrixCredentials, _ vault: CredentialVault?) -> any ChatService {
         MatrixChatService(credentials: credentials, vault: vault)
@@ -1202,6 +1216,9 @@ final class AppModel {
 
     /// 不再接收这个聊天服务推来的东西（换服务或退出时）。
     private func cancelSubscriptions() {
+        #if os(iOS)
+        CallCenter.shared.stop()
+        #endif
         roomsTask?.cancel()
         roomsTask = nil
         profileTask?.cancel()
@@ -2029,7 +2046,7 @@ final class AppModel {
 #if os(iOS)
 /// 退到后台时向系统要的一段时间；做完或时间到了都结束。
 @MainActor
-private final class BackgroundTime {
+final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
 
     init(name: String) {

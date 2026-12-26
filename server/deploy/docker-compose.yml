@@ -86,6 +86,20 @@ services:
         max-size: "1m"
         max-file: "3"
 
+  # 通话的转发服务（docs/CALLS.md）。用主机网络：转发要开一段 UDP 口。
+  # turnserver.conf 照 server/deploy/turnserver.conf 填好密钥和地址，不进仓库。
+  coturn:
+    image: coturn/coturn:4.19.2
+    container_name: beam-coturn
+    restart: unless-stopped
+    network_mode: host
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes:
+      - /opt/beam/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    # 日志里有账号和 IP，不留。要排查时临时改成 json-file。
+    logging:
+      driver: none
+
 networks:
   default:
   # 只有 tuwunel 和 mailcode，出不了外网。

@@ -243,11 +243,32 @@ public struct DecryptedNotification: Sendable, Equatable {
     public var sender: NotificationSender?
     /// 不是新消息（表情回应、改字、撤回）：安静地放进通知中心，不响、不亮屏、不动角标。
     public var isQuiet: Bool
+    /// 和通话有关的（docs/CALLS.md）。
+    public var call: CallAlert?
 
-    public init(text: NotificationText, sender: NotificationSender? = nil, isQuiet: Bool = false) {
+    public init(text: NotificationText, sender: NotificationSender? = nil, isQuiet: Bool = false, call: CallAlert? = nil) {
         self.text = text
         self.sender = sender
         self.isQuiet = isQuiet
+        self.call = call
+    }
+}
+
+/// 通知是来电，还是通话的记录。
+public enum CallAlert: Sendable, Equatable {
+    /// 正在响：用长铃声。
+    case ringing
+    /// 打完了、没接到：把那条来电通知收掉。
+    case over
+
+    /// 来电通知的分类，收掉它、主程序认它都靠这个。
+    public static let category = "call.ring"
+    /// 长铃声，放在主程序包里。
+    public static let sound = "ring.caf"
+
+    /// 这条来电还在响吗：手机离线很久才收到的不再响。
+    public static func isRinging(sentAt date: Date, now: Date = Date()) -> Bool {
+        abs(now.timeIntervalSince(date)) < CallMachine.ringTime
     }
 }
 

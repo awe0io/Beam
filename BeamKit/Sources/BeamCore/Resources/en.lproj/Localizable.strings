@@ -175,3 +175,16 @@
 "账户 ID 一年只能改一次，还没到时间" = "You can only change your account ID once a year. It's not time yet.";
 "对方用的是 Beam 的服务器，你的账号在别的服务器上，加不了" = "They're on Beam's server and your account is on another one, so you can't add them.";
 "没有这个账户 ID，核对一下" = "No such account ID. Check it and try again";
+
+// 通话
+"视频来电" = "Incoming video call";
+"语音来电" = "Incoming voice call";
+"视频通话" = "Video call";
+"语音通话" = "Voice call";
+"对方没接" = "No answer";
+"未接来电" = "Missed call";
+"对方正忙" = "Busy";
+"已拒接" = "Declined";
+"没接通" = "Couldn't connect";
+"[视频通话]" = "[Video Call]";
+"[语音通话]" = "[Voice Call]";

@@ -8,6 +8,7 @@
 - 加密都来自公开的开源库，算法全是标准的，没有自创的：
   - 消息端到端加密：matrix-rust-sdk 里的 vodozemac（Olm / Megolm：Curve25519、Ed25519、AES-256-CBC、HMAC-SHA-256、HKDF-SHA-256），Apache-2.0。
   - 附件、实况照片的视频：AES-256-CTR + SHA-256（Matrix 加密附件规范；实况视频由 `BeamKit/Sources/BeamCore/LivePhoto.swift` 用系统的 CommonCrypto / CryptoKit 做）。
+  - 语音、视频通话：WebRTC 的 DTLS-SRTP（BoringSSL，AES-GCM / AES-CTR + HMAC-SHA-1、ECDHE），BSD-3-Clause。
   - 密钥备份：`m.megolm_backup.v1.curve25519-aes-sha2`。本机聊天库：matrix-sdk 的存储加密（XChaCha20-Poly1305）。
   - 网络：系统自带的 TLS。
 - 公开的源码不受 EAR 管辖；用这份源码编出来的目标代码（App 安装包）也一样。

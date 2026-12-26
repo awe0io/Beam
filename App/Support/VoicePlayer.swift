@@ -34,11 +34,21 @@ final class VoicePlayer {
         #endif
     }
 
+    /// 正在通话：声音归通话管，不放也不录，不然会把通话的麦克风关掉。
+    static var isInCall: Bool {
+        #if os(iOS)
+        CallCenter.shared.isBusy
+        #else
+        false
+        #endif
+    }
+
     var currentTime: TimeInterval { player?.currentTime ?? 0 }
     var duration: TimeInterval { player?.duration ?? 0 }
 
     /// 从头放一条；打不开（别的客户端用的格式系统不认识）就报错。
     func play(_ url: URL, messageID: String) throws {
+        guard !Self.isInCall else { throw CancellationError() }
         stop()
         let player = try AVAudioPlayer(contentsOf: url)
         #if os(iOS)
@@ -57,7 +67,7 @@ final class VoicePlayer {
 
     func toggle() {
         if isPlaying { return pause() }
-        guard let player else { return }
+        guard let player, !Self.isInCall else { return }
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif

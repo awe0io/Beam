@@ -41,6 +41,12 @@ enable = false
 [global.well_known]
 client = "https://beam.awe0.com"
 
+[global.turn]
+# 通话的转发服务（docker-compose.yml 的 coturn，docs/CALLS.md）。App 问 /voip/turnServer 拿一天内有效的临时账号，
+# 密钥和 /opt/beam/coturn/turnserver.conf 里的是同一个，每次请求现读，换密钥不用重启。
+uris = ["turn:beam.awe0.com:3478?transport=udp", "turn:beam.awe0.com:3478?transport=tcp"]
+secret_file = "/etc/tuwunel/turn-secret"
+
 [global.authentication.oidc]
 # 内置 OIDC：新一代客户端登录和扫码登录电脑（MSC4108/4388）要用它。
 native_auth = true

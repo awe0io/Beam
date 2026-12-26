@@ -18,6 +18,7 @@
 | 限流 | 反代按来源 IP 限，超了回 429：登录、注册（含 v1 查邀请码）、改密码、注销、删设备（`delete_devices` 和 `DELETE /devices/{id}`）每分钟 10 次、一下子 20 次；上传每分钟 60 个、一下子 300 个（发整个相册够用）；举报每分钟 5 次、一下子 10 次；内置 OIDC（`/_tuwunel/oidc/`，扫码登录会轮询 token）每分钟 30 次、一下子 40 次；同步不限。磁盘到 92% 时 `beam-health.sh` 放一个 `health/uploads-paused`，反代对上传直接回 507（`M_RESOURCE_LIMIT_EXCEEDED`），降到 90% 以下自动恢复；tuwunel 自己在剩余空间不到 1 GiB 时也会拒绝上传（`upload_min_free_space` 默认值），是最后一道。 tuwunel 自带的按账号、按地址密码限流也开着（`ip_source = "x_real_ip"`，管到扫码审批的登录页），改了它要重启容器 |
 | 举报 | 用户在 App 里举报，tuwunel 把举报（谁举报、哪条消息、原因和 App 附上的内容、处理命令）发到管理员房间，带 @room 提醒；第一个注册的账号自动在这个房间里。反代另把举报接口记在 `reports.log`（只有时间、方法、状态码），`beam-health.sh` 数最近 7 天成功的举报，外部巡检见到新的就失败一次、发邮件（上次见过的时间存在 Actions 缓存里，同一条只报一次）。举报理由里有被举报消息的原文，`tuwunel.toml` 的 `[global.logging]` 把举报模块调到 warn，不写进容器日志 |
 | 推送网关 | Docker 容器 `beam-sygnal`（镜像 `matrixdotorg/sygnal:v0.17.0`，element-hq 官方发布），只监听 `127.0.0.1:5000`，反代把 `POST /_matrix/push/v1/notify` 转过去（只许 POST、请求体 64 KiB、本机 tuwunel 经公网回环过来不限，别的来源每分钟 120 次）。配置 `/opt/beam/sygnal/sygnal.yaml`（本目录 `sygnal.yaml`，`APNS_KEY_ID` 换成真的），APNs 钥匙 `/opt/beam/sygnal/apns-key.p8`（root 600，不进仓库；另一份在管理机 `~/.config/apns/`）。只记 WARNING 以上，不记设备令牌、房间和事件 ID。做法见 docs/M4.md。核实过的几件事（2026-12-17，第二轮审查）：容器里是 root，读得到 root 600 的钥匙；tuwunel 推的是 `https://beam.awe0.com/...`，解析到公网地址，不撞 tuwunel 默认的 `ip_range_denylist`（拦内网和回环），反代看到的来源是本机公网 IP；只带未读数的推送（tuwunel 2.1 起读了消息会发）Sygnal 只发 `{"aps":{"badge":N}}`，不套 `default_payload`、不带 `mutable-content`，通知扩展不跑、不弹字，`push_type: alert` 正是苹果要求的（角标也算 alert 类）。网关公网谁都能调（别的服务器上的 Beam 用户也要用它），没有鉴权：要推到某台手机得先知道它的推送令牌，只认配置里的两个 app ID，按来源 IP 限流；苹果因为假令牌太多限我们的钥匙，是接受的风险 |
+| 通话转发 | Docker 容器 `beam-coturn`（2026-12-26 上线，docs/CALLS.md），用主机网络，监听 `10.0.0.34:3478`（UDP / TCP），转发口 49160–49259/UDP，做法见下面“通话转发” |
 | 通行密钥与通用链接 | 反代直接返回 `/.well-known/apple-app-site-association`（`webcredentials` + `/u/*` 的 `applinks`，Team ID `DFDM2GAHXQ`），`/u/<用户名>` 返回纯静态落地页 `/opt/1panel/www/sites/beam/web/user.html`（本目录 `user.html`，不查账号是否存在） |
 | 容器日志 | json-file，tuwunel 3 个 10 MB、Sygnal 3 个 1 MB 轮转 |
 | 证书 | Let's Encrypt，webroot 方式，放在 `/opt/1panel/www/sites/beam/certbot`；`beam-cert-renew.timer` 每天两次检查续期，续完重载 OpenResty |
@@ -204,6 +205,27 @@ sudo cp server/deploy/tuwunel.toml /opt/beam/tuwunel/tuwunel.toml && sudo docker
 - **关掉**：有人改过以后别关，关了 App 会显示、分享旧的。出了问题修好再上；`usernames.db` 别删。
 - **只许随机的注册**（新版 App 都换上以后做）：`tuwunel.toml` 的 `[global.registration]` 里加 `forbidden_usernames`，见 `docs/ACCOUNT_ID.md`“上线顺序”。旧版 App 从那以后不能注册。
 - 帮人重置密码、找账号：填现在的账户 ID 或者完整的 Matrix ID 都行。
+
+## 通话转发
+
+两个人不在同一个网络、直连不上时，声音和画面经 `beam-coturn` 转发（只看得到密文）。App 登录后问 tuwunel 要一天内有效的临时账号（`[global.turn]`），coturn 按同一把密钥核对。
+
+```bash
+# 第一次部署，或者换密钥（重跑这一段再 docker restart beam-coturn；tuwunel 每次现读，不用重启）
+sudo mkdir -p /opt/beam/coturn
+sudo sh -c 'umask 077; head -c 48 /dev/urandom | base64 | tr -d "/+=\n" > /opt/beam/tuwunel/turn-secret
+sed -e "/^#.*@SECRET@/d;s/@PUBLIC_IP@/129.225.201.86/;s/@PRIVATE_IP@/10.0.0.34/;s/@SECRET@/$(cat /opt/beam/tuwunel/turn-secret)/" server/deploy/turnserver.conf > /opt/beam/coturn/turnserver.conf
+chown 65534:65534 /opt/beam/coturn/turnserver.conf'
+sudo cp server/deploy/docker-compose.yml /opt/beam/docker-compose.yml
+cd /opt/beam && sudo docker compose up -d coturn
+```
+
+- **端口**：甲骨文云的安全列表和本机 iptables（存在 `/etc/iptables/rules.v4`）都要放行 3478 UDP / TCP、49160–49259 UDP。
+- **iptables 里还有一条出站规则别删**：`-A OUTPUT -d 10.0.0.34/32 -p udp -m owner --uid-owner 65534 -m udp ! --dport 49160:49259 -j REJECT`。coturn 会自动把 `external-ip` 里的内网地址放进允许名单，`denied-peer-ip` 拦不住；没有这条，登录过的用户能经它往这台机器上只给本机用的 UDP 服务发包。留着转发段是因为两边都走转发时，包就是从本机绕回来的。
+- **别用 `iptables-save` 整个覆盖 `rules.v4`**：会把 Docker 和 fail2ban 临时加的规则也存进去。活的规则和文件里各加一次。
+- **日志**：不留（里面有账号和 IP）。排查时把 compose 里的 `driver: none` 临时改成 `json-file`，查完改回来。
+- **巡检**：`server/monitor/check.sh` 从外面发 STUN 请求，不回就报。
+- **关掉 / 回滚**：放回 `/opt/beam/rollback-20261226` 里的 `tuwunel.toml` 和 `docker-compose.yml`，`sudo docker rm -f beam-coturn && sudo docker restart beam-tuwunel`（断一两秒），再去掉放行的端口。聊天不受影响，直连得上的通话照常。
 
 ## 帮人重置密码
 
