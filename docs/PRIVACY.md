@@ -51,6 +51,8 @@ Beam 是一个端到端加密的聊天和文件互传 App，基于开放的 Matr
 - 聊天记录存在设备上，用存放在钥匙串里的钥匙加密。登录凭据存在钥匙串里，不存你的密码。
 - 在聊天里选照片和视频要相册权限（可以只给部分照片，不给也能用系统的照片选择器）。相册只在你的手机上读，用来显示可选的照片；只有你选中发送的那几张才会加密发出。发给别人的照片、视频带拍摄位置时会先问你要不要去掉（读不出来的按可能带位置处理）；发到只有你自己的“我的设备”不问。
 - 扫一扫（加好友、登录电脑）时用相机，只在手机上认二维码，画面不保存、不上传。
+- 发送位置时才定位：只在“发送位置”那一页开着时用你的位置，点了发送才把这一个点加密发出，不持续共享。那一页的地图和地址由 Apple 地图提供，所在位置会发给 Apple；收到别人的位置只显示地名和坐标，不加载地图，点开才交给“地图”App。
+- 录语音消息时才用麦克风。录音加密发出后，临时文件就从设备上删掉；没发就删掉的不会离开设备。
 - 在聊天里，App 只看剪贴板里有没有图片（只看类型，不读内容），有就提示可以一键发送；你点了发送才读出图片，加密发出。
 - 打开应用锁后，Face ID / Touch ID 由系统在设备上验证，App 只知道“通过了没有”，拿不到你的面容或指纹数据。
 - **通行密钥找回聊天记录。** 开启通行密钥保护后，系统只在你的设备上算出加密钥匙，把聊天备份的恢复密钥加密后存进你的 Matrix 账号数据，服务器和 Beam 都拿不到明文。因为 Apple 平台通行密钥需要绑定域名，App 统一关联 `beam.awe0.com`（使用自托管 Matrix 服务器时，这一步也会向 Apple 校验 `beam.awe0.com` 的关联文件，但通行密钥不会把你的账号或聊天数据发给 `beam.awe0.com`）。
@@ -127,6 +129,8 @@ We do not ask for a phone number, do not collect your contacts, and do not send 
 - Your message history is stored on the device, encrypted with a key kept in the Keychain. Sign-in credentials are kept in the Keychain; your password is not stored.
 - Picking photos and videos in a chat uses photo library access (you can allow only selected photos, or decline and use the system photo picker instead). The library is read only on your phone to show what you can pick; only the items you choose to send are encrypted and sent. If a photo or video you send to someone else contains a location, the app asks whether to remove it first (items whose metadata cannot be read are treated as possibly containing one); items sent to your own "My devices" are not asked about.
 - When using Scan (adding a friend or signing in on a computer by QR code), the camera is used only to read the QR code on your phone; images are not saved or uploaded.
+- Your location is looked up only while the Send Location page is open, and only that one point is encrypted and sent when you tap send; it is never shared continuously. The map and address on that page come from Apple Maps, so your location is sent to Apple. Locations you receive show only the place name and coordinates without loading a map; opening one hands it to the Maps app.
+- The microphone is used only while you record a voice message. The temporary recording is deleted from your device once it has been encrypted and sent; a recording you discard never leaves the device.
 - In a chat, the app only checks whether the clipboard holds an image (by its type, without reading the content) so it can offer to send it. The image is read, encrypted and sent only when you tap send.
 - If you turn on the app lock, Face ID / Touch ID is checked by the system on your device. The app only learns whether it succeeded and never receives your face or fingerprint data.
 - **Passkey recovery for chat history.** Once you enable passkey protection, the system derives an encryption key only on your device and stores the encrypted backup key in your Matrix account data; neither Beam nor the server ever sees the plaintext. Because Apple passkeys must be bound to a domain, the app associates with `beam.awe0.com` (even when using a self-hosted Matrix server, Apple verifies the association file on `beam.awe0.com`, though no account or chat data is sent to `beam.awe0.com`).
