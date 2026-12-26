@@ -222,7 +222,7 @@ struct ConversationView: View {
                 RoomAvatar(name: title.isEmpty ? name : title,
                            url: app.rooms.first { $0.id == id }?.avatarURL, size: Self.headerAvatarSize, colorSeed: id)
             case .myDevices:
-                headerIcon("laptopcomputer.and.iphone", tint: .accentColor)
+                headerIcon("laptopcomputer.and.iphone", tint: .beamGraphite)
             case .serverConsole:
                 headerIcon("server.rack", tint: .gray)
             }
@@ -539,12 +539,11 @@ struct ConversationView: View {
             HStack(spacing: 8) {
                 // 卡片里的按钮用普通样式，不另起一块玻璃。
                 Button("去掉位置再发") { model.answerLocation(removing: true, only: question.id) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.beamPrimary)
                 Button("照原样发") { model.answerLocation(removing: false, only: question.id) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.beamSoft)
             }
             .controlSize(.small)
-            .buttonBorderShape(.capsule)
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
@@ -3242,14 +3241,14 @@ private struct FileAttachmentView: View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
+                    .fill(isOwn ? Color.white.opacity(0.2) : Color.primary.opacity(0.08))
                 if isSending || isDownloading {
                     TransferRing(value: isSending ? progress : downloadProgress, kind: isSending ? .upload : .download,
                                  color: isOwn ? .white : .accentColor, size: 34, showsPercent: false)
                 } else {
                     Image(systemName: attachment.kind.systemImage)
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(isOwn ? Color.white : Color.accentColor)
+                        .foregroundStyle(isOwn ? Color.white : Color.primary)
                 }
             }
             .frame(width: 40, height: 40)
@@ -3280,10 +3279,10 @@ private struct LocationCardView: View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
+                    .fill(isOwn ? Color.white.opacity(0.2) : Color.primary.opacity(0.08))
                 Image(systemName: "mappin.and.ellipse")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(isOwn ? Color.white : Color.accentColor)
+                    .foregroundStyle(isOwn ? Color.white : Color.primary)
             }
             .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 2) {
@@ -3368,8 +3367,7 @@ private struct AttachmentSheet: View {
                 .overlay(alignment: .bottom) {
                     if count > 0 {
                         Button(action: send) { OnboardingButtonLabel(title: String(localized: "发送")) }
-                            .buttonStyle(.glassProminent)
-                            .buttonBorderShape(.capsule)
+                            .buttonStyle(.beamPrimary)
                             .padding(.bottom, 8)
                             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                             .accessibilityIdentifier("attachment-send")
@@ -3550,8 +3548,7 @@ private struct IdentityChangesSheet: View {
                                 .font(.body.weight(.medium))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button("确认") { model.acceptIdentityChanges([change]) }
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
+                                .buttonStyle(.beamSoft)
                                 .disabled(model.isAcceptingIdentity)
                                 .accessibilityLabel("确认 \(change.name) 的新身份")
                         }
@@ -3620,8 +3617,7 @@ private struct IdentityChangeBanner: View {
                     if isWorking { WaitingDots(size: 4.5) }
                 }
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamSoft)
             .controlSize(.small)
             .disabled(isWorking)
             .contentShape(Rectangle().inset(by: -8))

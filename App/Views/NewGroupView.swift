@@ -176,8 +176,7 @@ private struct MemberPickerBody: View {
                     .foregroundStyle(.beamSecondary)
             } else if !trimmedInput.isEmpty {
                 Button("添加", action: addByID)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
                     .controlSize(.small)
                     .accessibilityIdentifier("member-add")
             }
@@ -321,8 +320,7 @@ struct NewGroupSheet: View {
                             title: String(localized: "下一步")
                         )
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     .disabled(picker.members.isEmpty || picker.isChecking)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)
@@ -407,8 +405,7 @@ struct NewGroupSheet: View {
             Button(action: create) {
                 OnboardingButtonLabel(title: String(localized: "建群"), isWorking: isWorking)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamPrimary)
             .disabled(isWorking || picker.members.isEmpty)
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity)
@@ -468,8 +465,7 @@ struct InviteMembersSheet: View {
                             isWorking: isWorking
                         )
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     .disabled(picker.members.isEmpty || picker.isChecking || isWorking)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)

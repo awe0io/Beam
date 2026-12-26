@@ -19,8 +19,7 @@ struct AccountLockedView: View {
                 Button(action: recheck) {
                     OnboardingButtonLabel(title: String(localized: "重新检查"), isWorking: isChecking)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamPrimary)
                 .disabled(isChecking || app.isSigningOut)
                 .accessibilityIdentifier("account-locked-recheck")
                 Button { isConfirmingSignOut = true } label: {

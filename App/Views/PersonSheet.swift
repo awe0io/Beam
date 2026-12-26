@@ -125,7 +125,7 @@ struct PersonSheet: View {
                             dismiss()
                             onBlock()
                         }
-                        .secondaryCapsule(tint: .beamDanger)
+                        .secondaryCapsule()
                         .controlSize(.small)
                     }
                 }
@@ -152,8 +152,7 @@ struct PersonSheet: View {
                             isWorking: isWorking
                         )
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     .disabled(isWorking || isChecking || app.chat == nil || !canRetry && (notFound || user == nil))
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)

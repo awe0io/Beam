@@ -197,7 +197,7 @@ struct ClipboardImageBanner: View {
                 HStack(spacing: 10) {
                     Image(systemName: "photo.on.rectangle")
                         .font(.footnote)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Color.primary)
                         .accessibilityHidden(true)
                     Text("剪贴板里有图片")
                         .font(.footnote.weight(.medium))
@@ -206,9 +206,7 @@ struct ClipboardImageBanner: View {
                         isAvailable = false
                         onSend()
                     }
-                    // 卡片里的按钮用普通样式，不另起一块玻璃。
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     .controlSize(.small)
                     .accessibilityIdentifier("clipboard-image-send")
                     Button {

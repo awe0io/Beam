@@ -117,8 +117,7 @@ struct MyQRCodeSheet: View {
                         }
                         .accessibilityLabel(copied > 0 ? "已拷贝" : "拷贝账户 ID")
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamSoft)
                     .copiedFeedback($copied)
                 }
                 .padding(16)

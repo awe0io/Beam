@@ -216,7 +216,7 @@ final class DustSimulation {
     func press(_ point: CGPoint) {
         let at = SIMD2(Float(point.x), Float(point.y))
         hold(at, from: at)
-        waves = Array(([Wave(center: at, power: 620)] + waves).prefix(3))
+        waves = Array(([Wave(center: at, power: 430)] + waves).prefix(3))
     }
 
     func drag(_ point: CGPoint) {

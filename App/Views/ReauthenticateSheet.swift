@@ -54,8 +54,7 @@ struct ReauthenticateSheet: View {
                     Button { submit() } label: {
                         OnboardingButtonLabel(title: String(localized: "继续"), isWorking: isWorking)
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.beamPrimary)
                     .disabled(isWorking || password.isEmpty)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)

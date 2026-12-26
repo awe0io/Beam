@@ -51,8 +51,7 @@ struct PollComposer: View {
             Button(action: send) {
                 OnboardingButtonLabel(title: String(localized: "发送"), isWorking: isSending)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamPrimary)
             .disabled(!draft.canSend || !draft.fits || isSending)
             .padding(.bottom, 12)
             .accessibilityIdentifier("poll-send")

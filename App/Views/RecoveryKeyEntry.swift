@@ -84,7 +84,7 @@ struct RecoveryKeyEntry: View {
             VStack(spacing: 14) {
                 Image(systemName: "person.badge.key.fill")
                     .font(.system(size: 40))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.primary)
                     .accessibilityHidden(true)
                 Text("用通行密钥恢复聊天记录")
                     .font(.title3.weight(.semibold))
@@ -97,8 +97,7 @@ struct RecoveryKeyEntry: View {
                 } label: {
                     OnboardingButtonLabel(title: String(localized: "开始恢复"), isWorking: isUsingPasskey)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamPrimary)
                 .disabled(isUsingPasskey || app.chat == nil || app.isResettingIdentity || app.isChangingRecovery)
                 .padding(.top, 4)
                 .accessibilityIdentifier("recovery-key-passkey")
@@ -118,7 +117,7 @@ struct RecoveryKeyEntry: View {
         case .none:
             statusCard(
                 symbol: "key.slash.fill",
-                tint: Color.accentColor,
+                tint: Color.primary,
                 title: String(localized: "还没有保存通行密钥"),
                 detail: String(localized: "这个账号还没保存通行密钥。如果还有其他已登录设备，先在那边验证或开启通行密钥；否则只能重置加密备份。"),
                 primaryTitle: String(localized: "开始验证"),
@@ -142,7 +141,7 @@ struct RecoveryKeyEntry: View {
         case .newerVersion:
             statusCard(
                 symbol: "arrow.down.circle.fill",
-                tint: Color.accentColor,
+                tint: Color.primary,
                 title: String(localized: "需要更新 Beam"),
                 detail: String(localized: "这份通行密钥记录来自更新版本的 Beam，更新 App 后即可恢复。"),
                 primaryTitle: nil,
@@ -154,7 +153,7 @@ struct RecoveryKeyEntry: View {
         case .unreachable:
             statusCard(
                 symbol: "wifi.exclamationmark",
-                tint: Color.accentColor,
+                tint: Color.primary,
                 title: String(localized: "暂时查不到通行密钥"),
                 detail: String(localized: "没连上服务器，检查网络后再试一次。"),
                 primaryTitle: String(localized: "重试"),
@@ -173,7 +172,7 @@ struct RecoveryKeyEntry: View {
         VStack(spacing: 14) {
             Image(systemName: "iphone.and.arrow.right.inward")
                 .font(.system(size: 40))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.primary)
                 .accessibilityHidden(true)
             Text("用已登录的手机恢复")
                 .font(.title3.weight(.semibold))
@@ -184,8 +183,7 @@ struct RecoveryKeyEntry: View {
             Button(action: triggerDeviceVerification) {
                 OnboardingButtonLabel(title: String(localized: "发送请求"))
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamPrimary)
             .disabled(app.chat == nil)
             .padding(.top, 4)
         }
@@ -229,8 +227,7 @@ struct RecoveryKeyEntry: View {
                 Button(action: primaryAction) {
                     OnboardingButtonLabel(title: primaryTitle)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamPrimary)
                 .disabled(primaryNeedsChat && app.chat == nil)
                 .padding(.top, 4)
             }
@@ -305,7 +302,6 @@ struct IdentityResetButton: View {
             styled(Button { isConfirming = true } label: {
                 ButtonLabel(title: title, isWorking: isWorking)
             })
-            .buttonBorderShape(.capsule)
             .disabled(isWorking || app.chat == nil || app.isChangingRecovery)
             .accessibilityIdentifier("recovery-key-forgot")
             .confirmationDialog(question ?? String(localized: "重置加密备份"), isPresented: $isConfirming, titleVisibility: .visible) {
@@ -341,7 +337,7 @@ struct IdentityResetButton: View {
 
     @ViewBuilder private func styled(_ button: some View) -> some View {
         if prominent {
-            button.buttonStyle(.glassProminent)
+            button.buttonStyle(.beamPrimary)
         } else {
             button.secondaryCapsule()
         }
@@ -443,9 +439,7 @@ private struct IdentityResetPasswordSheet: View {
                 Button(action: submit) {
                     OnboardingButtonLabel(title: String(localized: "重置"), isWorking: isWorking)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
-                .tint(Color.beamDanger)
+                .buttonStyle(.beamDangerPrimary)
                 .disabled(isWorking || password.isEmpty)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)

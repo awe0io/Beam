@@ -135,14 +135,14 @@ struct VoiceBubble: View {
         HStack(spacing: 10) {
             Button(action: onTap) {
                 ZStack {
-                    Circle().fill(isOwn ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.15))
+                    Circle().fill(isOwn ? Color.white.opacity(0.2) : Color.primary.opacity(0.08))
                     if isSending || isDownloading {
                         TransferRing(value: isSending ? progress : downloadProgress, kind: isSending ? .upload : .download,
                                      color: tint, size: 34, showsPercent: false)
                     } else {
                         Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(tint)
+                            .foregroundStyle(isOwn ? Color.white : Color.primary)
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }

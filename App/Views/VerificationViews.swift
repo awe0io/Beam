@@ -11,7 +11,7 @@ struct VerifyDeviceReminder: View {
 
     var body: some View {
         DisclosureButtonRow(action: action) {
-            IconRow(systemImage: "checkmark.shield.fill", title: String(localized: "验证这台设备"), subtitle: String(localized: "验证后才能看到以前的消息"), iconSize: iconSize)
+            IconRow(systemImage: "checkmark.shield.fill", tint: .accentColor, title: String(localized: "验证这台设备"), subtitle: String(localized: "验证后才能看到以前的消息"), iconSize: iconSize)
         }
         .accessibilityIdentifier("verify-device-reminder")
     }
@@ -275,8 +275,7 @@ struct VerificationFlowView: View {
                         } label: {
                             ButtonLabel(title: String(localized: "重试"))
                         }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.capsule)
+                        .buttonStyle(.beamPrimary)
                         .accessibilityIdentifier("verification-retry")
                     }
                     Button {
@@ -365,15 +364,14 @@ struct VerificationFlowView: View {
                 } label: {
                     OnboardingButtonLabel(title: String(localized: "一样"))
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.beamPrimary)
                 .accessibilityIdentifier("verification-match")
                 Button(role: .destructive) {
                     Task { await app.answerVerification(matches: false) }
                 } label: {
                     ButtonLabel(title: String(localized: "不一样"))
                 }
-                .secondaryCapsule(tint: .beamDanger)
+                .secondaryCapsule()
                 .accessibilityIdentifier("verification-mismatch")
             }
         }
@@ -399,8 +397,7 @@ struct VerificationFlowView: View {
             } label: {
                 OnboardingButtonLabel(title: String(localized: "完成"))
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamPrimary)
             .padding(.top, 12)
         }
         .multilineTextAlignment(.center)

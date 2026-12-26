@@ -183,6 +183,19 @@ extension Color {
         #endif
     }
 
+    /// 主按钮的底（黑 / 白）和上面的字（白 / 黑）。
+    static var beamInk: Color { dynamic(light: 0x0B0B0B, dark: 0xFFFFFF) }
+    static var beamOnInk: Color { dynamic(light: 0xFFFFFF, dark: 0x0B0B0B) }
+
+    /// 次按钮的底：白底、浅灰底、白卡片上都看得出是按钮。
+    static var beamSoftFill: Color { Color.primary.opacity(0.09) }
+
+    /// 危险主按钮的底：深浅色都用这一个，白字 4.8:1（深色的 `beamDanger` 太亮，衬白字不够清楚）。
+    static var beamDangerFill: Color { dynamic(light: 0xD7332A, dark: 0xD7332A) }
+
+    /// “我的设备”、平常入口的圆图标底：石墨灰，白图标。
+    static var beamGraphite: Color { dynamic(light: 0x48484A, dark: 0x545458) }
+
     /// 危险、出错的红：偏暗一点的 #D7332A（照 Luma），深色 #FF453A。
     static var beamDanger: Color {
         dynamic(light: 0xD7332A, dark: 0xFF453A, highContrastLight: 0xB3261E, highContrastDark: 0xFF6961)

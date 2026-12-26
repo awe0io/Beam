@@ -57,7 +57,7 @@ static float2 pushed(constant Stage &stage, float2 at, float2 speed, float soft,
         float2 away = at - stage.wave[i].xy;
         float d = max(length(away), 1.0);
         if (d >= stage.wave[i].z && d < stage.wave[i].w) {
-            speed += away / d * stage.force[i].x * hold * exp(-d / 210.0) * (0.5 + 0.9 * soft);
+            speed += away / d * stage.force[i].x * hold * exp(-d / 165.0) * (0.5 + 0.9 * soft);
         }
         float ring = (d - stage.wave[i].w) / 34.0;
         light *= 1.0 + 1.8 * exp(-ring * ring - stage.force[i].y * 1.8);

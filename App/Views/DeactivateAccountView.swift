@@ -73,7 +73,7 @@ struct DeactivateAccountView: View {
     }
 
     private func submitButton(isDisabled: Bool) -> some View {
-        MeSubmitButton(title: String(localized: "注销账号"), isWorking: isWorking, tint: StatusTone.danger.color, action: askToConfirm)
+        MeSubmitButton(title: String(localized: "注销账号"), isWorking: isWorking, isDanger: true, action: askToConfirm)
             .disabled(isWorking || isDisabled || app.isChangingRecovery)
             .confirmationDialog("确定注销账号？", isPresented: $isConfirming, titleVisibility: .visible) {
                 Button("注销", role: .destructive, action: submit)
@@ -86,7 +86,7 @@ struct DeactivateAccountView: View {
     @ViewBuilder private var browserSection: some View {
         VStack(spacing: 12) {
             MeSubmitButton(title: String(localized: "打开网页"), isWorking: isOpeningBrowser,
-                           tint: StatusTone.danger.color, action: openAccountPage)
+                           isDanger: true, action: openAccountPage)
                 .disabled(isOpeningBrowser || app.isChangingRecovery)
             Group {
                 if let error {

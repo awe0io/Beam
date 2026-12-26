@@ -307,7 +307,7 @@ private struct FileRow: View {
             HStack(spacing: 12) {
                 Image(systemName: item.attachment.kind == .audio ? "waveform" : "doc.fill")
                     .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.beamSecondary)
                     .frame(width: 28)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {

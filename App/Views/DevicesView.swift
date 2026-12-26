@@ -327,9 +327,7 @@ private struct RemoveDevicePasswordSheet: View {
                     Button(action: submit) {
                         OnboardingButtonLabel(title: String(localized: "确认退出"), isWorking: isWorking)
                     }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
-                    .tint(Color.beamDanger)
+                    .buttonStyle(.beamDangerPrimary)
                     .disabled(isWorking || password.isEmpty)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)

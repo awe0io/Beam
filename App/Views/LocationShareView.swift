@@ -68,8 +68,7 @@ struct LocationShareView: View {
             Button(action: send) {
                 OnboardingButtonLabel(title: String(localized: "发送位置"), isWorking: isSending)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
+            .buttonStyle(.beamPrimary)
             .disabled(!finder.isSettled || isSending)
             .accessibilityIdentifier("location-send")
         }
