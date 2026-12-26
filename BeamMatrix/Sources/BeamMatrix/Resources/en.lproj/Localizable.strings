@@ -59,6 +59,11 @@
 // 消息
 "没发出去，请稍后再试" = "Couldn't send. Try again later.";
 "没点上，请稍后再试" = "Couldn't add the reaction. Try again later.";
+"点了个表情回应" = "reacted to a message";
+"取消了表情回应" = "removed a reaction";
+"改了一条消息" = "edited a message";
+"正在和你核对身份" = "is verifying with you";
+"想和你核对身份" = "wants to verify with you";
 "没能撤回，请稍后再试" = "Couldn't delete the message. Try again later.";
 "这条消息还没发到服务器，不能举报" = "This message hasn't reached the server yet, so it can't be reported.";
 "没能重发，请稍后再试" = "Couldn't resend. Try again later.";

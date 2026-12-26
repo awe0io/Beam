@@ -897,7 +897,6 @@
 "%lld 条消息无法解密" = "%lld messages can't be decrypted";
 "马上重新连接" = "Reconnects now";
 "筛选" = "Filter";
-"看哪个聊天" = "Chat";
 "删除“%@”？" = "Delete “%@”?";
 "删除并退出" = "Delete and Leave";
 "会退出这个聊天、从列表里删掉，这台设备上的聊天记录也不留。对方那边的聊天还在。" = "You'll leave this chat and it will be removed from your list, along with its history on this device. The other person keeps their copy.";
@@ -926,6 +925,7 @@
 "空间" = "Storage";
 "删除账号" = "Delete Account";
 "打开聊天详情" = "Opens chat details";
+"打开照片和文件" = "Opens photos and files";
 "消息…" = "Message…";
 "%lld 位成员" = "%lld members";
 "已发送" = "Sent";

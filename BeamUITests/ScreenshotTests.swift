@@ -1,8 +1,8 @@
 import XCTest
 
-/// 截图：iPhone 上浅色、深色各截一套 聊天 / 文件 / 我 三页，外加欢迎页和登录第一步。
+/// 截图：iPhone 上浅色、深色各截一套 聊天 / 我 两页和“我的设备”的照片和文件，外加欢迎页和登录第一步。
 /// `scripts/screenshots.sh` 跑它，把附件按名字导出来（`iphone-light-1-chats.png`）。
-/// 同时是冒烟测试：三个标签页、欢迎页和登录页都得出来。
+/// 同时是冒烟测试：两个标签页、照片和文件、欢迎页和登录页都得出来。
 ///
 /// 主界面用 `BEAM_UITEST_SIGNED_IN` 直接以演示账号进去（App 的 UITestLaunch，只在 Debug 里）。
 final class ScreenshotTests: XCTestCase {
@@ -34,10 +34,6 @@ final class ScreenshotTests: XCTestCase {
             cancel.tap()
         }
 
-        tab(app, "文件")
-        wait(for: app.navigationBars["文件"], "the files tab", in: appearance)
-        capture("2-files", appearance)
-
         tab(app, "我")
         // “我”页的导航栏不写标题（名字在头像下面），等列表里的一行出现。
         wait(for: app.staticTexts["已登录的设备"], "the me tab", in: appearance)
@@ -45,6 +41,15 @@ final class ScreenshotTests: XCTestCase {
         // 往上滚：头像收进灵动岛，名字停在顶上，卡片不能冒到状态栏那一条。
         app.swipeUp()
         capture("3-me-scrolled", appearance)
+
+        // 文件不占一栏：“我的设备”里点顶上的头像进它的照片和文件。
+        tab(app, "聊天")
+        app.staticTexts["我的设备"].firstMatch.tap()
+        let details = app.buttons["conversation-details"].firstMatch
+        wait(for: details, "the my devices chat", in: appearance)
+        details.tap()
+        wait(for: app.navigationBars["照片和文件"], "the media page", in: appearance)
+        capture("2-media", appearance)
         app.terminate()
     }
 

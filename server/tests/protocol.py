@@ -793,6 +793,23 @@ class Suite:
                 check(not note.get("event_id") and not note.get("type"),
                       f"清角标的推送不该带事件 ID 和 type（Sygnal 会按消息推、弹“新消息”）：{note}")
 
+            # 表情回应、取消回应都是加密事件，服务器当新消息算进未读总数；读完别的，它推来的角标还多一个。
+            # App 替用户发私有回执读掉（MatrixChatService.clearServerOnlyUnread），发了要减掉。
+            reaction = self.expect(self.call(
+                "PUT", f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.encrypted/r{time.time()}",
+                {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AAAA", "device_id": "D", "sender_key": "k",
+                 "session_id": "s"}, "bob"), 200, what="bob 发加密事件")["event_id"]
+            hits = [n for n in notices(20, until=reaction) if n["notification"]["event_id"] == reaction]
+            check(hits, "加密的表情回应照样会推（服务器分不出来）")
+            unread = hits[0]["notification"].get("counts", {}).get("unread", 0)  # 全账号的，前面的测试可能留着几条
+            check(unread >= 1, f"加密事件应算进未读：{hits}")
+            self.expect(self.call("POST", f"/_matrix/client/v3/rooms/{q(room)}/receipt/m.read.private/{q(reaction)}",
+                                  {}, "alice"), 200, what="alice 发私有回执")
+            after = self.send_text("bob", room, "私有回执以后")
+            hits = [n for n in notices(20, until=after) if n["notification"]["event_id"] == after]
+            check(hits and hits[0]["notification"].get("counts", {}).get("unread") == unread,
+                  f"私有回执应清掉前面那条，再来一条总数还是 {unread}：{hits}")
+
             # 拉黑以后，对方发的消息、发来的新邀请都不推。
             self.set_blocked("alice", "bob")
             blocked = self.send_text("bob", room, "拉黑以后")

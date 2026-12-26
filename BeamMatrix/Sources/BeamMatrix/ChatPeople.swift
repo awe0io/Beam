@@ -72,4 +72,9 @@ struct ChatPeople: Equatable {
 extension RoomInfo {
     /// 没有自己的名字（私聊、建群时没填群名）：显示的名字由 `ChatPeople` 拼。
     var isUnnamed: Bool { rawName == nil && canonicalAlias == nil }
+
+    /// 本机没有未读，服务器还算着（表情回应这类它分不出来的）。自己标成“未读”的不算。
+    var isUnreadOnServerOnly: Bool {
+        membership == .joined && numUnreadMessages == 0 && notificationCount > 0 && !isMarkedUnread
+    }
 }

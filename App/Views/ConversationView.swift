@@ -125,12 +125,12 @@ struct ConversationView: View {
             // 二级页面隐藏底栏，底栏跟着推入、返回的进度淡出淡入（硬规则 8）。
             .hidesTabBarWithTransition()
             #if os(macOS)
-            // Mac 右上角进详情：对方的完整 ID、举报、拉黑、删除聊天。
+            // Mac 右上角进详情：照片和文件、对方的完整 ID、举报、拉黑、删除聊天；“我的设备”直接是照片和文件。
             .toolbar {
-                if case .room(let id, _, _) = route {
+                if let detailsRoute {
                     ToolbarItem(placement: .primaryAction) {
-                        NavigationLink(value: RoomDetailsRoute(id: id)) {
-                            Label("聊天详情", systemImage: "info.circle")
+                        NavigationLink(value: detailsRoute) {
+                            Label(detailsLabel, systemImage: detailsRoute == .myDevices ? "photo.on.rectangle" : "info.circle")
                         }
                         .accessibilityIdentifier("conversation-details")
                     }
@@ -198,13 +198,20 @@ struct ConversationView: View {
             .modifier(UndecryptableHelp(model: model))
     }
 
-    #if os(iOS)
-    /// 能进聊天详情的会话（“我的设备”、服务器管理没有详情页）。
+    /// 点顶上的头像或名字进哪：聊天进详情，“我的设备”进它的照片和文件，服务器管理都没有。
     private var detailsRoute: RoomDetailsRoute? {
-        if case .room(let id, _, _) = route { return RoomDetailsRoute(id: id) }
-        return nil
+        switch route {
+        case .room(let id, _, _): .room(id: id)
+        case .myDevices: .myDevices
+        case .serverConsole: nil
+        }
     }
 
+    private var detailsLabel: String {
+        detailsRoute == .myDevices ? String(localized: "照片和文件") : String(localized: "聊天详情")
+    }
+
+    #if os(iOS)
     /// 导航栏正中的头像（照 Luma，46pt，下沿压住名字胶囊的上沿）：对方 / 群的头像；“我的设备”、服务器管理用图标。点了进详情。
     @ViewBuilder private var headerAvatar: some View {
         let avatar = Group {
@@ -223,7 +230,7 @@ struct ConversationView: View {
         if let detailsRoute {
             NavigationLink(value: detailsRoute) { avatar }
                 .buttonStyle(.plain)
-                .accessibilityLabel("聊天详情")
+                .accessibilityLabel(detailsLabel)
                 .accessibilityIdentifier("conversation-details")
         } else {
             avatar.accessibilityHidden(true)
@@ -270,7 +277,7 @@ struct ConversationView: View {
                 NavigationLink(value: detailsRoute) { label }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: Capsule())
-                    .accessibilityHint("打开聊天详情")
+                    .accessibilityHint(detailsRoute == .myDevices ? String(localized: "打开照片和文件") : String(localized: "打开聊天详情"))
             } else {
                 label.glassEffect(.regular, in: Capsule())
             }
