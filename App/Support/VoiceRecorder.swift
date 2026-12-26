@@ -134,7 +134,6 @@ final class VoiceRecorder {
         return file
     }
 
-<<<<<<< HEAD
     /// 交出去的没发成：放回来，和刚录好一样等人决定。已经在录别的、不是录音的不收。
     func restore(_ file: OutgoingFile) -> Bool {
         guard phase == .idle, let waveform = file.waveform else { return false }
@@ -145,9 +144,7 @@ final class VoiceRecorder {
         return true
     }
 
-=======
     private static var inCall: String { String(localized: "正在通话，打完再录语音。") }
->>>>>>> f43d0f0 (通话：按审查意见补五处)
     private static let mimeType = "audio/mp4"
 
     private func reset() {

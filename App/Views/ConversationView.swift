@@ -1368,13 +1368,8 @@ final class ConversationModel {
             }
             do {
                 let url = try await room.download(attachment, progress: progressReporter(for: messageID))
-<<<<<<< HEAD
-                guard !Task.isCancelled, voiceWaiting == messageID, !recorder.isActive,
+                guard !Task.isCancelled, voiceWaiting == messageID, !recorder.isActive, !VoicePlayer.isInCall,
                       isOnScreen, isSceneActive, !isAppLocked else { return }
-=======
-                guard !Task.isCancelled, voiceWaiting == messageID, isOnScreen, isSceneActive, !isAppLocked,
-                      !VoicePlayer.isInCall else { return }
->>>>>>> f43d0f0 (通话：按审查意见补五处)
                 do {
                     try player.play(url, messageID: messageID)
                     playingVoice = messageID

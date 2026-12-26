@@ -142,7 +142,7 @@ final class CallCenter {
         call = draft.call
         isExpanded = true
         Task {
-            guard await allowed(isVideo: isVideo), placing == id else { return }
+            guard await allowed(isVideo: isVideo, isCurrent: { self.placing == id }), placing == id else { return }
             CallAudio.prepare()
             do {
                 try await kit.start(name: displayName, isVideo: isVideo)
@@ -169,7 +169,7 @@ final class CallCenter {
         }
         Task {
             // 权限以前问过的马上就有结果；第一次接听时系统会弹出来问。
-            guard await allowed(isVideo: call.isVideo) else { return }
+            guard await allowed(isVideo: call.isVideo, isCurrent: { self.machine?.call?.id == call.id }) else { return }
             guard self.machine?.call?.id == call.id else { return }
             run(self.machine?.accept(now: .now) ?? [])
             if call.isVideo { setCamera(on: true) }
@@ -495,10 +495,12 @@ final class CallCenter {
     // MARK: 权限、名字、发送
 
     /// 麦克风（视频还有相机）权限。没给就结束，说清去哪开。
-    private func allowed(isVideo: Bool) async -> Bool {
+    /// 问的时候那次通话可能已经完了、又来了新的（`isCurrent`）：不碰新的那个。
+    private func allowed(isVideo: Bool, isCurrent: () -> Bool) async -> Bool {
         let microphone = await AVAudioApplication.requestRecordPermission()
         let camera = isVideo ? await AVCaptureDevice.requestAccess(for: .video) : true
         guard !(microphone && camera) else { return true }
+        guard isCurrent() else { return false }
         app?.callNotice = microphone
             ? String(localized: "没有相机权限。在系统设置里允许 Beam 使用相机，就能开视频。")
             : String(localized: "没有麦克风权限。在系统设置里允许 Beam 使用麦克风，就能通话。")
