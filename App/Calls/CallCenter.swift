@@ -209,8 +209,12 @@ final class CallCenter {
     /// 语音通话里开摄像头就成了视频；对方看不看得到由对方那边的界面决定。
     func toggleCamera() {
         if isCameraOn { return setCamera(on: false) }
+        let id = call?.id
         Task {
-            guard await AVCaptureDevice.requestAccess(for: .video) else {
+            let isAllowed = await AVCaptureDevice.requestAccess(for: .video)
+            // 问的时候那次通话完了：别把新来的那个的摄像头打开。
+            guard isBusy, call?.id == id else { return }
+            guard isAllowed else {
                 app?.callNotice = String(localized: "没有相机权限。在系统设置里允许 Beam 使用相机，就能开视频。")
                 return
             }
