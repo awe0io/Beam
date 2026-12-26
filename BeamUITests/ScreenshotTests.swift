@@ -24,6 +24,15 @@ final class ScreenshotTests: XCTestCase {
         wait(for: app.navigationBars["聊天"], "the chats tab", in: appearance)
         XCTAssertTrue(app.staticTexts["我的设备"].exists)
         capture("1-chats", appearance)
+        // 空列表上的“添加好友”：点了弹出面板，左上角有“取消”。
+        let add = app.buttons["empty-action"]
+        if add.waitForExistence(timeout: 5) {
+            add.tap()
+            let cancel = app.buttons["取消"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 10), "no cancel button on the add-friend sheet")
+            capture("1-chats-add", appearance)
+            cancel.tap()
+        }
 
         tab(app, "我")
         // “我”页的导航栏不写标题（名字在头像下面），等列表里的一行出现。

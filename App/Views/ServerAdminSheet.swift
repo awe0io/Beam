@@ -52,11 +52,9 @@ struct ServerAdminSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                #if os(macOS)
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { dismiss() }
                 }
-                #endif
             }
         }
         .task { await load() }

@@ -339,6 +339,11 @@ struct ScanToSignInView: View {
             }
             .navigationTitle("扫一扫")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
             .toolbar(showsCamera ? .hidden : .visible, for: .navigationBar)
             .animation(Motion.snappy(reduceMotion), value: model.phase)
         }

@@ -457,14 +457,12 @@ private struct IdentityResetPasswordSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            #if os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                         .disabled(isWorking)
                 }
             }
-            #endif
         }
         .onAppear { focused = true }
         .interactiveDismissDisabled(isWorking)

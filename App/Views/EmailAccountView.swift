@@ -249,11 +249,9 @@ struct ResetPasswordSheet: View {
                 MeSubmitButton(title: String(localized: "重置密码"), isWorking: isWorking, action: submit)
                     .disabled(isWorking || new.isEmpty || code.count != EmailCode.length)
             }
-            #if os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             }
-            #endif
         }
         .onAppear { if email.isEmpty { email = app.boundEmail?.address ?? "" } }
         #if os(macOS)

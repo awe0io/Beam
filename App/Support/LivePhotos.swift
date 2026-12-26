@@ -128,12 +128,9 @@ struct LivePhotoViewer: View {
             .toolbarBackground(.visible, for: .navigationBar)
             #endif
             .toolbar {
-                // iOS 下拉就能关（规范第 14 条，不放多余的关闭按钮）；Mac 的 Sheet 没有手势，要留一个。
-                #if os(macOS)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
-                #endif
                 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     Button {

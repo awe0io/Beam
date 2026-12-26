@@ -2,7 +2,7 @@
 import BeamCore
 import SwiftUI
 
-/// 从别的 App 分享进来的东西发给谁：最上面“我的设备”，下面是聊天。选一个，右上角“发送”。
+/// 从别的 App 分享进来的东西发给谁：最上面“我的设备”，下面是聊天。选一个，点底部“发送”。
 /// 往下拉是先放着，下次回到 Beam 再问。
 struct ShareTargetSheet: View {
     let share: ShareInbox.Share
@@ -57,11 +57,15 @@ struct ShareTargetSheet: View {
                         dismiss()
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("发送", action: send)
-                        .disabled(selection == nil)
-                        .accessibilityIdentifier("share-send")
-                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button(action: send) { OnboardingButtonLabel(title: String(localized: "发送")) }
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .disabled(selection == nil)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("share-send")
             }
         }
         .sensoryFeedback(.selection, trigger: selection)

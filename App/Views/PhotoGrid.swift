@@ -70,6 +70,8 @@ struct PhotoGrid: View {
                 }
             }
         }
+        // 选了以后底部浮着“发送”：最后一排也能滑到它上面。
+        .contentMargins(.bottom, selection.isEmpty ? 0 : 100, for: .scrollContent)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .overlay {
             if let assets = model.assets, assets.count == 0 {

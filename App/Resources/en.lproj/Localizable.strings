@@ -220,7 +220,7 @@
 "没连上服务器" = "Can't Reach the Server";
 "正在加载" = "Loading";
 "还没有聊天" = "No Chats Yet";
-"点右上角的“+”，加个好友或建个群。" = "Tap “+” at the top right to add a contact or create a group.";
+"加个好友就能开始聊。建群、扫一扫在右上角的“＋”里。" = "Add a contact to start chatting. New Group and Scan are under “+” at the top right.";
 "添加好友" = "Add Contact";
 "聊天" = "Chats";
 "搜索聊天" = "Search Chats";
@@ -1126,7 +1126,7 @@
 "未保存通行密钥" = "No Passkey Saved";
 "再添一把通行密钥" = "Add Another Passkey";
 "重置通行密钥" = "Reset Passkey";
-"点右上角“＋”最多可保存 %lld 把通行密钥（例如同时存到其他密码管理器作为备用）。Mac 和 Windows 端用已恢复的手机“扫一扫”即可同步历史聊天记录。" = "Tap + above to save up to %lld passkeys (for example in another password manager as a backup). Use Scan on your restored iPhone to sync chat history to Mac and Windows.";
+"最多可保存 %lld 把通行密钥（例如同时存到其他密码管理器作为备用）。Mac 和 Windows 端用已恢复的手机“扫一扫”即可同步历史聊天记录。" = "You can save up to %lld passkeys (for example in another password manager as a backup). Use Scan on your restored iPhone to sync chat history to Mac and Windows.";
 "现在没有能用的通行密钥，换设备后看不到以前的消息。开启后会存一把新的，已有的聊天备份还在。" = "There's no working passkey, so past messages won't be available on a new device. Turning it on saves a new one. Your existing chat backup is kept.";
 "换手机或重装后，用通行密钥即可恢复全部端到端加密聊天记录。" = "Use your passkey to restore all end-to-end encrypted chat history after switching phones or reinstalling.";
 "聊天已经在加密备份，只是还没存通行密钥。" = "Your chats are backed up and encrypted, but no passkey is saved yet.";

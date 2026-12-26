@@ -47,20 +47,6 @@ struct RecoveryKeyView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar {
-            if canAddPasskey {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        isShowingAddPasskeySheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
-                    .accessibilityLabel("再添一把通行密钥")
-                    .accessibilityIdentifier("passkey-add")
-                }
-            }
-        }
         .sheet(isPresented: $isShowingAddPasskeySheet) {
             if case .available(let records) = app.passkeyState {
                 AddPasskeySheet(existingRecords: records) {
@@ -202,6 +188,12 @@ struct RecoveryKeyView: View {
         switch app.passkeyState {
         case .available:
             MeSection {
+                if canAddPasskey {
+                    MeActionRow(title: String(localized: "再添一把通行密钥")) { isShowingAddPasskeySheet = true }
+                        .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
+                        .accessibilityIdentifier("passkey-add")
+                    MeDivider(inset: 20)
+                }
                 MeActionRow(title: String(localized: "重置通行密钥"), isWorking: isBusy) { isConfirmingReset = true }
                     .disabled(isBusy || isRemovingPasskeys || app.chat == nil)
                     .confirmationDialog("重置通行密钥？", isPresented: $isConfirmingReset, titleVisibility: .visible) {
@@ -220,7 +212,7 @@ struct RecoveryKeyView: View {
                     Text("这会清除服务器上已保存的通行密钥。移除后，换设备时只能靠其他已登录设备验证，如果所有设备都退出将无法找回历史聊天记录。")
                 }
             } footer: {
-                Text("点右上角“＋”最多可保存 \(PasskeyRecovery.maxRecords) 把通行密钥（例如同时存到其他密码管理器作为备用）。Mac 和 Windows 端用已恢复的手机“扫一扫”即可同步历史聊天记录。")
+                Text("最多可保存 \(PasskeyRecovery.maxRecords) 把通行密钥（例如同时存到其他密码管理器作为备用）。Mac 和 Windows 端用已恢复的手机“扫一扫”即可同步历史聊天记录。")
             }
         case .none, .outdated:
             MeSection {
@@ -379,14 +371,12 @@ private struct AddPasskeySheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            #if os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                         .disabled(isWorking)
                 }
             }
-            #endif
             .safeAreaInset(edge: .bottom) {
                 actionButton
             }

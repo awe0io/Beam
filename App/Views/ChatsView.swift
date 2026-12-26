@@ -125,8 +125,10 @@ struct ChatsView: View {
             } else if app.rooms.isEmpty {
                 EmptyState(
                     title: String(localized: "还没有聊天"),
-                    message: String(localized: "点右上角的“+”，加个好友或建个群。"),
-                    art: .chats
+                    message: String(localized: "加个好友就能开始聊。建群、扫一扫在右上角的“＋”里。"),
+                    art: .chats,
+                    actionTitle: String(localized: "添加好友"),
+                    action: { isAddingFriend = true }
                 )
                 .padding(.top, 56)
                 .listRowSeparator(.hidden)
@@ -677,14 +679,11 @@ private struct AddFriendSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            #if os(macOS)
             .toolbar {
-                // Mac 的面板不能往下拉关：给一个“取消”（#67）。
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
             }
-            #endif
             .safeAreaInset(edge: .bottom) {
                 Button(action: start) {
                     OnboardingButtonLabel(title: String(localized: "开始聊天"), isWorking: isWorking)
@@ -792,21 +791,19 @@ struct RecoveryKeySheet: View {
         NavigationStack {
             RecoveryKeyView()
                 .toolbar {
-                    // 下拉关不掉的时候给一个“稍后”（规范第 14 条的例外：没有手势能关）。
+                    // 下拉关不掉的时候给一个“稍后”。
                     if app.unsavedRecoveryKey != nil {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("稍后") { isPresented = false }
                                 .accessibilityHint("先不保存，聊天页顶上会一直提醒")
                         }
                     }
-                    // iOS 下拉就能关，不放多余的关闭按钮（规范第 14 条）；Mac 的 Sheet 没有手势，要留一个。
-                    #if os(macOS)
                     if app.unsavedRecoveryKey == nil {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { isPresented = false }
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { isPresented = false }
+                                .disabled(app.isChangingRecovery)
                         }
                     }
-                    #endif
                 }
         }
         .interactiveDismissDisabled(app.unsavedRecoveryKey != nil || app.isChangingRecovery)

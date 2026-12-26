@@ -66,6 +66,15 @@ struct VerifyDeviceSheet: View {
         }
     }
 
+    /// 恢复密码还没存好、正在重置时不能半路关掉（和不能下拉一样）；Mac 照旧留着“取消”，不然没有出路。
+    private var canClose: Bool {
+        #if os(iOS)
+        app.unsavedRecoveryKey == nil && !app.isResettingIdentity
+        #else
+        true
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -97,13 +106,13 @@ struct VerifyDeviceSheet: View {
                     Task { await app.startVerification() }
                 }
             }
-            #if os(macOS)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                if canClose {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                    }
                 }
             }
-            #endif
         }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 460)
@@ -115,7 +124,7 @@ struct VerifyDeviceSheet: View {
             autoStarted = true
             Task { await app.startVerification() }
         }
-        // 下拉关掉（或 Mac 上点取消）时还在验证：告诉另一台设备取消。
+        // 下拉关掉或点“取消”时还在验证：告诉另一台设备取消。
         .onDisappear {
             if !app.verificationIsIncoming { app.closeVerification() }
         }
@@ -439,13 +448,12 @@ struct IncomingVerificationPrompt: ViewModifier {
                         .navigationTitle(incomingSheetTitle)
                         #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
-                        #else
+                        #endif
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("取消") { app.closeVerification() }
                             }
                         }
-                        #endif
                 }
                 #if os(macOS)
                 .frame(minWidth: 440, minHeight: 460)
@@ -486,13 +494,12 @@ struct VerifyPeerSheet: View {
                 .navigationTitle("验证身份")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #else
+                #endif
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }
                     }
                 }
-                #endif
         }
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 460)

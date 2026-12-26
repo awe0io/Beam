@@ -64,6 +64,7 @@ struct MyQRCodeSheet: View {
     let avatar: Data?
 
     @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
     @State private var copied = 0
 
     /// 里面是现在的账户 ID：改了以后，以前发出去的就失效。
@@ -127,6 +128,11 @@ struct MyQRCodeSheet: View {
             .background(Color.beamBackground)
             .navigationTitle("我的二维码")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
         }
         // 可能刚在另一台设备上改过：打开时再问一次，问到了二维码跟着换。
         .task { try? await app.accountIDs.refreshOwn() }
@@ -213,6 +219,11 @@ struct SettingsSearchSheet: View {
             }
             .navigationTitle("搜索设置")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("搜索"))
             .searchFocused($focused)
             .onAppear { focused = true }

@@ -169,7 +169,7 @@ struct ConversationView: View {
             .sheet(isPresented: $isAdministering) {
                 ServerAdminSheet(record: model.record)
             }
-            // 点“+”从底部弹出附件面板（像 Telegram）：相册网格直接嵌在里面，右上角“发送”。
+            // 点“+”从底部弹出附件面板（像 Telegram）：相册网格直接嵌在里面，底部“发送”。
             // 不用菜单再弹选择器：菜单收起时弹出的选择器会被吞掉，之后再点也没反应。
             .sheet(isPresented: $isAttaching) {
                 AttachmentSheet(
@@ -3312,7 +3312,7 @@ private extension ChatMessage.AttachmentKind {
     }
 }
 
-/// 附件面板：最上面一排文件、位置、投票、文字格式；下面嵌着相册网格，多选后右上角“发送”。
+/// 附件面板：最上面一排文件、位置、投票、文字格式；下面嵌着相册网格，选了以后“发送”出现在底部，拇指够得着。
 /// 中等高度，往上拉看更多；半屏时网格直接能滑、能选（拉面板顶部的横条或标题栏展开）。
 ///
 /// iPhone 上的网格是自己画的（`PhotoGrid`）：系统的内嵌相册是另一个进程画的，半屏 ↔ 全屏时会卡住
@@ -3329,6 +3329,7 @@ private struct AttachmentSheet: View {
     let onFiles: ([URL]) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: [PhotosPickerItem] = []
     @State private var isImportingFiles = false
     @State private var hasClipboardImage = false
@@ -3356,11 +3357,26 @@ private struct AttachmentSheet: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }
                     }
+                    #if os(macOS)
                     ToolbarItem(placement: .confirmationAction) {
                         Button("发送", action: send)
                             .disabled(count == 0)
                     }
+                    #endif
                 }
+                #if os(iOS)
+                .overlay(alignment: .bottom) {
+                    if count > 0 {
+                        Button(action: send) { OnboardingButtonLabel(title: String(localized: "发送")) }
+                            .buttonStyle(.glassProminent)
+                            .buttonBorderShape(.capsule)
+                            .padding(.bottom, 8)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                            .accessibilityIdentifier("attachment-send")
+                    }
+                }
+                .animation(Motion.snappy(reduceMotion), value: count > 0)
+                #endif
                 #if os(macOS)
                 .fileImporter(isPresented: $isImportingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result, !urls.isEmpty {
@@ -3552,14 +3568,11 @@ private struct IdentityChangesSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            // iPhone 上下拉就能关，不另放“关闭”（规范硬规则 14）；Mac 的面板没有下拉手势。
-            #if os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
             }
-            #endif
             .overlay {
                 if model.isAcceptingIdentity { WaitingDots(size: 9).foregroundStyle(.beamSecondary) }
             }
