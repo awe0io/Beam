@@ -30,6 +30,7 @@ print(f"iPhone: {best[2]} (iOS {best[0][0][0]}.{best[0][0][1]})", file=sys.stder
 }
 
 # 给模拟器编译 App 和 UI 测试。官方预编译的 Matrix SDK 只有 arm64 的模拟器库。
+# SWIFT_OPT=-O 时开编译优化（仍是 Debug 配置，测试用的启动参数还在）：录动画用，没优化的包一帧要算好几秒。
 build_for_simulator() {
   set -o pipefail
   xcodebuild build-for-testing \
@@ -38,6 +39,7 @@ build_for_simulator() {
     -configuration Debug \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED" \
+    SWIFT_OPTIMIZATION_LEVEL="${SWIFT_OPT:--Onone}" \
     ARCHS=arm64 | beautify
 }
 

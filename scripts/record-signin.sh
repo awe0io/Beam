@@ -25,7 +25,7 @@ trap cleanup EXIT
 python3 "$ROOT/scripts/fake-homeserver.py" 18990 > "$OUT/server.log" 2>&1 &
 server=$!
 
-build_for_simulator
+SWIFT_OPT=-O build_for_simulator
 
 udid="$(pick_iphone)"
 # 要看软件键盘：不接电脑的键盘，也不弹“滑动输入”的介绍。

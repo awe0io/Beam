@@ -21,6 +21,10 @@ packages:
   # 连 Matrix 的那一层，iOS 和 Mac 都用（matrix-org 的官方预编译包带 macOS 切片）。
   BeamMatrix:
     path: BeamMatrix
+  # 欢迎页的液态玻璃开场（App/Views/WelcomeView.swift）。收进仓库改过按钮，改了什么、怎么升级见它的 README；
+  # 升级还要核对 WelcomeMark.side 和存“看过”的时机。
+  GlassIntroKit:
+    path: Vendor/GlassIntroKit
 targets:
   # iOS 和 macOS 两个应用目标共用 App/ 的 SwiftUI 源码，平台差异用 #if os(...)。
   Beam:
@@ -33,6 +37,7 @@ targets:
         product: BeamCore
       - package: BeamMatrix
         product: BeamMatrix
+      - package: GlassIntroKit
       # 通知服务扩展（docs/M4.md）：推送到了先在本机解密再显示。
       - target: BeamNotificationService
       # 系统分享菜单（docs/APPLE_SERVICES.md）。
@@ -211,6 +216,7 @@ targets:
         product: BeamCore
       - package: BeamMatrix
         product: BeamMatrix
+      - package: GlassIntroKit
     entitlements:
       path: Generated/BeamMac.entitlements
       properties:

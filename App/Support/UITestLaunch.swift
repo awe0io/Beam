@@ -14,6 +14,9 @@ enum UITestLaunch {
     /// 是不是 UI 测试启动的：这时不读钥匙串里的登录、重新显示欢迎页，每次从干净的状态开始。
     static var isActive: Bool { environment.keys.contains { $0.hasPrefix("BEAM_UITEST_") } }
 
+    /// 单元测试的宿主（`BeamMac` 方案的 test，见 project.yml）。
+    static var isUnitTest: Bool { environment["BEAM_UITEST_UNIT"] != nil }
+
     static var showsApple: Bool { environment["BEAM_UITEST_APPLE"] != nil }
 
     static var colorScheme: ColorScheme? {

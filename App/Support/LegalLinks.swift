@@ -6,7 +6,7 @@ enum LegalLinks {
     static let terms = URL(string: "https://github.com/awe0io/Beam/blob/main/docs/TERMS.md")!
 }
 
-/// 一行小字的“隐私政策 · 用户协议”，欢迎页底部和注册最后一步用。点开走原生阅读页，不跳外部浏览器。
+/// 一行小字的“隐私政策 · 用户协议”，登录首屏和注册最后一步用。点开走原生阅读页，不跳外部浏览器。
 struct LegalLinksText: View {
     /// 放在链接前面的一句话，比如“注册即表示同意”。
     var prefix: String? = nil
