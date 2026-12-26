@@ -39,6 +39,8 @@ sed -e 's#^server_name = .*#server_name = "beam.test"#' \
     -e "s#^client = \"https://beam.awe0.com\"#client = \"http://127.0.0.1:$PORT\"#" \
     "$ROOT/server/deploy/tuwunel.toml" > "$WORK/etc/tuwunel.toml"
 grep -q '^server_name = "beam.test"' "$WORK/etc/tuwunel.toml" || { echo "改 server_name 失败" >&2; exit 1; }
+# 通话转发的密钥（正式服上也是这个位置），protocol.py 按它核对临时账号的签名。
+printf 'turn-secret-for-tests\n' > "$WORK/etc/turn-secret"
 # 推送测试的假网关跑在容器的网络里、监听回环地址。正式服不许往私网、回环推，只有测试配置放开。
 grep -q '^\[global.network' "$WORK/etc/tuwunel.toml" && { echo "正式配置里有 [global.network…]，这里追加会重复" >&2; exit 1; }
 printf '\n[global.network.http]\nip_range_denylist = []\n' >> "$WORK/etc/tuwunel.toml"
@@ -97,5 +99,5 @@ OPS_CMD="env BEAM_API=http://127.0.0.1:$PORT BEAM_SERVER=beam.test BEAM_CONTAINE
   BEAM_OPS_TOKEN_FILE=$WORK/ops-token BEAM_LOOKUP_TOKEN_FILE=$WORK/secrets/lookup-token DOCKER='$DOCKER' sh $ROOT/server/deploy/beam-ops-account.sh"
 
 python3 "$ROOT/server/tests/protocol.py" --base "http://127.0.0.1:$PORT" --code-base "http://127.0.0.1:$CODE_PORT" --mails "$WORK/mails" --apple-base "http://127.0.0.1:$APPLE_PORT" --lookup-token-file "$WORK/secrets/lookup-token" --ops-account-cmd "$OPS_CMD" --restart-code-cmd "$DOCKER restart -t 1 $NAME-code" \
-  --logs-cmd "$DOCKER logs $NAME" --signal-cmd "$DOCKER kill -s USR2 $NAME" --backup-dir "$WORK/backup" --push-cmd "$PUSH_CMD" \
+  --logs-cmd "$DOCKER logs $NAME" --signal-cmd "$DOCKER kill -s USR2 $NAME" --backup-dir "$WORK/backup" --push-cmd "$PUSH_CMD" --turn-secret-file "$WORK/etc/turn-secret" \
   || { echo "--- 服务器日志（最后 40 行）"; $DOCKER logs --tail 40 "$NAME" 2>&1; echo "--- 验证码服务"; $DOCKER logs --tail 20 "$NAME-code" 2>&1; exit 1; }
