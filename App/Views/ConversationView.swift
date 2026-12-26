@@ -120,6 +120,9 @@ struct ConversationView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) { headerAvatar }
                     .sharedBackgroundVisibility(.hidden)
+                if case .room(let id, _, _) = route, CallCenter.shared.canPlace(in: app.rooms.first { $0.id == id }) {
+                    ToolbarItem(placement: .primaryAction) { CallMenu(roomID: id) }
+                }
             }
             #endif
             // 二级页面隐藏底栏，底栏跟着推入、返回的进度淡出淡入（硬规则 8）。
@@ -795,6 +798,8 @@ final class ConversationModel {
     /// 群聊（不是私聊、不是“我的设备”、不是服务器管理房间）：长按别人的消息能拉黑发消息的人。
     /// 私聊在聊天详情（点顶上的名字）里拉黑（同时删掉聊天）。
     private(set) var isGroup = false
+    /// 私聊的会话 ID：点通话记录回拨用。
+    private(set) var callRoomID: String?
     var error: String?
     /// 发出去了、但打了折扣（实况照片只发了静态图）：不是“没成功”，标题另说。
     var notice: String?
@@ -979,7 +984,10 @@ final class ConversationModel {
     /// 消息流自己结束了（退到后台时聊天服务放开了 SDK，docs/M4.md）：回到前台重新打开，消息先留着旧的。
     func run(_ route: ChatRoute, chat: (any ChatService)?) async {
         if case .myDevices = route { isMyDevices = true }
-        if case .room(_, _, let isDirect) = route { isGroup = !isDirect }
+        if case .room(let id, _, let isDirect) = route {
+            isGroup = !isDirect
+            if isDirect { callRoomID = id }
+        }
         while !Task.isCancelled {
             if room == nil {
                 guard let chat else {
@@ -1334,6 +1342,10 @@ final class ConversationModel {
     /// 点语音气泡：没下过先下，下好就放；正在放的暂停，正在下的取消。
     func toggleVoice(_ attachment: Attachment, messageID: String) {
         guard let room, !isClosed, !recorder.isActive else { return }
+        guard !VoicePlayer.isInCall else {
+            error = String(localized: "正在通话，打完再听语音。")
+            return
+        }
         let player = VoicePlayer.shared
         if player.messageID == messageID { return player.toggle() }
         if downloading.contains(messageID) {
@@ -1356,7 +1368,7 @@ final class ConversationModel {
             }
             do {
                 let url = try await room.download(attachment, progress: progressReporter(for: messageID))
-                guard !Task.isCancelled, voiceWaiting == messageID, !recorder.isActive,
+                guard !Task.isCancelled, voiceWaiting == messageID, !recorder.isActive, !VoicePlayer.isInCall,
                       isOnScreen, isSceneActive, !isAppLocked else { return }
                 do {
                     try player.play(url, messageID: messageID)
@@ -2772,6 +2784,8 @@ private struct MessageBubble: View {
             PollBubble(poll: model.shown(poll, messageID: message.id), isOwn: message.isOwn, isEnabled: message.isOnServer && model.canReply) {
                 model.vote($0, on: message)
             }
+        case .call(let record):
+            CallRecordBubble(record: record, isOwn: message.isOwn, roomID: model.callRoomID, hasTail: endsGroup)
         case .undecryptable:
             // 点了看为什么、怎么办：这台设备没验证就去验证，没输恢复密码就去输，都好了就是对方还没把钥匙给过来（#39）。
             Button { model.explainUndecryptable() } label: {

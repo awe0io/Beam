@@ -116,6 +116,11 @@ final class PushNotifications: NSObject {
         removeDelivered { $0.threadIdentifier == roomID }
     }
 
+    /// App 自己已经在响了、打完了：收掉那条“语音来电”。
+    func removeRinging(roomID: String) {
+        removeDelivered { $0.threadIdentifier == roomID && $0.categoryIdentifier == CallAlert.category }
+    }
+
     /// 只清掉已送达的通知（保留角标），例如刚打开应用锁时清掉之前带明文的旧通知。
     func removeAllDelivered() {
         guard Self.isSupported else { return }
@@ -201,6 +206,8 @@ extension PushNotifications: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
+        // App 开着时来电走系统来电界面，不再弹一条通知。
+        if notification.request.content.categoryIdentifier == CallAlert.category { return [] }
         let roomID = PushPayload(userInfo: notification.request.content.userInfo).roomID
         let visible = await MainActor.run { roomID.map { self.isVisible($0) } ?? false }
         guard !visible, notification.request.content.interruptionLevel != .passive else { return [] }

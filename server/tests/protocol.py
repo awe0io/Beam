@@ -13,9 +13,11 @@
 """
 
 import argparse
+import base64
 import email
 import email.policy
 import hashlib
+import hmac
 import json
 import os
 import queue
@@ -708,6 +710,19 @@ class Suite:
         theirs = joined("bob")
         leaked = receipt_users(theirs, "m.read.private") | receipt_users(theirs, "m.read")
         check(self.uid("alice") not in leaked, f"bob 不该看到 alice 的已读：{theirs.get('ephemeral')}")
+
+    def t_turn(self):
+        """通话转发的临时账号：用户名是“过期时间:用户 ID”，密码是用共享密钥签的，coturn 按同一个算法核对。"""
+        self.expect(self.call("GET", "/_matrix/client/v3/voip/turnServer"), 401, "M_MISSING_TOKEN", "没登录要转发账号")
+        got = self.expect(self.call("GET", "/_matrix/client/v3/voip/turnServer", user="alice"), 200, what="要转发账号")
+        check(all(uri.startswith("turn:") for uri in got["uris"]) and len(got["uris"]) == 2, f"转发地址不对：{got['uris']}")
+        expires, _, user = got["username"].partition(":")
+        check(user == self.uid("alice"), f"转发账号不是“过期时间:用户 ID”：{got['username']}")
+        check(0 < got["ttl"] <= 86400 and abs(int(expires) - time.time() - got["ttl"]) < 60, f"过期时间不对：{got}")
+        with open(self.args.turn_secret_file, encoding="utf-8") as file:
+            secret = file.read().strip()
+        signed = base64.b64encode(hmac.new(secret.encode(), got["username"].encode(), "sha1").digest()).decode()
+        check(got["password"] == signed, "转发账号的密码不是用共享密钥签的")
 
     def t_push(self):
         """推送（docs/M4.md）：App 注册 event_id_only 的 pusher，网关只收到房间 ID、事件 ID、未读数和注册时的
@@ -1484,6 +1499,7 @@ class Suite:
             ("举报送达和格式", self.t_reports),
             ("私有已读回执", self.t_private_receipt),
             ("推送只带事件 ID", self.t_push),
+            ("通话转发的临时账号", self.t_turn),
             ("改群名和权限", self.t_room_name),
             ("成员列表排除已退出的", self.t_members_not_left),
             ("私聊的邀请和对方离开", self.t_direct_chat),
@@ -1558,6 +1574,7 @@ def main():
     parser.add_argument("--signal-cmd", help="给服务器发 SIGUSR2 的命令")
     parser.add_argument("--backup-dir", help="数据库备份目录（宿主机上的路径）")
     parser.add_argument("--push-cmd", help="进 tuwunel 容器网络的命令前缀（如 sudo nsenter -t <pid> -n），假推送网关在里面跑")
+    parser.add_argument("--turn-secret-file", required=True, help="通话转发的共享密钥（tuwunel.toml 的 [global.turn]）")
     sys.exit(0 if Suite(parser.parse_args()).run() else 1)
 
 

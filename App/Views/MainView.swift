@@ -67,7 +67,10 @@ struct MainView: View {
             #if os(iOS)
             // 从系统分享菜单存进来的：问发给谁。
             .modifier(SharedItemsPrompt { open($0) })
+            // 通话页盖在所有页面和面板上面，收起来是一颗浮标。
+            .background { CallWindow(center: CallCenter.shared, isShown: CallCenter.shared.isShown, app: app) }
             #endif
+            .topNotice(String(localized: "没打成"), message: Bindable(app).callNotice)
             // 系统相机扫好友二维码进来的：弹加好友确认。
             .modifier(ContactLinkPrompt { open($0) })
     }

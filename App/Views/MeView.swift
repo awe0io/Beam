@@ -865,6 +865,8 @@ private struct Acknowledgement: Identifiable {
                         url: URL(string: "https://github.com/matrix-org/matrix-rust-sdk")!),
         Acknowledgement(what: String(localized: "matrix-rust-sdk 的 Swift 包"), who: "matrix-rust-components-swift", license: "Apache-2.0",
                         url: URL(string: "https://github.com/awe0io/matrix-rust-components-swift")!),
+        Acknowledgement(what: String(localized: "语音和视频通话"), who: "WebRTC", license: "BSD-3-Clause",
+                        url: URL(string: "https://github.com/stasel/WebRTC")!),
         Acknowledgement(what: String(localized: "验证表情的中文名"), who: String(localized: "Matrix 规范"), license: "Apache-2.0",
                         url: URL(string: "https://github.com/matrix-org/matrix-spec")!),
         Acknowledgement(what: String(localized: "欢迎页的玻璃开场"), who: "Jiaxu Li / GlassIntroKit", license: "Apache-2.0",
@@ -989,7 +991,7 @@ private struct AcknowledgementsView: View {
     }
 }
 
-/// Apache-2.0 的许可全文和各家的 NOTICE（许可要求随 App 一起给到用户，只放链接不够）。
+/// Apache-2.0、WebRTC 的许可全文和各家的 NOTICE（许可要求随 App 一起给到用户，只放链接不够）。
 private struct LicenseTextView: View {
     private static let text: String = {
         guard let url = Bundle.main.url(forResource: "ThirdPartyLicenses", withExtension: "txt") else { return "" }

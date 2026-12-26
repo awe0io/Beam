@@ -1,3 +1,4 @@
+import BeamCore
 import MatrixRustSDK
 import Testing
 @testable import BeamMatrix
@@ -53,5 +54,29 @@ struct QuietNotificationTests {
             #expect(NotificationDecryptor.quietPreview { try load(type) } != nil)
             #expect(NotificationDecryptor.pollEndPreview { try load(type) } != nil)
         }
+    }
+
+    /// 来电是自定义事件，同样从报错里认；不当成安静的通知。
+    @Test func incomingCallIsReadFromTheError() {
+        func load(_ type: String) throws -> TimelineEventContent {
+            throw ClientError.Generic(msg: "Unsupported Event Type: _Custom(\"\(type)\")", details: nil)
+        }
+        #expect(NotificationDecryptor.callRing { try load("io.awe0.beam.call.ring.video") } == true)
+        #expect(NotificationDecryptor.callRing { try load("io.awe0.beam.call.ring.voice") } == false)
+        #expect(NotificationDecryptor.callRing { try load("com.example.other") } == nil)
+        #expect(NotificationDecryptor.quietPreview { try load("io.awe0.beam.call.ring.voice") } == nil)
+    }
+
+    /// 明文来的、说不出是哪台设备发的信令一律不认。
+    @Test func onlyEncryptedCallSignalsCount() throws {
+        let info = EventEncryptionInfo(
+            senderId: "@bob:x", senderDeviceId: "B1", senderCurve25519Key: nil, sessionId: nil,
+            shieldState: .none, shieldStateStrict: .none)
+        var message = ToDeviceMessage(
+            eventType: "io.awe0.beam.call", senderId: "@mallory:x",
+            content: #"{"version":1,"call_id":"c1","kind":"accept"}"#, encryptionInfo: info)
+        #expect(CallSignalListener.received(message)?.from == CallPeer(userID: "@bob:x", deviceID: "B1"))
+        message.encryptionInfo = nil
+        #expect(CallSignalListener.received(message) == nil)
     }
 }
