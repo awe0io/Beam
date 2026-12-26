@@ -32,7 +32,7 @@
 
 - CallKit：App 活着时来电、去电、通话中都交给它（锁屏、和电话互相挤占），音频会话在 `didActivate` 之后再开。来电时先停掉录音和语音消息播放。
 - **`UIBackgroundModes` 只加 `audio`，不加 `voip`**：没接 PushKit 就声明 `voip` 审核会拒。
-- App 没开着：PushKit 的 VoIP 推送要求每条都报给 CallKit，而服务器分不出哪条加密事件是来电，没法只推来电。让通知扩展转交（`CXProvider.reportNewIncomingVoIPPushPayload`）要苹果单独批 `com.apple.developer.usernotifications.filtering`，只有开发者账号本人能申请。批下来之前用长铃声通知。
+- App 没开着：PushKit 的 VoIP 推送要求每条都报给 CallKit，而服务器分不出哪条加密事件是来电，没法只推来电。让通知扩展转交（`CXProvider.reportNewIncomingVoIPPushPayload`）要苹果单独批 `com.apple.developer.usernotifications.filtering`，2026-12-26 已提交申请，等苹果回信（同一项特权也能让通知扩展静默丢掉表情回应、改字这些不是新消息的推送）。批下来之前用长铃声通知。申请页写着“提供位置共享功能的 App 不符合条件”，申请里说明了 Beam 只能发一次性的静态位置；**批下来之前别加实时位置共享**。
 - 语音默认听筒、贴耳黑屏；视频默认扬声器；蓝牙耳机连着就用耳机，通话中可以换。
 - 视频退到后台停掉自己的摄像头，声音继续；回来自动打开。
 - 通话页可以收起回到聊天，顶上留一条“返回通话”。应用锁开着时，接听不用先解锁，但收起通话页看聊天要。
