@@ -35,7 +35,7 @@ final class NotificationService: UNNotificationServiceExtension {
                 delivery.deliver(.fallback)
                 return
             }
-            delivery.deliver(notification.text, sender: notification.sender)
+            delivery.deliver(notification.text, sender: notification.sender, isQuiet: notification.isQuiet)
         }
     }
 
@@ -62,25 +62,25 @@ private final class Delivery: @unchecked Sendable {
         self.handler = Mutex(ContentHandler(call: handler))
     }
 
-    func deliver(_ text: NotificationText, sender: NotificationSender? = nil) {
+    func deliver(_ text: NotificationText, sender: NotificationSender? = nil, isQuiet: Bool = false) {
         let handler = handler.withLock { handler in
             defer { handler = nil }
             return handler
         }
-        handler?.call(content(text, sender: sender))
+        handler?.call(content(text, sender: sender, isQuiet: isQuiet))
     }
 
     /// 有发信人就按通信通知显示（头像、姓名）。每次都从系统给的原始内容重新拼：
     /// 拼头像时退出登录、开了应用锁，就丢掉带身份的那份，只剩“新消息”。
-    private func content(_ text: NotificationText, sender: NotificationSender?) -> UNNotificationContent {
-        let plain = content(text)
+    private func content(_ text: NotificationText, sender: NotificationSender?, isQuiet: Bool) -> UNNotificationContent {
+        let plain = content(text, isQuiet: isQuiet)
         guard let sender, let roomID = payload.roomID, payload.displayable(text) == text else { return plain }
         let updated = Communication.content(plain, sender: sender, roomID: roomID)
-        return payload.displayable(text) == text ? updated : content(text)
+        return payload.displayable(text) == text ? updated : content(text, isQuiet: isQuiet)
     }
 
     /// 从系统给的内容改：保留声音、userInfo（点通知时主程序要房间 ID），字全部换成自己的。
-    private func content(_ text: NotificationText) -> UNNotificationContent {
+    private func content(_ text: NotificationText, isQuiet: Bool) -> UNNotificationContent {
         let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         // 交给系统前最后核一次：这一刻已经退出登录、开了应用锁，就不写解出来的内容（#188）。
         let isCurrent = payload.isCurrent()
@@ -89,7 +89,12 @@ private final class Delivery: @unchecked Sendable {
         content.subtitle = text.subtitle
         content.body = text.body
         if isCurrent {
-            if let unread = payload.unreadCount {
+            if isQuiet {
+                // 不是新消息：服务器把它也算进了未读总数，不照着改角标。
+                content.badge = nil
+                content.sound = nil
+                content.interruptionLevel = .passive
+            } else if let unread = payload.unreadCount {
                 content.badge = NSNumber(value: unread)
             }
             // 同一个聊天的通知叠在一起；主程序读了这个聊天时按它清掉。
