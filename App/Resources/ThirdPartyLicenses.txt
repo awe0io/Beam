@@ -1,5 +1,5 @@
 Beam includes the following components under the licenses reproduced below.
-The full text of the license is at the end.
+The full text of each license is included.
 
   matrix-rust-sdk
   https://github.com/matrix-org/matrix-rust-sdk

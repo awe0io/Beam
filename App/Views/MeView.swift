@@ -991,7 +991,7 @@ private struct AcknowledgementsView: View {
     }
 }
 
-/// Apache-2.0 的许可全文和各家的 NOTICE（许可要求随 App 一起给到用户，只放链接不够）。
+/// Apache-2.0、WebRTC 的许可全文和各家的 NOTICE（许可要求随 App 一起给到用户，只放链接不够）。
 private struct LicenseTextView: View {
     private static let text: String = {
         guard let url = Bundle.main.url(forResource: "ThirdPartyLicenses", withExtension: "txt") else { return "" }
