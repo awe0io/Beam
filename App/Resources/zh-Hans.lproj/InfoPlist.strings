@@ -2,6 +2,9 @@
 "NSPhotoLibraryAddUsageDescription" = "把聊天里收到的照片和实况照片原样存到你的相册。";
 "NSPhotoLibraryUsageDescription" = "在聊天里直接选照片和视频发送。照片只在你选中发送时才会加密发出。";
 "NSCameraUsageDescription" = "扫好友的二维码加好友，或者扫电脑上的二维码让电脑登录你的 Beam 账号。";
+"NSMicrophoneUsageDescription" = "录语音消息发到聊天里。只在你点了录音时才用麦克风。";
+"NSLocationWhenInUseUsageDescription" = "把你现在的位置发到聊天里。只在你打开“发送位置”时定位，点了发送才会加密发出。";
+"NSLocationUsageDescription" = "把你现在的位置发到聊天里。只在你打开“发送位置”时定位，点了发送才会加密发出。";
 "NSFaceIDUsageDescription" = "打开 Beam 时确认是你本人（应用锁）；让电脑登录你的账号前，也先确认是你本人。";
 "发给我的设备" = "发给我的设备";
 
