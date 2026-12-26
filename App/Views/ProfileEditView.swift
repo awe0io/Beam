@@ -106,11 +106,14 @@ struct AccountIDView: View {
 
     private enum Check: Equatable {
         case none, checking, available, rejected(String)
+        /// 没问成（断网、限流），不是这个名字不行：能原样再试。
+        case failed(String)
     }
 
     @State private var load: Load = .loading
     @State private var input = ""
     @State private var check: Check = .none
+    @State private var retries = 0
     @State private var isConfirming = false
     @State private var isWorking = false
     @State private var copied = 0
@@ -120,6 +123,16 @@ struct AccountIDView: View {
     /// 输入框里打的，去掉 @ 和空白、转成小写。
     private var wanted: String { Username.clean(input) }
     private var own: OwnUsername? { app.accountIDs.own }
+
+    private struct CheckKey: Equatable {
+        let name: String
+        let retries: Int
+    }
+
+    private var canRetry: Bool {
+        if case .failed = check { return true }
+        return false
+    }
 
     /// 下次能改的日子；现在就能改是 nil。
     private var nextChange: Date? {
@@ -175,20 +188,23 @@ struct AccountIDView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(StatusTone.success.color)
                                     .accessibilityLabel("可以用")
-                            case .none, .rejected:
+                            case .none, .rejected, .failed:
                                 EmptyView()
                             }
                         }
                     }
                 } footer: {
-                    if case .rejected(let reason) = check {
+                    switch check {
+                    case .rejected(let reason), .failed(let reason):
                         Text(reason).foregroundStyle(Color.beamDanger)
-                    } else {
+                    default:
                         Text("5 到 20 位，小写字母开头，可以有数字和下划线。一年只能改一次。")
                     }
                 }
-                MeSubmitButton(title: String(localized: "修改"), isWorking: isWorking) { isConfirming = true }
-                    .disabled(isWorking || check != .available)
+                MeSubmitButton(title: canRetry ? String(localized: "重试") : String(localized: "修改"), isWorking: isWorking) {
+                    if canRetry { retries += 1 } else { isConfirming = true }
+                }
+                    .disabled(isWorking || !(canRetry || check == .available))
                     .accessibilityIdentifier("account-id-submit")
                     .confirmationDialog("改成 @\(wanted)？", isPresented: $isConfirming, titleVisibility: .visible) {
                         Button("确认修改") { change() }
@@ -201,7 +217,7 @@ struct AccountIDView: View {
         .animation(Motion.snappy(reduceMotion), value: check)
         .sensoryFeedback(.success, trigger: changes)
         .task { await refresh() }
-        .task(id: wanted) { await checkWanted() }
+        .task(id: CheckKey(name: wanted, retries: retries)) { await checkWanted() }
     }
 
     @ViewBuilder private var currentFooter: some View {
@@ -258,7 +274,7 @@ struct AccountIDView: View {
             check = .available
         } catch {
             guard !Task.isCancelled else { return }
-            check = .rejected(Self.message(error))
+            check = Self.problem(error)
         }
     }
 
@@ -269,12 +285,18 @@ struct AccountIDView: View {
         Task {
             defer { isWorking = false }
             do {
-                try await app.accountIDs.change(to: name)
+                do {
+                    try await app.accountIDs.change(to: name)
+                } catch {
+                    // 可能其实改成了，只是回应丢了：问一遍现在是什么。
+                    guard case .failed = Self.problem(error),
+                          let now = try? await app.accountIDs.refreshOwn(), now.name == name else { throw error }
+                }
                 changes += 1
                 copied = 0
                 input = ""
             } catch {
-                check = .rejected(Self.message(error))
+                check = Self.problem(error)
                 // 可能刚在另一台设备上改过：把“下次能改”更新出来。
                 if error as? MatrixAccountError == .usernameChangedRecently { await refresh() }
             }
@@ -286,6 +308,14 @@ struct AccountIDView: View {
         if name.count > Username.lengths.upperBound { return String(localized: "最多 20 位") }
         if name.wholeMatch(of: /b[0-9]{7}/) != nil { return String(localized: "b 加 7 位数字留给随机给的，换一个") }
         return String(localized: "小写字母开头，后面用小写字母、数字，下划线只能夹在中间、不能连着")
+    }
+
+    /// 服务器说了不行的换一个；没问成的能原样再试。
+    private static func problem(_ error: any Error) -> Check {
+        switch error as? MatrixAccountError {
+        case .usernameTaken, .usernameReserved, .usernameChangedRecently: .rejected(message(error))
+        default: .failed(message(error))
+        }
     }
 
     /// 登录那边说的是“用户名”（自己搭的服务器），这里要说账户 ID。

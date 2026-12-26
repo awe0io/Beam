@@ -98,13 +98,25 @@ public struct MatrixUserID: Hashable, Sendable, CustomStringConvertible {
     /// 填完整 ID（`@lin:example.com`，`@` 可省）就照填的；粘贴的是好友链接（“我的二维码”分享出来的那种）就认链接。
     /// 去掉空白、转小写；不合规返回 nil。
     public static func contact(fromInput input: String, defaultServer: String) -> ContactAddress? {
-        let link = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if link.contains("://") || link.lowercased().hasPrefix("matrix:u/") { return fromQRCode(link) }
+        var link = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 链接没带 https://（浏览器地址栏里抄来的）。
+        if link.lowercased().hasPrefix("\(beamServer)/u/") { link = "https://" + link } // l10n: 不翻
+        if link.contains("://") || link.lowercased().hasPrefix("matrix:u/") {
+            return fromQRCode(link) ?? linkInside(link).flatMap(fromQRCode)
+        }
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text.hasPrefix("@") { text.removeFirst() }
         if text.contains(":") { return MatrixUserID("@" + text).map(ContactAddress.account) }
         guard isValidLocalpart(text), !defaultServer.isEmpty else { return nil }
         return .username(text, server: defaultServer)
+    }
+
+    /// 整段消息粘贴进来的（“加我 https://…/u/amy，等你”）：挑出里面的链接，句末的标点不算。
+    private static func linkInside(_ text: String) -> String? {
+        guard let match = text.firstMatch(of: /https:\/\/[!-~]+/.ignoresCase()) else { return nil }
+        var link = String(match.output)
+        while let last = link.last, ".,;:!?)]}>\"'".contains(last) { link.removeLast() }
+        return link
     }
 
     /// 该填用户名的地方填了邮箱（`lin@example.com`）：用户名里没有 `@`，开头那个除外。

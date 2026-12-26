@@ -1,7 +1,6 @@
 #if os(iOS)
 import BeamCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// 从别的 App 分享进来的东西发给谁：最上面“我的设备”，下面是聊天。选一个，点底部“发送”。
 /// 往下拉是先放着，下次回到 Beam 再问。
@@ -101,7 +100,7 @@ struct ShareTargetSheet: View {
     private var summary: String {
         var photos = 0, videos = 0, files = 0
         for file in share.files {
-            switch OutgoingFiles.kind(of: UTType(filenameExtension: file.pathExtension)) {
+            switch OutgoingFiles.kind(of: OutgoingFiles.contentType(file)) {
             case .image: photos += 1
             case .video: videos += 1
             default: files += 1

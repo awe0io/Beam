@@ -1,6 +1,6 @@
 import Foundation
 
-/// “照片和文件”页（聊天详情、文件页）：一个会话里收发过的附件，按天分组、从新到旧，顶部筛选。
+/// “照片和文件”页（从聊天详情、“我的设备”进）：一个会话里收发过的附件，按天分组、从新到旧，顶部筛选。
 public enum MediaLibrary {
     public enum Filter: String, CaseIterable, Identifiable, Sendable {
         case all, photos, videos, documents

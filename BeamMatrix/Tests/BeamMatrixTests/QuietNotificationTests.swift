@@ -1,0 +1,34 @@
+import MatrixRustSDK
+import Testing
+@testable import BeamMatrix
+
+/// 推送规则滤掉的事件在通知上写什么：认得出的写清楚，认不出的回 nil（照旧“新消息”，可能是真消息）。
+struct QuietNotificationTests {
+    private func preview(_ content: MessageLikeEventContent) -> String? {
+        NotificationDecryptor.quietPreview { .messageLike(content: content) }
+    }
+
+    private func text(_ body: String) -> MessageLikeEventContent {
+        .roomMessage(messageType: .text(content: TextMessageContent(body: body, formatted: nil)), inReplyToEventId: nil)
+    }
+
+    @Test func knownEventsAreNamed() {
+        #expect(preview(.reactionContent(relatedEventId: "$a")) != nil)
+        #expect(preview(.keyVerificationDone) != nil)
+        #expect(preview(text("* 改过的字")) != nil)
+    }
+
+    @Test func realMessagesStayGeneric() {
+        #expect(preview(text("晚上见")) == nil)
+        #expect(preview(.sticker) == nil)
+    }
+
+    /// SDK 不认识取消回应，报错里带着类型（`{:?}` 打出来的）。
+    @Test func reactionRemovalIsReadFromTheError() {
+        func preview(_ message: String) -> String? {
+            NotificationDecryptor.quietPreview { throw ClientError.Generic(msg: message, details: nil) }
+        }
+        #expect(preview("Unsupported Event Type: _Custom(\"io.awe0.beam.reaction.remove\")") != nil)
+        #expect(preview("Unsupported Event Type: _Custom(\"com.example.other\")") == nil)
+    }
+}

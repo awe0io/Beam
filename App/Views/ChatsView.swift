@@ -201,9 +201,9 @@ struct ChatsView: View {
         .navigationDestination(for: ChatRoute.self) { route in
             ConversationView(route: route)
         }
-        // 会话页点顶上的头像或名字推进聊天详情（照 Luma，不再是半屏面板）。
+        // 会话页点顶上的头像或名字推进聊天详情（照 Luma，不再是半屏面板）；“我的设备”直接到它的照片和文件。
         .navigationDestination(for: RoomDetailsRoute.self) { route in
-            RoomDetailsView(roomID: route.id)
+            route.page
         }
         .sheet(isPresented: $isCreatingGroup) {
             NewGroupSheet { roomID, name in

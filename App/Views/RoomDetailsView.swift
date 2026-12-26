@@ -1,9 +1,18 @@
 import BeamCore
 import SwiftUI
 
-/// 推进聊天详情用的路径值（会话页顶上点头像或名字）。
-struct RoomDetailsRoute: Hashable {
-    let id: String
+/// 会话页顶上点头像或名字推进的那一页。
+enum RoomDetailsRoute: Hashable {
+    case room(id: String)
+    /// “我的设备”没有成员、拉黑、删除这些，详情里只剩“照片和文件”一项：直接进那一页，不多点一下。
+    case myDevices
+
+    @MainActor @ViewBuilder var page: some View {
+        switch self {
+        case .room(let id): RoomDetailsView(roomID: id)
+        case .myDevices: MediaBrowserView(roomID: nil)
+        }
+    }
 }
 
 /// 聊天详情（会话页点顶上的头像或名字推进来，照 Luma，用户 2026-12-18“完全复刻”）：浅灰底，顶上大头像和名字，
@@ -202,17 +211,11 @@ struct RoomDetailsView: View {
 
     // MARK: 卡片
 
-    /// 这个聊天里收发过的照片、视频、文件，按日期排（#39 文件页轻量版）。
+    /// 这个聊天里收发过的照片、视频、文件，按日期排（#39）。
     private var mediaCard: some View {
         MeGroup {
             NavigationLink {
                 MediaBrowserView(roomID: roomID)
-                    .navigationTitle("照片和文件")
-                    // 详情页已经藏了底栏，推进来的这页也要藏，不然底栏跟着冒出来。
-                    .hidesTabBarWithTransition()
-                    #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
             } label: {
                 MeRow { SettingsRowLabel(String(localized: "照片和文件"), systemImage: "photo.on.rectangle") } trailing: { MeChevron() }
             }

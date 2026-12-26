@@ -241,10 +241,13 @@ public struct DecryptedNotification: Sendable, Equatable {
     public var text: NotificationText
     /// nil：不按通信通知显示（邀请：陌生人能随便设名字和头像，不借系统样式显得可信）。
     public var sender: NotificationSender?
+    /// 不是新消息（表情回应、改字、撤回）：安静地放进通知中心，不响、不亮屏、不动角标。
+    public var isQuiet: Bool
 
-    public init(text: NotificationText, sender: NotificationSender? = nil) {
+    public init(text: NotificationText, sender: NotificationSender? = nil, isQuiet: Bool = false) {
         self.text = text
         self.sender = sender
+        self.isQuiet = isQuiet
     }
 }
 
