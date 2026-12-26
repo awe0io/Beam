@@ -48,6 +48,8 @@ final class SignInWalkthroughTests: XCTestCase {
         expectText("还能试 4 次", app)
         settle(app)
         capture("register-3-code-wrong", app)
+        // 像用户那样先点第一个格子再删了重填：光标看不见，得还在最后，不能落到前面去。
+        field("signin-code", app).coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
         replace("signin-code", with: "246810", app)
 
         enter("123", into: "signin-password", app)

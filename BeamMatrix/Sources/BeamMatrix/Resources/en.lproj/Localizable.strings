@@ -13,8 +13,6 @@
 "至少拉一个人进群" = "Add at least one person to the group.";
 "没能建群，请稍后再试" = "Couldn't create the group. Try again later.";
 "私聊和“我的设备”不能加人，另建一个群聊" = "You can't add people to a direct chat or My Devices. Create a group instead.";
-"、" = ", ";
-"%@ 没邀请成功，请稍后再试" = "Couldn't invite %@. Try again later.";
 "没能建立“我的设备”，请稍后再试" = "Couldn't set up My Devices. Try again later.";
 "暂时连不上服务器，请稍后再试" = "Can't reach the server right now. Try again later.";
 "没能加入，请稍后再试" = "Couldn't join. Try again later.";

@@ -75,6 +75,7 @@ struct SteadyTextField: UIViewRepresentable {
     }
 
     private func apply(to field: Field) {
+        field.keepsCaretAtEnd = isConcealed
         field.accessibilityLabel = label
         field.accessibilityIdentifier = identifier
         field.textColor = isConcealed ? .clear : isLocked ? .secondaryLabel : .label
@@ -131,6 +132,12 @@ struct SteadyTextField: UIViewRepresentable {
         /// 拿着焦点时被搬出了窗口（SwiftUI 重排层级）：回来接着拿。
         private var lostWithWindow = false
         var canTakeFocus = true
+        /// 光标看不见的框（验证码）：点哪儿都落在最后。原来点第一个格子光标就到了最前面，删不掉也填不进。
+        var keepsCaretAtEnd = false
+
+        override func closestPosition(to point: CGPoint) -> UITextPosition? {
+            keepsCaretAtEnd ? endOfDocument : super.closestPosition(to: point)
+        }
 
         override func willMove(toWindow newWindow: UIWindow?) {
             if newWindow == nil, Self.holder === self { lostWithWindow = true }

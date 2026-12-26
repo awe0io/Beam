@@ -134,9 +134,12 @@ struct RoomDetailsView: View {
             Text("群里的人都会看到新名字。")
         }
         .sheet(isPresented: $isInviting) {
-            InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) {
+            InviteMembersSheet(roomID: roomID, existing: Set(details?.members.map(\.id) ?? [])) { people in
+                // 成员里本来就算上了还没接受的：当场补上，不等同步，也免得又被选中、再请一次。
+                let known = Set(details?.members.map(\.id) ?? [])
+                details?.members += people.filter { !known.contains($0.id) }.map { RoomDetails.Member(id: $0.id, name: $0.name) }
                 noticeTitle = String(localized: "已邀请")
-                notice = String(localized: "邀请发出去了，对方接受后就会出现在成员里。")
+                notice = String(localized: "邀请发出去了，对方接受后就能一起聊。")
             }
         }
         .sheet(item: $verifyingPeer, onDismiss: { Task { await load() } }) { peer in
