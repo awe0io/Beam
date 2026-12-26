@@ -38,6 +38,8 @@ final class CallCenter {
 
     /// 对方的名字、头像，画通话页用。
     private(set) var peer: RoomSummary?
+    /// 聊天列表里还没有这个聊天时，另外问来的名字。
+    private var memberName: String?
 
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var transport: (any CallTransport)?
@@ -106,8 +108,8 @@ final class CallCenter {
 
     /// 退出登录、换了聊天服务：正在打的断掉。
     func stop() {
-        if machine?.call != nil { hangUp() }
-        placing = nil
+        // 还在准备拨出的也要收：系统那边可能已经登记了。
+        if isBusy { hangUp() }
         signals?.cancel()
         signals = nil
         machine = nil
@@ -140,7 +142,7 @@ final class CallCenter {
         call = draft.call
         isExpanded = true
         Task {
-            guard await allowed(isVideo: isVideo) else { return }
+            guard await allowed(isVideo: isVideo), placing == id else { return }
             CallAudio.prepare()
             do {
                 try await kit.start(name: displayName, isVideo: isVideo)
@@ -298,10 +300,15 @@ final class CallCenter {
     }
 
     private func ring(_ call: Call) {
-        // 列表里还没同步出来的也照样响，名字先写账户 ID。
+        // 列表里还没同步出来的也照样响，名字另外去问。
         begin(room: app?.rooms.first { $0.id == call.roomID }, isVideo: call.isVideo)
         PushNotifications.shared.removeRinging(roomID: call.roomID)
         Task {
+            if peer == nil {
+                let name = await transport?.memberName(call.peerUserID, in: call.roomID)
+                guard machine?.call?.id == call.id else { return }
+                memberName = name
+            }
             let ringing = await kit.reportIncoming(name: displayName, isVideo: call.isVideo)
             guard machine?.call?.id == call.id else { return kit.finish(.remoteEnded) }
             switch ringing {
@@ -371,6 +378,7 @@ final class CallCenter {
         resetMedia()
         result = nil
         peer = room
+        memberName = nil
         hadUnread = room?.hasUnread ?? false
         showsAnswerButtons = false
         isOnSpeaker = isVideo
@@ -473,8 +481,9 @@ final class CallCenter {
                 try? await Task.sleep(for: .seconds(1))
                 guard let app, let room = app.rooms.first(where: { $0.id == roomID }) else { return }
                 guard room.hasUnread else { continue }
-                // 只有这一条记录才替人读掉。
                 guard room.unreadCount == 1 else { return }
+                // 只有这一条记录才替人读掉；是通话中发来的消息就留着，等它变成两条也不动。
+                guard room.lastMessageIsCall, !room.lastMessageIsOwn else { continue }
                 try? await app.changeRoom(roomID, { $0.markRead(upTo: room.lastActivity) }, send: {
                     try await $0.setRead(roomID: roomID, true, publicly: ReadReceipts.sendsPublicly)
                 })
@@ -504,8 +513,8 @@ final class CallCenter {
 
     var peerName: String {
         if let name = peer?.name, !name.isEmpty { return name }
-        guard let userID = machine?.call?.peerUserID ?? call?.peerUserID else { return "Beam" }
-        return app?.handle(userID) ?? userID
+        // 名字问不到就写 Beam：账户 ID 只在对方的主页上写。
+        return memberName ?? "Beam"
     }
 
     private func send(_ signal: CallSignal, to userID: String, deviceID: String?) {

@@ -179,6 +179,8 @@ public protocol CallTransport: AnyObject, Sendable {
     func send(_ signal: CallSignal, to userID: String, deviceID: String?) async throws
     /// 能不能和这个人在这个聊天里通话：两个人都在的加密私聊、没拉黑、加密身份没有没确认的变化。
     func canCall(_ userID: String, in roomID: String) async -> Bool
+    /// 这个人在聊天里的姓名；没设过、问不到是 nil。
+    func memberName(_ userID: String, in roomID: String) async -> String?
     /// 服务器没配转发就是 nil；问不到抛错。
     func relayServers() async throws -> CallRelay?
     /// 叫醒对方没开着的 App（`CallRing`）。

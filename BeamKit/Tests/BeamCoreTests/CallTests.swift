@@ -244,6 +244,21 @@ import Testing
         #expect(outcome(deliver(failed, from: alice, to: bob, &b, at: after(26))) == .failed)
     }
 
+    /// 邀请还在核对，对方已经取消了：核对完不响。别人替他取消不算。
+    @Test func cancelledBeforeTheInviteIsChecked() {
+        let invite = CallSignal(callID: "c1", body: .invite(roomID: "!r", isVideo: false, expiresAt: after(30)))
+        let hangUp = CallSignal(callID: "c1", body: .hangup(.cancelled))
+        var b = machine(bob)
+        #expect(b.receive(hangUp, from: alice, now: after(1)).isEmpty)
+        #expect(b.receive(invite, from: alice, now: after(2)).isEmpty)
+        #expect(b.call == nil)
+
+        var other = machine(bob)
+        _ = other.receive(hangUp, from: CallPeer(userID: "@mallory:x", deviceID: "M1"), now: after(1))
+        _ = other.receive(invite, from: alice, now: after(2))
+        #expect(other.call?.id == "c1")
+    }
+
     /// 别人知道了通话编号也插不进来。
     @Test func strangersCannotInterfere() {
         var a = machine(alice)

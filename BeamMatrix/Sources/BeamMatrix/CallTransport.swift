@@ -36,6 +36,13 @@ extension MatrixChatService: CallTransport {
         return true
     }
 
+    public func memberName(_ userID: String, in roomID: String) async -> String? {
+        guard let client = try? await readyClient(), let room = try? client.getRoom(roomId: roomID),
+              let name = try? await room.member(userId: userID).displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return nil }
+        return name
+    }
+
     public func relayServers() async throws -> CallRelay? {
         let unreachable = ChatServiceError.failed(localized("暂时连不上服务器，请稍后再试"))
         let client = try await readyClient()

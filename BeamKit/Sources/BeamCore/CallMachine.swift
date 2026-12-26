@@ -61,6 +61,13 @@ public struct CallMachine: Sendable {
     private var acceptedAt: Date?
     /// 处理过的通话编号：重发的、晚到的邀请不再响一次。
     private var finished: [String] = []
+    /// 邀请还在核对（`CallTransport.canCall`），对方先取消了：核对完也不响。
+    private var cancelled: [Cancelled] = []
+
+    private struct Cancelled: Equatable {
+        let callID: String
+        let userID: String
+    }
 
     public init(userID: String, deviceID: String) {
         self.userID = userID
@@ -134,7 +141,15 @@ public struct CallMachine: Sendable {
         if case .invite(let roomID, let isVideo, let expiresAt) = signal.body {
             return receiveInvite(id: signal.callID, roomID: roomID, isVideo: isVideo, expiresAt: expiresAt, from: peer, now: now)
         }
-        guard let call, call.id == signal.callID, call.peerUserID == peer.userID else { return [] }
+        guard let call, call.id == signal.callID, call.peerUserID == peer.userID else {
+            switch signal.body {
+            case .hangup, .answeredElsewhere:
+                cancelled.append(Cancelled(callID: signal.callID, userID: peer.userID))
+                if cancelled.count > 50 { cancelled.removeFirst() }
+            default: break
+            }
+            return []
+        }
         if call.isOutgoing, call.phase == .ringing {
             return receiveWhileCalling(signal.body, call: call, from: peer, now: now)
         }
@@ -173,7 +188,8 @@ public struct CallMachine: Sendable {
         id: String, roomID: String, isVideo: Bool, expiresAt: Date, from peer: CallPeer, now: Date
     ) -> [Action] {
         let signal = CallSignal(callID: id, body: .invite(roomID: roomID, isVideo: isVideo, expiresAt: expiresAt))
-        guard wants(signal, now: now), peer.userID != userID else { return [] }
+        guard wants(signal, now: now), peer.userID != userID,
+              !cancelled.contains(Cancelled(callID: id, userID: peer.userID)) else { return [] }
         var incoming = Call(id: id, roomID: roomID, peerUserID: peer.userID, peerDeviceID: peer.deviceID,
                             isOutgoing: false, isVideo: isVideo, expiresAt: expiresAt)
         guard let current = call else {

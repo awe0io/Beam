@@ -16,6 +16,8 @@ public struct RoomSummary: Identifiable, Sendable, Equatable, Hashable {
     public var lastSenderName: String?
     /// 最后一条消息是不是自己发的（群聊里展示“你：消息”）。
     public var lastMessageIsOwn: Bool
+    /// 最后一条是通话记录。
+    public var lastMessageIsCall = false
     public var lastActivity: Date?
     public var unreadCount: Int
     public var isDirect: Bool

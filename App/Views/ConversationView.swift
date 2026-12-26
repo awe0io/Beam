@@ -1342,6 +1342,10 @@ final class ConversationModel {
     /// 点语音气泡：没下过先下，下好就放；正在放的暂停，正在下的取消。
     func toggleVoice(_ attachment: Attachment, messageID: String) {
         guard let room, !isClosed, !recorder.isActive else { return }
+        guard !VoicePlayer.isInCall else {
+            error = String(localized: "正在通话，打完再听语音。")
+            return
+        }
         let player = VoicePlayer.shared
         if player.messageID == messageID { return player.toggle() }
         if downloading.contains(messageID) {
@@ -1364,8 +1368,13 @@ final class ConversationModel {
             }
             do {
                 let url = try await room.download(attachment, progress: progressReporter(for: messageID))
+<<<<<<< HEAD
                 guard !Task.isCancelled, voiceWaiting == messageID, !recorder.isActive,
                       isOnScreen, isSceneActive, !isAppLocked else { return }
+=======
+                guard !Task.isCancelled, voiceWaiting == messageID, isOnScreen, isSceneActive, !isAppLocked,
+                      !VoicePlayer.isInCall else { return }
+>>>>>>> f43d0f0 (通话：按审查意见补五处)
                 do {
                     try player.play(url, messageID: messageID)
                     playingVoice = messageID

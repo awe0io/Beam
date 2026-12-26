@@ -853,6 +853,7 @@ public actor MatrixChatService: ChatService {
         var preview: String?
         var lastSenderName: String?
         var lastMessageIsOwn = false
+        var lastMessageIsCall = false
         var lastActivity: Date?
         switch await room.latestEvent() {
         case .remote(let timestamp, let sender, let isOwn, let profile, let content):
@@ -860,6 +861,7 @@ public actor MatrixChatService: ChatService {
                 preview = ChatMessage.preview(of: kind)
                 lastSenderName = MessageMapping.name(of: sender, profile: profile)
                 lastMessageIsOwn = isOwn
+                if case .call = kind { lastMessageIsCall = true }
             }
             lastActivity = MessageMapping.date(timestamp)
         case .local(let timestamp, let sender, let profile, let content, _):
@@ -899,6 +901,7 @@ public actor MatrixChatService: ChatService {
             isMarkedUnread: info.isMarkedUnread
         )
         if isDirect { summary.avatarURL = people?.peer?.avatarURL }
+        summary.lastMessageIsCall = lastMessageIsCall
         return RoomRow(
             summary: summary, needsMembers: people?.isIncomplete ?? false,
             isUnreadOnServerOnly: info.isUnreadOnServerOnly)

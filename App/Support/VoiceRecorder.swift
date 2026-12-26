@@ -39,6 +39,7 @@ final class VoiceRecorder {
     /// 返回 nil 是开始了（或者等权限时又不要了），否则是一句给人看的原因。
     func start() async -> String? {
         guard phase == .idle else { return nil }
+        guard !VoicePlayer.isInCall else { return Self.inCall }
         generation += 1
         let current = generation
         phase = .starting
@@ -48,6 +49,11 @@ final class VoiceRecorder {
         guard isAllowed else {
             phase = .idle
             return String(localized: "没有麦克风权限。在系统设置里允许 Beam 使用麦克风，就能发语音。")
+        }
+        // 等权限的时候来了电话。
+        guard !VoicePlayer.isInCall else {
+            phase = .idle
+            return Self.inCall
         }
         do {
             #if os(iOS)
@@ -128,6 +134,7 @@ final class VoiceRecorder {
         return file
     }
 
+<<<<<<< HEAD
     /// 交出去的没发成：放回来，和刚录好一样等人决定。已经在录别的、不是录音的不收。
     func restore(_ file: OutgoingFile) -> Bool {
         guard phase == .idle, let waveform = file.waveform else { return false }
@@ -138,6 +145,9 @@ final class VoiceRecorder {
         return true
     }
 
+=======
+    private static var inCall: String { String(localized: "正在通话，打完再录语音。") }
+>>>>>>> f43d0f0 (通话：按审查意见补五处)
     private static let mimeType = "audio/mp4"
 
     private func reset() {

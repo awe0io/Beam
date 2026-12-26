@@ -1324,3 +1324,5 @@
 "正在连接…" = "Connecting…";
 "返回通话" = "Return to call";
 "语音和视频通话" = "Voice and video calls";
+"正在通话，打完再录语音。" = "You're on a call. Record a voice message after it ends.";
+"正在通话，打完再听语音。" = "You're on a call. Play voice messages after it ends.";
