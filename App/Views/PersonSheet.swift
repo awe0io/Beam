@@ -23,11 +23,15 @@ struct PersonSheet: View {
     @State private var isChecking = false
     @State private var isWorking = false
     @State private var notFound = false
+    /// 没问成是谁（断网）：能再问一遍，不用关掉重扫。
+    @State private var canRetry = false
+    @State private var retries = 0
     @State private var error: String?
 
     private struct LookupKey: Equatable {
         let address: ContactAddress
         let hasChat: Bool
+        let retries: Int
     }
 
     private var user: MatrixUserID? {
@@ -142,22 +146,23 @@ struct PersonSheet: View {
             #endif
             .safeAreaInset(edge: .bottom) {
                 if canChat, !isSelf {
-                    Button(action: start) {
+                    Button { if canRetry { retries += 1 } else { start() } } label: {
                         OnboardingButtonLabel(
-                            title: existingRoom == nil ? String(localized: "开始聊天") : String(localized: "打开聊天"),
+                            title: canRetry ? String(localized: "重试")
+                                : existingRoom == nil ? String(localized: "开始聊天") : String(localized: "打开聊天"),
                             isWorking: isWorking
                         )
                     }
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
-                    .disabled(isWorking || isChecking || notFound || user == nil || app.chat == nil)
+                    .disabled(isWorking || isChecking || app.chat == nil || !canRetry && (notFound || user == nil))
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("contact-link-start")
                 }
             }
         }
-        .task(id: LookupKey(address: address, hasChat: app.chat != nil)) {
+        .task(id: LookupKey(address: address, hasChat: app.chat != nil, retries: retries)) {
             await lookup()
         }
         #if os(iOS)
@@ -172,6 +177,7 @@ struct PersonSheet: View {
         isChecking = true
         error = nil
         notFound = false
+        canRetry = false
         defer { isChecking = false }
         do {
             let user = try await app.accountIDs.find(address)
@@ -187,6 +193,7 @@ struct PersonSheet: View {
             guard !Task.isCancelled else { return }
             if case ChatServiceError.userNotFound = error { notFound = true }
             if error as? MatrixAccountError == .userNotFound { notFound = true }
+            canRetry = user == nil && !notFound && error as? MatrixAccountError != .userOnBeamServer
             self.error = error.userMessage
         }
     }

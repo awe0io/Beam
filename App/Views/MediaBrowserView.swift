@@ -2,8 +2,8 @@ import BeamCore
 import QuickLook
 import SwiftUI
 
-/// 一个会话的“照片和文件”（聊天详情里进来；文件页放“我的设备”的）：按天分组、从新到旧，
-/// 照片和视频排成网格，文档和语音排成列表；右上角一个筛选菜单 全部 / 照片 / 视频 / 文档（docs/DESIGN.md“文件页”）。
+/// 一个会话的“照片和文件”（从聊天详情推进来；“我的设备”没有详情页，点顶上的头像或名字直接到这）：按天分组、从新到旧，
+/// 照片和视频排成网格，文档和语音排成列表；右上角一个筛选菜单 全部 / 照片 / 视频 / 文档（docs/DESIGN.md“照片和文件”）。
 /// 数据是 SDK 只留附件的时间线（`ChatService.openMedia`），往下滑到底接着往前翻。点开和会话里一样：下载原文件再打开。
 struct MediaBrowserView: View {
     /// nil：“我的设备”。
@@ -30,6 +30,12 @@ struct MediaBrowserView: View {
     var body: some View {
         content
             .background(Color.beamChatBackground)
+            .navigationTitle("照片和文件")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            // 从会话页、详情页推进来，那边已经藏了底栏，这页也要藏，不然底栏跟着冒出来。
+            .hidesTabBarWithTransition()
             .onAppear { lifetime.model = model }
             .task(id: openAttempt) { await model.run(route, chat: app.chat) }
             .quickLookPreviewUnlessLocked($model.previewURL)
@@ -165,7 +171,6 @@ struct MediaBrowserView: View {
         } else if isEmpty {
             EmptyState(
                 title: emptyTitle,
-                // 文件页只看“我的设备”：别说成“聊天里”的都在这儿。
                 message: roomID == nil
                     ? String(localized: "在“我的设备”里收发的照片、视频和文件会按日期收在这里。")
                     : String(localized: "这个聊天里收发的照片、视频和文件会按日期收在这里。"),

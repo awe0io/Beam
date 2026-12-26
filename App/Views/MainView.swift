@@ -3,16 +3,15 @@ import SwiftUI
 import UIKit
 #endif
 
-/// 三个一级页面。
+/// 两个一级页面。文件不单独占一栏（用户 2026-12-25）：每个聊天的在它的聊天详情里看，“我的设备”的点顶上的名字看。
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case chats, files, me
+    case chats, me
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .chats: String(localized: "聊天")
-        case .files: String(localized: "文件")
         case .me: String(localized: "我")
         }
     }
@@ -20,13 +19,12 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     var systemImage: String {
         switch self {
         case .chats: "bubble.left.and.bubble.right"
-        case .files: "folder"
         case .me: "person.crop.circle"
         }
     }
 }
 
-/// 登录后的主界面。iPhone / iPad 用底栏，随滚动收放；Mac 用侧边栏。
+/// 登录后的主界面。iPhone / iPad 用底栏；Mac 用侧边栏。
 struct MainView: View {
     @Environment(AppModel.self) private var app
     @State private var push = PushNotifications.shared
@@ -225,13 +223,12 @@ extension AppSection {
     var motionIcon: TabIconMotion.Icon? {
         switch self {
         case .chats: .chats
-        case .files: .files
         case .me: nil
         }
     }
 }
 
-/// 换到“聊天”“文件”时播一下它的图标动画（见 `TabIconMotion`）。刚打开时不播；
+/// 换到“聊天”时播一下它的图标动画（见 `TabIconMotion`）。刚打开时不播；
 /// 点的是已经选中的那格不播（选中没变，像苹果自家的 App）。
 private struct TabIconPlayer: UIViewRepresentable {
     let selection: AppSection
@@ -314,7 +311,6 @@ private struct SectionRoot: View {
     var body: some View {
         switch section {
         case .chats: ChatsView()
-        case .files: FilesView()
         case .me: MeView()
         }
     }
