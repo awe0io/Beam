@@ -25,6 +25,10 @@ packages:
   # 升级还要核对 WelcomeMark.side 和存“看过”的时机。
   GlassIntroKit:
     path: Vendor/GlassIntroKit
+  # 通话的媒体（docs/CALLS.md），只有 iPhone 用。
+  WebRTC:
+    url: https://github.com/stasel/WebRTC
+    exactVersion: 159.0.0
 targets:
   # iOS 和 macOS 两个应用目标共用 App/ 的 SwiftUI 源码，平台差异用 #if os(...)。
   Beam:
@@ -38,6 +42,7 @@ targets:
       - package: BeamMatrix
         product: BeamMatrix
       - package: GlassIntroKit
+      - package: WebRTC
       # 通知服务扩展（docs/M4.md）：推送到了先在本机解密再显示。
       - target: BeamNotificationService
       # 系统分享菜单（docs/APPLE_SERVICES.md）。
@@ -103,9 +108,12 @@ targets:
         # 只给了部分照片时不让系统每次自动弹提示，网格顶上有“选更多照片”。
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         # 扫好友二维码和电脑上的登录二维码；让电脑登录前、应用锁解锁时确认是机主本人。
-        NSMicrophoneUsageDescription: 录语音消息发到聊天里。只在你点了录音时才用麦克风。
+        NSMicrophoneUsageDescription: 语音和视频通话，以及录语音消息。只在通话时和你点了录音时才用麦克风。
+        # 通话时切到别的 App、锁屏，声音不断。没接 PushKit，不能写 voip（审核会拒，docs/CALLS.md）。
+        UIBackgroundModes:
+          - audio
         NSLocationWhenInUseUsageDescription: 把你现在的位置发到聊天里。只在你打开“发送位置”时定位，点了发送才会加密发出。
-        NSCameraUsageDescription: 扫好友的二维码加好友，或者扫电脑上的二维码让电脑登录你的 Beam 账号。
+        NSCameraUsageDescription: 视频通话；扫好友的二维码加好友，或者扫电脑上的二维码让电脑登录你的 Beam 账号。
         NSFaceIDUsageDescription: 打开 Beam 时确认是你本人（应用锁）；让电脑登录你的账号前，也先确认是你本人。
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
@@ -247,7 +255,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSApplicationCategoryType: public.app-category.social-networking
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: 录语音消息发到聊天里。只在你点了录音时才用麦克风。
+        NSMicrophoneUsageDescription: 语音和视频通话，以及录语音消息。只在通话时和你点了录音时才用麦克风。
         NSLocationWhenInUseUsageDescription: 把你现在的位置发到聊天里。只在你打开“发送位置”时定位，点了发送才会加密发出。
         NSLocationUsageDescription: 把你现在的位置发到聊天里。只在你打开“发送位置”时定位，点了发送才会加密发出。
         NSHumanReadableCopyright: GPL-3.0

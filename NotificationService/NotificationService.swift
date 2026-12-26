@@ -35,8 +35,21 @@ final class NotificationService: UNNotificationServiceExtension {
                 delivery.deliver(.fallback)
                 return
             }
-            delivery.deliver(notification.text, sender: notification.sender, isQuiet: notification.isQuiet)
+            if notification.call == .over, let roomID = payload.roomID { await Self.removeRinging(roomID: roomID) }
+            delivery.deliver(
+                notification.text, sender: notification.sender, isQuiet: notification.isQuiet,
+                isRinging: notification.call == .ringing)
         }
+    }
+
+    /// 通话已经打完、没接到：把还挂着的来电通知收掉，换成这条。
+    private static func removeRinging(roomID: String) async {
+        let center = UNUserNotificationCenter.current()
+        let ringing = await center.deliveredNotifications()
+            .map(\.request)
+            .filter { $0.content.categoryIdentifier == CallAlert.category && $0.content.threadIdentifier == roomID }
+            .map(\.identifier)
+        center.removeDeliveredNotifications(withIdentifiers: ringing)
     }
 
     override func serviceExtensionTimeWillExpire() {
@@ -62,25 +75,27 @@ private final class Delivery: @unchecked Sendable {
         self.handler = Mutex(ContentHandler(call: handler))
     }
 
-    func deliver(_ text: NotificationText, sender: NotificationSender? = nil, isQuiet: Bool = false) {
+    func deliver(_ text: NotificationText, sender: NotificationSender? = nil, isQuiet: Bool = false, isRinging: Bool = false) {
         let handler = handler.withLock { handler in
             defer { handler = nil }
             return handler
         }
-        handler?.call(content(text, sender: sender, isQuiet: isQuiet))
+        handler?.call(content(text, sender: sender, isQuiet: isQuiet, isRinging: isRinging))
     }
 
     /// 有发信人就按通信通知显示（头像、姓名）。每次都从系统给的原始内容重新拼：
     /// 拼头像时退出登录、开了应用锁，就丢掉带身份的那份，只剩“新消息”。
-    private func content(_ text: NotificationText, sender: NotificationSender?, isQuiet: Bool) -> UNNotificationContent {
-        let plain = content(text, isQuiet: isQuiet)
+    private func content(
+        _ text: NotificationText, sender: NotificationSender?, isQuiet: Bool, isRinging: Bool
+    ) -> UNNotificationContent {
+        let plain = content(text, isQuiet: isQuiet, isRinging: isRinging)
         guard let sender, let roomID = payload.roomID, payload.displayable(text) == text else { return plain }
         let updated = Communication.content(plain, sender: sender, roomID: roomID)
-        return payload.displayable(text) == text ? updated : content(text, isQuiet: isQuiet)
+        return payload.displayable(text) == text ? updated : content(text, isQuiet: isQuiet, isRinging: isRinging)
     }
 
     /// 从系统给的内容改：保留声音、userInfo（点通知时主程序要房间 ID），字全部换成自己的。
-    private func content(_ text: NotificationText, isQuiet: Bool) -> UNNotificationContent {
+    private func content(_ text: NotificationText, isQuiet: Bool, isRinging: Bool) -> UNNotificationContent {
         let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         // 交给系统前最后核一次：这一刻已经退出登录、开了应用锁，就不写解出来的内容（#188）。
         let isCurrent = payload.isCurrent()
@@ -94,6 +109,11 @@ private final class Delivery: @unchecked Sendable {
                 content.badge = nil
                 content.sound = nil
                 content.interruptionLevel = .passive
+            } else if isRinging {
+                // 不是消息，不动角标。
+                content.badge = nil
+                content.sound = UNNotificationSound(named: UNNotificationSoundName(CallAlert.sound))
+                content.categoryIdentifier = CallAlert.category
             } else if let unread = payload.unreadCount {
                 content.badge = NSNumber(value: unread)
             }

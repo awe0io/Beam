@@ -163,7 +163,7 @@ final class VoiceRecorder {
 
     private func observe() {
         #if os(iOS)
-        for name in [AVAudioSession.interruptionNotification, UIApplication.didEnterBackgroundNotification] {
+        for name in [AVAudioSession.interruptionNotification, UIApplication.didEnterBackgroundNotification, .callWillStart] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.stop() }
             })

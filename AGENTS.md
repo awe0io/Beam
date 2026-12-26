@@ -31,6 +31,7 @@
 | 服务器 | tuwunel（内置 OIDC、Simplified Sliding Sync、扫码登录），邀请码注册，默认不开联邦 |
 | 传文件 | 现在：Matrix 加密附件。以后（附加功能，聊天上架后再说）：自研 Rust 传输引擎（iroh + 分块 AEAD），UniFFI 导出给 Swift，Windows 直接链接；离线中转用 tusd |
 | 信令 | 只走 Matrix to-device 加密消息，不写进聊天时间线 |
+| 一对一通话 | WebRTC（`stasel/WebRTC` 预编译包，只给 iOS）+ CallKit，转发用自己服务器上的 coturn，见 `docs/CALLS.md` |
 | Windows | Tauri 2 |
 | 许可 | GPL-3.0。Element X（AGPL）只参考做法，不拷代码 |
 
@@ -72,6 +73,7 @@
   - `Support/UITestLaunch.swift`：UI 测试的启动参数（外观、直接登录演示账号），只在 `#if DEBUG` 里。
   - `Views/LaunchSplash.swift`：开屏的接续（iOS）。系统开屏是 `project.yml` 里 `UILaunchScreen` 的纯白 / 纯黑底 + 正中气泡（资源 `LaunchBackground`、`LaunchLogo`，欢迎页的 `WelcomeMark`、登录动效用的 `BrandBody`、`BrandBeam` 两层也由 `scripts/launch-logo.py` 从应用图标抠出，换图标后重跑）；进主界面时画同一帧停 0.5 秒、气泡放大一点淡出，进欢迎页时放大到和欢迎页的标志一样大，直接进登录页时交由 `SignInView` 原位接手、化成粒子上移。
   - `Views/ImageViewer.swift`：iPhone 上点开图片的看图页（不用快速查看），左右滑看同一个聊天里的其他图片，能原样存进相册（实况照片存成实况照片）。
+  - `Calls/`：一对一语音、视频通话（只有 iPhone，做法见 `docs/CALLS.md`）：`CallCenter` 把状态机、信令、系统来电界面、WebRTC 接在一起；通话页在单独的窗口里（`CallWindow`），收起来是一颗浮标。聊天里的通话记录和右上角的电话按钮在 `Views/CallRecordViews.swift`。
 - `BeamKit/`：Swift Package（iOS 26 / macOS 26），逻辑尽量放这里，方便测试。不依赖 Matrix SDK，在 macOS 上 `swift test --package-path BeamKit`。
   - `BeamCore`：纯 Swift，两个平台都用。
     - 账号：`MatrixAccountClient`（URLSession 直接调 Matrix 接口：`.well-known` 发现、登录、注册（注册令牌 UIAA）、查用户名、whoami、退出，errcode 翻成人话）；`CredentialStore` / `KeychainCredentialStore`（服务器、用户 ID、设备 ID、访问令牌存钥匙串，不存密码）；`MatrixSession` 协议和实现 `RESTMatrixSession`。聊天层拿它存的 `MatrixCredentials` 去 matrix-rust-sdk 的 `restoreSession`。`PlaceholderMatrixSession` 只给 UI 测试的演示账号用。
@@ -100,6 +102,7 @@
   - `simulator.sh`：上面两个共用的函数（挑 iPhone 模拟器、编译、启动、导出截图），`source` 进来用。
   - `asc-dev-certs.py`：吊销云端传 TestFlight 时 Xcode 自动建的开发证书（“Created via API”；每轮新 runner 建一张，私钥随 runner 删掉，攒到上限签名就失败，2026-12-18）。`apple.yml` 每轮开头清掉超过 2 小时的、传完吊销这一轮建的；人在 Xcode 里建的证书不碰。
   - `rerun-stranded.sh`：mac 没分到机器的任务自动重跑（`rerun-stranded.yml` 调它）。
+  - `call-sounds.py`：合成来电铃声 `ring.caf` 和等待音 `ringback.caf`。
   - `launch-logo.py`：从应用图标抠出开屏标志 `LaunchLogo`、欢迎页标志 `WelcomeMark` 及登录品牌动效的气泡层 `BrandBody`、折射光束层 `BrandBeam`（浅色、深色两套，透明底），换了图标重跑。
   - `l10n.py`：翻译表工具（`sync` 生成中文表、`check [--strict]` 核对、`missing` 列还没翻的）；`l10n-xliff.py`：Mac 上按 `-exportLocalizations` 导出的 key 核对英文表。
 - `.github/workflows/`：`apple.yml`（Plan → 编译测试 → 发版、传 TestFlight）、`screenshots.yml`、`pr-size.yml`、`rerun-stranded.yml`、`server-protocol.yml`（运维脚本测试和服务器协议测试：改服务器配置的 PR、每周一用 tuwunel 最新版、手动）、`server-health.yml`（正式服巡检）。

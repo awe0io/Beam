@@ -180,7 +180,9 @@ public protocol CallTransport: AnyObject, Sendable {
     /// 能不能和这个人在这个聊天里通话：两个人都在的加密私聊、没拉黑、加密身份没有没确认的变化。
     func canCall(_ userID: String, in roomID: String) async -> Bool
     /// 服务器没配转发就是 nil；问不到抛错。
-    func callRelay() async throws -> CallRelay?
-    /// 往聊天里写一条：响铃（把对方没开着的 App 叫醒）或者通话记录。
+    func relayServers() async throws -> CallRelay?
+    /// 叫醒对方没开着的 App（`CallRing`）。
+    func wake(callID: String, isVideo: Bool, in roomID: String) async throws
+    /// 往聊天里写一条通话记录。
     func post(_ record: CallRecord, callID: String, in roomID: String) async throws
 }

@@ -15,7 +15,7 @@ public actor MatrixChatService: ChatService {
     /// 屏蔽名单（Matrix 的忽略用户）的账号数据，同一账号的每台设备共用。
     static let blockedUsersEventType = "m.ignored_user_list"
 
-    private let credentials: MatrixCredentials
+    let credentials: MatrixCredentials
     private let paths: StorePaths
     private let roomsBroadcast = Broadcast<[RoomSummary]>()
     private let profileBroadcast = Broadcast<OwnProfile>()
@@ -25,6 +25,8 @@ public actor MatrixChatService: ChatService {
     /// 这台设备验证了没有、验证过程中的事（见 DeviceVerification.swift）。
     private let verificationBroadcast = Broadcast<DeviceVerification>()
     private let verificationRelay = EventRelay<VerificationEvent>()
+    /// 收到的通话信令（见 CallTransport.swift）。
+    let callRelay = EventRelay<ReceivedCallSignal>()
     /// SDK 的验证控制器：加密层初始化完就拿着，拿过之后 SDK 才会把收到的验证请求转给我们。
     private var verificationController: SessionVerificationController?
     private var verificationSetupTask: Task<Void, Never>?
@@ -90,7 +92,7 @@ public actor MatrixChatService: ChatService {
     /// 重连后第一次 running 还没同步到排在后面的会话，核对成员要直接问服务器（#118）。
     private var roomCount: UInt32?
     /// 人数不对的会话：服务一直盯着（会话关了也盯），停掉它们的发送队列。
-    private let gate: MembershipGate
+    let gate: MembershipGate
     /// 现在该不该同步（退到后台、退出登录后是 false），出错后的自动重来看它。
     private var wantsSync = false
     private var retryTask: Task<Void, Never>?
@@ -245,6 +247,10 @@ public actor MatrixChatService: ChatService {
         }) {
             handles.append(handle)
         }
+
+        // 通话信令：开始同步前就订上。
+        handles.append(client.subscribeToCustomToDeviceMessages(
+            eventTypes: [CallSignal.eventType], listener: CallSignalListener(relay: callRelay)))
 
         // 离线模式：断网时 SDK 进 offline 并自己探测网络，回来了自动回到 running。
         // 每个聊天一次最多带几条新消息：SDK 默认只带最新一条，未读数和预览又只按带来的算，所以切到后台再回来，来了五条
@@ -909,7 +915,7 @@ public actor MatrixChatService: ChatService {
     /// “我的设备”（现在的和以前的）只能有自己（1），私聊最多两个人（2）：超了在会话里警告、不让发。其他会话不限（nil）。
     /// 用 `isDirect()` 不用 `roomInfo()`：已加入的会话它只读本机的 m.direct 记录，不会出错；
     /// `roomInfo()` 出错时以前被当成普通群直接放行。
-    private func memberLimit(of room: Room) async -> UInt64? {
+    func memberLimit(of room: Room) async -> UInt64? {
         let id = room.id()
         if id == myDevicesRoomID || myDevicesHistory.contains(id) { return 1 }
         // 退到后台放开 Client 前盯着的会话照旧按原来的人数盯：别的客户端去掉了私聊标记再拉人进来，
@@ -1248,7 +1254,7 @@ public actor MatrixChatService: ChatService {
     }
 
     /// 房间里已加入或被邀请的人都在这几个人里面（本机记着的成员列表；拿不到算不是）。
-    private static func onlyMembers(_ allowed: Set<String>, in room: Room) async -> Bool {
+    static func onlyMembers(_ allowed: Set<String>, in room: Room) async -> Bool {
         guard let members = try? await room.membersNoSync() else { return false }
         while let chunk = members.nextChunk(chunkSize: 100) {
             if chunk.contains(where: { ($0.membership == .join || $0.membership == .invite) && !allowed.contains($0.userId) }) {
@@ -2007,7 +2013,7 @@ public actor MatrixChatService: ChatService {
     }
 
     /// 还没连上就先等这次启动（启动是幂等的），而不是直接报错。
-    private func readyClient() async throws -> Client {
+    func readyClient() async throws -> Client {
         // 退到后台放开了 Client：等回到前台 start() 重建，不在后台建（页面离开时这里跟着取消）。
         while suspended {
             try await Task.sleep(for: .milliseconds(300))
@@ -2849,6 +2855,10 @@ enum MessageMapping {
             attachment.livePhotoVideo = LivePhotoContent.video(inEventJSON: json)
             kind = .attachment(attachment)
         }
+        if case .call(var record) = kind, record.outcome == .answered, let json = event.lazyProvider.latestJson() {
+            record.duration = CallRecord.duration(inEventJSON: json)
+            kind = .call(record)
+        }
         let sendState: ChatMessage.SendState = switch event.localSendState {
         case nil, .some(.sent): .sent
         case .some(.notSentYet(let progress)): .sending(progress: progress.map(fraction))
@@ -2938,6 +2948,8 @@ enum MessageMapping {
             case .other(let msgtype, _) where msgtype == verificationRequestMsgType:
                 // 身份验证请求（验证对方时 SDK 发进私聊的）：验证有自己的界面，不在聊天里显示那句英文的兼容说明。
                 return nil
+            case .other(let msgtype, _):
+                return CallRecord(msgtype: msgtype).map { .call($0) } ?? .text(message.body)
             default: return .text(message.body)
             }
         case .unableToDecrypt:

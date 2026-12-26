@@ -1292,3 +1292,35 @@
 "语音消息，%@" = "Voice message, %@";
 "正在播放" = "Playing";
 "语音没发出去：聊天没重新连上。录音还留着，请稍后再发" = "Your voice message wasn't sent because the chat didn't reconnect. The recording is still here, so try again later";
+
+// 通话
+"语音通话" = "Voice Call";
+"视频通话" = "Video Call";
+"通话" = "Call";
+"点按回拨" = "Tap to call back";
+"没打成" = "Call Not Placed";
+"通话经服务器转发" = "Relay Calls";
+"平时两台手机直接连，对方能看到你的 IP 地址。打开后都从 Beam 的服务器转，对方看不到，延迟会高一点。通话内容始终端到端加密。" = "Calls normally connect the two phones directly, so the other person can see your IP address. Turn this on to route calls through Beam's server and hide it, with slightly more delay. Calls are always end-to-end encrypted.";
+"现在打不了，可能正在打别的电话" = "Can't call now. You may be on another call";
+"现在打不了，请稍后再试" = "Can't call right now. Try again later";
+"没有相机权限。在系统设置里允许 Beam 使用相机，就能开视频。" = "No camera access. Allow Beam to use the camera in Settings to turn on video.";
+"连不上转发服务器" = "Can't reach the relay server";
+"没有麦克风权限。在系统设置里允许 Beam 使用麦克风，就能通话。" = "No microphone access. Allow Beam to use the microphone in Settings to make calls.";
+"通话结束" = "Call Ended";
+"对方已取消" = "Canceled by Caller";
+"已取消" = "Canceled";
+"%@ 的画面" = "%@'s video";
+"收起通话" = "Minimize call";
+"拒接" = "Decline";
+"接听" = "Answer";
+"关摄像头" = "Turn off camera";
+"开摄像头" = "Turn on camera";
+"挂断" = "Hang up";
+"声音从哪出" = "Audio output";
+"扬声器" = "Speaker";
+"自己的画面，点按换前后摄像头" = "Your video. Tap to switch cameras";
+"正在重连…" = "Reconnecting…";
+"正在呼叫…" = "Calling…";
+"正在连接…" = "Connecting…";
+"返回通话" = "Return to call";
+"语音和视频通话" = "Voice and video calls";

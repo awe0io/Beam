@@ -43,7 +43,9 @@ public struct CallMachine: Sendable {
         case send(CallSignal, userID: String, deviceID: String?)
         /// 响铃：叫系统来电界面。
         case ring(Call)
-        /// 往聊天里写一条（主叫才写）。
+        /// 叫醒对方没开着的 App（`CallRing`）。
+        case wake(Call)
+        /// 往聊天里写一条记录（主叫才写）。
         case post(CallRecord, Call)
         /// 开始连媒体。`isOffering`：由这边先开口（主叫）。
         case startMedia(Call, isOffering: Bool)
@@ -73,7 +75,7 @@ public struct CallMachine: Sendable {
                         expiresAt: now.addingTimeInterval(Self.ringTime))
         self.call = call
         lastInviteAt = now
-        return [invite(call), .post(CallRecord(isVideo: isVideo, outcome: .ringing), call)]
+        return [invite(call), .wake(call)]
     }
 
     public mutating func accept(now: Date) -> [Action] {

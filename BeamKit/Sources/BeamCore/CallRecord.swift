@@ -1,12 +1,34 @@
 import Foundation
 
-/// 聊天里的一条通话：正在响铃，或者打完以后的记录。由主叫发。
+/// 主叫发进聊天、用来叫醒对方的那条（to-device 消息不触发推送）。单独的事件类型，不是消息：不算未读，聊天里不显示。
+/// 语音还是视频写在类型里：通知扩展读不到自定义事件的内容，只看得到类型。
+public enum CallRing {
+    private static let prefix = "io.awe0.beam.call.ring."
+
+    public static func eventType(isVideo: Bool) -> String { prefix + (isVideo ? "video" : "voice") }
+
+    public static func content(callID: String) throws -> String {
+        String(decoding: try JSONEncoder().encode(["call_id": callID]), as: UTF8.self)
+    }
+
+    /// 从 SDK 的报错（`Unsupported Event Type: …`）里认：返回是不是视频，不是来电就是 nil。
+    public static func isVideo(in text: String) -> Bool? {
+        if text.contains(eventType(isVideo: true)) { return true }
+        return text.contains(eventType(isVideo: false)) ? false : nil
+    }
+
+    /// 通知上写的字。
+    public static func title(isVideo: Bool, locale: Locale? = nil) -> String {
+        isVideo ? localized("视频来电", locale: locale) : localized("语音来电", locale: locale)
+    }
+}
+
+/// 打完以后聊天里留的一条记录。由主叫发。
 ///
 /// 发成 `m.room.message`，种类写在 `msgtype` 里（`io.awe0.beam.call.voice.missed`）：聊天列表的预览、通知扩展只拿得到
 /// `msgtype` 和 `body`，读不到自己加的字段。`body` 给旧版 Beam 和别的客户端看。
 public struct CallRecord: Sendable, Equatable, Hashable {
     public enum Outcome: String, Sendable, Hashable, CaseIterable {
-        case ringing
         case answered
         /// 没人接。
         case missed
@@ -60,7 +82,6 @@ public struct CallRecord: Sendable, Equatable, Hashable {
     private var body: String {
         let kind = isVideo ? "视频通话" : "语音通话" // l10n: 不翻
         switch outcome {
-        case .ringing: return isVideo ? "视频来电" : "语音来电" // l10n: 不翻
         case .answered: return duration.map { "\(kind) \(Self.clock($0))" } ?? kind
         case .missed, .cancelled, .busy: return "未接\(kind)" // l10n: 不翻
         case .declined: return "\(kind)已拒接" // l10n: 不翻
@@ -78,8 +99,6 @@ public struct CallRecord: Sendable, Equatable, Hashable {
     /// 气泡里写的字。`isOwn`：自己打出去的。
     public func title(isOwn: Bool, locale: Locale? = nil) -> String {
         switch outcome {
-        case .ringing:
-            return isVideo ? localized("视频来电", locale: locale) : localized("语音来电", locale: locale)
         case .answered:
             return isVideo ? localized("视频通话", locale: locale) : localized("语音通话", locale: locale)
         case .missed:
@@ -102,9 +121,9 @@ public struct CallRecord: Sendable, Equatable, Hashable {
 
     /// 聊天列表里的一行；不分谁打的。
     func preview(locale: Locale?) -> String {
-        switch outcome {
-        case .ringing: isVideo ? localized("视频来电", locale: locale) : localized("语音来电", locale: locale)
-        default: isVideo ? localized("[视频通话]", locale: locale) : localized("[语音通话]", locale: locale)
-        }
+        isVideo ? localized("[视频通话]", locale: locale) : localized("[语音通话]", locale: locale)
     }
+
+    /// 举报时交给服务器的说明。
+    var reportText: String { "[\(body)]" }
 }

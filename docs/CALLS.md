@@ -6,7 +6,7 @@
 
 - 媒体：WebRTC 点对点（[stasel/WebRTC](https://github.com/stasel/WebRTC) 159.0.0，BSD，预编译 xcframework，iOS + macOS）。不用 Element Call（AGPL，不能进 App Store 的 Beam）。
 - 加密：DTLS-SRTP，证书指纹写在 SDP 里，SDP 走 Matrix 加密的 to-device 消息，中间人（包括我们的服务器）换不了指纹。收到的消息只认 `encryptionInfo` 里的发送者和设备；没有它（明文来的）一律丢掉，不看 `sender`。
-- 信令：`sendEncryptedToDeviceMessage` / `subscribeToCustomToDeviceMessages`，事件类型 `io.awe0.beam.call.*`。
+- 信令：`sendEncryptedToDeviceMessage` / `subscribeToCustomToDeviceMessages`，只有一个事件类型 `io.awe0.beam.call`，种类写在 `kind` 里（BeamCore 的 `CallSignal`）。
 - 转发：coturn 容器。tuwunel `[global.turn]` 配密钥，客户端问 `/_matrix/client/v3/voip/turnServer` 拿临时账号。
 
 ## 谁能打进来
@@ -19,14 +19,14 @@
 
 ## 一次通话
 
-1. 主叫：给对方所有设备发 `invite {call_id, room_id, video, expires_at}`（30 秒没人接就取消），同时往会话里发一条加密的来电事件：to-device 不触发推送，对方 App 没开着时靠它叫醒。
-2. 被叫：App 开着就响铃；没开着由通知扩展解密后发一条带长铃声（不超过 30 秒）的“语音来电”，点了打开 App 进来电页。
+1. 主叫：给对方所有设备发 `invite {call_id, room_id, video, expires_at}`，每 4 秒重发一次（通知扩展解密时可能把第一次的收走），30 秒没人接就取消；同时往会话里发一条加密的来电事件 `io.awe0.beam.call.ring.voice|video`：to-device 不触发推送，对方 App 没开着时靠它叫醒。它是自定义事件，不算未读、聊天里不显示。
+2. 被叫：App 开着就走系统来电界面响铃；没开着由通知扩展解密后发一条带长铃声（不超过 30 秒）的“语音来电”，点了打开 App 进来电页。
 3. 被叫某台设备点接听：给主叫那台设备发 `accept`。主叫只认第一个，给它发 `offer`，给别的设备发 `answered_elsewhere`。
 4. `offer` / `answer` / `candidates` 只在这两台设备之间走。**接听之前两边都不收集、不发网络地址**，不接就不会暴露 IP。
 5. `hangup {reason}` 结束；拒接、忙、没人接、断线、取消各有原因码。
 6. 两边同时互打：用户 ID 按字典序小的那边的 `call_id` 留下，另一个自动作废，直接接通。
 7. 网络换了（Wi-Fi 换蜂窝）：ICE restart，界面写“正在重连…”，20 秒没连回来就结束。
-8. 结束后主叫往会话里发一条记录：标准 `m.notice` 加自定义字段（语音 / 视频、时长、没接），旧版 App 看到的是一句普通的话。通知扩展收到“没接 / 取消”时，把那条来电通知换成“未接来电”。
+8. 结束后主叫往会话里发一条记录：`m.room.message`，`msgtype` 是 `io.awe0.beam.call.<voice|video>.<结果>`（聊天列表、通知扩展只读得到 `msgtype` 和 `body`，所以种类和结果写在里面），时长放自定义字段；旧版 App 看到的是 `body` 那句普通的话。接过的电话在被叫那边自动算已读。通知扩展收到“没接 / 取消”时，把那条来电通知换成“未接来电”。
 
 ## iPhone
 
@@ -35,8 +35,16 @@
 - App 没开着：PushKit 的 VoIP 推送要求每条都报给 CallKit，而服务器分不出哪条加密事件是来电，没法只推来电。让通知扩展转交（`CXProvider.reportNewIncomingVoIPPushPayload`）要苹果单独批 `com.apple.developer.usernotifications.filtering`，2026-12-26 已提交申请，等苹果回信（同一项特权也能让通知扩展静默丢掉表情回应、改字这些不是新消息的推送）。批下来之前用长铃声通知。申请页写着“提供位置共享功能的 App 不符合条件”，申请里说明了 Beam 只能发一次性的静态位置；**批下来之前别加实时位置共享**。
 - 语音默认听筒、贴耳黑屏；视频默认扬声器；蓝牙耳机连着就用耳机，通话中可以换。
 - 视频退到后台停掉自己的摄像头，声音继续；回来自动打开。
-- 通话页可以收起回到聊天，顶上留一条“返回通话”。应用锁开着时，接听不用先解锁，但收起通话页看聊天要。
+- 通话页可以收起回到聊天，留一颗能拖的浮标，点了回来。应用锁开着时，系统来电界面照样能接，进 App 先解锁才看到通话页（通话页的窗口在锁屏窗口下面）。App 没开着又开了应用锁时，来电通知和别的通知一样只写“新消息”、不响长铃声。
 - 画中画、背景虚化、Mac 上选麦克风和摄像头以后再说。
+
+## 代码
+
+- BeamCore：`CallSignal`（信令格式、`CallTransport` 协议）、`CallMachine`（状态机，不碰网络和界面，测试都在这层）、`CallRecord`（记录、来电事件）。
+- BeamMatrix：`CallTransport.swift`（收发、核对能不能通话、问转发账号）。
+- App（只有 iPhone）：`App/Calls/`：`CallCenter`（接在一起）、`CallKitBridge`、`PeerLink` / `CallMedia`（WebRTC）、`CallWindow` / `CallView`（通话页、收起来的浮标）。铃声由 `scripts/call-sounds.py` 合成。
+- 声音和画面两路一开始就都协商好，开关摄像头只发一句 `camera`，不重新协商。只有主叫发 `offer`，断线了被叫发 `restart` 请主叫重来。
+- 通话中退到后台不停同步（信令还要收），打完了再停（`AppModel.callEnded`）。
 
 ## 隐私
 
