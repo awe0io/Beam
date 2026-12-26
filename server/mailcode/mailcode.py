@@ -22,6 +22,7 @@ tuwunel 注册时能要求验证邮箱，但只会发一封英文的链接邮件
 
 验证码只放内存，重启就要重新发。日志不写邮箱、验证码、token。
 """
+import contextlib
 import email
 import email.policy
 import hashlib
@@ -123,6 +124,7 @@ class Limits:
         self.total, self.addresses, self.lock = deque(), {}, threading.Lock()
 
     def take(self, address):
+        """占一封的份额，返回凭据；这封确定没发出去时交给 give_back 还回来。"""
         key, now = digest(address.lower()), self.clock()
         with self.lock:
             while self.total and self.total[0] <= now - 86400:
@@ -137,6 +139,19 @@ class Limits:
                 raise Rejected("450 4.7.1", "daily mail limit reached")
             self.addresses[key] = recent + [now]
             self.total.append(now)
+        return key, now
+
+    def give_back(self, taken):
+        key, at = taken
+        with self.lock:
+            # 发信要等邮件服务器，这期间过了期的已经清掉了，不用还。
+            if at in self.total:
+                self.total.remove(at)
+            times = self.addresses.get(key, [])
+            if at in times:
+                times.remove(at)
+                if not times:
+                    del self.addresses[key]
 
 
 class Pending:
@@ -214,24 +229,53 @@ def tuwunel_validator(base):
     return validate
 
 
+class NotSent(Exception):
+    """确定没发出去，而且不怪收信地址（连不上邮件服务器、登录不上、服务器让晚点再来）：不算进限额。"""
+
+
 class Mailer:
-    """经真正的邮件服务器发信。security：tls（465）、starttls（587）、none（只给测试用）。"""
+    """经真正的邮件服务器发信。security：tls（465）、starttls（587）、none（只给测试用）。
+
+    确定没发出去抛 NotSent；别的错误说不准（信交出去了没等到回话）或者是收信地址被拒，照样算一封，
+    不然反复填同一个地址能绕过限额。"""
 
     def __init__(self, host, port, security, user=None, password=None):
         self.host, self.port, self.security, self.user, self.password = host, port, security, user, password
 
-    def __call__(self, message):
+    def connect(self):
         context = ssl.create_default_context()
         if self.security == "tls":
             server = smtplib.SMTP_SSL(self.host, self.port, timeout=20, context=context)
         else:
             server = smtplib.SMTP(self.host, self.port, timeout=20)
-        with server:
+        try:
             if self.security == "starttls":
                 server.starttls(context=context)
             if self.user:
                 server.login(self.user, self.password)
+        except BaseException:
+            server.close()
+            raise
+        return server
+
+    def __call__(self, message):
+        try:
+            server = self.connect()
+        except (OSError, smtplib.SMTPException) as err:
+            raise NotSent from err
+        try:
             server.send_message(message)
+        except smtplib.SMTPSenderRefused as err:
+            raise NotSent from err
+        except smtplib.SMTPDataError as err:
+            if 400 <= err.smtp_code < 500:
+                raise NotSent from err
+            raise
+        finally:
+            # 信已经有结果了，道别时出错不影响。
+            with contextlib.suppress(OSError, smtplib.SMTPException):
+                server.quit()
+            server.close()
 
 
 class Relay:
@@ -248,12 +292,15 @@ class Relay:
         sid, secret, token = parse_link(raw)
         if self.vouched and self.vouched.take(recipients[0], sid, secret, token):
             return  # 苹果担保过的邮箱，不用发信
-        self.limits.take(recipients[0])
+        taken = self.limits.take(recipients[0])
         code = f"{secrets.randbelow(10 ** 6):06}"
         try:
             self.mailer(code_mail(self.sender, recipients[0], code))
-        except (OSError, smtplib.SMTPException) as err:
-            log(f"发信失败：{type(err).__name__} {getattr(err, 'smtp_code', '')}")
+        except (NotSent, OSError, smtplib.SMTPException) as err:
+            cause = err.__cause__ if isinstance(err, NotSent) else err
+            log(f"发信失败：{type(cause).__name__} {getattr(cause, 'smtp_code', '')}")
+            if isinstance(err, NotSent):
+                self.limits.give_back(taken)
             raise Rejected("451 4.4.0", "mail server unavailable") from err
         self.codes.add(order, sid, secret, token, code)
         log("发出一封验证码")
