@@ -622,7 +622,8 @@
 
 // 聊天详情
 "已邀请" = "Invited";
-"邀请发出去了，对方接受后就会出现在成员里。" = "Invites sent. People appear in Members after they accept.";
+"邀请发出去了，对方接受后就能一起聊。" = "Invites sent. They can join in once they accept.";
+"%@ 没邀请成功，请稍后再试" = "Couldn't invite %@. Try again later.";
 "群名" = "Group Name";
 "修改群名" = "Rename Group";
 "群里的人都会看到新名字。" = "Everyone in the group will see the new name.";

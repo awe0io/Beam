@@ -1179,19 +1179,16 @@ public actor MatrixChatService: ChatService {
         }
     }
 
-    public func invite(_ users: [MatrixUserID], to roomID: String) async throws {
+    public func invite(_ users: [MatrixUserID], to roomID: String) async throws -> [MatrixUserID] {
         let client = try await readyClient()
         guard let room = try? client.getRoom(roomId: roomID) else { throw ChatServiceError.roomNotFound }
         // 私聊、“我的设备”加了人就不再是私密的了，发送核对也会把它们停住：这里直接不让加。
         if await memberLimit(of: room) != nil { throw ChatServiceError.failed(localized("私聊和“我的设备”不能加人，另建一个群聊")) }
-        var failed: [String] = []
+        var failed: [MatrixUserID] = []
         for user in users where user.description != credentials.userID {
-            do { try await room.inviteUserById(userId: user.description) } catch { failed.append(user.localpart) }
+            do { try await room.inviteUserById(userId: user.description) } catch { failed.append(user) }
         }
-        if !failed.isEmpty {
-            let names = failed.joined(separator: localized("、"))
-            throw ChatServiceError.failed(localized("\(names) 没邀请成功，请稍后再试"))
-        }
+        return failed
     }
 
     /// 每次都以账号数据为准（同步会把别的设备写的带过来），不只认本机缓存：

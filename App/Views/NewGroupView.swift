@@ -85,6 +85,16 @@ final class MemberPickerModel {
         }
     }
 
+    /// 把选好的人邀请进群，返回邀请成了的。成了的从名单里拿掉，再点一次“邀请”只请剩下的：
+    /// 重复邀请，对方会再收到一次通知；已经进群的，服务器会拒绝。
+    func invite(to roomID: String, using chat: any ChatService) async throws -> [PickedMember] {
+        let failed = Set(try await chat.invite(members.map(\.user), to: roomID))
+        let invited = members.filter { !failed.contains($0.user) }
+        members.removeAll { !failed.contains($0.user) }
+        existing.formUnion(invited.map(\.id))
+        return invited
+    }
+
     func remove(_ member: PickedMember) {
         members.removeAll { $0.id == member.id }
         selections += 1
@@ -165,8 +175,8 @@ private struct MemberPickerBody: View {
                 .focused($focused)
                 .autocorrectionDisabled()
                 #if os(iOS)
+                // 不限英文键盘：好友的名字多半是中文，要能打出来搜。
                 .textInputAutocapitalization(.never)
-                .keyboardType(.asciiCapable)
                 #endif
                 .submitLabel(.done)
                 .onSubmit(addByID)
@@ -437,7 +447,8 @@ struct InviteMembersSheet: View {
     let roomID: String
     /// 已经在群里的人的完整 ID。
     let existing: Set<String>
-    let onInvited: () -> Void
+    /// 邀请成了的人；一次没全成时先报成了的，面板还开着。
+    let onInvited: (_ people: [PickedMember]) -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -490,9 +501,11 @@ struct InviteMembersSheet: View {
         Task {
             defer { isWorking = false }
             do {
-                try await chat.invite(picker.members.map(\.user), to: roomID)
-                dismiss()
-                onInvited()
+                let invited = try await picker.invite(to: roomID, using: chat)
+                if !invited.isEmpty { onInvited(invited) }
+                if picker.members.isEmpty { return dismiss() }
+                let names = picker.members.map(\.name).joined(separator: String(localized: "、"))
+                error = String(localized: "\(names) 没邀请成功，请稍后再试")
             } catch {
                 self.error = error.userMessage
             }

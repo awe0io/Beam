@@ -294,7 +294,13 @@ final class FakeChatService: ChatService {
     func myDevicesRoom() async throws -> String { throw ChatServiceError.unavailable }
     func displayName(of user: MatrixUserID) async throws -> String { throw ChatServiceError.unavailable }
     func createGroup(name: String?, members: [MatrixUserID]) async throws -> String { throw ChatServiceError.unavailable }
-    func invite(_ users: [MatrixUserID], to roomID: String) async throws {}
+    /// 邀请不成的人；都邀请过谁（一次一组）。
+    let uninvitable = Mutex<Set<MatrixUserID>>([])
+    let invitations = Mutex<[[MatrixUserID]]>([])
+    func invite(_ users: [MatrixUserID], to roomID: String) async throws -> [MatrixUserID] {
+        invitations.withLock { $0.append(users) }
+        return uninvitable.withLock { failing in users.filter(failing.contains) }
+    }
     func acceptInvite(roomID: String) async throws {}
     func declineInvite(roomID: String) async throws {}
     func ownProfile() -> AsyncStream<OwnProfile> { AsyncStream { $0.finish() } }
